@@ -160,7 +160,7 @@ test('navbar: only a logged-in student sees Notes; logged-out /notes remains vis
   await expect(page.getByRole('link', { name: 'Log In', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Apply', exact: true })).toBeVisible();
   await expect(page.getByText('Your private writing space')).toBeVisible();
-  await expect(page.getByRole('alert')).toContainText('Unauthorized');
+  await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toContainText('Not authenticated');
 });
 
 test('student creates, types, reloads, renames, and confirms deletion of a note', async ({ page }) => {
