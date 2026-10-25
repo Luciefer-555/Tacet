@@ -330,6 +330,70 @@ async function run() {
       assert.equal(student.me.companyId, undefined);
     });
 
+    const notesUserB = await registerAndLogin({
+      role: 'student',
+      email: `notes-other-${runId}@student.example.edu`,
+      phone: randomPhone(5),
+    });
+    let ownerNote;
+
+    await probe('notes owner can create and read a plain-text note', async () => {
+      const created = await jsonRequest('/api/notes', { title: 'Slice 1 note', content: 'A plain-text note body.' }, { cookie: student.cookie });
+      assert.equal(created.status, 201, `create returned HTTP ${created.status}`);
+      const body = await created.json();
+      assert.equal(body.note.content, 'A plain-text note body.');
+      ownerNote = body.note;
+      const read = await fetch(`${apiOrigin}/api/notes/${ownerNote.id}`, { headers: { Cookie: student.cookie } });
+      assert.equal(read.status, 200, `read returned HTTP ${read.status}`);
+      assert.equal((await read.json()).note.content, 'A plain-text note body.');
+    });
+
+    await probe('notes hide another user note from reading', async () => {
+      const response = await fetch(`${apiOrigin}/api/notes/${ownerNote.id}`, { headers: { Cookie: notesUserB.cookie } });
+      assert.equal(response.status, 404, `read returned HTTP ${response.status}`);
+      assert.doesNotMatch(await response.text(), /A plain-text note body\./);
+    });
+
+    await probe('notes list contains only the current user notes', async () => {
+      const response = await fetch(`${apiOrigin}/api/notes`, { headers: { Cookie: notesUserB.cookie } });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.notes.some((note) => note.id === ownerNote.id), false);
+    });
+
+    await probe('notes prevent another user from updating a note', async () => {
+      const response = await jsonRequest(`/api/notes/${ownerNote.id}`, { content: 'unauthorized overwrite' }, { cookie: notesUserB.cookie, method: 'PATCH' });
+      assert.equal(response.status, 404, `update returned HTTP ${response.status}`);
+    });
+
+    await probe('notes prevent another user from deleting a note', async () => {
+      const response = await fetch(`${apiOrigin}/api/notes/${ownerNote.id}`, { method: 'DELETE', headers: { Cookie: notesUserB.cookie } });
+      assert.equal(response.status, 404, `delete returned HTTP ${response.status}`);
+    });
+
+    await probe('notes reject request bodies over 100 KB before parsing', async () => {
+      const response = await jsonRequest('/api/notes', { title: 'Oversize', content: 'x'.repeat(101 * 1024) }, { cookie: student.cookie });
+      assert.equal(response.status, 413, `received HTTP ${response.status}`);
+    });
+
+    await probe('notes reject content above 50,000 characters', async () => {
+      const response = await jsonRequest('/api/notes', { title: 'Too long', content: 'x'.repeat(50_001) }, { cookie: student.cookie });
+      assert.ok(response.status >= 400 && response.status < 500, `received HTTP ${response.status}`);
+    });
+
+    await probe('notes reject the 201st note for one user', async () => {
+      const now = new Date();
+      await seedConnection.db.collection('notes').insertMany(Array.from({ length: 199 }, (_, index) => ({
+        userId: student.me.userId,
+        title: `Cap fixture ${index}`,
+        content: '',
+        createdAt: now,
+        updatedAt: now,
+      })));
+      const response = await jsonRequest('/api/notes', { title: 'Over cap', content: '' }, { cookie: student.cookie });
+      assert.equal(response.status, 409, `received HTTP ${response.status}`);
+    });
+
     for (const { route, method } of specs.filter(({ consumesJson }) => consumesJson)) {
       await probe(`malformed JSON ${method} ${route} returns 400`, async () => {
         const cookie = route === '/api/classes/create'
