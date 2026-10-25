@@ -6,7 +6,9 @@
     "build": "next build",
     "dev": "next dev",
     "lint": "eslint .",
-    "start": "next start"
+    "start": "next start",
+    "test:api": "node scripts/test-api.mjs",
+    "test:ranking": "node scripts/test-ranking.mjs"
   },
   "dependencies": {
     "@codemirror/lang-java": "^6.0.2",
@@ -96,6 +98,7 @@
     "autoprefixer": "^10.4.21",
     "dotenv": "^17.4.2",
     "globals": "^16.5.0",
+    "mongodb-memory-server": "^10.2.3",
     "playwright": "^1.63.0",
     "postcss": "^8.5.6",
     "postcss-import": "^15.1.0",
