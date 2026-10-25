@@ -95,6 +95,18 @@ export default function Navbar({ currentPage = "dashboard", onNavigate }: Navbar
                   Classes
                 </button>
               )}
+              {user?.role === "student" && (
+                <Link
+                  href="/notes"
+                  className={`text-sm tracking-wide font-medium transition-colors py-1 ${
+                    currentPage === "notes"
+                      ? "text-[#1A1A1A] border-b-2 border-[#1A1A1A]"
+                      : "text-[#78716C] hover:text-[#1A1A1A]"
+                  }`}
+                >
+                  Notes
+                </Link>
+              )}
             </nav>
           )}
         </div>

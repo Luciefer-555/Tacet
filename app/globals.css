@@ -1,5 +1,20 @@
 @import "tailwindcss";
 
+.notes-paper-grid {
+  background-image:
+    linear-gradient(to right, #e6e6e6 1px, transparent 1px),
+    linear-gradient(to bottom, #e6e6e6 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image:
+    linear-gradient(to right, transparent 0%, #000 14%, #000 86%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  mask-composite: intersect;
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0%, #000 14%, #000 86%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  -webkit-mask-composite: source-in;
+}
+
 /* ─── TACET Design Tokens ──────────────────────────────────────────────────
  *
  *  Abyss            #0C1221  page background
