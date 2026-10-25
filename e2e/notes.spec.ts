@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { spawn, type ChildProcess } from 'node:child_process';
-import bcrypt from 'bcryptjs';
 import mongoose, { type Connection } from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import { expect, test, type Page } from '@playwright/test';
 
 const root = process.cwd();
 const appOrigin = 'http://127.0.0.1:3100';
 const password = 'e2e-test-password-123';
 const PANEL_SIZE_KEY = 'tacet_notes_panel_size';
-const mongoBinaryVersion = '7.0.14';
+const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
+const profileIds = {
+  student: 'tacet@E2E101',
+  hiring_manager: 'tacet@E2E201',
+  mentor: 'tacet@E2E301',
+} as const;
 
 type SeededUser = {
   userId: string;
@@ -23,17 +24,7 @@ type SeededUser = {
 };
 
 const seededUsers: Record<SeededUser['role'], SeededUser> = {} as Record<SeededUser['role'], SeededUser>;
-let mongo: MongoMemoryServer | undefined;
 let seedConnection: Connection | undefined;
-let appProcess: ChildProcess | undefined;
-let startupOutput = '';
-
-function databaseUri(baseUri: string, databaseName: string): string {
-  const uri = new URL(baseUri);
-  uri.pathname = `/${databaseName}`;
-  uri.search = '';
-  return uri.toString();
-}
 
 function assertTestDatabase(uri: string): string {
   const name = decodeURIComponent(new URL(uri).pathname.replace(/^\//, ''));
@@ -41,160 +32,36 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string): NodeJS.ProcessEnv {
-  const env = {} as NodeJS.ProcessEnv;
-  for (const key of [
-    'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
-    'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'HOMEDRIVE', 'HOMEPATH', 'PROCESSOR_ARCHITECTURE',
-  ]) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
+test.beforeAll(async () => {
+  const testMongoUri = process.env[testMongoUriEnv];
+  if (!testMongoUri) throw new Error('Global setup did not provide the isolated E2E MongoDB URI.');
+  assertTestDatabase(testMongoUri);
+  seedConnection = await mongoose.createConnection(testMongoUri).asPromise();
 
-  Object.assign(env, {
-    NODE_ENV: 'development',
-    NEXT_TELEMETRY_DISABLED: '1',
-    MONGODB_URI: testMongoUri,
-    SANDBOX_MONGODB_URI: sandboxMongoUri,
-    JWT_SECRET: 'e2e-only-jwt-secret',
-    NEO4J_URI: 'bolt://127.0.0.1:1',
-    NEO4J_USER: 'e2e-only',
-    NEO4J_PASSWORD: 'e2e-only',
-    NVIDIA_API_KEY: 'e2e-only-dummy-key',
-    RANKING_SERVICE_SECRET: 'e2e-only-ranking-secret',
-    RANKING_SERVICE_URL: 'http://127.0.0.1:1',
-    APP_BASE_URL: appOrigin,
-  });
-  return env;
-}
-
-async function seedUsers(connection: Connection) {
-  const collection = connection.collection('users');
-  const passwordHash = await bcrypt.hash(password, 8);
-  const now = new Date();
-
-  for (const [index, role] of (['student', 'hiring_manager', 'mentor'] as const).entries()) {
-    const _id = new mongoose.Types.ObjectId();
-    const user: SeededUser = {
-      userId: _id.toString(),
-      role,
-      username: `E2E ${role}`,
-      profileId: `tacet@E2E${index + 1}01`,
-    };
-    seededUsers[role] = user;
-    await collection.insertOne({
-      _id,
+  for (const role of ['student', 'hiring_manager', 'mentor'] as const) {
+    const user = await seedConnection.collection('users').findOne({ profileId: profileIds[role] });
+    if (!user) throw new Error(`Global setup did not seed the ${role} test user.`);
+    seededUsers[role] = {
+      userId: user._id.toString(),
       username: user.username,
       profileId: user.profileId,
-      collegeId: role === 'hiring_manager' ? 'CAMPUS_DEFAULT' : 'E2E_TEST_COLLEGE',
-      collegeName: role === 'hiring_manager' ? 'E2E Test Company' : 'E2E Test College',
-      ...(role === 'hiring_manager' ? { companyId: 'COMP_E2E_TEST' } : {}),
-      email: `e2e-${role}@example.test`,
-      phone: `+1555000000${index + 1}`,
-      skills: [],
-      branch: '',
-      year: '',
       role,
-      joinedAt: now,
-      passwordHash,
-      emailVerified: true,
-      emailVerificationTokenIssuedAt: null,
-      loggedOutAt: null,
-    });
-  }
-}
-
-async function waitForApp() {
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    if (appProcess?.exitCode !== null && appProcess?.exitCode !== undefined) {
-      const safeOutput = startupOutput
-        .replace(/mongodb(?:\+srv)?:\/\/\S+/gi, '[mongodb-uri]')
-        .replaceAll('e2e-only-jwt-secret', '[test-secret]')
-        .replaceAll('e2e-only-dummy-key', '[test-key]')
-        .replaceAll('e2e-only-ranking-secret', '[test-secret]');
-      throw new Error(`Next dev server exited with code ${appProcess.exitCode}. ${safeOutput.slice(-2500)}`);
-    }
-    try {
-      const response = await fetch(`${appOrigin}/api/healthcheck`, { signal: AbortSignal.timeout(2_000) });
-      if (response.ok) return;
-    } catch { /* The server is still starting. */ }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`Next dev server did not become ready within 90 seconds. ${startupOutput.slice(-2500)}`);
-}
-
-async function cleanup() {
-  if (appProcess?.pid && appProcess.exitCode === null) {
-    if (process.platform === 'win32') {
-      try { execFileSync('taskkill.exe', ['/PID', String(appProcess.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
-    } else {
-      try { process.kill(-appProcess.pid, 'SIGTERM'); } catch {}
-    }
-    await new Promise<void>((resolve) => {
-      if (!appProcess || appProcess.exitCode !== null) return resolve();
-      appProcess.once('exit', () => resolve());
-      const timeout = setTimeout(resolve, 5_000);
-      timeout.unref();
-    });
-  }
-  await seedConnection?.close().catch(() => {});
-  await mongo?.stop().catch(() => {});
-  seedConnection = undefined;
-  mongo = undefined;
-  appProcess = undefined;
-}
-
-test.beforeAll(async () => {
-  test.setTimeout(150_000);
-  try {
-    mongo = await MongoMemoryServer.create({
-      binary: { version: mongoBinaryVersion },
-      instance: { dbName: 'tacet_test_e2e_app' },
-    });
-    const TEST_MONGODB_URI = databaseUri(mongo.getUri(), 'tacet_test_e2e_app');
-    const SANDBOX_MONGODB_URI = databaseUri(TEST_MONGODB_URI, 'tacet_test_e2e_sandbox');
-    assertTestDatabase(TEST_MONGODB_URI);
-    assertTestDatabase(SANDBOX_MONGODB_URI);
-
-    seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
-    await seedUsers(seedConnection);
-
-    appProcess = spawn(
-      process.execPath,
-      [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'],
-      {
-        cwd: root,
-        env: testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI),
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: process.platform !== 'win32',
-        windowsHide: true,
-      }
-    );
-    for (const stream of [appProcess.stdout, appProcess.stderr]) {
-      stream?.on('data', (chunk: Buffer) => { startupOutput = `${startupOutput}${chunk.toString()}`.slice(-6000); });
-    }
-    await waitForApp();
-  } catch (error) {
-    await cleanup();
-    throw error;
+    };
   }
 });
 
-test.afterAll(async () => {
-  test.setTimeout(15_000);
-  await cleanup();
-});
+test.afterAll(async () => { await seedConnection?.close(); });
 
 async function loginAs(page: Page, role: SeededUser['role']) {
   const user = seededUsers[role];
-  await page.goto('/login');
-  await page.getByLabel(/Profile ID/).fill(user.profileId);
-  await page.getByLabel(/^Password/).fill(password);
-  const loginResponse = page.waitForResponse((response) =>
-    response.url().endsWith('/api/user/login') && response.request().method() === 'POST'
-  );
-  await page.getByRole('button', { name: 'Log In', exact: true }).click();
-  expect((await loginResponse).status()).toBe(200);
+  const loginResponse = await page.context().request.post(`${appOrigin}/api/user/login`, {
+    data: { profileId: user.profileId, password },
+    timeout: 10_000,
+  });
+  expect(loginResponse.status()).toBe(200);
+  const profileResponse = await page.context().request.get(`${appOrigin}/api/user/me`, { timeout: 10_000 });
+  expect(profileResponse.status()).toBe(200);
+  expect((await profileResponse.json()).user.role).toBe(role);
   await page.goto('/notes');
   await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();
 }
@@ -261,6 +128,21 @@ async function submitSignup(page: Page, role: SeededUser['role']) {
   test.info().annotations.push({ type: 'signup-api-status', description: `${role}: HTTP ${status}` });
   expect(status, `${role} signup API status was HTTP ${status}`).toBe(200);
 }
+
+test('login UI accepts the seeded student credentials', async ({ page }) => {
+  const student = seededUsers.student;
+  await page.goto('/login');
+  await page.locator('#profileId').fill(student.profileId);
+  await page.locator('#password').fill(password);
+  const responsePromise = page.waitForResponse((response) =>
+    response.url().endsWith('/api/user/login') && response.request().method() === 'POST'
+  );
+  await page.getByRole('button', { name: 'Log In', exact: true }).click();
+  expect((await responsePromise).status()).toBe(200);
+  const me = await page.context().request.get(`${appOrigin}/api/user/me`, { timeout: 10_000 });
+  expect(me.status()).toBe(200);
+  expect((await me.json()).user.role).toBe('student');
+});
 
 test('navbar: only a logged-in student sees Notes; logged-out /notes remains visible but unauthorized', async ({ browser, page }) => {
   for (const role of ['student', 'hiring_manager', 'mentor'] as const) {
