@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await readJson(request); if (body instanceof Response) return body;
     const { problemId } = body;
 
     if (!problemId) {

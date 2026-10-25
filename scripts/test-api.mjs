@@ -6,12 +6,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import mongoose from 'mongoose';
+import { SignJWT } from 'jose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const apiOrigin = 'http://127.0.0.1:3100';
 const testSecret = 'api-test-only-secret';
 const objectId = '000000000000000000000001';
+const publicRoutes = new Set([
+  'GET /api/healthcheck',
+  'POST /api/user/login',
+  'POST /api/user/register',
+  'POST /api/user/forgot-password',
+  'POST /api/user/reset-password',
+  'POST /api/user/recover-credentials/request',
+  'POST /api/user/recover-credentials/verify',
+  'POST /api/user/verify-email',
+  'POST /api/user/logout',
+]);
 const failures = [];
 let checksRun = 0;
 let mongo;
@@ -135,9 +147,21 @@ function routeSpecs(file, source) {
   const route = `/api/${relative.split(path.sep).filter(Boolean).join('/')}`
     .replace(/\[\.\.\.[^\]]+\]/g, 'test-path')
     .replace(/\[[^\]]+\]/g, objectId);
-  const methods = [...source.matchAll(/export\s+async\s+function\s+(GET|POST|PUT|PATCH|DELETE)\s*\(/g)]
-    .map((match) => match[1]);
-  return methods.map((method) => ({ route, method }));
+  const matches = [...source.matchAll(/export\s+async\s+function\s+(GET|POST|PUT|PATCH|DELETE)\s*\(/g)];
+  return matches.map((match, index) => {
+    const nextStart = matches[index + 1]?.index ?? source.length;
+    const methodSource = source.slice(match.index, nextStart);
+    return { route, method: match[1], consumesJson: methodSource.includes('readJson(') };
+  });
+}
+
+async function signedSessionCookie(session) {
+  const token = await new SignJWT(session)
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('1h')
+    .sign(new TextEncoder().encode(testSecret));
+  return `tacet_session=${token}`;
 }
 
 function randomPhone(index) {
@@ -251,7 +275,7 @@ async function run() {
     const routeFiles = await walk(path.join(root, 'app', 'api'));
     const specs = [];
     for (const file of routeFiles) specs.push(...routeSpecs(file, await readFile(file, 'utf8')));
-    for (const { route, method } of specs) {
+    for (const { route, method } of specs.filter(({ route, method }) => !publicRoutes.has(`${method} ${route}`))) {
       await probe(`unauthenticated ${method} ${route} returns 401`, async () => {
         const response = await fetch(`${apiOrigin}${route}`, {
           method,
@@ -261,6 +285,26 @@ async function run() {
         });
         assert.equal(response.status, 401, `received HTTP ${response.status}`);
       });
+    }
+
+    for (const { route, method } of specs.filter(({ route, method }) => publicRoutes.has(`${method} ${route}`))) {
+      if (route === '/api/healthcheck' || route === '/api/user/logout') {
+        await probe(`public ${method} ${route} response contains no secret or stack trace`, async () => {
+          const response = await fetch(`${apiOrigin}${route}`, { method, signal: AbortSignal.timeout(12_000) });
+          const responseBody = await response.text();
+          if (route === '/api/healthcheck') assert.deepEqual(JSON.parse(responseBody), { ok: true });
+          assert.doesNotMatch(responseBody, /(?:"(?:token|code|stack)"\s*:|Bearer\s+\S+|\b[0-9a-f]{24}\.[0-9a-f_-]{6,}\.[0-9a-f_-]{20,}\b|\b\d{6}\b|stack trace|\bat\s+\S+\s*\()/i, 'response exposed a token, code, or stack trace');
+        });
+        continue;
+      }
+      for (const [label, body] of [['empty', {}], ['malformed', '{']]) {
+        await probe(`public ${method} ${route} ${label} input is clean 4xx`, async () => {
+          const response = await jsonRequest(route, body);
+          const responseBody = await response.text();
+          assert.ok(response.status >= 400 && response.status < 500, `received HTTP ${response.status}`);
+          assert.doesNotMatch(responseBody, /(?:"(?:token|code|stack)"\s*:|Bearer\s+\S+|\b[0-9a-f]{24}\.[0-9a-f_-]{6,}\.[0-9a-f_-]{20,}\b|\b\d{6}\b|stack trace|\bat\s+\S+\s*\()/i, 'response exposed a token, code, or stack trace');
+        });
+      }
     }
 
     await probe('registration rejects admin', async () => {
@@ -274,6 +318,8 @@ async function run() {
     const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
+    const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
+    const mentorCookie = await signedSessionCookie({ userId: new mongoose.Types.ObjectId().toString(), profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
 
     await probe('registration ignores supplied companyId and assigns distinct server IDs', async () => {
       assert.ok(hmOne.me.companyId?.startsWith('COMP_'));
@@ -283,6 +329,18 @@ async function run() {
       assert.equal(student.me.role, 'student');
       assert.equal(student.me.companyId, undefined);
     });
+
+    for (const { route, method } of specs.filter(({ consumesJson }) => consumesJson)) {
+      await probe(`malformed JSON ${method} ${route} returns 400`, async () => {
+        const cookie = route === '/api/classes/create'
+          ? mentorCookie
+          : route === '/api/problems/create' || route === '/api/problems/create-with-variants' || route === '/api/db-problems/create'
+            ? verifiedHmCookie
+            : student.cookie;
+        const response = await jsonRequest(route, '{', { cookie, method });
+        assert.equal(response.status, 400, `received HTTP ${response.status}`);
+      });
+    }
 
     await probe('malformed registration JSON returns 400', async () => {
       const response = await jsonRequest('/api/user/register', '{', {});

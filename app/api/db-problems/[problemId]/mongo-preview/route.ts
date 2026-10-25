@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
@@ -17,7 +18,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ problem
   const { problemId } = await params;
   if (!Types.ObjectId.isValid(problemId)) return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
   let payload: unknown;
-  try { payload = await req.json(); } catch { return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 }); }
+  try { payload = await readJson(req); if (payload instanceof Response) return payload; } catch { return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 }); }
   const parsed = previewSchema.safeParse(payload);
   if (!parsed.success) return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid preview query.' }, { status: 400 });
   await connectToDatabase();

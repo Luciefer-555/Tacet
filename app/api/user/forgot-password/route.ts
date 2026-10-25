@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJson } from "@/lib/http";
 import { z } from "zod";
 import { randomBytes } from "crypto";
 
@@ -16,7 +17,7 @@ const requestSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const payload = await request.json();
+    const payload = await readJson(request); if (payload instanceof Response) return payload;
     const parseResult = requestSchema.safeParse(payload);
 
     if (!parseResult.success) {

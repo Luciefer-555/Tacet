@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
@@ -16,7 +17,7 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await readJson(request); if (body instanceof Response) return body;
     const { problemId, draftCode } = body;
 
     if (!problemId) {

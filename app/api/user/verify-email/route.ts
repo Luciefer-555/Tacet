@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { z } from 'zod';
 
 import { connectToDatabase } from '@/lib/mongodb';
@@ -12,7 +13,7 @@ const verifySchema = z.object({
 export async function POST(req: Request) {
   let payload: unknown;
   try {
-    payload = await req.json();
+    payload = await readJson(req); if (payload instanceof Response) return payload;
   } catch {
     return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
   }

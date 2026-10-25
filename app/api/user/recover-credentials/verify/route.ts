@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJson } from "@/lib/http";
 import { z } from "zod";
 
 import { connectToDatabase } from "@/lib/mongodb";
@@ -14,7 +15,7 @@ const verifySchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const payload = await request.json();
+    const payload = await readJson(request); if (payload instanceof Response) return payload;
     const parseResult = verifySchema.safeParse(payload);
 
     if (!parseResult.success) {

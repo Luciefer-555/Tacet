@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import Company from '@/models/company';
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
   };
 
   try {
-    body = await req.json();
+    body = await readJson(req); if (body instanceof Response) return body;
   } catch {
     return NextResponse.json({ success: false, error: 'Invalid JSON.' }, { status: 400 });
   }

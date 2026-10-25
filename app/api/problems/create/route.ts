@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import Company from '@/models/company';
@@ -28,7 +29,7 @@ export async function POST(req: Request) {
 
     await connectToDatabase();
 
-    const body = await req.json();
+    const body = await readJson(req); if (body instanceof Response) return body;
 
   if (session.role === 'hiring_manager') {
     const companyExists = await Company.exists({ companyId: session.companyId });

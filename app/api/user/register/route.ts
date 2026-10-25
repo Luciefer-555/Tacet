@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import bcrypt from 'bcryptjs';
 
 import { connectToDatabase } from '@/lib/mongodb';
@@ -40,7 +41,7 @@ async function generateUniqueProfileId(): Promise<string> {
 
 export async function POST(request: Request) {
   try {
-    const payload = await request.json();
+    const payload = await readJson(request); if (payload instanceof Response) return payload;
     const parseResult = registerSchema.safeParse(payload);
 
     if (!parseResult.success) {
