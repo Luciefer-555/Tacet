@@ -93,12 +93,19 @@ export async function POST(req: Request) {
       };
     }
   } else if (problem.dbType === 'mongodb') {
-    gradeResult = await gradeMongoQuery({
-      schemaDefinition: problem.schemaDefinition,
-      studentQuery: query,
-      expectedResult: problem.expectedResult,
-      comparisonMode: problem.resultComparisonMode,
-    });
+    try {
+      gradeResult = await gradeMongoQuery({
+        schemaDefinition: problem.schemaDefinition,
+        studentQuery: query,
+        expectedResult: problem.expectedResult,
+        comparisonMode: problem.resultComparisonMode,
+      });
+    } catch {
+      return NextResponse.json(
+        { success: false, error: 'Mongo grading sandbox is unavailable or not configured.' },
+        { status: 503 }
+      );
+    }
   } else {
     return NextResponse.json({ success: false, error: `Unsupported dbType: ${problem.dbType}` }, { status: 400 });
   }
