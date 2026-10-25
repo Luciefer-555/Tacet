@@ -260,10 +260,12 @@ test('resizing by drag persists after reload and captures three panel sizes', as
     await expect(row).toBeVisible();
     await row.getByRole('button').first().click();
     await expect(page.getByRole('textbox', { name: 'Note content' })).toBeVisible();
+    const screenshotPath = path.join(root, 'e2e-artifacts', `notes-panel-${size.width}x${size.height}.png`);
     await page.screenshot({
-      path: path.join(root, 'e2e-artifacts', `notes-panel-${size.width}x${size.height}.png`),
+      path: screenshotPath,
       fullPage: true,
     });
+    console.info(`[e2e screenshot] ${screenshotPath}`);
   }
 });
 

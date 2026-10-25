@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-const appOrigin = 'http://127.0.0.1:3100';
+const appPort = 3101;
+const appOrigin = `http://127.0.0.1:${appPort}`;
 const password = 'e2e-test-password-123';
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
+const buildTimeoutMs = 15 * 60_000;
+const nextCliPath = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
 
 type SeedRole = 'student' | 'hiring_manager' | 'mentor';
 
@@ -30,7 +34,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, nodeEnv = 'production'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -40,7 +44,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string): NodeJS.
   }
 
   Object.assign(env, {
-    NODE_ENV: 'development',
+    NODE_ENV: nodeEnv,
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
@@ -85,37 +89,129 @@ async function seedVerifiedUsers(connection: Connection) {
   }
 }
 
+function portOwner(port: number): string {
+  try {
+    if (process.platform === 'win32') {
+      const command = `$listener = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($listener) { $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue; if ($owner) { \"$($owner.ProcessName) (PID $($owner.Id))\" } else { \"PID $($listener.OwningProcess)\" } }`;
+      return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' }).trim() || 'process name unavailable';
+    }
+    const pid = execFileSync('lsof', ['-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim().split(/\s+/)[0];
+    return pid ? `${execFileSync('ps', ['-p', pid, '-o', 'comm='], { encoding: 'utf8' }).trim()} (PID ${pid})` : 'process name unavailable';
+  } catch {
+    return 'process name unavailable';
+  }
+}
+
+async function assertPortFree(port: number): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EADDRINUSE') {
+        reject(new Error(`E2E port ${port} is already in use by ${portOwner(port)}. Stop that process before running the E2E suite.`));
+      } else {
+        reject(error);
+      }
+    });
+    probe.listen(port, '127.0.0.1', () => probe.close((error) => error ? reject(error) : resolve()));
+  });
+}
+
+function safeBuildOutput(output: string): string {
+  return output
+    .replace(/mongodb(?:\+srv)?:\/\/\S+/gi, '[redacted connection string]')
+    .replaceAll('e2e-only-jwt-secret', '[redacted test secret]')
+    .replaceAll('e2e-only-dummy-key', '[redacted test key]')
+    .replaceAll('e2e-only-ranking-secret', '[redacted test secret]');
+}
+
+async function killProcessTree(child: ChildProcess | undefined): Promise<void> {
+  if (!child?.pid) return;
+  if (process.platform === 'win32') {
+    try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+  } else {
+    try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+  }
+  if (child.exitCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timeout = setTimeout(resolve, 5_000);
+    child.once('exit', () => { clearTimeout(timeout); resolve(); });
+  });
+}
+
+function runProductionBuild(env: NodeJS.ProcessEnv, onChild: (child: ChildProcess | undefined) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [nextCliPath, 'build'], {
+      cwd: process.cwd(), env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
+    });
+    onChild(child);
+    let output = '';
+    const collect = (chunk: Buffer) => { output = `${output}${chunk.toString()}`.slice(-20_000); };
+    child.stdout?.on('data', collect);
+    child.stderr?.on('data', collect);
+    const timeout = setTimeout(() => {
+      void killProcessTree(child);
+      reject(new Error(`Next production build exceeded ${Math.round(buildTimeoutMs / 60_000)} minutes.\n${safeBuildOutput(output)}`));
+    }, buildTimeoutMs);
+    child.once('error', (error) => {
+      clearTimeout(timeout);
+      onChild(undefined);
+      reject(error);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timeout);
+      onChild(undefined);
+      if (code === 0) resolve();
+      else reject(new Error(`Next production build exited with code ${code}.\n${safeBuildOutput(output)}`));
+    });
+  });
+}
+
 export default async function globalSetup(): Promise<() => Promise<void>> {
   let mongo: MongoMemoryServer | undefined;
   let seedConnection: Connection | undefined;
+  let buildProcess: ChildProcess | undefined;
   let appProcess: ChildProcess | undefined;
   let startupOutput = '';
   let ownsTestUri = false;
+  let cleanupPromise: Promise<void> | undefined;
 
-  const cleanup = async () => {
-    if (appProcess?.pid && appProcess.exitCode === null) {
-      if (process.platform === 'win32') {
-        try { execFileSync('taskkill.exe', ['/PID', String(appProcess.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
-      } else {
-        try { process.kill(-appProcess.pid, 'SIGTERM'); } catch {}
+  const cleanup = () => cleanupPromise ??= (async () => {
+    await killProcessTree(buildProcess);
+    await killProcessTree(appProcess);
+
+    if (process.platform === 'win32') {
+      const instance = mongo?.instanceInfo?.instance;
+      for (const child of [instance?.mongodProcess, instance?.killerProcess]) {
+        if (child?.pid) {
+          try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+        }
       }
-      await new Promise<void>((resolve) => {
-        if (!appProcess || appProcess.exitCode !== null) return resolve();
-        appProcess.once('exit', () => resolve());
-        const timeout = setTimeout(resolve, 5_000);
-        timeout.unref();
-      });
     }
+
     await seedConnection?.close().catch(() => {});
     await mongo?.stop().catch(() => {});
     if (ownsTestUri) delete process.env[setupMongoUriEnv];
+  })();
+
+  const removeInterruptHandlers = () => {
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
   };
+  const interrupt = (exitCode: number) => {
+    void cleanup().finally(() => process.exit(exitCode));
+  };
+  const onSigint = () => interrupt(130);
+  const onSigterm = () => interrupt(143);
+  process.once('SIGINT', onSigint);
+  process.once('SIGTERM', onSigterm);
 
   try {
-    mongo = await MongoMemoryServer.create({
+    await assertPortFree(appPort);
+    mongo = new MongoMemoryServer({
       binary: { version: '7.0.14' },
       instance: { dbName: 'tacet_test_e2e_app' },
     });
+    await mongo.start();
     const TEST_MONGODB_URI = databaseUri(mongo.getUri(), 'tacet_test_e2e_app');
     const SANDBOX_MONGODB_URI = databaseUri(TEST_MONGODB_URI, 'tacet_test_e2e_sandbox');
     assertTestDatabase(TEST_MONGODB_URI);
@@ -126,17 +222,17 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     await seedVerifiedUsers(seedConnection);
 
-    const startedAppProcess = spawn(
-      process.execPath,
-      [path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'],
-      {
-        cwd: process.cwd(),
-        env: testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI),
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: process.platform !== 'win32',
-        windowsHide: true,
-      }
-    );
+    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI);
+    appEnv.NEXT_DIST_DIR = '.next-e2e';
+    await runProductionBuild(appEnv, (child) => { buildProcess = child; });
+
+    const startedAppProcess = spawn(process.execPath, [nextCliPath, 'start', '--hostname', '127.0.0.1', '--port', String(appPort)], {
+      cwd: process.cwd(),
+      env: appEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    });
     appProcess = startedAppProcess;
     for (const stream of [startedAppProcess.stdout, startedAppProcess.stderr]) {
       stream?.on('data', (chunk: Buffer) => { startupOutput = `${startupOutput}${chunk.toString()}`.slice(-6000); });
@@ -145,12 +241,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const readyDeadline = Date.now() + 90_000;
     while (Date.now() < readyDeadline) {
       if (startedAppProcess.exitCode !== null) {
-        const safeOutput = startupOutput
-          .replace(/mongodb(?:\+srv)?:\/\/\S+/gi, '[redacted connection string]')
-          .replaceAll('e2e-only-jwt-secret', '[redacted test secret]')
-          .replaceAll('e2e-only-dummy-key', '[redacted test key]')
-          .replaceAll('e2e-only-ranking-secret', '[redacted test secret]');
-        throw new Error(`Next dev server exited with code ${startedAppProcess.exitCode}. ${safeOutput.slice(-2500)}`);
+        const safeOutput = safeBuildOutput(startupOutput);
+        throw new Error(`Next production server exited with code ${startedAppProcess.exitCode}. ${safeOutput.slice(-2500)}`);
       }
       try {
         const response = await fetch(`${appOrigin}/api/healthcheck`, { signal: AbortSignal.timeout(2_000) });
@@ -158,7 +250,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       } catch { /* Wait for Next to finish starting. */ }
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    if (Date.now() >= readyDeadline) throw new Error(`Next dev server did not become ready. ${startupOutput.slice(-2500)}`);
+    if (Date.now() >= readyDeadline) throw new Error(`Next production server did not become ready. ${safeBuildOutput(startupOutput).slice(-2500)}`);
 
     for (const route of ['/login', '/signup', '/notes', '/api/user/me']) {
       const response = await fetch(`${appOrigin}${route}`, { signal: AbortSignal.timeout(15_000) });
@@ -167,8 +259,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       await response.arrayBuffer();
     }
 
-    return cleanup;
+    return async () => {
+      removeInterruptHandlers();
+      await cleanup();
+    };
   } catch (error) {
+    removeInterruptHandlers();
     await cleanup();
     throw error;
   }

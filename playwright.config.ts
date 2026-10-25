@@ -1,4 +1,8 @@
 import { defineConfig } from '@playwright/test';
+import os from 'node:os';
+import path from 'node:path';
+
+const playwrightArtifacts = path.join(os.tmpdir(), 'tacet-e2e');
 
 export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
@@ -6,14 +10,17 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   fullyParallel: false,
   workers: 1,
-  reporter: 'list',
-  outputDir: 'playwright-report',
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: path.join(playwrightArtifacts, 'report'), open: 'never' }],
+  ],
+  outputDir: path.join(playwrightArtifacts, 'test-results'),
   timeout: 45_000,
   expect: { timeout: 10_000 },
   use: {
     browserName: 'chromium',
     headless: true,
-    baseURL: 'http://127.0.0.1:3100',
+    baseURL: 'http://127.0.0.1:3101',
     actionTimeout: 10_000,
     navigationTimeout: 10_000,
     viewport: { width: 1600, height: 1200 },
