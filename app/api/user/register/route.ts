@@ -1,32 +1,16 @@
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
+import Company from '@/models/company';
 import CollegeCommunity from '@/models/collegeCommunity';
 import { syncStudentNode } from '@/lib/graphSync';
 import { createVerificationToken } from '@/lib/auth';
 import { sendVerificationEmail } from '@/lib/email';
+import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
 
 export const runtime = 'nodejs';
-
-const registerSchema = z.object({
-  username: z.string().min(2, 'Username must be at least 2 characters long'),
-  collegeId: z.string().trim().optional().default('CAMPUS_DEFAULT'),
-  collegeName: z.string().trim().optional().default('Default Campus'),
-  companyId: z.string().trim().optional(),
-  email: z.string().email('Invalid email address'),
-  phone: z
-    .string()
-    .regex(/^[+\d][\d\s-]{6,}$/i, 'Phone must be at least 7 characters and contain only digits, spaces, + or -'),
-  skills: z.array(z.string().trim()).max(25).optional().default([]),
-  role: z.enum(['student', 'mentor', 'admin', 'hiring_manager']).optional().default('student'),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters long')
-    .max(64, 'Password must be at most 64 characters long'),
-});
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const DIGITS = '0123456789';
@@ -64,7 +48,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: issue?.message ?? 'Invalid request body' }, { status: 400 });
     }
 
-    const { username, collegeId, collegeName, companyId, email, phone, skills, role, password } = parseResult.data;
+    const { username, collegeId, collegeName, email, phone, skills, role, password } = parseResult.data;
 
     const normalizedEmail = email.toLowerCase();
     if (role === 'student') {
@@ -95,18 +79,27 @@ export async function POST(request: Request) {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
+    const companyId = companyIdForRegistration(role);
     const user = await User.create({
       username,
       profileId,
       collegeId,
       collegeName,
-      companyId: companyId || (role === 'hiring_manager' ? `COMP_${profileId.replace(/^(syncin|tacet)@/, '')}` : undefined),
+      ...(companyId ? { companyId } : {}),
       email: normalizedEmail,
       phone,
       skills,
       role,
       passwordHash,
     });
+
+    if (companyId) {
+      await Company.create({
+        companyId,
+        name: collegeName || 'Partner Company',
+        createdBy: user._id,
+      });
+    }
 
     if (user.role === 'hiring_manager' || user.role === 'mentor') {
       const token = await createVerificationToken(String((user as any)._id));
