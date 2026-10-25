@@ -64,21 +64,38 @@ async function seedVerifiedUsers(connection: Connection) {
   const passwordHash = await bcrypt.hash(password, 8);
   const now = new Date();
 
-  for (const [index, role] of (['student', 'hiring_manager', 'mentor'] as const).entries()) {
+  const users = [
+    ...(['student', 'hiring_manager', 'mentor'] as const).map((role, index) => ({
+      role,
+      profileId: profileIds[role],
+      username: `E2E ${role}`,
+      email: `e2e-${role}@example.test`,
+      phone: `+1555000000${index + 1}`,
+    })),
+    {
+      role: 'student' as const,
+      profileId: 'tacet@E2E102',
+      username: 'E2E student B',
+      email: 'e2e-student-b@example.test',
+      phone: '+15550000004',
+    },
+  ];
+
+  for (const user of users) {
     const _id = new mongoose.Types.ObjectId();
     await collection.insertOne({
       _id,
-      username: `E2E ${role}`,
-      profileId: profileIds[role],
-      collegeId: role === 'hiring_manager' ? 'CAMPUS_DEFAULT' : 'E2E_TEST_COLLEGE',
-      collegeName: role === 'hiring_manager' ? 'E2E Test Company' : 'E2E Test College',
-      ...(role === 'hiring_manager' ? { companyId: 'COMP_E2E_TEST' } : {}),
-      email: `e2e-${role}@example.test`,
-      phone: `+1555000000${index + 1}`,
+      username: user.username,
+      profileId: user.profileId,
+      collegeId: user.role === 'hiring_manager' ? 'CAMPUS_DEFAULT' : 'E2E_TEST_COLLEGE',
+      collegeName: user.role === 'hiring_manager' ? 'E2E Test Company' : 'E2E Test College',
+      ...(user.role === 'hiring_manager' ? { companyId: 'COMP_E2E_TEST' } : {}),
+      email: user.email,
+      phone: user.phone,
       skills: [],
       branch: '',
       year: '',
-      role,
+      role: user.role,
       joinedAt: now,
       passwordHash,
       emailVerified: true,
