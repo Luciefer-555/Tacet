@@ -197,7 +197,7 @@ async function registerAndLogin({ role, email, phone, companyId }) {
   return { cookie, me, email, password, profileId: registrationBody.user.profileId };
 }
 
-async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manager' }) {
+async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manager', collegeId, classId }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id,
@@ -211,6 +211,8 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
     variants: [],
     requiredSkills: [],
     companyId,
+    collegeId,
+    classId,
     postedBy: new mongoose.Types.ObjectId(postedBy),
     postedByRole,
     createdAt: new Date(),
@@ -444,6 +446,22 @@ async function run() {
       const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
       const response = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmTwo.cookie } });
       assert.equal(response.status, 403, `received HTTP ${response.status}`);
+    });
+
+    await probe('mentor cannot read another college problem by ID', async () => {
+      const problemId = await insertProblem({
+        postedBy: new mongoose.Types.ObjectId().toString(),
+        postedByRole: 'mentor',
+        collegeId: 'COLLEGE_OTHER',
+      });
+      const response = await fetch(`${apiOrigin}/api/problems/${problemId}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(response.status, 404, `received HTTP ${response.status}`);
+    });
+
+    await probe('mentor auto-promote rejects an unfiltered request', async () => {
+      const response = await jsonRequest('/api/test-sessions/auto-promote', {}, { cookie: mentorCookie });
+      assert.equal(response.status, 400, `received HTTP ${response.status}`);
+      assert.match((await response.json()).error, /classId or problemId/i);
     });
 
     await probe('duplicate submission returns 409', async () => {
