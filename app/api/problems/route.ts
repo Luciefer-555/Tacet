@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import DbProblem from '@/models/dbProblem';
@@ -67,12 +68,12 @@ export async function GET() {
     if (!session.collegeId) {
       return NextResponse.json({ success: true, problems: [] });
     }
-    filter = { collegeId: session.collegeId };
+    filter = { collegeId: session.collegeId, postedBy: new Types.ObjectId(session.userId) };
   }
 
   // Fetch standard and database problems in parallel
   const [stdProblems, dbProblems] = (await Promise.all([
-    Problem.find(filter).sort({ createdAt: -1 }).lean(),
+    Problem.find(session.role === 'mentor' ? { ...filter, postedByRole: 'mentor' } : filter).sort({ createdAt: -1 }).lean(),
     DbProblem.find(filter).sort({ createdAt: -1 }).lean(),
   ])) as [any[], any[]];
 

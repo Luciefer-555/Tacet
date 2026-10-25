@@ -27,9 +27,19 @@ export async function GET(
   try {
     await connectToDatabase();
 
-    const problem = session.role === 'student'
-      ? await Problem.findOne({ _id: id, ...(await getStudentProblemScope(session.userId, session.collegeId)) }).lean()
-      : await Problem.findById(id).lean();
+    if (session.role === 'mentor' && !session.collegeId) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+    if (session.role === 'hiring_manager' && !session.companyId) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+
+    const scope = session.role === 'student'
+      ? await getStudentProblemScope(session.userId, session.collegeId)
+      : session.role === 'mentor'
+        ? { postedBy: new Types.ObjectId(session.userId), postedByRole: 'mentor', collegeId: session.collegeId }
+        : { companyId: session.companyId };
+    const problem = await Problem.findOne({ _id: id, ...scope }).lean();
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }

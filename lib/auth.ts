@@ -19,6 +19,7 @@ export interface SessionPayload {
   profileId: string;
   username: string;
   role: 'student' | 'hiring_manager' | 'mentor' | 'admin';
+  mentorApprovalStatus?: 'pending' | 'approved' | 'rejected';
   emailVerified?: boolean;
   companyId?: string;
   collegeId?: string;
@@ -76,16 +77,21 @@ export async function getSession(): Promise<SessionPayload | null> {
   try {
     const { payload } = await jwtVerify(token, getJwtSecret());
     const session = payload as unknown as SessionPayload;
-    if (session.userId && session.iat) {
-      await connectToDatabase();
-      const user = (await User.findById(session.userId).select('loggedOutAt').lean()) as any;
-      if (user?.loggedOutAt) {
-        const loggedOutTime = new Date(user.loggedOutAt).getTime();
-        const tokenIssuedTime = session.iat * 1000;
-        if (tokenIssuedTime < loggedOutTime) {
-          return null;
-        }
-      }
+    if (!session.userId) return null;
+    await connectToDatabase();
+    const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus').lean() as any;
+    if (!user) return null;
+    if (user.loggedOutAt && session.iat) {
+      const loggedOutTime = new Date(user.loggedOutAt).getTime();
+      const tokenIssuedTime = session.iat * 1000;
+      if (tokenIssuedTime < loggedOutTime) return null;
+    }
+    session.role = user.role as SessionPayload['role'];
+    if (session.role === 'mentor') {
+      // Legacy mentor records without an approval status remain usable.
+      session.mentorApprovalStatus = user.mentorApprovalStatus ?? 'approved';
+    } else {
+      delete session.mentorApprovalStatus;
     }
     return session;
   } catch {
@@ -109,8 +115,8 @@ export async function clearSessionCookie(response?: any): Promise<void> {
 }
 
 export class AuthError extends Response {
-  constructor(status: 401 | 403, message: string) {
-    super(JSON.stringify({ success: false, error: message }), {
+  constructor(status: 401 | 403, message: string, code?: string) {
+    super(JSON.stringify({ success: false, error: message, ...(code ? { code } : {}) }), {
       status,
       headers: { 'Content-Type': 'application/json' },
     });
@@ -118,7 +124,8 @@ export class AuthError extends Response {
 }
 
 export async function requireAuth(
-  allowedRoles?: SessionPayload['role'][]
+  allowedRoles?: SessionPayload['role'][],
+  options: { allowInactiveMentor?: boolean } = {}
 ): Promise<SessionPayload> {
   const session = await getSession();
   if (!session) {
@@ -126,6 +133,14 @@ export async function requireAuth(
   }
   if (allowedRoles && !allowedRoles.includes(session.role)) {
     throw new AuthError(403, 'Insufficient permissions');
+  }
+  if (session.role === 'mentor' && !options.allowInactiveMentor && session.mentorApprovalStatus !== 'approved') {
+    const pending = session.mentorApprovalStatus === 'pending';
+    throw new AuthError(
+      403,
+      pending ? 'Mentor account is awaiting approval.' : 'Mentor application was rejected.',
+      pending ? 'MENTOR_APPROVAL_PENDING' : 'MENTOR_APPROVAL_REJECTED'
+    );
   }
   return session;
 }

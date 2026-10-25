@@ -10,7 +10,7 @@ export const registerSchema = z.object({
     .string()
     .regex(/^[+\d][\d\s-]{6,}$/i, 'Phone must be at least 7 characters and contain only digits, spaces, + or -'),
   skills: z.array(z.string().trim()).max(25).optional().default([]),
-  role: z.enum(['student', 'hiring_manager']).optional().default('student'),
+  role: z.enum(['student', 'hiring_manager', 'mentor']).optional().default('student'),
   password: z
     .string()
     .min(8, 'Password must be at least 8 characters long')
@@ -21,6 +21,6 @@ export function generateCompanyId(): string {
   return `COMP_${randomBytes(24).toString('hex')}`;
 }
 
-export function companyIdForRegistration(role: 'student' | 'hiring_manager'): string | undefined {
+export function companyIdForRegistration(role: 'student' | 'hiring_manager' | 'mentor'): string | undefined {
   return role === 'hiring_manager' ? generateCompanyId() : undefined;
 }

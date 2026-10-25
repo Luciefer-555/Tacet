@@ -122,6 +122,7 @@ Collection names below are Mongoose defaults and `UNVERIFIED`. Field lists are w
 | **Class** | Mentor-owned, college-scoped, unique `classId`, hashed password, generated QR |
 | **ClassMembership** | Unique per class+student; status `pending \| approved \| rejected` |
 | **CodingTest / TestSession** | Server-side start time, `draftCode`, deadline, `autoPromoted` / `autoPromotionReason` |
+| **Note** | Student-owned plain text; title max 120 chars, content max 50,000 chars; indexed by `{userId, updatedAt}` |
 
 ### 5.2 Neo4j
 
@@ -133,6 +134,8 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 
 | Methods | Path | Auth | Models touched |
 |---|---|---|---|
+| GET, POST | `/api/notes` | yes | Note |
+| GET, PATCH, DELETE | `/api/notes/[noteId]` | yes | Note |
 | POST | `/api/classes/[classId]/join` | yes | Class, ClassMembership |
 | POST | `/api/classes/[classId]/requests/[studentId]/approve` | yes | Class, ClassMembership |
 | POST | `/api/classes/[classId]/requests/[studentId]/reject` | yes | Class, ClassMembership |

@@ -3,7 +3,10 @@ import { readJson } from '@/lib/http';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
+import Class from '@/models/class';
+import Problem from '@/models/problem';
 import { autoPromoteTestSession } from '@/lib/submissionGrading';
+import { Types } from 'mongoose';
 
 export const runtime = 'nodejs';
 
@@ -39,6 +42,41 @@ export async function POST(request: Request) {
     }
     if (body.classId) {
       query.classId = body.classId;
+    }
+
+    if (session.role === 'mentor') {
+      if (!body.classId && !body.problemId) {
+        return NextResponse.json({ success: false, error: 'A classId or problemId filter is required.' }, { status: 400 });
+      }
+
+      const mentorId = new Types.ObjectId(session.userId);
+      if (body.classId) {
+        if (!Types.ObjectId.isValid(body.classId)) {
+          return NextResponse.json({ success: false, error: 'Class not found.' }, { status: 404 });
+        }
+        const ownedClass = await Class.exists({
+          _id: body.classId,
+          mentorId,
+          collegeId: session.collegeId,
+        });
+        if (!ownedClass) {
+          return NextResponse.json({ success: false, error: 'Class not found.' }, { status: 404 });
+        }
+      }
+      if (body.problemId) {
+        if (!Types.ObjectId.isValid(body.problemId)) {
+          return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+        }
+        const ownedProblem = await Problem.exists({
+          _id: body.problemId,
+          postedBy: mentorId,
+          postedByRole: 'mentor',
+          collegeId: session.collegeId,
+        });
+        if (!ownedProblem) {
+          return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+        }
+      }
     }
 
     const sessions = await TestSession.find(query);

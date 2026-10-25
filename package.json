@@ -8,6 +8,7 @@
     "lint": "eslint .",
     "start": "next start",
     "test:api": "node scripts/test-api.mjs",
+    "test:e2e": "playwright test",
     "test:ranking": "node scripts/test-ranking.mjs"
   },
   "dependencies": {
@@ -92,6 +93,7 @@
   "devDependencies": {
     "@eslint/js": "^9.39.1",
     "@next/eslint-plugin-next": "^16.0.1",
+    "@playwright/test": "^1.64.1",
     "@types/node": "^20.6.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

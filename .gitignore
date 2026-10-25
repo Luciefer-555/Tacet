@@ -5,6 +5,7 @@
 
 # next.js
 /.next/
+/.next-e2e/
 /out/
 
 # production
@@ -26,6 +27,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 /uploads/
+/e2e-artifacts/
+/playwright-report/
 
 # local ranking runtime and cache
 ranking-service/venv/

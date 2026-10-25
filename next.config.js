@@ -21,6 +21,7 @@ if (!fs.existsSync(fontPath)) {
 
 const nextConfig = {
   reactStrictMode: true,
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   images: {
     domains: ['images.unsplash.com', 'source.unsplash.com'],
   },

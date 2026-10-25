@@ -18,6 +18,7 @@ export async function GET() {
       collegeId: session.collegeId,
       companyId: session.companyId,
       emailVerified: session.emailVerified,
+      mentorApprovalStatus: session.role === 'mentor' ? session.mentorApprovalStatus : undefined,
     },
   });
 }

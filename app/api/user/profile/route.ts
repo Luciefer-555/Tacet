@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
 import { z } from 'zod';
-import { getSession } from '@/lib/auth';
+import { getSession, requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 
@@ -15,6 +15,7 @@ function sanitizeProfile(userDoc: any) {
     username: userDoc.username ?? '',
     email: userDoc.email ?? '',
     role: userDoc.role ?? 'student',
+    ...(userDoc.role === 'mentor' ? { mentorApprovalStatus: userDoc.mentorApprovalStatus ?? 'approved' } : {}),
     collegeId: userDoc.collegeId ?? '',
     collegeName: userDoc.collegeName ?? '',
     companyId: userDoc.companyId ?? undefined,
@@ -59,9 +60,12 @@ const updateProfileSchema = z.object({
 });
 
 export async function PATCH(request: Request) {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  let session;
+  try {
+    session = await requireAuth();
+  } catch (error) {
+    if (error instanceof AuthError) return error;
+    throw error;
   }
 
   try {

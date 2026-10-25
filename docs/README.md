@@ -25,3 +25,9 @@ Start here. One line per doc, plus when to read it.
 - `uv pip install --python ranking-service/venv/Scripts/python.exe -r ranking-service/requirements-dev.txt` installs the ranking-service test-only dependencies on Windows (`ranking-service/venv/bin/python` on Unix).
 - `npm run test:ranking` runs ranking-service tests through FastAPI's in-process test client; tests use a dummy NVIDIA key and do not make LLM calls.
 - The API harness stops both the Next.js process tree and the in-memory MongoDB server in its cleanup path. Do not change it to use `.env.local` or a configured application database.
+
+## Browser end-to-end tests
+
+- Install the browser once with `npx playwright install chromium` (the `@playwright/test` package is already in the project).
+- Run `npm run test:e2e`. The suite builds the app first, then starts the production server on `127.0.0.1:3101` with an in-memory MongoDB test database and test-only service configuration; it never reads the configured `MONGODB_URI`. The first run starts slower because it builds, but production mode does not reload during tests.
+- Full-page Notes screenshots are written to `e2e-artifacts/` in the repository. Playwright output and HTML reports are written under the operating system's temporary `tacet-e2e` directory.
