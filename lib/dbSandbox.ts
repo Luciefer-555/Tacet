@@ -42,6 +42,11 @@ async function getSandboxConnection(): Promise<Connection> {
       if (sandboxUrl.hostname === appUrl.hostname && sandboxUrl.pathname === appUrl.pathname) {
         throw new Error('SANDBOX_MONGODB_URI must point to a database separate from MONGODB_URI.');
       }
+      const sandboxUsername = decodeURIComponent(sandboxUrl.username);
+      const appUsername = decodeURIComponent(appUrl.username);
+      if (sandboxUsername && appUsername && sandboxUsername === appUsername) {
+        throw new Error('SANDBOX_MONGODB_URI must use a sandbox-only database user.');
+      }
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('SANDBOX_MONGODB_URI must')) throw error;
     }
