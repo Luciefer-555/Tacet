@@ -13,6 +13,7 @@ import ClassMembership from '@/models/classMembership';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { syncSubmission } from '@/lib/graphSync';
 import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES, hasValidUploadSignature } from '@/lib/uploadSecurity';
+import { rankingServiceHeaders } from '@/lib/rankingService';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
 const PISTON_URL = 'https://emkc.org/api/v2/piston/execute';
@@ -112,6 +113,7 @@ export async function POST(req: Request) {
 
       const extractResponse = await fetch(`${RANKING_SERVICE_URL}/extract-document`, {
         method: 'POST',
+        headers: rankingServiceHeaders(),
         body: extractFormData,
       });
 
