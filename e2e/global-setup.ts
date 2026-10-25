@@ -5,9 +5,8 @@ import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { appOrigin, e2eHost, e2ePort } from './env';
 
-const appPort = 3101;
-const appOrigin = `http://127.0.0.1:${appPort}`;
 const password = 'e2e-test-password-123';
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 const buildTimeoutMs = 15 * 60_000;
@@ -49,12 +48,12 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, nodeEnv 
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
     JWT_SECRET: 'e2e-only-jwt-secret',
-    NEO4J_URI: 'bolt://127.0.0.1:1',
+    NEO4J_URI: `bolt://${e2eHost}:1`,
     NEO4J_USER: 'e2e-only',
     NEO4J_PASSWORD: 'e2e-only',
     NVIDIA_API_KEY: 'e2e-only-dummy-key',
     RANKING_SERVICE_SECRET: 'e2e-only-ranking-secret',
-    RANKING_SERVICE_URL: 'http://127.0.0.1:1',
+    RANKING_SERVICE_URL: `http://${e2eHost}:1`,
     APP_BASE_URL: appOrigin,
   });
   return env;
@@ -112,7 +111,7 @@ async function assertPortFree(port: number): Promise<void> {
         reject(error);
       }
     });
-    probe.listen(port, '127.0.0.1', () => probe.close((error) => error ? reject(error) : resolve()));
+    probe.listen(port, e2eHost, () => probe.close((error) => error ? reject(error) : resolve()));
   });
 }
 
@@ -206,7 +205,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.once('SIGTERM', onSigterm);
 
   try {
-    await assertPortFree(appPort);
+    await assertPortFree(e2ePort);
     mongo = new MongoMemoryServer({
       binary: { version: '7.0.14' },
       instance: { dbName: 'tacet_test_e2e_app' },
@@ -226,7 +225,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     appEnv.NEXT_DIST_DIR = '.next-e2e';
     await runProductionBuild(appEnv, (child) => { buildProcess = child; });
 
-    const startedAppProcess = spawn(process.execPath, [nextCliPath, 'start', '--hostname', '127.0.0.1', '--port', String(appPort)], {
+    const startedAppProcess = spawn(process.execPath, [nextCliPath, 'start', '--hostname', e2eHost, '--port', String(e2ePort)], {
       cwd: process.cwd(),
       env: appEnv,
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -4,9 +4,9 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { expect, test, type Page } from '@playwright/test';
+import { appOrigin } from './env';
 
 const root = process.cwd();
-const appOrigin = 'http://127.0.0.1:3100';
 const password = 'e2e-test-password-123';
 const PANEL_SIZE_KEY = 'tacet_notes_panel_size';
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';

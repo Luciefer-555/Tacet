@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import os from 'node:os';
 import path from 'node:path';
+import { appOrigin } from './e2e/env';
 
 const playwrightArtifacts = path.join(os.tmpdir(), 'tacet-e2e');
 
@@ -20,7 +21,7 @@ export default defineConfig({
   use: {
     browserName: 'chromium',
     headless: true,
-    baseURL: 'http://127.0.0.1:3101',
+    baseURL: appOrigin,
     actionTimeout: 10_000,
     navigationTimeout: 10_000,
     viewport: { width: 1600, height: 1200 },
