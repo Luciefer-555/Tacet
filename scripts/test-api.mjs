@@ -220,7 +220,7 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertDbProblem({ postedBy, companyId }) {
+async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 'hiring_manager' }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('dbproblems').insertOne({
     _id,
@@ -234,9 +234,10 @@ async function insertDbProblem({ postedBy, companyId }) {
     resultComparisonMode: 'unordered',
     status: 'open',
     postedBy: new mongoose.Types.ObjectId(postedBy),
-    postedByRole: 'hiring_manager',
+    postedByRole,
     problemType: 'company',
     companyId,
+    collegeId,
     createdAt: new Date(),
     updatedAt: new Date(),
   });
@@ -321,7 +322,8 @@ async function run() {
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
     const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
-    const mentorCookie = await signedSessionCookie({ userId: new mongoose.Types.ObjectId().toString(), profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
+    const mentorId = new mongoose.Types.ObjectId().toString();
+    const mentorCookie = await signedSessionCookie({ userId: mentorId, profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
 
     await probe('registration ignores supplied companyId and assigns distinct server IDs', async () => {
       assert.ok(hmOne.me.companyId?.startsWith('COMP_'));
@@ -330,6 +332,26 @@ async function run() {
       assert.notEqual(hmOne.me.companyId, hmTwo.me.companyId);
       assert.equal(student.me.role, 'student');
       assert.equal(student.me.companyId, undefined);
+    });
+
+    await probe('mentor problem list contains only own same-college coding and database problems', async () => {
+      const sameCollegePeerId = new mongoose.Types.ObjectId().toString();
+      const otherCollegeId = new mongoose.Types.ObjectId().toString();
+      const ownCoding = await insertProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      const peerCoding = await insertProblem({ postedBy: sameCollegePeerId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      const otherCollegeCoding = await insertProblem({ postedBy: otherCollegeId, postedByRole: 'mentor', collegeId: 'COLLEGE_OTHER' });
+      const ownDatabase = await insertDbProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      const peerDatabase = await insertDbProblem({ postedBy: sameCollegePeerId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      const otherCollegeDatabase = await insertDbProblem({ postedBy: otherCollegeId, postedByRole: 'mentor', collegeId: 'COLLEGE_OTHER' });
+
+      const response = await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: mentorCookie } });
+      assert.equal(response.status, 200);
+      const ids = new Set((await response.json()).problems.map((problem) => problem.id));
+      assert.ok(ids.has(ownCoding));
+      assert.ok(ids.has(ownDatabase));
+      for (const excludedId of [peerCoding, otherCollegeCoding, peerDatabase, otherCollegeDatabase]) {
+        assert.equal(ids.has(excludedId), false, `unexpected problem listed: ${excludedId}`);
+      }
     });
 
     const notesUserB = await registerAndLogin({
