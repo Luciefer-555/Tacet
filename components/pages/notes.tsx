@@ -9,14 +9,32 @@ type NoteDetail = NoteSummary & { content: string }
 type Draft = { id: string; title: string; content: string }
 type PanelSize = { width: number; height: number }
 type SaveState = "saved" | "saving" | "error"
+type NotesResponse = { error?: string; note?: NoteDetail; notes?: NoteSummary[] }
 
 const PANEL_SIZE_KEY = "tacet_notes_panel_size"
 const DEFAULT_PANEL_SIZE = { width: 820, height: 650 }
 
-async function responseNote(response: Response): Promise<NoteDetail> {
-  const body = await response.json()
-  if (!response.ok || !body.note) throw new Error(body.error || "Could not load note.")
-  return body.note as NoteDetail
+async function responseBody(response: Response, fallback: string): Promise<NotesResponse> {
+  let body: NotesResponse
+  try {
+    const text = await response.text()
+    if (!text) throw new Error("Empty response")
+    const parsed: unknown = JSON.parse(text)
+    if (!parsed || typeof parsed !== "object") throw new Error("Invalid response")
+    body = parsed as NotesResponse
+  } catch {
+    throw new Error(fallback)
+  }
+  if (!response.ok) {
+    throw new Error(body.error && body.error !== "Internal error" ? body.error : fallback)
+  }
+  return body
+}
+
+async function responseNote(response: Response, fallback: string): Promise<NoteDetail> {
+  const body = await responseBody(response, fallback)
+  if (!body.note) throw new Error(fallback)
+  return body.note
 }
 
 export function NotesRoute() {
@@ -38,6 +56,7 @@ function NotesWorkspace() {
   const [content, setContent] = useState("")
   const [saveState, setSaveState] = useState<SaveState>("saved")
   const [error, setError] = useState("")
+  const [retryCreate, setRetryCreate] = useState(false)
   const [panelSize, setPanelSize] = useState<PanelSize>(DEFAULT_PANEL_SIZE)
   const [loading, setLoading] = useState(true)
   const panelRef = useRef<HTMLElement>(null)
@@ -56,7 +75,7 @@ function NotesWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: draft.title, content: draft.content }),
       })
-      const saved = await responseNote(response)
+      const saved = await responseNote(response, "Could not save this note. Please retry.")
       savedDraftRef.current = { id: saved.id, title: saved.title, content: saved.content }
       setNotes((current) => current.map((note) => note.id === saved.id
         ? { id: saved.id, title: saved.title, createdAt: saved.createdAt, updatedAt: saved.updatedAt }
@@ -97,9 +116,9 @@ function NotesWorkspace() {
     let active = true
     fetch("/api/notes", { credentials: "include" })
       .then(async (response) => {
-        const body = await response.json()
-        if (!response.ok) throw new Error(body.error || "Could not load notes.")
-        if (active) setNotes(body.notes as NoteSummary[])
+        const body = await responseBody(response, "Could not load notes. Please retry.")
+        if (!Array.isArray(body.notes)) throw new Error("Could not load notes. Please retry.")
+        if (active) setNotes(body.notes)
       })
       .catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "Could not load notes.")
@@ -149,7 +168,10 @@ function NotesWorkspace() {
     if (!(await flushSave())) return
     setError("")
     try {
-      const note = await responseNote(await fetch(`/api/notes/${id}`, { credentials: "include" }))
+      const note = await responseNote(
+        await fetch(`/api/notes/${id}`, { credentials: "include" }),
+        "Could not open note. Please retry."
+      )
       const draft = { id: note.id, title: note.title, content: note.content }
       setSelectedId(note.id)
       setTitle(note.title)
@@ -165,6 +187,7 @@ function NotesWorkspace() {
   async function createNote() {
     if (!(await flushSave())) return
     setError("")
+    setRetryCreate(false)
     try {
       const response = await fetch("/api/notes", {
         method: "POST",
@@ -172,7 +195,7 @@ function NotesWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: "Untitled note", content: "" }),
       })
-      const note = await responseNote(response)
+      const note = await responseNote(response, "Could not create note. Please retry.")
       const draft = { id: note.id, title: note.title, content: note.content }
       setNotes((current) => [
         { id: note.id, title: note.title, createdAt: note.createdAt, updatedAt: note.updatedAt },
@@ -186,6 +209,7 @@ function NotesWorkspace() {
       setSaveState("saved")
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create note.")
+      setRetryCreate(true)
     }
   }
 
@@ -200,7 +224,7 @@ function NotesWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: nextTitle }),
       })
-      const updated = await responseNote(response)
+      const updated = await responseNote(response, "Could not rename note. Please retry.")
       setNotes((current) => current.map((item) => item.id === updated.id
         ? { id: updated.id, title: updated.title, createdAt: updated.createdAt, updatedAt: updated.updatedAt }
         : item))
@@ -317,7 +341,10 @@ function NotesWorkspace() {
           )}
         </section>
       </div>
-      {error && <div role="alert" className="fixed bottom-5 right-5 z-20 max-w-sm rounded-xl border border-red-200 bg-white px-4 py-3 text-sm text-red-700 shadow-lg">{error}</div>}
+      {error && <div role="alert" className="fixed bottom-5 right-5 z-20 flex max-w-sm items-center gap-3 rounded-xl border border-red-200 bg-white px-4 py-3 text-sm text-red-700 shadow-lg">
+        <span>{error}</span>
+        {retryCreate && <button type="button" onClick={() => void createNote()} className="shrink-0 font-medium text-[#3F3FF3]">Retry</button>}
+      </div>}
     </section>
   )
 }
