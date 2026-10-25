@@ -152,10 +152,12 @@ function routeSpecs(file, source) {
     const nextStart = matches[index + 1]?.index ?? source.length;
     const methodSource = source.slice(match.index, nextStart);
     const roleGuard = methodSource.match(/requireAuth\(\s*\[([^\]]+)\]/);
+    const roles = roleGuard?.[1].match(/'([^']+)'/g)?.map((role) => role.slice(1, -1)) ?? [];
     return {
       route,
       method: match[1],
       consumesJson: methodSource.includes('readJson('),
+      roles,
       mentorGuarded: Boolean(roleGuard?.[1].includes('mentor')),
     };
   });
@@ -530,17 +532,26 @@ async function run() {
       assert.equal(response.status, 409, `received HTTP ${response.status}`);
     });
 
-    for (const { route, method } of specs.filter(({ consumesJson }) => consumesJson)) {
+    for (const { route, method, roles } of specs.filter(({ consumesJson }) => consumesJson)) {
       await probe(`malformed JSON ${method} ${route} returns 400`, async () => {
-        const cookie = route === '/api/classes/create'
-          ? mentorCookie
-          : route === '/api/problems/create' || route === '/api/problems/create-with-variants' || route === '/api/db-problems/create'
-            ? verifiedHmCookie
-            : student.cookie;
+        const cookie = roles.includes('student') ? student.cookie
+          : roles.includes('hiring_manager') ? verifiedHmCookie
+            : roles.includes('mentor') ? mentorCookie
+              : roles.includes('admin') ? adminCookie
+                : student.cookie;
         const response = await jsonRequest(route, '{', { cookie, method });
         assert.equal(response.status, 400, `received HTTP ${response.status}`);
       });
     }
+
+    await probe('non-admin malformed mentor decision returns 403 before JSON parsing', async () => {
+      const response = await jsonRequest(`/api/admin/mentors/${objectId}`, '{', {
+        cookie: student.cookie,
+        method: 'PATCH',
+      });
+      assert.equal(response.status, 403, `received HTTP ${response.status}`);
+      assert.match((await response.json()).error, /insufficient permissions/i);
+    });
 
     await probe('malformed registration JSON returns 400', async () => {
       const response = await jsonRequest('/api/user/register', '{', {});
