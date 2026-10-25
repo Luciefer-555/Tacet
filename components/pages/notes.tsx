@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
+import { useAuth } from "@/app/providers"
 import Navbar from "@/components/navbar"
 
 type NoteSummary = { id: string; title: string; createdAt: string; updatedAt: string }
@@ -13,6 +14,7 @@ type NotesResponse = { error?: string; note?: NoteDetail; notes?: NoteSummary[] 
 
 const PANEL_SIZE_KEY = "tacet_notes_panel_size"
 const DEFAULT_PANEL_SIZE = { width: 820, height: 650 }
+const SAVE_RETRY_DELAYS = [2_000, 5_000, 15_000]
 
 async function responseBody(response: Response, fallback: string): Promise<NotesResponse> {
   let body: NotesResponse
@@ -39,6 +41,14 @@ async function responseNote(response: Response, fallback: string): Promise<NoteD
 
 export function NotesRoute() {
   const router = useRouter()
+  const { isLoggedIn, isLoading } = useAuth()
+
+  useEffect(() => {
+    if (!isLoading && !isLoggedIn) router.replace('/login')
+  }, [isLoading, isLoggedIn, router])
+
+  if (isLoading || !isLoggedIn) return null
+
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#1A1A1A]">
       <Navbar currentPage="notes" onNavigate={() => router.push("/")} />
@@ -62,39 +72,77 @@ function NotesWorkspace() {
   const panelRef = useRef<HTMLElement>(null)
   const latestDraftRef = useRef<Draft | null>(null)
   const savedDraftRef = useRef<Draft | null>(null)
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null)
+  const retryTimerRef = useRef<number | null>(null)
+  const retryCountRef = useRef(0)
 
   latestDraftRef.current = selectedId ? { id: selectedId, title, content } : null
 
   const saveDraft = useCallback((draft: Draft): Promise<boolean> => {
-    if (latestDraftRef.current?.id === draft.id) setSaveState("saving")
-    const task = saveQueueRef.current.catch(() => {}).then(async () => {
-      const response = await fetch(`/api/notes/${draft.id}`, {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: draft.title, content: draft.content }),
-      })
-      const saved = await responseNote(response, "Could not save this note. Please retry.")
-      savedDraftRef.current = { id: saved.id, title: saved.title, content: saved.content }
-      setNotes((current) => current.map((note) => note.id === saved.id
-        ? { id: saved.id, title: saved.title, createdAt: saved.createdAt, updatedAt: saved.updatedAt }
-        : note).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
-      const latest = latestDraftRef.current
-      if (latest?.id === draft.id && latest.title === draft.title && latest.content === draft.content) {
-        setSaveState("saved")
-        setError("")
+    if (saveInFlightRef.current) return saveInFlightRef.current
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
+    }
+
+    const task = (async () => {
+      let nextDraft = latestDraftRef.current?.id === draft.id ? latestDraftRef.current : draft
+      while (nextDraft) {
+        const alreadySaved = savedDraftRef.current
+        if (alreadySaved?.id === nextDraft.id && alreadySaved.title === nextDraft.title && alreadySaved.content === nextDraft.content) {
+          setSaveState("saved")
+          setError("")
+          return true
+        }
+
+        setSaveState("saving")
+        try {
+          const response = await fetch(`/api/notes/${nextDraft.id}`, {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: nextDraft.title, content: nextDraft.content }),
+          })
+          const saved = await responseNote(response, "Could not save this note. Please retry.")
+          savedDraftRef.current = { id: saved.id, title: saved.title, content: saved.content }
+          setNotes((current) => current.map((note) => note.id === saved.id
+            ? { id: saved.id, title: saved.title, createdAt: saved.createdAt, updatedAt: saved.updatedAt }
+            : note).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
+          retryCountRef.current = 0
+
+          const latest = latestDraftRef.current
+          if (latest?.id === saved.id && (latest.title !== saved.title || latest.content !== saved.content)) {
+            nextDraft = latest
+            continue
+          }
+          setSaveState("saved")
+          setError("")
+          return true
+        } catch (cause: unknown) {
+          const latest = latestDraftRef.current
+          if (latest?.id === nextDraft.id) {
+            setSaveState("error")
+            setError(cause instanceof Error ? cause.message : "Could not save this note.")
+            const delay = SAVE_RETRY_DELAYS[retryCountRef.current]
+            if (delay !== undefined) {
+              retryCountRef.current += 1
+              retryTimerRef.current = window.setTimeout(() => {
+                retryTimerRef.current = null
+                const current = latestDraftRef.current
+                if (current?.id === nextDraft?.id) void saveDraft(current)
+              }, delay)
+            }
+          }
+          return false
+        }
       }
       return true
-    }).catch((cause: unknown) => {
-      const latest = latestDraftRef.current
-      if (latest?.id === draft.id && latest.title === draft.title && latest.content === draft.content) {
-        setSaveState("error")
-        setError(cause instanceof Error ? cause.message : "Could not save this note.")
-      }
-      return false
+    })()
+
+    saveInFlightRef.current = task
+    void task.finally(() => {
+      if (saveInFlightRef.current === task) saveInFlightRef.current = null
     })
-    saveQueueRef.current = task.then(() => undefined)
     return task
   }, [])
 
@@ -148,17 +196,44 @@ function NotesWorkspace() {
   }, [selectedId, title, content, isDirty, saveDraft])
 
   useEffect(() => {
-    const saveBeforeLeave = () => {
+    const retryWhenOnline = () => {
       const draft = latestDraftRef.current
       const saved = savedDraftRef.current
       if (!draft || (saved?.id === draft.id && saved.title === draft.title && saved.content === draft.content)) return
-      void fetch(`/api/notes/${draft.id}`, {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current)
+        retryTimerRef.current = null
+      }
+      retryCountRef.current = 0
+      void saveDraft(draft)
+    }
+    window.addEventListener("online", retryWhenOnline)
+    return () => {
+      window.removeEventListener("online", retryWhenOnline)
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+    }
+  }, [saveDraft])
+
+  useEffect(() => {
+    const saveBeforeLeave = () => {
+      const draft = latestDraftRef.current
+      const saved = savedDraftRef.current
+      if (saveInFlightRef.current || !draft || (saved?.id === draft.id && saved.title === draft.title && saved.content === draft.content)) return
+      const task = fetch(`/api/notes/${draft.id}`, {
         method: "PATCH",
         credentials: "include",
         keepalive: true,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: draft.title, content: draft.content }),
-      }).catch(() => {})
+      }).then(async (response) => {
+        const note = await responseNote(response, "Could not save this note.")
+        savedDraftRef.current = { id: note.id, title: note.title, content: note.content }
+        return true
+      }).catch(() => false)
+      saveInFlightRef.current = task
+      void task.finally(() => {
+        if (saveInFlightRef.current === task) saveInFlightRef.current = null
+      })
     }
     window.addEventListener("beforeunload", saveBeforeLeave)
     return () => window.removeEventListener("beforeunload", saveBeforeLeave)
@@ -315,7 +390,12 @@ function NotesWorkspace() {
                 <span role="status" aria-live="polite" className={`shrink-0 text-xs ${saveState === "error" ? "text-red-600" : "text-[#78716C]"}`}>
                   {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : "Save failed"}
                 </span>
-                {saveState === "error" && <button type="button" onClick={() => void flushSave()} className="text-xs font-medium text-[#3F3FF3]">Retry</button>}
+                {saveState === "error" && <button type="button" onClick={() => {
+                  retryCountRef.current = 0
+                  if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+                  retryTimerRef.current = null
+                  void flushSave()
+                }} className="text-xs font-medium text-[#3F3FF3]">Retry</button>}
               </div>
               <textarea
                 aria-label="Note content"
