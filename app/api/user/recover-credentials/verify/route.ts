@@ -3,12 +3,13 @@ import { z } from "zod";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
+import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 
 export const runtime = "nodejs";
 
 const verifySchema = z.object({
   email: z.string().email("A valid college email is required"),
-  code: z.string().length(6, "Recovery code must be 6 digits"),
+  code: z.string().regex(/^\d{6}$/, "Recovery code must be 6 digits"),
 });
 
 export async function POST(request: Request) {
@@ -28,6 +29,10 @@ export async function POST(request: Request) {
     const normalizedEmail = email.toLowerCase();
 
     await connectToDatabase();
+
+    if (!(await allowRecoveryAttempt(normalizedEmail, request, 'verify'))) {
+      return NextResponse.json({ success: false, error: "Invalid or expired recovery code." }, { status: 400 });
+    }
 
     const user = await User.findOne({
       email: normalizedEmail,

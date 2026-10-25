@@ -4,6 +4,8 @@ import { randomInt } from "crypto";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
+import { sendCredentialRecoveryEmail } from "@/lib/email";
+import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 
 export const runtime = "nodejs";
 
@@ -29,6 +31,10 @@ export async function POST(request: Request) {
 
     await connectToDatabase();
 
+    if (!(await allowRecoveryAttempt(normalizedEmail, request, 'request'))) {
+      return NextResponse.json({ success: true, message: "If that email is registered, an access code has been generated." });
+    }
+
     const user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
@@ -44,12 +50,11 @@ export async function POST(request: Request) {
     user.credentialRecoveryCode = recoveryCode;
     user.credentialRecoveryExpires = expiresAt;
     await user.save();
+    await sendCredentialRecoveryEmail(user.email, recoveryCode);
 
     return NextResponse.json({
       success: true,
-      message: "Recovery code generated. Please check your email.",
-      recoveryCode,
-      expiresAt: expiresAt.toISOString(),
+      message: "If that email is registered, an access code has been generated.",
     });
   } catch (error) {
     console.error("Error generating credential recovery code:", error);

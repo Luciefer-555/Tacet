@@ -4,6 +4,8 @@ import { randomBytes } from "crypto";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
+import { sendPasswordResetEmail } from "@/lib/email";
+import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 
 export const runtime = "nodejs";
 
@@ -30,6 +32,10 @@ export async function POST(request: Request) {
 
     await connectToDatabase();
 
+    if (!(await allowRecoveryAttempt(normalizedEmail, request, 'request'))) {
+      return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
+    }
+
     const user = await User.findOne(
       profileId
         ? { email: normalizedEmail, profileId }
@@ -48,12 +54,10 @@ export async function POST(request: Request) {
     user.passwordResetExpires = expiresAt;
     await user.save();
 
-    return NextResponse.json({
-      success: true,
-      message: "Password reset link generated. Please check your email.",
-      resetToken,
-      expiresAt: expiresAt.toISOString(),
-    });
+    const resetLink = `${process.env.APP_BASE_URL ?? 'http://localhost:3000'}/reset-password?token=${resetToken}`;
+    await sendPasswordResetEmail(user.email, resetLink);
+
+    return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
   } catch (error) {
     console.error("Error handling forgot password request:", error);
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
