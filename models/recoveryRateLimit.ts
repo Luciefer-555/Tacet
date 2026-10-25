@@ -1,6 +1,6 @@
 import mongoose, { Model, Schema } from 'mongoose';
 
-interface RecoveryRateLimitDocument extends mongoose.Document {
+interface RecoveryRateLimitDocument extends mongoose.Document<string> {
   _id: string;
   windowStartedAt: Date;
   attempts: number;
