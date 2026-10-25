@@ -16,6 +16,22 @@ export default function Page() {
   const [currentPage, setCurrentPage] = useState("dashboard")
   const [heroDone, setHeroDone] = useState(false)
 
+  if (isLoggedIn && user?.role === "mentor" && user.mentorApprovalStatus !== "approved") {
+    const rejected = user.mentorApprovalStatus === "rejected"
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#FAF7F2] px-6 text-center text-[#1A1A1A]">
+        <div className="max-w-md space-y-3">
+          <h1 className="font-serif text-4xl">{rejected ? "Mentor application rejected" : "Awaiting approval"}</h1>
+          <p className="text-sm leading-6 text-[#78716C]">
+            {rejected
+              ? "Your mentor application was rejected. Contact an administrator if you think this is a mistake."
+              : "Your mentor account is awaiting approval. You can use mentor features after an administrator approves it."}
+          </p>
+        </div>
+      </main>
+    )
+  }
+
   if (!heroDone) {
     return <HeroSplash onComplete={() => setHeroDone(true)} />
   }

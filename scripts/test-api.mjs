@@ -151,7 +151,13 @@ function routeSpecs(file, source) {
   return matches.map((match, index) => {
     const nextStart = matches[index + 1]?.index ?? source.length;
     const methodSource = source.slice(match.index, nextStart);
-    return { route, method: match[1], consumesJson: methodSource.includes('readJson(') };
+    const roleGuard = methodSource.match(/requireAuth\(\s*\[([^\]]+)\]/);
+    return {
+      route,
+      method: match[1],
+      consumesJson: methodSource.includes('readJson('),
+      mentorGuarded: Boolean(roleGuard?.[1].includes('mentor')),
+    };
   });
 }
 
@@ -194,7 +200,14 @@ async function registerAndLogin({ role, email, phone, companyId }) {
   const meResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
   assert.equal(meResponse.status, 200);
   const me = (await meResponse.json()).user;
-  return { cookie, me, email, password, profileId: registrationBody.user.profileId };
+  return {
+    cookie,
+    me,
+    email,
+    password,
+    profileId: registrationBody.user.profileId,
+    mentorApprovalStatus: registrationBody.user.mentorApprovalStatus,
+  };
 }
 
 async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manager', collegeId, classId }) {
@@ -323,7 +336,35 @@ async function run() {
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
     const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
     const mentorId = new mongoose.Types.ObjectId().toString();
+    await seedConnection.db.collection('users').insertOne({
+      _id: new mongoose.Types.ObjectId(mentorId),
+      username: 'Legacy mentor',
+      profileId: 'tacet@LEGACYMENTOR',
+      collegeId: 'COLLEGE_TEST',
+      collegeName: 'Test College',
+      email: `legacy-mentor-${runId}@example.test`,
+      phone: randomPhone(6),
+      skills: [],
+      role: 'mentor',
+      joinedAt: new Date(),
+      emailVerified: true,
+      loggedOutAt: null,
+    });
     const mentorCookie = await signedSessionCookie({ userId: mentorId, profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
+    const adminId = new mongoose.Types.ObjectId().toString();
+    await seedConnection.db.collection('users').insertOne({
+      _id: new mongoose.Types.ObjectId(adminId),
+      username: 'API test admin',
+      profileId: 'tacet@APIADMIN',
+      email: `admin-${runId}@example.test`,
+      phone: randomPhone(7),
+      skills: [],
+      role: 'admin',
+      joinedAt: new Date(),
+      emailVerified: true,
+      loggedOutAt: null,
+    });
+    const adminCookie = await signedSessionCookie({ userId: adminId, profileId: 'tacet@APIADMIN', username: 'API test admin', role: 'admin', emailVerified: true });
 
     await probe('registration ignores supplied companyId and assigns distinct server IDs', async () => {
       assert.ok(hmOne.me.companyId?.startsWith('COMP_'));
@@ -352,6 +393,53 @@ async function run() {
       for (const excludedId of [peerCoding, otherCollegeCoding, peerDatabase, otherCollegeDatabase]) {
         assert.equal(ids.has(excludedId), false, `unexpected problem listed: ${excludedId}`);
       }
+    });
+
+    const pendingMentor = await registerAndLogin({
+      role: 'mentor',
+      email: `pending-mentor-${runId}@example.test`,
+      phone: randomPhone(8),
+    });
+    await probe('mentor registration creates a pending account and allows login', async () => {
+      assert.equal(pendingMentor.mentorApprovalStatus, 'pending');
+      assert.equal(pendingMentor.me.role, 'mentor');
+      assert.equal(pendingMentor.me.mentorApprovalStatus, 'pending');
+    });
+
+    await probe('pending mentor is denied every mentor-role API route with a reason code', async () => {
+      const protectedSpecs = specs.filter(({ mentorGuarded }) => mentorGuarded);
+      assert.ok(protectedSpecs.length > 0, 'expected to discover mentor-protected route handlers');
+      for (const { route, method } of protectedSpecs) {
+        const response = await jsonRequest(route, method === 'GET' ? undefined : {}, {
+          cookie: pendingMentor.cookie,
+          method,
+        });
+        assert.equal(response.status, 403, `${method} ${route} returned HTTP ${response.status}`);
+        const body = await response.json();
+        assert.equal(body.code, 'MENTOR_APPROVAL_PENDING', `${method} ${route} did not report the pending reason`);
+      }
+    });
+
+    await probe('pending mentor can read own session and profile and resend verification', async () => {
+      const meResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: pendingMentor.cookie } });
+      assert.equal(meResponse.status, 200);
+      assert.equal((await meResponse.json()).user.mentorApprovalStatus, 'pending');
+      const profileResponse = await fetch(`${apiOrigin}/api/user/profile`, { headers: { Cookie: pendingMentor.cookie } });
+      assert.equal(profileResponse.status, 200);
+      assert.equal((await profileResponse.json()).profile.mentorApprovalStatus, 'pending');
+
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(pendingMentor.me.userId) },
+        { $set: { emailVerificationTokenIssuedAt: null } }
+      );
+      const resend = await jsonRequest('/api/user/resend-verification', {}, { cookie: pendingMentor.cookie });
+      assert.equal(resend.status, 200, `verification resend returned HTTP ${resend.status}`);
+    });
+
+    const rejectedMentor = await registerAndLogin({
+      role: 'mentor',
+      email: `rejected-mentor-${runId}@example.test`,
+      phone: randomPhone(9),
     });
 
     const notesUserB = await registerAndLogin({
@@ -484,6 +572,65 @@ async function run() {
       const response = await jsonRequest('/api/test-sessions/auto-promote', {}, { cookie: mentorCookie });
       assert.equal(response.status, 400, `received HTTP ${response.status}`);
       assert.match((await response.json()).error, /classId or problemId/i);
+    });
+
+    await probe('non-admin cannot list or approve mentors, and students cannot self-approve', async () => {
+      const list = await fetch(`${apiOrigin}/api/admin/mentors`, { headers: { Cookie: student.cookie } });
+      assert.equal(list.status, 403);
+      const selfApprove = await jsonRequest(`/api/admin/mentors/${pendingMentor.me.userId}`, { decision: 'approve' }, {
+        cookie: student.cookie,
+        method: 'PATCH',
+      });
+      assert.equal(selfApprove.status, 403);
+    });
+
+    await probe('pending mentor can log out', async () => {
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: rejectedMentor.cookie });
+      assert.equal(logout.status, 200);
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(rejectedMentor.me.userId) },
+        { $set: { loggedOutAt: null } }
+      );
+    });
+
+    await probe('admin lists pending mentors and approval activates the existing session', async () => {
+      const list = await fetch(`${apiOrigin}/api/admin/mentors`, { headers: { Cookie: adminCookie } });
+      assert.equal(list.status, 200);
+      const listed = (await list.json()).mentors.find((mentor) => mentor.id === pendingMentor.me.userId);
+      assert.deepEqual(
+        Object.keys(listed).sort(),
+        ['id', 'name', 'email', 'collegeName', 'collegeId', 'signedUpAt'].sort()
+      );
+      const approval = await jsonRequest(`/api/admin/mentors/${pendingMentor.me.userId}`, { decision: 'approve' }, {
+        cookie: adminCookie,
+        method: 'PATCH',
+      });
+      assert.equal(approval.status, 200);
+      const approvalBody = await approval.json();
+      assert.equal(approvalBody.mentor.mentorApprovalStatus, 'approved');
+      assert.ok(approvalBody.mentor.approvedBy);
+      assert.ok(approvalBody.mentor.approvedAt);
+      const existingSession = await fetch(`${apiOrigin}/api/classes`, { headers: { Cookie: pendingMentor.cookie } });
+      assert.equal(existingSession.status, 200, `existing session returned HTTP ${existingSession.status}`);
+    });
+
+    await probe('admin rejection blocks the mentor existing session', async () => {
+      const rejection = await jsonRequest(`/api/admin/mentors/${rejectedMentor.me.userId}`, { decision: 'reject' }, {
+        cookie: adminCookie,
+        method: 'PATCH',
+      });
+      assert.equal(rejection.status, 200);
+      assert.equal((await rejection.json()).mentor.mentorApprovalStatus, 'rejected');
+      const blocked = await fetch(`${apiOrigin}/api/classes`, { headers: { Cookie: rejectedMentor.cookie } });
+      assert.equal(blocked.status, 403);
+      assert.equal((await blocked.json()).code, 'MENTOR_APPROVAL_REJECTED');
+    });
+
+    await probe('legacy mentor without approval status remains approved', async () => {
+      const legacy = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(mentorId) });
+      assert.equal('mentorApprovalStatus' in legacy, false);
+      const response = await fetch(`${apiOrigin}/api/classes`, { headers: { Cookie: mentorCookie } });
+      assert.equal(response.status, 200, `legacy mentor returned HTTP ${response.status}`);
     });
 
     await probe('duplicate submission returns 409', async () => {

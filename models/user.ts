@@ -1,4 +1,4 @@
-import mongoose, { Document, Model, Schema } from 'mongoose';
+import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 
 export interface UserDocument extends Document {
   username: string;
@@ -20,6 +20,9 @@ export interface UserDocument extends Document {
   credentialRecoveryCode?: string | null;
   credentialRecoveryExpires?: Date | null;
   emailVerified?: boolean;
+  mentorApprovalStatus?: 'pending' | 'approved' | 'rejected';
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
   emailVerificationTokenIssuedAt?: Date | null;
   loggedOutAt?: Date | null;
 }
@@ -64,6 +67,9 @@ const UserSchema = new Schema<UserDocument>(
       type: Boolean,
       default: false,
     },
+    mentorApprovalStatus: { type: String, enum: ['pending', 'approved', 'rejected'] },
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: { type: Date },
     emailVerificationTokenIssuedAt: {
       type: Date,
       default: null,

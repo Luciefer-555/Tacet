@@ -82,6 +82,7 @@ export async function POST(request: Request) {
       user: {
         username: user.username,
         role: user.role,
+        ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus ?? 'approved' } : {}),
       },
     });
   } catch (error) {

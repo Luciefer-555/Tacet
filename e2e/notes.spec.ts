@@ -98,9 +98,10 @@ test('signup UI: hiring manager role reports its registration API status', async
   await submitSignup(page, 'hiring_manager');
 });
 
-// Keep this visible until mentor registration is gated by the approval flow.
-test.fixme('signup UI: mentor role reports its registration API status', async ({ page }) => {
+test('signup UI: mentor role registers pending and sees approval status', async ({ page }) => {
   await submitSignup(page, 'mentor');
+  await expect(page.getByRole('heading', { name: 'Awaiting approval' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
 });
 
 async function submitSignup(page: Page, role: SeededUser['role']) {
@@ -134,9 +135,11 @@ async function submitSignup(page: Page, role: SeededUser['role']) {
   await page.getByRole('button', { name: 'Create Account', exact: true }).click();
   const response = await registrationResponse;
   const status = response.status();
+  const body = await response.json();
   console.info(`[signup] ${role}: POST /api/user/register -> HTTP ${status}`);
   test.info().annotations.push({ type: 'signup-api-status', description: `${role}: HTTP ${status}` });
   expect(status, `${role} signup API status was HTTP ${status}`).toBe(200);
+  if (role === 'mentor') expect(body.user.mentorApprovalStatus).toBe('pending');
 }
 
 test('login UI accepts the seeded student credentials', async ({ page }) => {

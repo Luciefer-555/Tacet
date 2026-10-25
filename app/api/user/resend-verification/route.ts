@@ -11,7 +11,7 @@ const APP_BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 export async function POST(_req: Request) {
   let session;
   try {
-    session = await requireAuth();
+    session = await requireAuth(undefined, { allowInactiveMentor: true });
   } catch (err) {
     if (err instanceof AuthError) return err;
     throw err;
