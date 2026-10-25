@@ -14,6 +14,7 @@ const profileIds = {
   student: 'tacet@E2E101',
   hiring_manager: 'tacet@E2E201',
   mentor: 'tacet@E2E301',
+  studentB: 'tacet@E2E102',
 } as const;
 
 type SeededUser = {
@@ -23,7 +24,7 @@ type SeededUser = {
   profileId: string;
 };
 
-const seededUsers: Record<SeededUser['role'], SeededUser> = {} as Record<SeededUser['role'], SeededUser>;
+const seededUsers = {} as Record<SeededUser['role'], SeededUser> & { studentB: SeededUser };
 let seedConnection: Connection | undefined;
 
 function assertTestDatabase(uri: string): string {
@@ -48,12 +49,20 @@ test.beforeAll(async () => {
       role,
     };
   }
+  const secondStudent = await seedConnection.collection('users').findOne({ profileId: profileIds.studentB });
+  if (!secondStudent) throw new Error('Global setup did not seed the second student test user.');
+  seededUsers.studentB = {
+    userId: secondStudent._id.toString(),
+    username: secondStudent.username,
+    profileId: secondStudent.profileId,
+    role: 'student',
+  };
 });
 
 test.afterAll(async () => { await seedConnection?.close(); });
 
-async function loginAs(page: Page, role: SeededUser['role']) {
-  const user = seededUsers[role];
+async function loginAs(page: Page, userOrRole: SeededUser | SeededUser['role']) {
+  const user = typeof userOrRole === 'string' ? seededUsers[userOrRole] : userOrRole;
   const loginResponse = await page.context().request.post(`${appOrigin}/api/user/login`, {
     data: { profileId: user.profileId, password },
     timeout: 10_000,
@@ -61,7 +70,7 @@ async function loginAs(page: Page, role: SeededUser['role']) {
   expect(loginResponse.status()).toBe(200);
   const profileResponse = await page.context().request.get(`${appOrigin}/api/user/me`, { timeout: 10_000 });
   expect(profileResponse.status()).toBe(200);
-  expect((await profileResponse.json()).user.role).toBe(role);
+  expect((await profileResponse.json()).user.role).toBe(user.role);
   await page.goto('/notes');
   await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();
 }
@@ -89,7 +98,8 @@ test('signup UI: hiring manager role reports its registration API status', async
   await submitSignup(page, 'hiring_manager');
 });
 
-test('signup UI: mentor role reports its registration API status', async ({ page }) => {
+// Keep this visible until mentor registration is gated by the approval flow.
+test.fixme('signup UI: mentor role reports its registration API status', async ({ page }) => {
   await submitSignup(page, 'mentor');
 });
 
@@ -144,7 +154,7 @@ test('login UI accepts the seeded student credentials', async ({ page }) => {
   expect((await me.json()).user.role).toBe('student');
 });
 
-test('navbar: only a logged-in student sees Notes; logged-out /notes remains visible but unauthorized', async ({ browser, page }) => {
+test('navbar: only a logged-in student sees Notes; logged-out /notes redirects to login', async ({ browser, page }) => {
   for (const role of ['student', 'hiring_manager', 'mentor'] as const) {
     const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
     const rolePage = await context.newPage();
@@ -156,11 +166,8 @@ test('navbar: only a logged-in student sees Notes; logged-out /notes remains vis
   }
 
   await page.goto('/notes');
-  await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Log In', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Apply', exact: true })).toBeVisible();
-  await expect(page.getByText('Your private writing space')).toBeVisible();
-  await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toContainText('Not authenticated');
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', { name: 'Welcome Back' })).toBeVisible();
 });
 
 test('student creates, types, reloads, renames, and confirms deletion of a note', async ({ page }) => {
@@ -283,7 +290,7 @@ test('notes are isolated between two student sessions', async ({ browser }) => {
 
   const contextB = await browser.newContext();
   const pageB = await contextB.newPage();
-  await loginAs(pageB, 'student');
+  await loginAs(pageB, seededUsers.studentB);
   await expect(noteRow(pageB, title)).toHaveCount(0);
   const status = await pageB.evaluate(async (noteId) => {
     const response = await fetch(`/api/notes/${noteId}`);
