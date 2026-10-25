@@ -9,7 +9,7 @@ const MAX_BODY_BYTES = 100 * 1024;
 const MAX_NOTES_PER_USER = 200;
 
 const createNoteSchema = z.object({
-  title: z.string().trim().min(1).max(120).default('Untitled note'),
+  title: z.string().trim().min(1).max(120),
   content: z.string().max(50_000).default(''),
 }).strict();
 

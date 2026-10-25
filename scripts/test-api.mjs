@@ -348,6 +348,30 @@ async function run() {
       assert.equal((await read.json()).note.content, 'A plain-text note body.');
     });
 
+    await probe('notes create and update accept empty content', async () => {
+      const created = await jsonRequest('/api/notes', { title: 'Untitled note', content: '' }, { cookie: student.cookie });
+      assert.equal(created.status, 201, `empty note create returned HTTP ${created.status}`);
+      const createdBody = await created.json();
+      assert.equal(createdBody.note.title, 'Untitled note');
+      assert.equal(createdBody.note.content, '');
+
+      const updated = await jsonRequest(`/api/notes/${createdBody.note.id}`, { content: '' }, { cookie: student.cookie, method: 'PATCH' });
+      assert.equal(updated.status, 200, `empty content update returned HTTP ${updated.status}`);
+      assert.equal((await updated.json()).note.content, '');
+    });
+
+    await probe('notes reject a missing title with a clean 4xx response', async () => {
+      const response = await jsonRequest('/api/notes', { content: 'Missing title fixture.' }, { cookie: student.cookie });
+      assert.ok(response.status >= 400 && response.status < 500, `received HTTP ${response.status}`);
+      assert.match(response.headers.get('content-type') ?? '', /application\/json/i);
+      const body = await response.json();
+      assert.equal(typeof body.error, 'string');
+      assert.doesNotMatch(JSON.stringify(body), /stack trace|\bat\s+\S+\s*\(/i, 'response exposed a stack trace');
+    });
+
+    // Forcing an unexpected database/server error requires adding a fault-injection hook to the app.
+    // Keep that case out of this request-only harness rather than adding a production test hook.
+
     await probe('notes hide another user note from reading', async () => {
       const response = await fetch(`${apiOrigin}/api/notes/${ownerNote.id}`, { headers: { Cookie: notesUserB.cookie } });
       assert.equal(response.status, 404, `read returned HTTP ${response.status}`);
@@ -383,7 +407,7 @@ async function run() {
 
     await probe('notes reject the 201st note for one user', async () => {
       const now = new Date();
-      await seedConnection.db.collection('notes').insertMany(Array.from({ length: 199 }, (_, index) => ({
+      await seedConnection.db.collection('notes').insertMany(Array.from({ length: 198 }, (_, index) => ({
         userId: student.me.userId,
         title: `Cap fixture ${index}`,
         content: '',
