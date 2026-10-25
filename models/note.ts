@@ -12,7 +12,7 @@ const NoteSchema = new Schema<NoteDocument>(
   {
     userId: { type: String, required: true },
     title: { type: String, required: true, maxlength: 120 },
-    content: { type: String, required: true, maxlength: 50_000, default: '' },
+    content: { type: String, maxlength: 50_000, default: '' },
   },
   { timestamps: true }
 );

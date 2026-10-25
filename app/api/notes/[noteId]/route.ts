@@ -40,57 +40,72 @@ async function noteParams(params: Promise<{ noteId: string }>) {
 }
 
 export async function GET(_request: Request, { params }: { params: Promise<{ noteId: string }> }) {
-  const session = await getSession();
-  if (isAuthResponse(session)) return session;
-  const noteId = await noteParams(params);
-  if (!noteId) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
+  try {
+    const session = await getSession();
+    if (isAuthResponse(session)) return session;
+    const noteId = await noteParams(params);
+    if (!noteId) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
 
-  await connectToDatabase();
-  const note = await Note.findOne({ _id: noteId, userId: session.userId }).lean();
-  if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
+    await connectToDatabase();
+    const note = await Note.findOne({ _id: noteId, userId: session.userId }).lean();
+    if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
 
-  return NextResponse.json({ success: true, note: {
-    id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
-  } });
+    return NextResponse.json({ success: true, note: {
+      id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
+    } });
+  } catch (error) {
+    console.error('Notes API GET by ID failed:', error);
+    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
+  }
 }
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ noteId: string }> }) {
-  const session = await getSession();
-  if (isAuthResponse(session)) return session;
-  const tooLarge = rejectOversizeBody(request);
-  if (tooLarge) return tooLarge;
+  try {
+    const session = await getSession();
+    if (isAuthResponse(session)) return session;
+    const tooLarge = rejectOversizeBody(request);
+    if (tooLarge) return tooLarge;
 
-  const payload = await readJson(request);
-  if (payload instanceof Response) return payload;
-  const parsed = updateNoteSchema.safeParse(payload);
-  if (!parsed.success) {
-    return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid note.' }, { status: 400 });
+    const payload = await readJson(request);
+    if (payload instanceof Response) return payload;
+    const parsed = updateNoteSchema.safeParse(payload);
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid note.' }, { status: 400 });
+    }
+
+    const noteId = await noteParams(params);
+    if (!noteId) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
+    await connectToDatabase();
+    const note = await Note.findOneAndUpdate(
+      { _id: noteId, userId: session.userId },
+      { $set: parsed.data },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
+
+    return NextResponse.json({ success: true, note: {
+      id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
+    } });
+  } catch (error) {
+    console.error('Notes API PATCH failed:', error);
+    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
-
-  const noteId = await noteParams(params);
-  if (!noteId) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
-  await connectToDatabase();
-  const note = await Note.findOneAndUpdate(
-    { _id: noteId, userId: session.userId },
-    { $set: parsed.data },
-    { new: true, runValidators: true }
-  ).lean();
-  if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
-
-  return NextResponse.json({ success: true, note: {
-    id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
-  } });
 }
 
 export async function DELETE(_request: Request, { params }: { params: Promise<{ noteId: string }> }) {
-  const session = await getSession();
-  if (isAuthResponse(session)) return session;
-  const noteId = await noteParams(params);
-  if (!noteId) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
+  try {
+    const session = await getSession();
+    if (isAuthResponse(session)) return session;
+    const noteId = await noteParams(params);
+    if (!noteId) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
 
-  await connectToDatabase();
-  const note = await Note.findOneAndDelete({ _id: noteId, userId: session.userId });
-  if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
+    await connectToDatabase();
+    const note = await Note.findOneAndDelete({ _id: noteId, userId: session.userId });
+    if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
 
-  return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('Notes API DELETE failed:', error);
+    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
+  }
 }

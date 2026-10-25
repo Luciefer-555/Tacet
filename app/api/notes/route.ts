@@ -22,51 +22,51 @@ function rejectOversizeBody(request: Request): NextResponse | null {
 }
 
 export async function GET() {
-  let session;
   try {
-    session = await requireAuth();
+    const session = await requireAuth();
+
+    await connectToDatabase();
+    const notes = await Note.find({ userId: session.userId })
+      .select('title createdAt updatedAt')
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    return NextResponse.json({ success: true, notes: notes.map(({ _id, title, createdAt, updatedAt }) => ({
+      id: _id.toString(), title, createdAt, updatedAt,
+    })) });
   } catch (error) {
     if (error instanceof AuthError) return error;
-    throw error;
+    console.error('Notes API GET failed:', error);
+    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
-
-  await connectToDatabase();
-  const notes = await Note.find({ userId: session.userId })
-    .select('title createdAt updatedAt')
-    .sort({ updatedAt: -1 })
-    .lean();
-
-  return NextResponse.json({ success: true, notes: notes.map(({ _id, title, createdAt, updatedAt }) => ({
-    id: _id.toString(), title, createdAt, updatedAt,
-  })) });
 }
 
 export async function POST(request: Request) {
-  let session;
   try {
-    session = await requireAuth();
+    const session = await requireAuth();
+
+    const tooLarge = rejectOversizeBody(request);
+    if (tooLarge) return tooLarge;
+
+    const payload = await readJson(request);
+    if (payload instanceof Response) return payload;
+    const parsed = createNoteSchema.safeParse(payload);
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid note.' }, { status: 400 });
+    }
+
+    await connectToDatabase();
+    if (await Note.countDocuments({ userId: session.userId }) >= MAX_NOTES_PER_USER) {
+      return NextResponse.json({ success: false, error: 'A user can have at most 200 notes.' }, { status: 409 });
+    }
+
+    const note = await Note.create({ ...parsed.data, userId: session.userId });
+    return NextResponse.json({ success: true, note: {
+      id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
+    } }, { status: 201 });
   } catch (error) {
     if (error instanceof AuthError) return error;
-    throw error;
+    console.error('Notes API POST failed:', error);
+    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
-
-  const tooLarge = rejectOversizeBody(request);
-  if (tooLarge) return tooLarge;
-
-  const payload = await readJson(request);
-  if (payload instanceof Response) return payload;
-  const parsed = createNoteSchema.safeParse(payload);
-  if (!parsed.success) {
-    return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid note.' }, { status: 400 });
-  }
-
-  await connectToDatabase();
-  if (await Note.countDocuments({ userId: session.userId }) >= MAX_NOTES_PER_USER) {
-    return NextResponse.json({ success: false, error: 'A user can have at most 200 notes.' }, { status: 409 });
-  }
-
-  const note = await Note.create({ ...parsed.data, userId: session.userId });
-  return NextResponse.json({ success: true, note: {
-    id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
-  } }, { status: 201 });
 }
