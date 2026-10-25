@@ -30,6 +30,7 @@ Start here. One line per doc, plus when to read it.
 
 - Install the browser once with `npx playwright install chromium` (the `@playwright/test` package is already in the project).
 - Run `npm run test:e2e`. The suite builds the app first, then starts the production server on `127.0.0.1:3101` with an in-memory MongoDB test database and test-only service configuration; it never reads the configured `MONGODB_URI`. The first run starts slower because it builds, but production mode does not reload during tests.
+- The e2e setup starts local fake ranking and Judge0 services, and seeds role accounts plus class/problem/submission fixtures. Role specs can import `test`, `expect`, `shot`, and `writeFindings` from `e2e/support/fixtures.ts`; set the `journeyRole` option so diagnostics are grouped correctly.
 - Full-page Notes screenshots are written to `e2e-artifacts/` in the repository. Playwright output and HTML reports are written under the operating system's temporary `tacet-e2e` directory.
 
 ## Development accounts

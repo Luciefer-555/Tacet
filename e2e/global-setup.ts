@@ -6,19 +6,12 @@ import bcrypt from 'bcryptjs';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { appOrigin, e2eHost, e2ePort } from './env';
+import { e2eClass, e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
+import { startFakeCodeRunner, startFakeRankingService, type LocalService } from './support/fakes';
 
-const password = 'e2e-test-password-123';
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 const buildTimeoutMs = 15 * 60_000;
 const nextCliPath = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
-
-type SeedRole = 'student' | 'hiring_manager' | 'mentor';
-
-const profileIds: Record<SeedRole, string> = {
-  student: 'tacet@E2E101',
-  hiring_manager: 'tacet@E2E201',
-  mentor: 'tacet@E2E301',
-};
 
 function databaseUri(baseUri: string, databaseName: string): string {
   const uri = new URL(baseUri);
@@ -33,7 +26,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string, nodeEnv = 'production'): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nodeEnv = 'production'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -53,56 +46,129 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, nodeEnv 
     NEO4J_PASSWORD: 'e2e-only',
     NVIDIA_API_KEY: 'e2e-only-dummy-key',
     RANKING_SERVICE_SECRET: 'e2e-only-ranking-secret',
-    RANKING_SERVICE_URL: `http://${e2eHost}:1`,
+    RANKING_SERVICE_URL: rankingUrl,
+    JUDGE0_URL: judge0Url,
     APP_BASE_URL: appOrigin,
   });
   return env;
 }
 
 async function seedVerifiedUsers(connection: Connection) {
-  const collection = connection.collection('users');
-  const passwordHash = await bcrypt.hash(password, 8);
+  const users = connection.collection('users');
+  const companies = connection.collection('companies');
+  const classes = connection.collection('classes');
+  const memberships = connection.collection('classmemberships');
+  const problems = connection.collection('problems');
+  const submissions = connection.collection('submissions');
+  const passwordHash = await bcrypt.hash(e2ePassword, 12);
+  const classPasswordHash = await bcrypt.hash(e2eClass.password, 12);
   const now = new Date();
+  const definitions = [
+    { key: 'admin', role: 'admin', profileId: e2eProfiles.admin, username: 'E2E admin', email: 'e2e-admin@example.test', phone: '+15550000006', collegeId: '', collegeName: '' },
+    { key: 'student', role: 'student', profileId: e2eProfiles.student, username: 'E2E student', email: 'e2e-student@example.test', phone: '+15550000001', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College' },
+    { key: 'studentB', role: 'student', profileId: e2eProfiles.studentB, username: 'E2E student B', email: 'e2e-student-b@example.test', phone: '+15550000004', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College' },
+    { key: 'hiringManager', role: 'hiring_manager', profileId: e2eProfiles.hiringManager, username: 'E2E hiring_manager', email: 'e2e-hiring_manager@example.test', phone: '+15550000002', collegeId: 'CAMPUS_DEFAULT', collegeName: 'E2E Test Company', companyId: 'COMP_E2E_TEST' },
+    { key: 'mentor', role: 'mentor', profileId: e2eProfiles.mentor, username: 'E2E mentor', email: 'e2e-mentor@example.test', phone: '+15550000003', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College', mentorApprovalStatus: 'approved' },
+    { key: 'pendingMentor', role: 'mentor', profileId: e2eProfiles.pendingMentor, username: 'E2E pending mentor', email: 'e2e-pending-mentor@example.test', phone: '+15550000005', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College', mentorApprovalStatus: 'pending' },
+  ] as const;
+  const userIds: Record<(typeof definitions)[number]['key'], mongoose.Types.ObjectId> = {} as any;
 
-  const users = [
-    ...(['student', 'hiring_manager', 'mentor'] as const).map((role, index) => ({
-      role,
-      profileId: profileIds[role],
-      username: `E2E ${role}`,
-      email: `e2e-${role}@example.test`,
-      phone: `+1555000000${index + 1}`,
-    })),
-    {
-      role: 'student' as const,
-      profileId: 'tacet@E2E102',
-      username: 'E2E student B',
-      email: 'e2e-student-b@example.test',
-      phone: '+15550000004',
-    },
-  ];
-
-  for (const user of users) {
+  for (const user of definitions) {
     const _id = new mongoose.Types.ObjectId();
-    await collection.insertOne({
+    userIds[user.key] = _id;
+    await users.insertOne({
       _id,
       username: user.username,
       profileId: user.profileId,
-      collegeId: user.role === 'hiring_manager' ? 'CAMPUS_DEFAULT' : 'E2E_TEST_COLLEGE',
-      collegeName: user.role === 'hiring_manager' ? 'E2E Test Company' : 'E2E Test College',
-      ...(user.role === 'hiring_manager' ? { companyId: 'COMP_E2E_TEST' } : {}),
+      collegeId: user.collegeId,
+      collegeName: user.collegeName,
+      ...('companyId' in user ? { companyId: user.companyId } : {}),
       email: user.email,
       phone: user.phone,
       skills: [],
       branch: '',
       year: '',
+      avatarUrl: '',
       role: user.role,
       joinedAt: now,
       passwordHash,
       emailVerified: true,
       emailVerificationTokenIssuedAt: null,
       loggedOutAt: null,
+      ...('mentorApprovalStatus' in user ? { mentorApprovalStatus: user.mentorApprovalStatus } : {}),
+      ...(user.key === 'mentor' ? { approvedBy: userIds.admin, approvedAt: now } : {}),
     });
   }
+
+  await companies.insertOne({ companyId: 'COMP_E2E_TEST', name: 'E2E Test Company', createdBy: userIds.hiringManager, createdAt: now });
+
+  const classObjectId = new mongoose.Types.ObjectId(e2eIds.class);
+  const mentorProblemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);
+  const hiringManagerProblemId = new mongoose.Types.ObjectId(e2eIds.hiringManagerProblem);
+  await classes.insertOne({
+    _id: classObjectId,
+    mentorId: userIds.mentor,
+    collegeId: 'E2E_TEST_COLLEGE',
+    name: 'E2E Algorithms',
+    classId: e2eClass.classId,
+    passwordHash: classPasswordHash,
+    qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN8sAAAAASUVORK5CYII=',
+    createdAt: now,
+    updatedAt: now,
+  });
+  await memberships.insertOne({ classId: classObjectId, studentId: userIds.studentB, status: 'pending', requestedAt: now, createdAt: now, updatedAt: now });
+  await problems.insertOne({
+    _id: mentorProblemId,
+    title: 'E2E Add Two Numbers',
+    description: 'Read two integers and print their sum.',
+    difficulty: 'Easy',
+    status: 'open',
+    collegeId: 'E2E_TEST_COLLEGE',
+    classId: classObjectId,
+    problemType: 'class_assignment',
+    problemFormat: 'coding',
+    gradingMode: 'stdin_stdout',
+    language: 'python',
+    testCases: [{ input: '1 2', expectedOutput: '3', hidden: false }],
+    referenceSolution: 'Read two integers and print their sum.',
+    postedBy: userIds.mentor,
+    postedByRole: 'mentor',
+    requiredSkills: [{ name: 'Problem solving', weight: 1 }],
+    variants: [{ variantId: 'e2e-mentor-default', title: 'E2E Add Two Numbers', description: 'Add two integers.' }],
+    createdAt: now,
+  });
+  await problems.insertOne({
+    _id: hiringManagerProblemId,
+    title: 'E2E Product Brief',
+    description: 'Describe a practical solution to the product brief.',
+    difficulty: 'Medium',
+    status: 'open',
+    companyId: 'COMP_E2E_TEST',
+    problemType: 'company',
+    problemFormat: 'open_ended',
+    postedBy: userIds.hiringManager,
+    postedByRole: 'hiring_manager',
+    requiredSkills: [{ name: 'Communication', weight: 1 }],
+    variants: [{ variantId: 'e2e-company-default', title: 'E2E Product Brief', description: 'Describe a practical solution.' }],
+    createdAt: now,
+  });
+  await submissions.insertOne({
+    _id: new mongoose.Types.ObjectId(e2eIds.submission),
+    problemId: hiringManagerProblemId,
+    studentId: userIds.studentB,
+    content: 'I would validate the workflow, prioritize users, and measure the outcome.',
+    code: null,
+    language: null,
+    testResults: [],
+    correctnessScore: null,
+    correctnessGatePassed: null,
+    status: 'submitted',
+    aiScore: null,
+    aiRationale: null,
+    submittedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
 function portOwner(port: number): string {
@@ -187,6 +253,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let seedConnection: Connection | undefined;
   let buildProcess: ChildProcess | undefined;
   let appProcess: ChildProcess | undefined;
+  let fakeRankingService: LocalService | undefined;
+  let fakeCodeRunner: LocalService | undefined;
   let startupOutput = '';
   let ownsTestUri = false;
   let cleanupPromise: Promise<void> | undefined;
@@ -206,6 +274,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
     await seedConnection?.close().catch(() => {});
     await mongo?.stop().catch(() => {});
+    await fakeCodeRunner?.close().catch(() => {});
+    await fakeRankingService?.close().catch(() => {});
     if (ownsTestUri) delete process.env[setupMongoUriEnv];
   })();
 
@@ -223,6 +293,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   try {
     await assertPortFree(e2ePort);
+    const rankingSecret = 'e2e-only-ranking-secret';
+    fakeRankingService = await startFakeRankingService(rankingSecret);
+    fakeCodeRunner = await startFakeCodeRunner();
     mongo = new MongoMemoryServer({
       binary: { version: '7.0.14' },
       instance: { dbName: 'tacet_test_e2e_app' },
@@ -238,7 +311,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     await seedVerifiedUsers(seedConnection);
 
-    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI);
+    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/submissions?wait=true`);
     appEnv.NEXT_DIST_DIR = '.next-e2e';
     await runProductionBuild(appEnv, (child) => { buildProcess = child; });
 
