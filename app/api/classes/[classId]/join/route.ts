@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import bcrypt from 'bcryptjs';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
@@ -23,7 +24,7 @@ export async function POST(
   const classId = (rawClassId || '').trim().toUpperCase();
 
   try {
-    const body = await request.json();
+    const body = await readJson(request); if (body instanceof Response) return body;
     const { password } = body;
 
     if (!password || typeof password !== 'string') {

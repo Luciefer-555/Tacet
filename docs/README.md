@@ -18,3 +18,10 @@ Start here. One line per doc, plus when to read it.
 **Suggested prompt opener for any agent:** "Read docs/MEMORY.md and docs/RULES.md first, then do: ..."
 
 **Trust level.** These docs were written from the project history, not a fresh scan of the code. Anything marked `UNVERIFIED` needs checking against the repo (TASKS T-01). Never put secrets in any doc.
+
+## Security tests
+
+- `npm run test:api` starts a `mongodb-memory-server`, starts the Next.js dev server on `127.0.0.1:3100`, and runs API security probes against in-memory databases named `tacet_test_app` and `tacet_test_sandbox`. It never reads `MONGODB_URI`; the server receives only the generated test URI. The MongoDB binary may be downloaded the first time.
+- `uv pip install --python ranking-service/venv/Scripts/python.exe -r ranking-service/requirements-dev.txt` installs the ranking-service test-only dependencies on Windows (`ranking-service/venv/bin/python` on Unix).
+- `npm run test:ranking` runs ranking-service tests through FastAPI's in-process test client; tests use a dummy NVIDIA key and do not make LLM calls.
+- The API harness stops both the Next.js process tree and the in-memory MongoDB server in its cleanup path. Do not change it to use `.env.local` or a configured application database.

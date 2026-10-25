@@ -7,13 +7,24 @@ if hasattr(sys.stderr, "reconfigure"):
 import re
 import json
 import sqlite3
-from fastapi import FastAPI, UploadFile, File, Form
+import hmac
+import os
+from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import List, Optional, Any
 from agents import score_submission, generate_variants, generate_and_verify_test_cases
 from sand_flea import extract_document
 
-app = FastAPI()
+def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
+    expected = os.environ.get("RANKING_SERVICE_SECRET")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Service authentication is not configured.")
+    if not x_ranking_service_secret or not hmac.compare_digest(x_ranking_service_secret, expected):
+        raise HTTPException(status_code=401, detail="Invalid service credentials.")
+
+
+app = FastAPI(dependencies=[Depends(require_ranking_service_secret)])
+MAX_DOCUMENT_SIZE_BYTES = 15 * 1024 * 1024
 
 
 class Problem(BaseModel):
@@ -96,7 +107,11 @@ def health():
 
 @app.post("/extract-document")
 async def extract_document_endpoint(file: UploadFile = File(...), file_type: str = Form(...)):
-    file_bytes = await file.read()
+    if file.size is not None and file.size > MAX_DOCUMENT_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Document exceeds the 15 MB limit.")
+    file_bytes = await file.read(MAX_DOCUMENT_SIZE_BYTES + 1)
+    if len(file_bytes) > MAX_DOCUMENT_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Document exceeds the 15 MB limit.")
     extracted_text = extract_document(file_bytes, file_type)
     return {"extractedText": extracted_text}
 

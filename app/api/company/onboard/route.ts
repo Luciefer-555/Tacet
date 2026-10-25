@@ -11,6 +11,7 @@ export const runtime = 'nodejs';
 const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'company-logos');
 const ALLOWED_IMAGE_TYPES: string[] = ALLOWED_UPLOAD_EXTENSIONS.filter((ext) => ['png', 'jpg', 'jpeg', 'webp'].includes(ext));
 const MAX_LOGO_SIZE_BYTES = 5 * 1024 * 1024; // 5MB limit
+const MAX_MULTIPART_SIZE_BYTES = MAX_LOGO_SIZE_BYTES + 64 * 1024;
 
 export async function POST(req: Request) {
   let session;
@@ -36,6 +37,11 @@ export async function POST(req: Request) {
     );
   }
 
+  const contentLength = Number(req.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_SIZE_BYTES) {
+    return NextResponse.json({ success: false, error: 'Logo upload exceeds the 5MB size limit.' }, { status: 413 });
+  }
+
   const formData = await req.formData();
   const name = formData.get('name');
   const website = formData.get('website');
@@ -59,7 +65,7 @@ export async function POST(req: Request) {
   if (logoFile.size > MAX_LOGO_SIZE_BYTES) {
     return NextResponse.json(
       { success: false, error: 'Logo file exceeds the 5MB size limit.' },
-      { status: 400 }
+      { status: 413 }
     );
   }
 

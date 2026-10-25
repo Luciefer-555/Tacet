@@ -8,6 +8,7 @@ import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 export const runtime = 'nodejs';
 
 export async function GET(
+  _request: Request,
   { params }: { params: Promise<{ problemId: string }> }
 ) {
   let session;

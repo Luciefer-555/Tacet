@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     await connectToDatabase();
     let body: any = {};
     try {
-      body = await request.json();
+      body = await readJson(request); if (body instanceof Response) return body;
     } catch {
       // empty body allowed
     }

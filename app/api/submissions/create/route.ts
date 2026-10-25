@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { z } from 'zod';
 import { Types } from 'mongoose';
 import crypto from 'crypto';
@@ -13,12 +14,14 @@ import ClassMembership from '@/models/classMembership';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { syncSubmission } from '@/lib/graphSync';
 import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES, hasValidUploadSignature } from '@/lib/uploadSecurity';
+import { rankingServiceHeaders } from '@/lib/rankingService';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
 const PISTON_URL = 'https://emkc.org/api/v2/piston/execute';
 const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'submissions');
 const ALLOWED_FILE_TYPES: string[] = [...ALLOWED_UPLOAD_EXTENSIONS];
 const MAX_FILE_SIZE_BYTES = MAX_UPLOAD_SIZE_BYTES;
+const MAX_MULTIPART_SIZE_BYTES = MAX_FILE_SIZE_BYTES + 64 * 1024;
 
 const textOnlySchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
@@ -33,7 +36,7 @@ import { gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty'),
-  language: z.enum(['python', 'java', 'c', 'cpp'], { errorMap: () => ({ message: 'Language must be python, java, c, or cpp.' }) }).optional(),
+  language: z.enum(['python', 'java', 'c', 'cpp'], { error: 'Language must be python, java, c, or cpp.' }).optional(),
 });
 
 function getVariantIdForStudent(studentId: string, problemId: string, variants: any[]): string | null {
@@ -54,6 +57,11 @@ export async function POST(req: Request) {
   }
 
   const contentType = req.headers.get('content-type') || '';
+
+  const contentLength = Number(req.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_SIZE_BYTES) {
+    return NextResponse.json({ success: false, error: 'Upload exceeds 15MB limit.' }, { status: 413 });
+  }
 
   let problemId: string;
   let content = '';
@@ -82,7 +90,7 @@ export async function POST(req: Request) {
       }
 
       if (file.size > MAX_FILE_SIZE_BYTES) {
-        return NextResponse.json({ success: false, error: 'File exceeds 15MB limit.' }, { status: 400 });
+        return NextResponse.json({ success: false, error: 'File exceeds 15MB limit.' }, { status: 413 });
       }
 
       const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -112,6 +120,7 @@ export async function POST(req: Request) {
 
       const extractResponse = await fetch(`${RANKING_SERVICE_URL}/extract-document`, {
         method: 'POST',
+        headers: rankingServiceHeaders(),
         body: extractFormData,
       });
 
@@ -129,7 +138,7 @@ export async function POST(req: Request) {
       // ── JSON path: try coding schema first, fall back to text-only ────
       let payload: any;
       try {
-        payload = await req.json();
+        payload = await readJson(req); if (payload instanceof Response) return payload;
       } catch {
         return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
       }

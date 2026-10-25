@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 
@@ -17,7 +18,7 @@ const loginSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const payload = await request.json();
+    const payload = await readJson(request); if (payload instanceof Response) return payload;
     const parseResult = loginSchema.safeParse(payload);
 
     if (!parseResult.success) {

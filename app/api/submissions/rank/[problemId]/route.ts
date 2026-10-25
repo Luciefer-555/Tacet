@@ -5,6 +5,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import Submission from '@/models/submission';
 import Problem from '@/models/problem';
 import { requireAuth, AuthError } from '@/lib/auth';
+import { rankingServiceHeaders } from '@/lib/rankingService';
 import { syncSubmission } from '@/lib/graphSync';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
@@ -68,7 +69,7 @@ export async function POST(
 
     const rankingResponse = await fetch(`${RANKING_SERVICE_URL}/rank`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: rankingServiceHeaders('application/json'),
       body: JSON.stringify({
         problem: {
           title: (problem as any).title,

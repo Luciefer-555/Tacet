@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { readJson } from "@/lib/http";
 import { z } from "zod";
 import { randomInt } from "crypto";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
+import { sendCredentialRecoveryEmail } from "@/lib/email";
+import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 
 export const runtime = "nodejs";
 
@@ -13,7 +16,7 @@ const requestSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const payload = await request.json();
+    const payload = await readJson(request); if (payload instanceof Response) return payload;
     const parseResult = requestSchema.safeParse(payload);
 
     if (!parseResult.success) {
@@ -28,6 +31,10 @@ export async function POST(request: Request) {
     const normalizedEmail = email.toLowerCase();
 
     await connectToDatabase();
+
+    if (!(await allowRecoveryAttempt(normalizedEmail, request, 'request'))) {
+      return NextResponse.json({ success: true, message: "If that email is registered, an access code has been generated." });
+    }
 
     const user = await User.findOne({ email: normalizedEmail });
 
@@ -44,12 +51,11 @@ export async function POST(request: Request) {
     user.credentialRecoveryCode = recoveryCode;
     user.credentialRecoveryExpires = expiresAt;
     await user.save();
+    await sendCredentialRecoveryEmail(user.email, recoveryCode);
 
     return NextResponse.json({
       success: true,
-      message: "Recovery code generated. Please check your email.",
-      recoveryCode,
-      expiresAt: expiresAt.toISOString(),
+      message: "If that email is registered, an access code has been generated.",
     });
   } catch (error) {
     console.error("Error generating credential recovery code:", error);

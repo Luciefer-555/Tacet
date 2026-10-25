@@ -1,10 +1,102 @@
-import mongoose from 'mongoose';
+import mongoose, { Connection } from 'mongoose';
 import initSqlJs from 'sql.js';
 import path from 'node:path';
-import { connectToDatabase } from './mongodb';
+import { randomUUID } from 'node:crypto';
+import { rankingServiceHeaders } from './rankingService';
 
-// ponytail: using shared Atlas cluster with throwaway collections; upgrade to SANDBOX_MONGODB_URI when concurrent grading spikes
 const RANKING_SERVICE_URL = (process.env.RANKING_SERVICE_URL || 'http://127.0.0.1:8001').replace('localhost', '127.0.0.1');
+const MAX_MONGO_RESULT_COUNT = 500;
+const MONGO_MAX_TIME_MS = 5_000;
+const MAX_MONGO_FIXTURE_COUNT = 5_000;
+
+const ALLOWED_PIPELINE_STAGES = new Set([
+  '$match', '$project', '$addFields', '$set', '$unset', '$sort', '$limit', '$skip', '$unwind',
+  '$group', '$count', '$sortByCount', '$replaceRoot', '$replaceWith',
+]);
+
+const ALLOWED_MONGO_OPERATORS = new Set([
+  '$eq', '$ne', '$gt', '$gte', '$lt', '$lte', '$in', '$nin', '$and', '$or', '$nor', '$not',
+  '$exists', '$type', '$regex', '$options', '$all', '$elemMatch', '$size',
+  '$add', '$subtract', '$multiply', '$divide', '$mod', '$abs', '$ceil', '$floor', '$round', '$trunc',
+  '$sqrt', '$pow', '$ln', '$log', '$log10', '$exp', '$concat', '$concatArrays', '$substr', '$substrBytes',
+  '$substrCP', '$toLower', '$toUpper', '$split', '$strLenCP', '$strLenBytes', '$trim', '$ltrim', '$rtrim',
+  '$replaceOne', '$replaceAll', '$ifNull', '$cond', '$switch', '$isArray', '$arrayElemAt', '$first', '$last',
+  '$map', '$filter', '$reduce', '$setIntersection', '$setUnion', '$setDifference', '$setEquals',
+  '$setIsSubset', '$anyElementTrue', '$allElementsTrue', '$objectToArray', '$arrayToObject', '$mergeObjects',
+  '$getField', '$toString', '$toInt', '$toLong', '$toDouble', '$toDecimal', '$convert', '$toDate',
+  '$dateFromString', '$dateToString', '$year', '$month', '$dayOfMonth', '$dayOfWeek', '$dayOfYear', '$hour',
+  '$minute', '$second', '$millisecond', '$dateAdd', '$dateSubtract', '$dateDiff', '$dateTrunc', '$dateToParts',
+  '$dateFromParts', '$cmp', '$literal', '$let', '$meta', '$sum', '$avg', '$min', '$max', '$push', '$addToSet',
+]);
+
+let sandboxConnectionPromise: Promise<Connection> | null = null;
+
+async function getSandboxConnection(): Promise<Connection> {
+  const uri = process.env.SANDBOX_MONGODB_URI;
+  if (!uri) throw new Error('SANDBOX_MONGODB_URI is required for Mongo grading.');
+  const appUri = process.env.MONGODB_URI;
+  if (appUri) {
+    try {
+      const sandboxUrl = new URL(uri);
+      const appUrl = new URL(appUri);
+      if (sandboxUrl.hostname === appUrl.hostname && sandboxUrl.pathname === appUrl.pathname) {
+        throw new Error('SANDBOX_MONGODB_URI must point to a database separate from MONGODB_URI.');
+      }
+      const sandboxUsername = decodeURIComponent(sandboxUrl.username);
+      const appUsername = decodeURIComponent(appUrl.username);
+      if (sandboxUsername && appUsername && sandboxUsername === appUsername) {
+        throw new Error('SANDBOX_MONGODB_URI must use a sandbox-only database user.');
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('SANDBOX_MONGODB_URI must')) throw error;
+    }
+  }
+
+  if (!sandboxConnectionPromise) {
+    const connection = mongoose.createConnection(uri, { bufferCommands: false, maxPoolSize: 5 });
+    sandboxConnectionPromise = connection.asPromise().catch((error) => {
+      sandboxConnectionPromise = null;
+      void connection.close();
+      throw error;
+    });
+  }
+
+  return sandboxConnectionPromise;
+}
+
+function validateMongoOperators(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const error = validateMongoOperators(item);
+      if (error) return error;
+    }
+    return null;
+  }
+
+  if (!value || typeof value !== 'object') return null;
+
+  for (const [key, child] of Object.entries(value)) {
+    if (key.startsWith('$') && !ALLOWED_PIPELINE_STAGES.has(key) && !ALLOWED_MONGO_OPERATORS.has(key)) {
+      return `Operator '${key}' is not allowed.`;
+    }
+    const error = validateMongoOperators(child);
+    if (error) return error;
+  }
+
+  return null;
+}
+
+function validateMongoPipeline(pipeline: unknown): string | null {
+  if (!Array.isArray(pipeline)) return 'Aggregation pipeline must be an array.';
+  for (const stage of pipeline) {
+    if (!stage || typeof stage !== 'object' || Array.isArray(stage)) return 'Each aggregation stage must be an object.';
+    const keys = Object.keys(stage);
+    if (keys.length !== 1 || !ALLOWED_PIPELINE_STAGES.has(keys[0])) {
+      return `Aggregation stage '${keys[0] ?? ''}' is not allowed.`;
+    }
+  }
+  return validateMongoOperators(pipeline);
+}
 
 export interface SqlGradeResponse {
   passed: boolean;
@@ -49,7 +141,7 @@ export async function gradeSqlQuery(params: {
 }): Promise<SqlGradeResponse> {
   const res = await fetch(`${RANKING_SERVICE_URL}/grade-sql`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: rankingServiceHeaders('application/json'),
     body: JSON.stringify({
       schemaDefinition: params.schemaDefinition,
       studentQuery: params.studentQuery,
@@ -106,10 +198,10 @@ export async function gradeMongoQuery(params: {
   referenceQuery?: string;
   comparisonMode?: 'ordered' | 'unordered';
 }): Promise<MongoGradeResponse> {
-  await connectToDatabase();
-  const db = mongoose.connection.db;
+  const connection = await getSandboxConnection();
+  const db = connection.db;
   if (!db) {
-    throw new Error('Database connection is not available');
+    throw new Error('Sandbox database connection is not available');
   }
 
   // 1. Validate fixtures
@@ -137,21 +229,24 @@ export async function gradeMongoQuery(params: {
     };
   }
 
-  // 3. Security Inspection: Prohibit JS-code injection operators
-  const rawQuery = JSON.stringify(queryData);
-  const dangerousOperators = ['$where', '$accumulator', '$function'];
-  for (const op of dangerousOperators) {
-    if (rawQuery.includes(`"${op}"`)) {
-      return {
-        passed: false,
-        actualResult: [],
-        error: `Security violation: Operator '${op}' is strictly prohibited.`,
-      };
-    }
+  const pipeline = Array.isArray(queryData)
+    ? queryData
+    : queryData && typeof queryData === 'object' && queryData.operation === 'aggregate'
+      ? queryData.pipeline
+      : null;
+  const validationError = pipeline !== null
+    ? validateMongoPipeline(pipeline)
+    : validateMongoOperators(queryData);
+  if (validationError) {
+    return { passed: false, actualResult: [], error: `Security validation failed: ${validationError}` };
+  }
+
+  if (fixtures.length > MAX_MONGO_FIXTURE_COUNT) {
+    return { passed: false, actualResult: [], error: 'Fixture document limit exceeded.' };
   }
 
   // Generate ephemeral isolated collection
-  const ephemeralColName = `tmp_eval_${new mongoose.Types.ObjectId().toString()}`;
+  const ephemeralColName = `tmp_eval_${randomUUID().replaceAll('-', '')}`;
   const tmpCol = db.collection(ephemeralColName);
 
   try {
@@ -164,20 +259,22 @@ export async function gradeMongoQuery(params: {
     let actualResult: any[] = [];
     if (Array.isArray(queryData)) {
       // Aggregation pipeline
-      actualResult = await tmpCol.aggregate(queryData).toArray();
+      actualResult = await tmpCol.aggregate([...queryData, { $limit: MAX_MONGO_RESULT_COUNT }], { maxTimeMS: MONGO_MAX_TIME_MS }).toArray();
     } else if (typeof queryData === 'object' && queryData !== null) {
       if (queryData.operation === 'aggregate' && Array.isArray(queryData.pipeline)) {
-        actualResult = await tmpCol.aggregate(queryData.pipeline).toArray();
+        actualResult = await tmpCol.aggregate([...queryData.pipeline, { $limit: MAX_MONGO_RESULT_COUNT }], { maxTimeMS: MONGO_MAX_TIME_MS }).toArray();
       } else if (queryData.operation === 'find') {
         const cursor = tmpCol.find(queryData.filter || {}, {
           projection: queryData.projection || { _id: 0 },
-        });
+          maxTimeMS: MONGO_MAX_TIME_MS,
+        }).limit(MAX_MONGO_RESULT_COUNT);
         if (queryData.sort) cursor.sort(queryData.sort);
         if (queryData.limit) cursor.limit(queryData.limit);
         actualResult = await cursor.toArray();
       } else {
         // Standard find filter object
-        actualResult = await tmpCol.find(queryData, { projection: { _id: 0 } }).toArray();
+        actualResult = await tmpCol.find(queryData, { projection: { _id: 0 }, maxTimeMS: MONGO_MAX_TIME_MS })
+          .limit(MAX_MONGO_RESULT_COUNT).toArray();
       }
     } else {
       return {
@@ -195,9 +292,14 @@ export async function gradeMongoQuery(params: {
     if (expected === undefined && params.referenceQuery) {
       const refParsed = JSON.parse(params.referenceQuery);
       if (Array.isArray(refParsed)) {
-        expected = await tmpCol.aggregate(refParsed).toArray();
+        const refError = validateMongoPipeline(refParsed);
+        if (refError) throw new Error(`Reference query rejected: ${refError}`);
+        expected = await tmpCol.aggregate([...refParsed, { $limit: MAX_MONGO_RESULT_COUNT }], { maxTimeMS: MONGO_MAX_TIME_MS }).toArray();
       } else {
-        expected = await tmpCol.find(refParsed, { projection: { _id: 0 } }).toArray();
+        const refError = validateMongoOperators(refParsed);
+        if (refError) throw new Error(`Reference query rejected: ${refError}`);
+        expected = await tmpCol.find(refParsed, { projection: { _id: 0 }, maxTimeMS: MONGO_MAX_TIME_MS })
+          .limit(MAX_MONGO_RESULT_COUNT).toArray();
       }
       expected = JSON.parse(JSON.stringify(expected));
     }

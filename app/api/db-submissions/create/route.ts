@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
@@ -25,7 +26,7 @@ export async function POST(req: Request) {
 
   let payload: any;
   try {
-    payload = await req.json();
+    payload = await readJson(req); if (payload instanceof Response) return payload;
   } catch {
     return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
   }
@@ -93,12 +94,19 @@ export async function POST(req: Request) {
       };
     }
   } else if (problem.dbType === 'mongodb') {
-    gradeResult = await gradeMongoQuery({
-      schemaDefinition: problem.schemaDefinition,
-      studentQuery: query,
-      expectedResult: problem.expectedResult,
-      comparisonMode: problem.resultComparisonMode,
-    });
+    try {
+      gradeResult = await gradeMongoQuery({
+        schemaDefinition: problem.schemaDefinition,
+        studentQuery: query,
+        expectedResult: problem.expectedResult,
+        comparisonMode: problem.resultComparisonMode,
+      });
+    } catch {
+      return NextResponse.json(
+        { success: false, error: 'Mongo grading sandbox is unavailable or not configured.' },
+        { status: 503 }
+      );
+    }
   } else {
     return NextResponse.json({ success: false, error: `Unsupported dbType: ${problem.dbType}` }, { status: 400 });
   }

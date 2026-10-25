@@ -44,3 +44,4 @@ scripts/_*.ps1
 
 # fonts
 public/fonts/melodrame.*
+/public/fonts/

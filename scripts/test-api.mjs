@@ -1,0 +1,456 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import mongoose from 'mongoose';
+import { SignJWT } from 'jose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const apiOrigin = 'http://127.0.0.1:3100';
+const testSecret = 'api-test-only-secret';
+const objectId = '000000000000000000000001';
+const publicRoutes = new Set([
+  'GET /api/healthcheck',
+  'POST /api/user/login',
+  'POST /api/user/register',
+  'POST /api/user/forgot-password',
+  'POST /api/user/reset-password',
+  'POST /api/user/recover-credentials/request',
+  'POST /api/user/recover-credentials/verify',
+  'POST /api/user/verify-email',
+  'POST /api/user/logout',
+]);
+const failures = [];
+let checksRun = 0;
+let mongo;
+let server;
+let seedConnection;
+let appReady = false;
+let startupOutput = '';
+
+function testEnvironment(testMongoUri, sandboxMongoUri) {
+  const env = {};
+  for (const key of [
+    'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
+    'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'HOMEDRIVE', 'HOMEPATH', 'PROCESSOR_ARCHITECTURE',
+  ]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+
+  Object.assign(env, {
+    NODE_ENV: 'development',
+    NEXT_TELEMETRY_DISABLED: '1',
+    MONGODB_URI: testMongoUri,
+    SANDBOX_MONGODB_URI: sandboxMongoUri,
+    JWT_SECRET: testSecret,
+    NEO4J_URI: 'bolt://127.0.0.1:1',
+    NEO4J_USER: 'test-only',
+    NEO4J_PASSWORD: 'test-only',
+    NVIDIA_API_KEY: 'test-only-dummy-key',
+    RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
+    RANKING_SERVICE_URL: 'http://127.0.0.1:1',
+    APP_BASE_URL: apiOrigin,
+  });
+  return env;
+}
+
+function asDatabaseUri(baseUri, databaseName) {
+  const uri = new URL(baseUri);
+  uri.pathname = `/${databaseName}`;
+  uri.search = '';
+  return uri.toString();
+}
+
+function assertTestDatabase(uri) {
+  const name = decodeURIComponent(new URL(uri).pathname.replace(/^\//, ''));
+  if (!/test/i.test(name)) throw new Error(`Refusing non-test database name: ${name}`);
+  return name;
+}
+
+async function waitForApp() {
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      const safeOutput = startupOutput
+        .replace(/mongodb(?:\+srv)?:\/\/\S+/gi, '[mongodb-uri]')
+        .replaceAll(testSecret, '[test-secret]')
+        .replaceAll('test-only-dummy-key', '[test-key]')
+        .replaceAll('test-only-ranking-secret', '[test-secret]');
+      throw new Error(`Next dev server exited with code ${server.exitCode}. ${safeOutput.slice(-2500)}`);
+    }
+    try {
+      const response = await fetch(apiOrigin, { signal: AbortSignal.timeout(2_000) });
+      if (response.ok) {
+        appReady = true;
+        return;
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`Next dev server did not become ready within 90 seconds. ${startupOutput.slice(-2500)}`);
+}
+
+async function stopServer() {
+  if (!server?.pid || server.exitCode !== null) return;
+  if (process.platform === 'win32') {
+    try { execFileSync('taskkill.exe', ['/PID', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+  } else {
+    try { process.kill(-server.pid, 'SIGTERM'); } catch {}
+  }
+  await new Promise((resolve) => {
+    if (server.exitCode !== null) return resolve();
+    server.once('exit', resolve);
+    setTimeout(resolve, 5_000).unref();
+  });
+}
+
+async function probe(name, fn) {
+  checksRun += 1;
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.log(`FAIL ${name}: ${error instanceof Error ? error.message : 'unexpected error'}`);
+  }
+}
+
+async function jsonRequest(route, body, options = {}) {
+  return fetch(`${apiOrigin}${route}`, {
+    method: options.method ?? 'POST',
+    headers: {
+      ...(options.cookie ? { Cookie: options.cookie } : {}),
+      ...(options.ip ? { 'X-Forwarded-For': options.ip } : {}),
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    signal: AbortSignal.timeout(30_000),
+  });
+}
+
+async function walk(directory) {
+  const files = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const target = path.join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...await walk(target));
+    else if (entry.name === 'route.ts') files.push(target);
+  }
+  return files;
+}
+
+function routeSpecs(file, source) {
+  const relative = path.relative(path.join(root, 'app', 'api'), path.dirname(file));
+  const route = `/api/${relative.split(path.sep).filter(Boolean).join('/')}`
+    .replace(/\[\.\.\.[^\]]+\]/g, 'test-path')
+    .replace(/\[[^\]]+\]/g, objectId);
+  const matches = [...source.matchAll(/export\s+async\s+function\s+(GET|POST|PUT|PATCH|DELETE)\s*\(/g)];
+  return matches.map((match, index) => {
+    const nextStart = matches[index + 1]?.index ?? source.length;
+    const methodSource = source.slice(match.index, nextStart);
+    return { route, method: match[1], consumesJson: methodSource.includes('readJson(') };
+  });
+}
+
+async function signedSessionCookie(session) {
+  const token = await new SignJWT(session)
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('1h')
+    .sign(new TextEncoder().encode(testSecret));
+  return `tacet_session=${token}`;
+}
+
+function randomPhone(index) {
+  return `+1${Date.now()}${index}`;
+}
+
+async function registerAndLogin({ role, email, phone, companyId }) {
+  const password = 'test-password-123';
+  const registration = await jsonRequest('/api/user/register', {
+    username: `Test ${role} ${randomUUID().slice(0, 8)}`,
+    email,
+    phone,
+    password,
+    role,
+    ...(role === 'hiring_manager' ? { collegeName: 'Test Company' } : { collegeId: 'COLLEGE_TEST', collegeName: 'Test College' }),
+    ...(companyId ? { companyId } : {}),
+  });
+  const registrationBody = await registration.json();
+  assert.equal(registration.status, 200, 'registration should succeed');
+  assert.equal(registrationBody.user.role, role);
+
+  const login = await jsonRequest('/api/user/login', {
+    profileId: registrationBody.user.profileId,
+    password,
+  });
+  assert.equal(login.status, 200, 'login should succeed');
+  const cookie = login.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie, 'login should set a session cookie');
+
+  const meResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
+  assert.equal(meResponse.status, 200);
+  const me = (await meResponse.json()).user;
+  return { cookie, me, email, password, profileId: registrationBody.user.profileId };
+}
+
+async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manager' }) {
+  const _id = new mongoose.Types.ObjectId();
+  await seedConnection.db.collection('problems').insertOne({
+    _id,
+    title: 'API security test problem',
+    description: 'In-memory fixture',
+    difficulty: 'Easy',
+    status: 'open',
+    problemType: 'company',
+    problemFormat: 'open_ended',
+    testCases: [],
+    variants: [],
+    requiredSkills: [],
+    companyId,
+    postedBy: new mongoose.Types.ObjectId(postedBy),
+    postedByRole,
+    createdAt: new Date(),
+  });
+  return _id.toString();
+}
+
+async function insertDbProblem({ postedBy, companyId }) {
+  const _id = new mongoose.Types.ObjectId();
+  await seedConnection.db.collection('dbproblems').insertOne({
+    _id,
+    title: 'Mongo sandbox test',
+    description: 'In-memory fixture',
+    difficulty: 'Easy',
+    dbType: 'mongodb',
+    schemaDefinition: JSON.stringify([{ name: 'Alpha', score: 1 }, { name: 'Beta', score: 0 }]),
+    referenceQuery: JSON.stringify([{ $match: { score: { $gt: 0 } } }, { $project: { _id: 0, name: 1 } }]),
+    expectedResult: [{ name: 'Alpha' }],
+    resultComparisonMode: 'unordered',
+    status: 'open',
+    postedBy: new mongoose.Types.ObjectId(postedBy),
+    postedByRole: 'hiring_manager',
+    problemType: 'company',
+    companyId,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  return _id.toString();
+}
+
+async function submitMongoQuery(studentCookie, hm, query) {
+  const problemId = await insertDbProblem({ postedBy: hm.me.userId, companyId: hm.me.companyId });
+  return jsonRequest('/api/db-submissions/create', { problemId, query: JSON.stringify(query) }, { cookie: studentCookie });
+}
+
+async function run() {
+  try {
+    mongo = await MongoMemoryServer.create({ binary: { version: '7.0.14' }, instance: { dbName: 'tacet_test_app' } });
+    const baseUri = mongo.getUri();
+    const TEST_MONGODB_URI = asDatabaseUri(baseUri, 'tacet_test_app');
+    const SANDBOX_MONGODB_URI = asDatabaseUri(TEST_MONGODB_URI, 'tacet_test_sandbox');
+    assertTestDatabase(TEST_MONGODB_URI);
+    assertTestDatabase(SANDBOX_MONGODB_URI);
+
+    seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI);
+    server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
+      cwd: root,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    });
+    for (const stream of [server.stdout, server.stderr]) {
+      stream?.on('data', (chunk) => {
+        if (!appReady) startupOutput = `${startupOutput}${chunk.toString()}`.slice(-6000);
+      });
+    }
+    await waitForApp();
+    console.log('Test app ready at 127.0.0.1:3100; MongoDB databases are isolated in-memory test databases.');
+
+    const routeFiles = await walk(path.join(root, 'app', 'api'));
+    const specs = [];
+    for (const file of routeFiles) specs.push(...routeSpecs(file, await readFile(file, 'utf8')));
+    for (const { route, method } of specs.filter(({ route, method }) => !publicRoutes.has(`${method} ${route}`))) {
+      await probe(`unauthenticated ${method} ${route} returns 401`, async () => {
+        const response = await fetch(`${apiOrigin}${route}`, {
+          method,
+          headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
+          ...(method === 'GET' ? {} : { body: '{}' }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        assert.equal(response.status, 401, `received HTTP ${response.status}`);
+      });
+    }
+
+    for (const { route, method } of specs.filter(({ route, method }) => publicRoutes.has(`${method} ${route}`))) {
+      if (route === '/api/healthcheck' || route === '/api/user/logout') {
+        await probe(`public ${method} ${route} response contains no secret or stack trace`, async () => {
+          const response = await fetch(`${apiOrigin}${route}`, { method, signal: AbortSignal.timeout(12_000) });
+          const responseBody = await response.text();
+          if (route === '/api/healthcheck') assert.deepEqual(JSON.parse(responseBody), { ok: true });
+          assert.doesNotMatch(responseBody, /(?:"(?:token|code|stack)"\s*:|Bearer\s+\S+|\b[0-9a-f]{24}\.[0-9a-f_-]{6,}\.[0-9a-f_-]{20,}\b|\b\d{6}\b|stack trace|\bat\s+\S+\s*\()/i, 'response exposed a token, code, or stack trace');
+        });
+        continue;
+      }
+      for (const [label, body] of [['empty', {}], ['malformed', '{']]) {
+        await probe(`public ${method} ${route} ${label} input is clean 4xx`, async () => {
+          const response = await jsonRequest(route, body);
+          const responseBody = await response.text();
+          assert.ok(response.status >= 400 && response.status < 500, `received HTTP ${response.status}`);
+          assert.doesNotMatch(responseBody, /(?:"(?:token|code|stack)"\s*:|Bearer\s+\S+|\b[0-9a-f]{24}\.[0-9a-f_-]{6,}\.[0-9a-f_-]{20,}\b|\b\d{6}\b|stack trace|\bat\s+\S+\s*\()/i, 'response exposed a token, code, or stack trace');
+        });
+      }
+    }
+
+    await probe('registration rejects admin', async () => {
+      const response = await jsonRequest('/api/user/register', {
+        username: 'Admin Test', email: 'admin-test@example.test', phone: randomPhone(1), password: 'test-password-123', role: 'admin',
+      });
+      assert.equal(response.status, 400);
+    });
+
+    const runId = randomUUID();
+    const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
+    const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
+    const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
+    const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
+    const mentorCookie = await signedSessionCookie({ userId: new mongoose.Types.ObjectId().toString(), profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
+
+    await probe('registration ignores supplied companyId and assigns distinct server IDs', async () => {
+      assert.ok(hmOne.me.companyId?.startsWith('COMP_'));
+      assert.notEqual(hmOne.me.companyId, 'ATTACKER_COMPANY');
+      assert.ok(hmTwo.me.companyId?.startsWith('COMP_'));
+      assert.notEqual(hmOne.me.companyId, hmTwo.me.companyId);
+      assert.equal(student.me.role, 'student');
+      assert.equal(student.me.companyId, undefined);
+    });
+
+    for (const { route, method } of specs.filter(({ consumesJson }) => consumesJson)) {
+      await probe(`malformed JSON ${method} ${route} returns 400`, async () => {
+        const cookie = route === '/api/classes/create'
+          ? mentorCookie
+          : route === '/api/problems/create' || route === '/api/problems/create-with-variants' || route === '/api/db-problems/create'
+            ? verifiedHmCookie
+            : student.cookie;
+        const response = await jsonRequest(route, '{', { cookie, method });
+        assert.equal(response.status, 400, `received HTTP ${response.status}`);
+      });
+    }
+
+    await probe('malformed registration JSON returns 400', async () => {
+      const response = await jsonRequest('/api/user/register', '{', {});
+      assert.equal(response.status, 400, `received HTTP ${response.status}`);
+    });
+
+    await probe('malformed authenticated submission JSON returns 400', async () => {
+      const response = await jsonRequest('/api/submissions/create', '{', { cookie: student.cookie });
+      assert.equal(response.status, 400, `received HTTP ${response.status}`);
+    });
+
+    await probe('cross-company submission access returns 403', async () => {
+      const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      const response = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmTwo.cookie } });
+      assert.equal(response.status, 403, `received HTTP ${response.status}`);
+    });
+
+    await probe('duplicate submission returns 409', async () => {
+      const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      const first = await jsonRequest('/api/submissions/create', { problemId, content: 'first test submission' }, { cookie: student.cookie });
+      const second = await jsonRequest('/api/submissions/create', { problemId, content: 'duplicate test submission' }, { cookie: student.cookie });
+      assert.equal(first.status, 201, `first submission returned HTTP ${first.status}`);
+      assert.equal(second.status, 409, `duplicate returned HTTP ${second.status}`);
+    });
+
+    await probe('oversized Next.js upload returns 413', async () => {
+      const data = new FormData();
+      data.set('problemId', objectId);
+      data.set('file', new Blob([new Uint8Array(15 * 1024 * 1024 + 1)], { type: 'application/pdf' }), 'large.pdf');
+      const response = await fetch(`${apiOrigin}/api/submissions/create`, {
+        method: 'POST', headers: { Cookie: student.cookie }, body: data, signal: AbortSignal.timeout(60_000),
+      });
+      assert.equal(response.status, 413, `received HTTP ${response.status}`);
+    });
+
+    await probe('forgot-password response is uniform and contains no reset token', async () => {
+      const ip = '198.51.100.20';
+      const known = await jsonRequest('/api/user/forgot-password', { email: hmOne.email }, { ip });
+      const unknown = await jsonRequest('/api/user/forgot-password', { email: `missing-${runId}@example.test` }, { ip });
+      const knownBody = await known.json();
+      const unknownBody = await unknown.json();
+      assert.equal(known.status, unknown.status);
+      assert.deepEqual(knownBody, unknownBody);
+      assert.equal('resetToken' in knownBody, false);
+      assert.equal('expiresAt' in knownBody, false);
+    });
+
+    await probe('credential recovery response is uniform and contains no code', async () => {
+      const ip = '198.51.100.21';
+      const known = await jsonRequest('/api/user/recover-credentials/request', { email: hmOne.email }, { ip });
+      const unknown = await jsonRequest('/api/user/recover-credentials/request', { email: `missing-${runId}@example.test` }, { ip });
+      const knownBody = await known.json();
+      const unknownBody = await unknown.json();
+      assert.equal(known.status, unknown.status);
+      assert.deepEqual(knownBody, unknownBody);
+      assert.equal('recoveryCode' in knownBody, false);
+      assert.equal('expiresAt' in knownBody, false);
+    });
+
+    await probe('recovery code locks after six failed attempts', async () => {
+      await seedConnection.db.collection('users').updateOne(
+        { email: hmOne.email },
+        { $set: { credentialRecoveryCode: '123456', credentialRecoveryExpires: new Date(Date.now() + 60_000) } }
+      );
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const invalid = await jsonRequest('/api/user/recover-credentials/verify', { email: hmOne.email, code: '000000' }, { ip: '198.51.100.22' });
+        assert.equal(invalid.status, 400);
+      }
+      const locked = await jsonRequest('/api/user/recover-credentials/verify', { email: hmOne.email, code: '123456' }, { ip: '198.51.100.22' });
+      assert.equal(locked.status, 400, `locked account returned HTTP ${locked.status}`);
+    });
+
+    const dangerousQueries = [
+      ['$lookup', [{ $lookup: { from: 'users', localField: 'x', foreignField: 'x', as: 'x' } }]],
+      ['$out', [{ $out: 'other' }]],
+      ['$merge', [{ $merge: { into: 'other' } }]],
+      ['$unionWith', [{ $unionWith: 'other' }]],
+      ['$function', [{ $project: { value: { $function: { body: 'function(){return 1}', args: [], lang: 'js' } } } }]],
+    ];
+    for (const [operator, query] of dangerousQueries) {
+      await probe(`Mongo sandbox rejects ${operator}`, async () => {
+        const response = await submitMongoQuery(student.cookie, hmOne, query);
+        assert.equal(response.status, 201, `received HTTP ${response.status}`);
+        const body = await response.json();
+        assert.equal(body.submission.passed, false);
+        assert.match(body.submission.error, /not allowed/i);
+      });
+    }
+
+    await probe('Mongo sandbox accepts a normal aggregation pipeline', async () => {
+      const response = await submitMongoQuery(student.cookie, hmOne, [
+        { $match: { score: { $gt: 0 } } },
+        { $project: { _id: 0, name: 1 } },
+      ]);
+      assert.equal(response.status, 201, `received HTTP ${response.status}`);
+      const body = await response.json();
+      assert.equal(body.submission.passed, true);
+      assert.deepEqual(body.submission.actualResult, [{ name: 'Alpha' }]);
+    });
+  } catch (error) {
+    failures.push('API harness setup');
+    console.error(`FAIL API harness setup: ${error instanceof Error ? error.message : 'unexpected error'}`);
+  } finally {
+    await stopServer();
+    await seedConnection?.close().catch(() => {});
+    await mongo?.stop().catch(() => {});
+  }
+
+  console.log(`API test summary: ${Math.max(0, checksRun - failures.length)} passed; ${failures.length} failed.`);
+  if (failures.length) process.exitCode = 1;
+}
+
+await run();

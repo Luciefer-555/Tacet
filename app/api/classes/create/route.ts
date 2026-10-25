@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await readJson(request); if (body instanceof Response) return body;
     const { name, password } = body;
 
     if (!name || typeof name !== 'string' || !name.trim()) {

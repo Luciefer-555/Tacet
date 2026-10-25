@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import Company from '@/models/company';
 import { syncProblemNode } from '@/lib/graphSync';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
+import { rankingServiceHeaders } from '@/lib/rankingService';
 
 export const runtime = 'nodejs';
 
@@ -53,7 +55,7 @@ export async function POST(req: Request) {
   };
 
   try {
-    body = await req.json();
+    body = await readJson(req); if (body instanceof Response) return body;
   } catch {
     return NextResponse.json({ success: false, error: 'Invalid JSON.' }, { status: 400 });
   }
@@ -92,7 +94,7 @@ export async function POST(req: Request) {
   try {
     const pyRes = await fetch(`${RANKING_SERVICE_URL}/generate-variants`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: rankingServiceHeaders('application/json'),
       body: JSON.stringify({
         rawData: body.rawData,
         variantCount,
