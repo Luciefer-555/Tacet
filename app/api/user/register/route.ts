@@ -10,17 +10,9 @@ import { syncStudentNode } from '@/lib/graphSync';
 import { createVerificationToken } from '@/lib/auth';
 import { sendVerificationEmail } from '@/lib/email';
 import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
+import { generateProfileId } from '@/lib/registrationHelpers.mjs';
 
 export const runtime = 'nodejs';
-
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const DIGITS = '0123456789';
-
-function generateProfileId(): string {
-  const letters = Array.from({ length: 3 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
-  const digits = Array.from({ length: 3 }, () => DIGITS[Math.floor(Math.random() * DIGITS.length)]).join('');
-  return `tacet@${letters}${digits}`;
-}
 
 async function generateUniqueProfileId(): Promise<string> {
   let profileId = generateProfileId();
