@@ -36,7 +36,7 @@ import { gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty'),
-  language: z.enum(['python', 'java', 'c', 'cpp'], { errorMap: () => ({ message: 'Language must be python, java, c, or cpp.' }) }).optional(),
+  language: z.enum(['python', 'java', 'c', 'cpp'], { error: 'Language must be python, java, c, or cpp.' }).optional(),
 });
 
 function getVariantIdForStudent(studentId: string, problemId: string, variants: any[]): string | null {
