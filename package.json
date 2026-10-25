@@ -8,6 +8,7 @@
     "lint": "eslint .",
     "start": "next start",
     "test:api": "node scripts/test-api.mjs",
+    "test:e2e": "playwright test",
     "test:ranking": "node scripts/test-ranking.mjs"
   },
   "dependencies": {

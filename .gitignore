@@ -26,6 +26,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 /uploads/
+/e2e-artifacts/
+/playwright-report/
 
 # local ranking runtime and cache
 ranking-service/venv/
