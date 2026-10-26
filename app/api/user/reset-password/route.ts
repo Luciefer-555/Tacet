@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
+import { hashResetToken } from "@/lib/emailSecurity";
 
 export const runtime = "nodejs";
 
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
     await connectToDatabase();
 
     const user = await User.findOne({
-      passwordResetToken: token,
+      passwordResetToken: hashResetToken(token),
       passwordResetExpires: { $gt: new Date() },
     });
 

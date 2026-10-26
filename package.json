@@ -8,6 +8,7 @@
     "lint": "eslint .",
     "start": "next start",
     "test:api": "node scripts/test-api.mjs",
+    "test:email": "node --experimental-strip-types --test scripts/email-unit.test.mjs",
     "test:e2e": "playwright test",
     "test:ranking": "node scripts/test-ranking.mjs",
     "seed:dev": "node scripts/seed-dev-accounts.mjs"
@@ -83,6 +84,7 @@
     "react-hook-form": "^7.60.0",
     "react-resizable-panels": "^2.1.7",
     "recharts": "2.15.4",
+    "resend": "^6.34.1",
     "sonner": "^1.7.4",
     "sql.js": "^1.14.2",
     "tailwind-merge": "^2.6.0",

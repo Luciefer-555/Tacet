@@ -9,6 +9,11 @@ const VERIFY_LIMIT = 6;
 const VERIFY_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LOCKOUT_MS = 15 * 60 * 1000;
 
+function configuredLimit(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
 function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -59,4 +64,31 @@ export async function allowRecoveryAttempt(email: string, request: Request, kind
   ]);
 
   return accountAllowed && ipAllowed;
+}
+
+export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
+  if (process.env.NODE_ENV === 'test') return true;
+
+  const ip = requestIp(request);
+  const windowMs = configuredLimit('REGISTER_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
+  const emailLimit = configuredLimit('REGISTER_RATE_LIMIT_EMAIL_MAX', 5);
+  const ipLimit = configuredLimit('REGISTER_RATE_LIMIT_IP_MAX', 20);
+  const [emailAllowed, ipAllowed] = await Promise.all([
+    consume(`registration:email:${digest(email.toLowerCase())}`, emailLimit, windowMs, windowMs),
+    consume(`registration:ip:${digest(ip)}`, ipLimit, windowMs, windowMs),
+  ]);
+  return emailAllowed && ipAllowed;
+}
+
+export async function allowVerificationResend(request: Request): Promise<boolean> {
+  if (process.env.NODE_ENV === 'test') return true;
+
+  const windowMs = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
+  const limit = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_IP_MAX', 20);
+  return consume(`verification-resend:ip:${digest(requestIp(request))}`, limit, windowMs, windowMs);
+}
+
+function requestIp(request: Request): string {
+  const forwardedFor = request.headers.get('x-forwarded-for');
+  return forwardedFor?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
 }

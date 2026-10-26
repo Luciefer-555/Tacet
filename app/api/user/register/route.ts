@@ -8,7 +8,8 @@ import Company from '@/models/company';
 import CollegeCommunity from '@/models/collegeCommunity';
 import { syncStudentNode } from '@/lib/graphSync';
 import { createSession, createVerificationToken, setSessionCookie } from '@/lib/auth';
-import { sendVerificationEmail } from '@/lib/email';
+import { getAppBaseUrl, sendVerificationEmail } from '@/lib/email';
+import { allowRegistrationAttempt } from '@/lib/recoveryRateLimit';
 import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
 import { generateProfileId } from '@/lib/registrationHelpers.mjs';
 
@@ -63,6 +64,13 @@ export async function POST(request: Request) {
 
     await connectToDatabase();
 
+    if (!(await allowRegistrationAttempt(normalizedEmail, request))) {
+      return NextResponse.json(
+        { success: false, error: 'Too many registration attempts. Please try again later.' },
+        { status: 429 }
+      );
+    }
+
     const existingUser = await User.findOne({ $or: [{ email: normalizedEmail }, { phone }] });
     if (existingUser) {
       return NextResponse.json({ success: false, error: 'An account with that email or phone already exists.' }, { status: 409 });
@@ -96,11 +104,22 @@ export async function POST(request: Request) {
     }
 
     if (user.role === 'hiring_manager' || user.role === 'mentor') {
-      const token = await createVerificationToken(String((user as any)._id));
-      const verificationLink = `${process.env.APP_BASE_URL ?? 'http://localhost:3000'}/verify-email?token=${token}`;
-      await sendVerificationEmail(user.email, verificationLink, user.role);
-      user.emailVerificationTokenIssuedAt = new Date();
-      await user.save();
+      let verificationLink: string;
+      let tokenIssuedAt: Date;
+      try {
+        tokenIssuedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+        const token = await createVerificationToken(String((user as any)._id), tokenIssuedAt);
+        verificationLink = `${getAppBaseUrl()}/verify-email?token=${token}`;
+        await sendVerificationEmail(user.email, verificationLink, user.role);
+      } catch {
+        console.error('Signup verification email could not be delivered.');
+        verificationLink = '';
+        tokenIssuedAt = new Date(0);
+      }
+      if (verificationLink) {
+        user.emailVerificationTokenIssuedAt = tokenIssuedAt;
+        await user.save();
+      }
     }
 
     if ((user.role === 'student' || user.role === 'mentor') && collegeId) {

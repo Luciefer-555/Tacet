@@ -44,11 +44,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'User not found.' }, { status: 404 });
     }
 
+    if (!decoded.iat || !user.emailVerificationTokenIssuedAt
+      || user.emailVerificationTokenIssuedAt.getTime() !== decoded.iat * 1000) {
+      return NextResponse.json(
+        { success: false, error: 'This verification link is invalid or has expired.' },
+        { status: 400 }
+      );
+    }
+
     if (user.emailVerified) {
+      user.emailVerificationTokenIssuedAt = null;
+      await user.save();
       return NextResponse.json({ success: true, message: 'Email already verified.' });
     }
 
     user.emailVerified = true;
+    user.emailVerificationTokenIssuedAt = null;
     await user.save();
 
     return NextResponse.json({ success: true, message: 'Email verified successfully.' });

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
+import { recoveryCodeMatches } from "@/lib/emailSecurity";
 
 export const runtime = "nodejs";
 
@@ -37,11 +38,10 @@ export async function POST(request: Request) {
 
     const user = await User.findOne({
       email: normalizedEmail,
-      credentialRecoveryCode: code,
       credentialRecoveryExpires: { $gt: new Date() },
     });
 
-    if (!user) {
+    if (!user || !user.credentialRecoveryCode || !recoveryCodeMatches(code, user.credentialRecoveryCode)) {
       return NextResponse.json(
         { success: false, error: "Invalid or expired recovery code." },
         { status: 400 },

@@ -1,6 +1,4 @@
-// Provider-agnostic email sending. For now, logs to console.
-// Swap the internals of sendEmail() to use Resend/SendGrid/etc. later —
-// nothing else in the app needs to change.
+import { Resend } from 'resend';
 
 interface SendEmailParams {
   to: string;
@@ -8,17 +6,72 @@ interface SendEmailParams {
   body: string;
 }
 
+export type EmailTransport = 'dev' | 'resend';
+
+export function selectEmailTransport(env: NodeJS.ProcessEnv = process.env): EmailTransport {
+  return env.RESEND_API_KEY && env.NODE_ENV !== 'test' ? 'resend' : 'dev';
+}
+
+export function getAppBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.APP_BASE_URL?.trim();
+  const baseUrl = configured || (env.NODE_ENV === 'development' ? 'http://localhost:3000' : '');
+  if (!baseUrl) throw new Error('APP_BASE_URL is required to deliver account emails.');
+
+  const parsed = new URL(baseUrl);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('APP_BASE_URL must use HTTP or HTTPS.');
+  }
+  return baseUrl.replace(/\/+$/, '');
+}
+
+export async function deliverEmailOrRespond<T>(
+  deliver: () => Promise<void>,
+  response: T,
+  failureMessage: string,
+): Promise<T> {
+  try {
+    await deliver();
+  } catch {
+    console.error(failureMessage);
+  }
+  return response;
+}
+
 export async function sendEmail({ to, subject, body }: SendEmailParams): Promise<void> {
-  if (process.env.NODE_ENV === 'production') {
-    console.log(`Email provider is not configured; suppressed message to ${to} (${subject}).`);
+  const env = process.env;
+  if (env.NODE_ENV === 'production' && !env.RESEND_API_KEY) {
+    console.error('Email delivery is unavailable: RESEND_API_KEY is not configured.');
+    throw new Error('Email delivery is not configured.');
+  }
+
+  if (selectEmailTransport(env) === 'dev') {
+    if (env.NODE_ENV === 'development') {
+      console.log('\n========== EMAIL (DEVELOPMENT ONLY) ==========');
+      console.log(`To: ${to}`);
+      console.log(`Subject: ${subject}`);
+      console.log(`Body:\n${body}`);
+      console.log('==============================================\n');
+    }
     return;
   }
-  // STUB: replace this with a real provider call (e.g. Resend) when ready.
-  console.log('\n========== EMAIL (STUB — NOT ACTUALLY SENT) ==========');
-  console.log(`To: ${to}`);
-  console.log(`Subject: ${subject}`);
-  console.log(`Body:\n${body}`);
-  console.log('========================================================\n');
+
+  if (!env.EMAIL_FROM) {
+    console.error('Email delivery is unavailable: EMAIL_FROM is not configured.');
+    throw new Error('Email sender is not configured.');
+  }
+
+  try {
+    const { error } = await new Resend(env.RESEND_API_KEY!).emails.send({
+      from: env.EMAIL_FROM,
+      to,
+      subject,
+      text: body,
+    });
+    if (error) throw new Error('Resend rejected the email.');
+  } catch {
+    console.error('Resend email delivery failed.');
+    throw new Error('Email delivery failed.');
+  }
 }
 
 export async function sendPasswordResetEmail(email: string, resetLink: string): Promise<void> {
