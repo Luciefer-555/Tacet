@@ -9,6 +9,7 @@ import CollegeCommunity from '@/models/collegeCommunity';
 import { syncStudentNode } from '@/lib/graphSync';
 import { createSession, createVerificationToken, setSessionCookie } from '@/lib/auth';
 import { getAppBaseUrl, sendVerificationEmail } from '@/lib/email';
+import { allowRegistrationAttempt } from '@/lib/recoveryRateLimit';
 import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
 import { generateProfileId } from '@/lib/registrationHelpers.mjs';
 
@@ -62,6 +63,13 @@ export async function POST(request: Request) {
     }
 
     await connectToDatabase();
+
+    if (!(await allowRegistrationAttempt(normalizedEmail, request))) {
+      return NextResponse.json(
+        { success: false, error: 'Too many registration attempts. Please try again later.' },
+        { status: 429 }
+      );
+    }
 
     const existingUser = await User.findOne({ $or: [{ email: normalizedEmail }, { phone }] });
     if (existingUser) {

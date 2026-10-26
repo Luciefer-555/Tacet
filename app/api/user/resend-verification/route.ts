@@ -4,9 +4,10 @@ import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { requireAuth, AuthError, createVerificationToken } from '@/lib/auth';
 import { getAppBaseUrl, sendVerificationEmail } from '@/lib/email';
+import { allowVerificationResend } from '@/lib/recoveryRateLimit';
 
 const RESEND_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes
-export async function POST(_req: Request) {
+export async function POST(req: Request) {
   let session;
   try {
     session = await requireAuth(undefined, { allowInactiveMentor: true });
@@ -17,6 +18,13 @@ export async function POST(_req: Request) {
 
   try {
     await connectToDatabase();
+
+    if (!(await allowVerificationResend(req))) {
+      return NextResponse.json(
+        { success: false, error: 'Too many verification requests. Please try again later.' },
+        { status: 429 }
+      );
+    }
 
     const user = await User.findById(session.userId);
     if (!user) {
