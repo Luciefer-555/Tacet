@@ -5,6 +5,7 @@ import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { expect, test, type Page } from '@playwright/test';
 import { appOrigin } from './env';
+import { resetAndSeedE2eDatabase } from './support/seed';
 
 const root = process.cwd();
 const password = 'e2e-test-password-123';
@@ -38,6 +39,7 @@ test.beforeAll(async () => {
   if (!testMongoUri) throw new Error('Global setup did not provide the isolated E2E MongoDB URI.');
   assertTestDatabase(testMongoUri);
   seedConnection = await mongoose.createConnection(testMongoUri).asPromise();
+  await resetAndSeedE2eDatabase(seedConnection);
 
   for (const role of ['student', 'hiring_manager', 'mentor'] as const) {
     const user = await seedConnection.collection('users').findOne({ profileId: profileIds[role] });

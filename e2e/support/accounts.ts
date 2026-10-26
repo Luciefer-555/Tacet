@@ -19,4 +19,5 @@ export const e2eIds = {
   mentorProblem: '650000000000000000000002',
   hiringManagerProblem: '650000000000000000000003',
   submission: '650000000000000000000004',
+  publicDatabaseProblem: '650000000000000000000005',
 } as const;

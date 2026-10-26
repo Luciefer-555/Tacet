@@ -20,6 +20,7 @@ import { request, type Page } from '@playwright/test';
 import { appOrigin } from './env';
 import { e2eClass, e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
+import { resetAndSeedE2eDatabase } from './support/seed';
 
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 let testConnection: Connection | undefined;
@@ -35,6 +36,7 @@ test.describe('student journeys', () => {
     if (!/test/i.test(databaseName)) throw new Error(`Refusing non-test database name: ${databaseName}`);
 
     testConnection = await mongoose.createConnection(testMongoUri).asPromise();
+    await resetAndSeedE2eDatabase(testConnection);
     const user = await testConnection.collection('users').findOne({ profileId: e2eProfiles.student });
     assert.ok(user, 'Global setup must seed the student account.');
     seededStudentId = user._id.toString();
@@ -204,17 +206,9 @@ test.describe('student journeys', () => {
     await expect(mySubmissions.getByText('E2E Add Two Numbers', { exact: true })).toBeVisible();
     await shot(page, 'student', 'submission-visible-under-my-submissions');
 
-    const databaseProblem = await testConnection?.collection('dbproblems').findOne({ status: 'open' });
-    if (databaseProblem) {
-      await problemIdInput.fill(databaseProblem._id.toString());
-      await expect(page.getByText(/Database Query —/)).toBeVisible();
-      await shot(page, 'student', 'seeded-database-problem-open');
-    } else {
-      test.info().annotations.push({
-        type: 'optional database problem',
-        description: 'The shared e2e setup seeds no database problem, so this optional path was not available.',
-      });
-    }
+    await problemIdInput.fill(e2eIds.publicDatabaseProblem);
+    await expect(page.getByText(/Database Query —/)).toBeVisible();
+    await shot(page, 'student', 'seeded-public-database-problem-open');
   });
 
   test('student creates and types a plain-text note', async ({ page }) => {

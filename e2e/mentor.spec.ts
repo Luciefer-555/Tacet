@@ -5,6 +5,7 @@ import { request, type APIRequestContext, type APIResponse, type Locator, type P
 import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
+import { resetAndSeedE2eDatabase } from './support/seed';
 
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 let testConnection: Connection | undefined;
@@ -139,6 +140,7 @@ test.describe('mentor journeys', () => {
     const databaseName = decodeURIComponent(new URL(testMongoUri).pathname.replace(/^\//, ''));
     if (!/test/i.test(databaseName)) throw new Error(`Refusing non-test database name: ${databaseName}`);
     testConnection = await mongoose.createConnection(testMongoUri).asPromise();
+    await resetAndSeedE2eDatabase(testConnection);
     const studentA = await testConnection.collection('users').findOne({ profileId: e2eProfiles.student });
     const studentB = await testConnection.collection('users').findOne({ profileId: e2eProfiles.studentB });
     assert.ok(studentA, 'Global setup must seed student A.');
