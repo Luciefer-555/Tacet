@@ -8,7 +8,7 @@ type PageState = { kind: "loading" | "success" | "error"; message: string }
 
 export default function VerifyEmailPage() {
   const router = useRouter()
-  const { login } = useAuth()
+  const { login, user } = useAuth()
   const started = useRef(false)
   const [state, setState] = useState<PageState>({ kind: "loading", message: "Verifying your email…" })
 
@@ -38,7 +38,7 @@ export default function VerifyEmailPage() {
         const meResponse = await fetch("/api/user/me", { credentials: "include", cache: "no-store" })
         if (meResponse.ok) {
           const me = await meResponse.json()
-          if (me.user?.role === "student") login(me.user)
+          if (me.user?.role === "student") login({ ...user, ...me.user })
         }
         setState({ kind: "success", message: body.message ?? "Email verified successfully." })
       } catch {
