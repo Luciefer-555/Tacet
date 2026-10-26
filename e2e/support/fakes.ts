@@ -1,0 +1,123 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+export interface LocalService {
+  url: string;
+  close: () => Promise<void>;
+}
+
+async function listen(handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>): Promise<LocalService> {
+  const server: Server = createServer((request, response) => {
+    void Promise.resolve(handler(request, response)).catch(() => {
+      if (!response.headersSent) json(response, 500, { error: 'Fake service request failed.' });
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const address = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    }),
+  };
+}
+
+async function readJson(request: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+}
+
+function json(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify(body));
+}
+
+export function startFakeRankingService(secret: string): Promise<LocalService> {
+  return listen(async (request, response) => {
+    if (request.headers['x-ranking-service-secret'] !== secret) {
+      json(response, 401, { error: 'Invalid ranking service secret.' });
+      return;
+    }
+
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (request.method !== 'POST') {
+      json(response, 405, { error: 'Method not allowed.' });
+      return;
+    }
+
+    if (url.pathname === '/extract-document') {
+      request.resume();
+      json(response, 200, { extractedText: 'E2E extracted document text with realistic project details.', confidence: 1 });
+      return;
+    }
+
+    const body = await readJson(request);
+    if (url.pathname === '/generate-variants') {
+      const count = Math.max(1, Math.min(Number(body.variantCount) || 1, 5));
+      const variants = Array.from({ length: count }, (_, index) => ({
+        variantId: `e2e-variant-${index + 1}`,
+        title: `E2E ${body.rawData?.slice(0, 48) || 'Generated'} challenge ${index + 1}`,
+        description: 'Use the supplied requirements to implement a clear, testable solution.',
+      }));
+      const coding = body.problemFormat === 'coding';
+      json(response, 200, {
+        coreChallenge: 'Implement the requested solution and explain its behavior.',
+        requiredSkills: [{ name: 'Problem solving', weight: 1 }],
+        rubric: 'Correctness, clarity, and completeness.',
+        datasetSummary: 'A deterministic fixture generated for the end-to-end journey.',
+        variants,
+        problemFormat: body.problemFormat ?? 'open_ended',
+        language: body.language ?? 'python',
+        ...(coding ? {
+          testCases: [{ input: '1 2', expectedOutput: '3', hidden: false }],
+          referenceSolution: 'Read two integers and print their sum.',
+        } : {}),
+      });
+      return;
+    }
+
+    if (url.pathname === '/rank') {
+      json(response, 200, {
+        results: (body.submissions ?? []).map((submission: { id: string }, index: number) => ({
+          submissionId: submission.id,
+          finalScore: 90 - index,
+          rationale: 'Strong alignment with the stated criteria and a complete response.',
+          flags: [],
+        })),
+      });
+      return;
+    }
+
+    if (url.pathname === '/grade-sql') {
+      json(response, 200, { success: true, results: [], passed: true, error: null });
+      return;
+    }
+
+    json(response, 404, { error: 'Unknown fake ranking-service route.' });
+  });
+}
+
+export function startFakeCodeRunner(): Promise<LocalService> {
+  return listen(async (request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (request.method !== 'POST' || url.pathname !== '/submissions') {
+      json(response, 404, { error: 'Unknown fake code-runner route.' });
+      return;
+    }
+    await readJson(request);
+    json(response, 200, {
+      stdout: '3\n',
+      stderr: null,
+      compile_output: null,
+      message: null,
+      time: '0.01',
+      memory: 1024,
+      status: { id: 3, description: 'Accepted' },
+    });
+  });
+}

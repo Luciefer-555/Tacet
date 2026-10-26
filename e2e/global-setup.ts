@@ -2,23 +2,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import path from 'node:path';
-import bcrypt from 'bcryptjs';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { appOrigin, e2eHost, e2ePort } from './env';
+import { startFakeCodeRunner, startFakeRankingService, type LocalService } from './support/fakes';
+import { resetAndSeedE2eDatabase } from './support/seed';
 
-const password = 'e2e-test-password-123';
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 const buildTimeoutMs = 15 * 60_000;
 const nextCliPath = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
-
-type SeedRole = 'student' | 'hiring_manager' | 'mentor';
-
-const profileIds: Record<SeedRole, string> = {
-  student: 'tacet@E2E101',
-  hiring_manager: 'tacet@E2E201',
-  mentor: 'tacet@E2E301',
-};
 
 function databaseUri(baseUri: string, databaseName: string): string {
   const uri = new URL(baseUri);
@@ -33,7 +25,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string, nodeEnv = 'production'): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nodeEnv = 'production'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -53,57 +45,13 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, nodeEnv 
     NEO4J_PASSWORD: 'e2e-only',
     NVIDIA_API_KEY: 'e2e-only-dummy-key',
     RANKING_SERVICE_SECRET: 'e2e-only-ranking-secret',
-    RANKING_SERVICE_URL: `http://${e2eHost}:1`,
+    RANKING_SERVICE_URL: rankingUrl,
+    JUDGE0_URL: judge0Url,
     APP_BASE_URL: appOrigin,
   });
   return env;
 }
 
-async function seedVerifiedUsers(connection: Connection) {
-  const collection = connection.collection('users');
-  const passwordHash = await bcrypt.hash(password, 8);
-  const now = new Date();
-
-  const users = [
-    ...(['student', 'hiring_manager', 'mentor'] as const).map((role, index) => ({
-      role,
-      profileId: profileIds[role],
-      username: `E2E ${role}`,
-      email: `e2e-${role}@example.test`,
-      phone: `+1555000000${index + 1}`,
-    })),
-    {
-      role: 'student' as const,
-      profileId: 'tacet@E2E102',
-      username: 'E2E student B',
-      email: 'e2e-student-b@example.test',
-      phone: '+15550000004',
-    },
-  ];
-
-  for (const user of users) {
-    const _id = new mongoose.Types.ObjectId();
-    await collection.insertOne({
-      _id,
-      username: user.username,
-      profileId: user.profileId,
-      collegeId: user.role === 'hiring_manager' ? 'CAMPUS_DEFAULT' : 'E2E_TEST_COLLEGE',
-      collegeName: user.role === 'hiring_manager' ? 'E2E Test Company' : 'E2E Test College',
-      ...(user.role === 'hiring_manager' ? { companyId: 'COMP_E2E_TEST' } : {}),
-      email: user.email,
-      phone: user.phone,
-      skills: [],
-      branch: '',
-      year: '',
-      role: user.role,
-      joinedAt: now,
-      passwordHash,
-      emailVerified: true,
-      emailVerificationTokenIssuedAt: null,
-      loggedOutAt: null,
-    });
-  }
-}
 
 function portOwner(port: number): string {
   try {
@@ -187,6 +135,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let seedConnection: Connection | undefined;
   let buildProcess: ChildProcess | undefined;
   let appProcess: ChildProcess | undefined;
+  let fakeRankingService: LocalService | undefined;
+  let fakeCodeRunner: LocalService | undefined;
   let startupOutput = '';
   let ownsTestUri = false;
   let cleanupPromise: Promise<void> | undefined;
@@ -206,6 +156,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
     await seedConnection?.close().catch(() => {});
     await mongo?.stop().catch(() => {});
+    await fakeCodeRunner?.close().catch(() => {});
+    await fakeRankingService?.close().catch(() => {});
     if (ownsTestUri) delete process.env[setupMongoUriEnv];
   })();
 
@@ -223,6 +175,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   try {
     await assertPortFree(e2ePort);
+    const rankingSecret = 'e2e-only-ranking-secret';
+    fakeRankingService = await startFakeRankingService(rankingSecret);
+    fakeCodeRunner = await startFakeCodeRunner();
     mongo = new MongoMemoryServer({
       binary: { version: '7.0.14' },
       instance: { dbName: 'tacet_test_e2e_app' },
@@ -236,9 +191,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     process.env[setupMongoUriEnv] = TEST_MONGODB_URI;
     ownsTestUri = true;
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
-    await seedVerifiedUsers(seedConnection);
+    await resetAndSeedE2eDatabase(seedConnection);
 
-    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI);
+    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/submissions?wait=true`);
     appEnv.NEXT_DIST_DIR = '.next-e2e';
     await runProductionBuild(appEnv, (child) => { buildProcess = child; });
 

@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { generateCompanyId } from './registrationHelpers.mjs';
 
 export const registerSchema = z.object({
   username: z.string().min(2, 'Username must be at least 2 characters long'),
@@ -17,9 +17,7 @@ export const registerSchema = z.object({
     .max(64, 'Password must be at most 64 characters long'),
 });
 
-export function generateCompanyId(): string {
-  return `COMP_${randomBytes(24).toString('hex')}`;
-}
+export { generateCompanyId };
 
 export function companyIdForRegistration(role: 'student' | 'hiring_manager' | 'mentor'): string | undefined {
   return role === 'hiring_manager' ? generateCompanyId() : undefined;

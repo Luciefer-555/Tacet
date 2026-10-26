@@ -5,6 +5,7 @@ import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { expect, test, type Page } from '@playwright/test';
 import { appOrigin } from './env';
+import { resetAndSeedE2eDatabase } from './support/seed';
 
 const root = process.cwd();
 const password = 'e2e-test-password-123';
@@ -38,6 +39,7 @@ test.beforeAll(async () => {
   if (!testMongoUri) throw new Error('Global setup did not provide the isolated E2E MongoDB URI.');
   assertTestDatabase(testMongoUri);
   seedConnection = await mongoose.createConnection(testMongoUri).asPromise();
+  await resetAndSeedE2eDatabase(seedConnection);
 
   for (const role of ['student', 'hiring_manager', 'mentor'] as const) {
     const user = await seedConnection.collection('users').findOne({ profileId: profileIds[role] });
@@ -247,6 +249,11 @@ test('HTML clipboard paste is stored and shown as plain text', async ({ page }) 
   const title = `Clipboard note ${randomUUID().slice(0, 8)}`;
   const editor = await createNote(page, title);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const noteBeforePaste = await seedConnection!.collection('notes').findOne({
+    userId: seededUsers.student.userId,
+    title,
+  });
+  assert.ok(noteBeforePaste, 'The note should be created before clipboard content is pasted.');
 
   const clipboardHtml = '<p>Keep <strong>plain text</strong> &amp; punctuation.</p>';
   const clipboardText = 'Keep plain text & punctuation.';
@@ -256,15 +263,31 @@ test('HTML clipboard paste is stored and shown as plain text', async ({ page }) 
       'text/plain': new Blob([plain], { type: 'text/plain' }),
     })]);
   }, { html: clipboardHtml, plain: clipboardText });
+  const saveResponsePromise = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/notes/${noteBeforePaste._id}`) && response.request().method() === 'PATCH',
+  );
   await editor.focus();
   await page.keyboard.press('Control+V');
   await expect(editor).toHaveValue(clipboardText);
+  const saveResponse = await saveResponsePromise;
+  expect(saveResponse.status()).toBe(200);
+  expect((await saveResponse.json()).note.content).toBe(clipboardText);
   await expect(page.getByRole('status')).toHaveText('Saved', { timeout: 10_000 });
 
+  await expect.poll(async () => {
+    const saved = await seedConnection!.collection('notes').findOne({
+      _id: noteBeforePaste._id,
+      userId: seededUsers.student.userId,
+      title,
+    });
+    return saved?.content;
+  }).toBe(clipboardText);
   const stored = await seedConnection!.collection('notes').findOne({
+    _id: noteBeforePaste._id,
     userId: seededUsers.student.userId,
     title,
   });
+  assert.ok(stored, 'The pasted note should still exist in the seeded test database.');
   assert.equal(stored?.content, clipboardText);
   assert.doesNotMatch(String(stored?.content), /<\/?(?:p|strong|em)\b/i);
 });
