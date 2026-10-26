@@ -35,10 +35,12 @@ export function watchPage(page: Page, role: string): void {
 }
 
 export async function shot(page: Page, role: string, name: string): Promise<string> {
-  const number = (screenshotCounts.get(role) ?? 0) + 1;
-  screenshotCounts.set(role, number);
+  const testSlug = test.info().title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'test';
+  const countKey = `${role}:${testSlug}`;
+  const number = (screenshotCounts.get(countKey) ?? 0) + 1;
+  screenshotCounts.set(countKey, number);
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'state';
-  const directory = path.join(process.cwd(), 'e2e-artifacts', role);
+  const directory = path.join(process.cwd(), 'e2e-artifacts', role, testSlug);
   const file = path.join(directory, `${String(number).padStart(2, '0')}-${slug}.png`);
   await mkdir(directory, { recursive: true });
   await page.screenshot({ path: file, fullPage: true });

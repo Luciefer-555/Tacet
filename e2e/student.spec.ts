@@ -1,3 +1,17 @@
+/*
+ * Email-verification finding from the current app source:
+ * - Student signup has no verify-email state: after successful registration it shows
+ *   an account-created status and routes to `/` (app/signup/page.tsx:230-231).
+ * - Registration only issues verification email for hiring_manager and mentor
+ *   (app/api/user/register/route.ts:98-104).
+ * - requireAuth checks authentication, role, and mentor approval, but not
+ *   emailVerified (lib/auth.ts:126-145). Login copies emailVerified into the session
+ *   (app/api/user/login/route.ts:74), and the only enforcement found is on three
+ *   problem-creation routes restricted to hiring_manager/mentor
+ *   (app/api/problems/create/route.ts:23, app/api/problems/create-with-variants/route.ts:25,
+ *   app/api/db-problems/create/route.ts:22). Student email verification is therefore
+ *   not enforced by the current auth or student route code.
+ */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
@@ -39,8 +53,8 @@ test.describe('student journeys', () => {
     await page.getByLabel('Full Name').fill(`Student Journey ${suffix}`);
     await page.getByLabel('Email address').fill(`student-journey-${suffix}@university.edu`);
     await page.getByLabel('Phone number').fill(`+1555${suffix}`);
-    await page.getByLabel('Password').fill(password);
-    await page.getByLabel('Confirm Password').fill(password);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByLabel('Confirm Password', { exact: true }).fill(password);
     await page.getByLabel('College / University').fill('E2E Test College');
     await page.getByLabel('College ID / Campus code').fill('E2E_TEST_COLLEGE');
     await shot(page, 'student', 'signup-form-before-submit');
@@ -134,7 +148,13 @@ test.describe('student journeys', () => {
     await page.getByRole('button', { name: 'Run Code (Visible Cases)', exact: true }).click();
     await expect(page.getByText('Run complete: 1/1 visible test cases passed.', { exact: true })).toBeVisible();
     await expect(page.getByText('Test 1 — Passed ✓', { exact: true })).toBeVisible();
-    await expect(page.getByText('3', { exact: true })).toBeVisible();
+    const actualOutput = page
+      .getByText('Test 1 — Passed ✓', { exact: true })
+      .locator('xpath=../..')
+      .locator('div.grid.grid-cols-3 > div')
+      .nth(2)
+      .locator('pre');
+    await expect(actualOutput).toHaveText('3');
     await shot(page, 'student', 'coding-run-success');
 
     const submissionResponsePromise = page.waitForResponse((response) =>
@@ -246,7 +266,7 @@ async function loginThroughForm(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Welcome Back', exact: true })).toBeVisible();
   await shot(page, 'student', 'login-page-arrival');
   await page.getByLabel('Profile ID').fill(e2eProfiles.student);
-  await page.getByLabel('Password').fill(e2ePassword);
+  await page.getByLabel('Password', { exact: true }).fill(e2ePassword);
   await shot(page, 'student', 'login-form-before-submit');
 
   const loginResponsePromise = page.waitForResponse((response) =>
