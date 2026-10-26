@@ -7,7 +7,7 @@ import User from '@/models/user';
 import Company from '@/models/company';
 import CollegeCommunity from '@/models/collegeCommunity';
 import { syncStudentNode } from '@/lib/graphSync';
-import { createVerificationToken } from '@/lib/auth';
+import { createSession, createVerificationToken, setSessionCookie } from '@/lib/auth';
 import { sendVerificationEmail } from '@/lib/email';
 import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
 
@@ -130,8 +130,26 @@ export async function POST(request: Request) {
       });
     }
 
+    let sessionMessage: string | undefined;
+    try {
+      const sessionToken = await createSession({
+        userId: String((user as any)._id),
+        profileId: user.profileId,
+        username: user.username,
+        role: user.role as any,
+        emailVerified: Boolean(user.emailVerified),
+        companyId: user.companyId ?? undefined,
+        collegeId: user.collegeId ?? undefined,
+      });
+      await setSessionCookie(sessionToken);
+    } catch {
+      console.error('Registration succeeded, but the signup session could not be established.');
+      sessionMessage = 'Account created, but automatic sign-in failed. Please log in with your Profile ID.';
+    }
+
     return NextResponse.json({
       success: true,
+      ...(sessionMessage ? { message: sessionMessage } : {}),
       user: {
         username: user.username,
         profileId: user.profileId,
