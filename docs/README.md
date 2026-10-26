@@ -37,3 +37,9 @@ Start here. One line per doc, plus when to read it.
 
 - Set `MONGODB_URI` in `.env.local` to a development database whose name contains `dev` or `test`, then run `npm run seed:dev`.
 - The script refuses other database names, prints only the database host and name before writing, and prints each generated password once to the terminal. Re-running it resets the same four accounts without creating duplicates.
+
+## Email delivery
+
+- On Vercel, set `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_BASE_URL` to enable verification, password-reset, and credential-recovery emails. `EMAIL_FROM` must be a sender/domain verified with Resend, and `APP_BASE_URL` must be the deployed app's HTTPS base URL.
+- Without a Resend key, production logs a configuration error and sends no email. Development uses the console transport; it prints email content only when `NODE_ENV=development`. Test runs never print links or codes.
+- `APP_BASE_URL` has a localhost fallback only in development. It is never inferred from the request Host header.

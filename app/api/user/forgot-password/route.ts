@@ -5,7 +5,7 @@ import { randomBytes } from "crypto";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
-import { sendPasswordResetEmail } from "@/lib/email";
+import { getAppBaseUrl, sendPasswordResetEmail } from "@/lib/email";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 
 export const runtime = "nodejs";
@@ -48,19 +48,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
     }
 
+    let resetBaseUrl: string;
+    try {
+      resetBaseUrl = getAppBaseUrl();
+    } catch {
+      console.error("Password reset email delivery failed.");
+      return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
+    }
     const resetToken = randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-
+    const resetLink = `${resetBaseUrl}/reset-password?token=${resetToken}`;
     user.passwordResetToken = resetToken;
-    user.passwordResetExpires = expiresAt;
+    user.passwordResetExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
     await user.save();
 
-    const resetLink = `${process.env.APP_BASE_URL ?? 'http://localhost:3000'}/reset-password?token=${resetToken}`;
-    await sendPasswordResetEmail(user.email, resetLink);
+    try {
+      await sendPasswordResetEmail(user.email, resetLink);
+    } catch {
+      console.error("Password reset email delivery failed.");
+    }
 
     return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
   } catch (error) {
-    console.error("Error handling forgot password request:", error);
+    console.error("Password reset request could not be processed.");
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }

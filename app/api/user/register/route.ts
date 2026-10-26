@@ -8,7 +8,7 @@ import Company from '@/models/company';
 import CollegeCommunity from '@/models/collegeCommunity';
 import { syncStudentNode } from '@/lib/graphSync';
 import { createSession, createVerificationToken, setSessionCookie } from '@/lib/auth';
-import { sendVerificationEmail } from '@/lib/email';
+import { getAppBaseUrl, sendVerificationEmail } from '@/lib/email';
 import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
 import { generateProfileId } from '@/lib/registrationHelpers.mjs';
 
@@ -96,11 +96,19 @@ export async function POST(request: Request) {
     }
 
     if (user.role === 'hiring_manager' || user.role === 'mentor') {
-      const token = await createVerificationToken(String((user as any)._id));
-      const verificationLink = `${process.env.APP_BASE_URL ?? 'http://localhost:3000'}/verify-email?token=${token}`;
-      await sendVerificationEmail(user.email, verificationLink, user.role);
-      user.emailVerificationTokenIssuedAt = new Date();
-      await user.save();
+      let verificationLink: string;
+      try {
+        const token = await createVerificationToken(String((user as any)._id));
+        verificationLink = `${getAppBaseUrl()}/verify-email?token=${token}`;
+        await sendVerificationEmail(user.email, verificationLink, user.role);
+      } catch {
+        console.error('Signup verification email could not be delivered.');
+        verificationLink = '';
+      }
+      if (verificationLink) {
+        user.emailVerificationTokenIssuedAt = new Date();
+        await user.save();
+      }
     }
 
     if ((user.role === 'student' || user.role === 'mentor') && collegeId) {

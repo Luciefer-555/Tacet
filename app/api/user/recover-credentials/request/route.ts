@@ -45,20 +45,22 @@ export async function POST(request: Request) {
       });
     }
 
-    const recoveryCode = randomInt(100000, 999999).toString();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-
-    user.credentialRecoveryCode = recoveryCode;
-    user.credentialRecoveryExpires = expiresAt;
-    await user.save();
-    await sendCredentialRecoveryEmail(user.email, recoveryCode);
+    try {
+      const recoveryCode = randomInt(100000, 999999).toString();
+      user.credentialRecoveryCode = recoveryCode;
+      user.credentialRecoveryExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+      await user.save();
+      await sendCredentialRecoveryEmail(user.email, recoveryCode);
+    } catch {
+      console.error("Credential recovery email delivery failed.");
+    }
 
     return NextResponse.json({
       success: true,
       message: "If that email is registered, an access code has been generated.",
     });
   } catch (error) {
-    console.error("Error generating credential recovery code:", error);
+    console.error("Credential recovery request could not be processed.");
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }
