@@ -53,6 +53,21 @@ async function expectVisibleWithContainerText(locator: Locator, container: Locat
   }
 }
 
+async function selectRadixOption(page: Page, form: Locator, label: string, optionText: string, stepName: string): Promise<void> {
+  const field = form.getByText(label, { exact: true }).locator('..');
+  const trigger = field.locator('button[data-slot="select-trigger"]');
+  await expectVisibleWithContainerText(trigger, field, `${label} select trigger`);
+  await expect(trigger).toBeEnabled();
+  await expect(field.locator('select[aria-hidden="true"] option').filter({ hasText: optionText })).toHaveCount(1);
+  await trigger.focus();
+  await trigger.press('Enter');
+  const listbox = page.getByRole('listbox');
+  await expectVisibleWithContainerText(listbox, page.locator('body'), `${label} select listbox`);
+  const option = listbox.getByRole('option', { name: optionText, exact: true });
+  await expectVisibleWithContainerText(option, listbox, `${label} option ${optionText}`);
+  await action(page, `${stepName}-selected`, () => option.click());
+}
+
 function membershipRequestsPanel(page: Page, className: string): Locator {
   return page.locator('.fixed.inset-0.z-50').filter({
     has: page.getByRole('heading', { name: `Membership Requests: ${className}`, exact: true }),
@@ -413,18 +428,10 @@ test.describe('mentor journeys', () => {
       const codingTitle = `E2E Mentor Coding ${randomUUID().slice(0, 6)}`;
       await action(page, 'coding-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(codingTitle));
       await action(page, 'coding-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read five integers and print their sum.'));
-      const codingClassTrigger = form.getByText('Assign to Class (Optional)', { exact: true }).locator('..').getByRole('combobox');
-      await action(page, 'coding-class-picker-opened', () => codingClassTrigger.click());
-      const codingPicker = page.getByRole('listbox');
-      const codingClassOption = codingPicker.getByRole('option', {
-        name: `${problemClass.name} (${problemClass.classId})`,
-        exact: true,
-      });
-      await expectVisibleWithContainerText(codingPicker, page.locator('body'), 'open coding class picker');
-      await expectVisibleWithContainerText(codingClassOption, codingPicker, `coding class option containing ${problemClass.name}`);
-      await action(page, 'coding-class-assigned', () => codingClassOption.click());
-      await action(page, 'coding-language-picker-opened', () => form.locator('[role="combobox"]').nth(2).click());
-      await action(page, 'coding-language-python-selected', () => page.getByRole('option', { name: 'Python (3.10+)', exact: true }).click());
+      await selectRadixOption(
+        page, form, 'Assign to Class (Optional)', `${problemClass.name} (${problemClass.classId})`, 'coding-class-picker',
+      );
+      await selectRadixOption(page, form, 'Target Language', 'Python (3.10+)', 'coding-language-picker');
 
       const responsePromise = page.waitForResponse((response) =>
         response.url().endsWith('/api/problems/create') && response.request().method() === 'POST',
@@ -437,7 +444,7 @@ test.describe('mentor journeys', () => {
         throw new Error('Coding problem response did not include problem._id.');
       }
       codingProblemId = body.problem._id;
-      await expect(page.getByRole('heading', { name: 'Assignment Created & Published!', exact: true })).toBeVisible();
+      await expect(page.getByText('Assignment Created & Published!', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'coding-assignment-published');
 
       await action(page, 'coding-assignment-submissions-opened', () => page.getByRole('button', { name: 'Inspect Submissions Now', exact: true }).click());
@@ -466,29 +473,22 @@ test.describe('mentor journeys', () => {
 
     await keepGoing(page, 'mentor previews and posts a database problem', async () => {
       if (!problemClass) throw new Error('Problem journey class is unavailable; database assignment needs its own class.');
-      await action(page, 'new-problem-form-reset', () => page.getByRole('button', { name: '+ Post Another Problem', exact: true }).click());
+      await action(page, 'database-assignment-form-reopened', () => page.getByRole('button', { name: '+ Add Assignment', exact: true }).click());
       const form = page.locator('form').last();
       await action(page, 'sql-format-selected', () => form.getByRole('button', { name: /SQL Query.*Relational schema & SQL grading/ }).click());
       const databaseTitle = `E2E Mentor SQL ${randomUUID().slice(0, 6)}`;
       await action(page, 'database-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(databaseTitle));
       await action(page, 'database-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Return the engineering users from the sample class dataset.'));
-      const databaseClassTrigger = form.getByText('Assign to Class (Optional)', { exact: true }).locator('..').getByRole('combobox');
-      await action(page, 'database-class-picker-opened', () => databaseClassTrigger.click());
-      const databasePicker = page.getByRole('listbox');
-      const databaseClassOption = databasePicker.getByRole('option', {
-        name: `${problemClass.name} (${problemClass.classId})`,
-        exact: true,
-      });
-      await expectVisibleWithContainerText(databasePicker, page.locator('body'), 'open database class picker');
-      await expectVisibleWithContainerText(databaseClassOption, databasePicker, `database class option containing ${problemClass.name}`);
-      await action(page, 'database-class-assigned', () => databaseClassOption.click());
+      await selectRadixOption(
+        page, form, 'Assign to Class (Optional)', `${problemClass.name} (${problemClass.classId})`, 'database-class-picker',
+      );
       await action(page, 'database-csv-preview-loaded', () => page.locator('input[type="file"]').setInputFiles({
-        name: 'mentor-users.csv',
+        name: 'users.csv',
         mimeType: 'text/csv',
         buffer: Buffer.from('id,name,role\n1,Alice,engineer\n2,Bob,manager'),
       }));
       await expect(page.getByText('Alice', { exact: true })).toBeVisible();
-      await expect(form.locator('textarea[placeholder="CREATE TABLE users (id INT, role TEXT);\nINSERT INTO users VALUES (1, \'engineer\');"]')).toBeVisible();
+      await expect(form.getByPlaceholder(/CREATE TABLE users/)).toBeVisible();
       await shot(page, 'mentor', 'database-schema-and-row-preview');
 
       const responsePromise = page.waitForResponse((response) =>
@@ -498,7 +498,7 @@ test.describe('mentor journeys', () => {
       const response = await responsePromise;
       expect(response.status()).toBe(201);
       expect((await response.json()).success).toBe(true);
-      await expect(page.getByRole('heading', { name: 'Assignment Created & Published!', exact: true })).toBeVisible();
+      await expect(page.getByText('Assignment Created & Published!', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'database-assignment-published');
     });
 
