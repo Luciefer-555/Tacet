@@ -68,10 +68,20 @@ export async function writeFindings(role: string): Promise<string> {
   const file = path.join(directory, 'findings.md');
   await mkdir(directory, { recursive: true });
   const entries = findings.get(role) ?? [];
-  const body = entries.length
-    ? entries.map((finding) => `- **${finding.type}${finding.status ? ` (${finding.status})` : ''}** at ${finding.pageUrl}: ${finding.detail}`).join('\n')
-    : '- No console errors, page errors, or HTTP responses with status 400 or above were recorded.';
-  await writeFile(file, `# ${role} journey findings\n\n${body}\n`, 'utf8');
+  const isKnownNoise = (finding: Finding) => {
+    const pathname = new URL(finding.pageUrl).pathname;
+    return (finding.status === 404 && pathname === '/_vercel/insights/script.js')
+      || (finding.status === 401 && pathname === '/api/user/profile');
+  };
+  const knownNoise = [
+    '- `/_vercel/insights/script.js 404`',
+    '- logged-out `/api/user/profile 401`',
+  ];
+  const otherFindings = entries.filter((finding) => !isKnownNoise(finding));
+  const findingsBody = otherFindings.length
+    ? otherFindings.map((finding) => `- **${finding.type}${finding.status ? ` (${finding.status})` : ''}** at ${finding.pageUrl}: ${finding.detail}`).join('\n')
+    : '- No other console errors, page errors, or HTTP responses with status 400 or above were recorded.';
+  await writeFile(file, `# ${role} journey findings\n\n## Known noise\n\n${knownNoise.join('\n')}\n\n## Findings\n\n${findingsBody}\n`, 'utf8');
   console.log(`Findings: ${file}`);
   return file;
 }

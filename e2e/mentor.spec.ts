@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
 import { request, type APIRequestContext, type APIResponse, type Page } from '@playwright/test';
 import { appOrigin } from './env';
-import { e2eClass, e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
+import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
 
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -11,8 +11,6 @@ let testConnection: Connection | undefined;
 let mentorEmail = '';
 let mentorProfileId = '';
 let activeMentorProfileId: string = e2eProfiles.mentor;
-let createdClass: { id: string; classId: string; name: string } | undefined;
-let codingProblemId = '';
 let studentAId = '';
 let studentBId = '';
 
@@ -46,14 +44,20 @@ async function action(page: Page, name: string, run: () => Promise<unknown>): Pr
 }
 
 // Softly records an unexpected UI/API failure and continues into later journey steps.
-async function keepGoing(name: string, run: () => Promise<void>): Promise<void> {
+async function keepGoing<T>(page: Page, name: string, run: () => Promise<T>): Promise<T | undefined> {
   try {
-    await test.step(name, run);
+    return await test.step(name, run);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     test.info().annotations.push({ type: 'app-bug-or-flow-failure', description: `${name}: ${detail}` });
     console.error(`[mentor journey] ${name} failed; continuing: ${detail}`);
+    try {
+      await shot(page, 'mentor', `${name}-failed`);
+    } catch (screenshotError) {
+      console.error(`[mentor journey] Could not screenshot failed step "${name}": ${screenshotError instanceof Error ? screenshotError.message : String(screenshotError)}`);
+    }
     expect.soft(detail, `${name} should complete; see the attached step failure`).toBe('No failure');
+    return undefined;
   }
 }
 
@@ -112,7 +116,7 @@ test.describe('mentor journeys', () => {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
     mentorEmail = `mentor-journey-${suffix}@example.test`;
 
-    await keepGoing('mentor signup UI and pending state', async () => {
+    await keepGoing(page, 'mentor signup UI and pending state', async () => {
       await page.goto('/signup');
       await shot(page, 'mentor', 'signup-arrival');
       await action(page, 'mentor-role-selected', () => page.getByRole('button', { name: /^Mentor\b/ }).click());
@@ -138,22 +142,36 @@ test.describe('mentor journeys', () => {
       await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
       await shot(page, 'mentor', 'pending-approval-screen');
       await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
+      await action(page, 'pending-signup-page-reloaded', () => page.reload());
+      await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
+      await shot(page, 'mentor', 'pending-signup-reload-splash');
+      await action(page, 'pending-signup-reload-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
+      await expect(page.getByRole('link', { name: 'Log In', exact: true })).toBeVisible();
+      console.info(`[mentor signup] page after reload: ${(await page.locator('body').innerText()).slice(0, 500)}`);
+      await shot(page, 'mentor', 'pending-signup-after-reload-logged-out-home');
     });
 
     if (mentorProfileId) {
-      await keepGoing('pending mentor is blocked from class routes', async () => {
+      await keepGoing(page, 'pending mentor is blocked from class routes', async () => {
+        const login = await api(page.context().request, 'POST', '/api/user/login', {
+          profileId: mentorProfileId,
+          password: e2ePassword,
+        });
+        expect(login.status()).toBe(200);
+        await action(page, 'pending-mentor-session-page-reloaded', () => page.reload());
+        await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
+        await shot(page, 'mentor', 'pending-mentor-session-awaiting-approval');
         const response = await api(page.context().request, 'GET', '/api/classes');
         expect(response.status()).toBe(403);
         const body = await response.json();
         expect(body.code).toBe('MENTOR_APPROVAL_PENDING');
-        await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
         await shot(page, 'mentor', 'pending-class-access-denied');
         await expect(page.getByRole('button', { name: 'Problem Statements', exact: true })).toHaveCount(0);
       });
 
       const admin = await request.newContext({ baseURL: appOrigin });
       try {
-        await keepGoing('admin approves the pending mentor through the API', async () => {
+        await keepGoing(page, 'admin approves the pending mentor through the API', async () => {
           expect((await api(admin, 'POST', '/api/user/login', {
             profileId: e2eProfiles.admin,
             password: e2ePassword,
@@ -181,7 +199,7 @@ test.describe('mentor journeys', () => {
       }
     }
 
-    await keepGoing('approved mentor logs in and reaches dashboard', async () => {
+    await keepGoing(page, 'approved mentor logs in and reaches dashboard', async () => {
       const logout = await api(page.context().request, 'POST', '/api/user/logout');
       expect(logout.status()).toBe(200);
       await loginThroughForm(page, activeMentorProfileId);
@@ -191,7 +209,7 @@ test.describe('mentor journeys', () => {
   });
 
   test('mentor creates a class and manages seeded student join requests', async ({ page }) => {
-    await keepGoing('mentor dashboard and class creation', async () => {
+    const createdClass = await keepGoing(page, 'mentor dashboard and class creation', async () => {
       await loginThroughForm(page, activeMentorProfileId);
       await action(page, 'problem-statements-tab-opened', () => page.getByRole('button', { name: 'Problem Statements', exact: true }).click());
       await expect(page.getByRole('button', { name: /Add Assignment/ })).toBeVisible();
@@ -216,16 +234,20 @@ test.describe('mentor journeys', () => {
       const response = await created;
       expect(response.status()).toBe(201);
       const body = await response.json();
-      createdClass = { id: body.class.id, classId: body.class.classId, name };
-      await expect(page.getByText(createdClass.classId, { exact: true })).toBeVisible();
+      if (!body.class?.id || !body.class?.classId) {
+        throw new Error('Class creation response did not include class.id and class.classId.');
+      }
+      const classData = { id: body.class.id, classId: body.class.classId, name };
+      await expect(page.getByText(classData.classId, { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'created-class-code-visible');
+      return classData;
     });
 
-    if (!createdClass) return;
+    if (!createdClass) throw new Error('Class creation failed in the mentor class journey; join-request steps need its class ID.');
     const studentA = await loginApi(e2eProfiles.student);
     const studentB = await loginApi(e2eProfiles.studentB);
     try {
-      await keepGoing('seeded students create pending requests for the new class', async () => {
+      await keepGoing(page, 'seeded students create pending requests for the new class', async () => {
         const joinA = await api(studentA, 'POST', `/api/classes/${createdClass!.classId}/join`, { password: 'mentor-class-pass-123' });
         expect([200, 201]).toContain(joinA.status());
         expect((await joinA.json()).status).toBe('pending');
@@ -235,10 +257,19 @@ test.describe('mentor journeys', () => {
         await shot(page, 'mentor', 'seeded-student-requests-created');
       });
 
-      await keepGoing('mentor reviews and decides the pending requests', async () => {
-        const classCard = page.getByText(createdClass!.classId, { exact: true }).locator('xpath=../../../..');
-        await expect(classCard.getByRole('button', { name: /Pending Requests/ })).toBeVisible();
-        await action(page, 'pending-requests-opened', () => classCard.getByRole('button', { name: /Pending Requests/ }).click());
+      await action(page, 'mentor-page-reloaded-after-join-requests', () => page.reload());
+      await action(page, 'problem-statements-reopened-after-join-requests', () => page.getByRole('button', { name: 'Problem Statements', exact: true }).click());
+      await action(page, 'classes-rosters-reopened-after-join-requests', () => page.getByRole('button', { name: 'Classes & Rosters', exact: true }).click());
+      const classCard = page.locator('div.rounded-2xl.border').filter({
+        has: page.getByRole('heading', { name: createdClass.name, exact: true }),
+      });
+      await expect(classCard).toHaveCount(1);
+      await shot(page, 'mentor', 'class-card-after-requests-reloaded');
+
+      await keepGoing(page, 'mentor reviews and decides the pending requests', async () => {
+        const pendingRequestsButton = classCard.getByRole('button', { name: '2 Pending Requests', exact: true });
+        await expect(pendingRequestsButton).toBeVisible();
+        await action(page, 'pending-requests-opened', () => pendingRequestsButton.click());
         await expect(page.getByText('E2E student A', { exact: true })).toBeVisible();
         await expect(page.getByText('E2E student B', { exact: true })).toBeVisible();
         await shot(page, 'mentor', 'seeded-join-requests-visible');
@@ -273,9 +304,15 @@ test.describe('mentor journeys', () => {
         await shot(page, 'mentor', 'rejected-student-requested-again');
 
         await action(page, 'requests-modal-closed', () => page.locator('.fixed.inset-0.z-50').first().getByRole('button').first().click());
-        const refreshedCard = page.getByText(createdClass!.classId, { exact: true }).locator('xpath=../../../..');
-        await expect(refreshedCard.getByRole('button', { name: 'Manage Roster', exact: true })).toBeVisible();
-        await action(page, 'roster-reopened', () => refreshedCard.getByRole('button', { name: 'Manage Roster', exact: true }).click());
+        await action(page, 'roster-reloaded-for-approve-all', () => page.reload());
+        await action(page, 'problem-statements-reopened-for-approve-all', () => page.getByRole('button', { name: 'Problem Statements', exact: true }).click());
+        await action(page, 'classes-rosters-reopened-for-approve-all', () => page.getByRole('button', { name: 'Classes & Rosters', exact: true }).click());
+        const refreshedCard = page.locator('div.rounded-2xl.border').filter({
+          has: page.getByRole('heading', { name: createdClass!.name, exact: true }),
+        });
+        await expect(refreshedCard.getByRole('button', { name: '1 Pending Requests', exact: true })).toBeVisible();
+        await shot(page, 'mentor', 'class-card-before-approve-all');
+        await action(page, 'roster-reopened', () => refreshedCard.getByRole('button', { name: '1 Pending Requests', exact: true }).click());
         await expect(page.getByText('E2E student A', { exact: true })).toBeVisible();
         await action(page, 'all-pending-requests-approved', () => page.getByRole('button', { name: 'Approve All (1)', exact: true }).click());
         await expect(page.getByText('Approved 1 students!', { exact: true })).toBeVisible();
@@ -294,8 +331,39 @@ test.describe('mentor journeys', () => {
   });
 
   test('mentor posts coding and database problems, views submissions, stats, and scoped auto-promote', async ({ page }) => {
-    await keepGoing('mentor posts a class coding problem', async () => {
+    const problemClass = await keepGoing(page, 'mentor creates a class for this problem journey', async () => {
       await loginThroughForm(page, activeMentorProfileId);
+      const name = `Mentor Problems ${randomUUID().slice(0, 6)}`;
+      const response = await api(page.context().request, 'POST', '/api/classes/create', {
+        name,
+        password: 'mentor-problems-pass-123',
+      });
+      expect(response.status()).toBe(201);
+      const body = await response.json();
+      if (!body.class?.id || !body.class?.classId) {
+        throw new Error('Class creation response did not include class.id and class.classId.');
+      }
+      const created = { id: body.class.id as string, classId: body.class.classId as string, name };
+      await shot(page, 'mentor', 'problem-journey-class-created');
+
+      const studentB = await loginApi(e2eProfiles.studentB);
+      try {
+        const join = await api(studentB, 'POST', `/api/classes/${created.classId}/join`, { password: 'mentor-problems-pass-123' });
+        expect([200, 201]).toContain(join.status());
+        if ((await join.json()).status !== 'pending') throw new Error('Student B did not enter the pending state for the problem journey class.');
+        await shot(page, 'mentor', 'problem-journey-student-join-pending');
+        const approval = await api(page.context().request, 'POST', `/api/classes/${created.classId}/requests/${studentBId}/approve`);
+        expect(approval.status()).toBe(200);
+        await shot(page, 'mentor', 'problem-journey-student-approved');
+      } finally {
+        await studentB.dispose();
+      }
+      return created;
+    });
+    let codingProblemId = '';
+
+    await keepGoing(page, 'mentor posts a class coding problem', async () => {
+      if (!problemClass) throw new Error('Problem journey class is unavailable; coding assignment needs its own class.');
       await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
       await action(page, 'problem-statements-opened', () => page.getByRole('button', { name: 'Problem Statements', exact: true }).click());
       await expect(page.getByRole('button', { name: /Add Assignment/ })).toBeVisible();
@@ -308,7 +376,7 @@ test.describe('mentor journeys', () => {
       await action(page, 'coding-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(codingTitle));
       await action(page, 'coding-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read five integers and print their sum.'));
       await action(page, 'coding-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      await action(page, 'coding-class-assigned', () => page.getByRole('option', { name: `${createdClass!.name} (${createdClass!.classId})`, exact: true }).click());
+      await action(page, 'coding-class-assigned', () => page.getByRole('option', { name: `${problemClass.name} (${problemClass.classId})`, exact: true }).click());
       await action(page, 'coding-language-picker-opened', () => form.locator('[role="combobox"]').nth(2).click());
       await action(page, 'coding-language-python-selected', () => page.getByRole('option', { name: 'Python (3.10+)', exact: true }).click());
 
@@ -319,6 +387,9 @@ test.describe('mentor journeys', () => {
       const response = await responsePromise;
       expect(response.status()).toBe(201);
       const body = await response.json();
+      if (typeof body.problem?._id !== 'string' || !body.problem._id) {
+        throw new Error('Coding problem response did not include problem._id.');
+      }
       codingProblemId = body.problem._id;
       await expect(page.getByRole('heading', { name: 'Assignment Created & Published!', exact: true })).toBeVisible();
       await shot(page, 'mentor', 'coding-assignment-published');
@@ -347,7 +418,8 @@ test.describe('mentor journeys', () => {
       await shot(page, 'mentor', 'coding-submission-visible');
     });
 
-    await keepGoing('mentor previews and posts a database problem', async () => {
+    await keepGoing(page, 'mentor previews and posts a database problem', async () => {
+      if (!problemClass) throw new Error('Problem journey class is unavailable; database assignment needs its own class.');
       await action(page, 'new-problem-form-reset', () => page.getByRole('button', { name: '+ Post Another Problem', exact: true }).click());
       const form = page.locator('form').last();
       await action(page, 'sql-format-selected', () => form.getByRole('button', { name: /SQL Query.*Relational schema & SQL grading/ }).click());
@@ -355,7 +427,7 @@ test.describe('mentor journeys', () => {
       await action(page, 'database-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(databaseTitle));
       await action(page, 'database-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Return the engineering users from the sample class dataset.'));
       await action(page, 'database-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      await action(page, 'database-class-assigned', () => page.getByRole('option', { name: `${createdClass!.name} (${createdClass!.classId})`, exact: true }).click());
+      await action(page, 'database-class-assigned', () => page.getByRole('option', { name: `${problemClass.name} (${problemClass.classId})`, exact: true }).click());
       await action(page, 'database-csv-preview-loaded', () => page.locator('input[type="file"]').setInputFiles({
         name: 'mentor-users.csv',
         mimeType: 'text/csv',
@@ -376,7 +448,8 @@ test.describe('mentor journeys', () => {
       await shot(page, 'mentor', 'database-assignment-published');
     });
 
-    await keepGoing('mentor dashboard statistics and problem scope checks', async () => {
+    await keepGoing(page, 'mentor dashboard statistics and problem scope checks', async () => {
+      if (!problemClass) throw new Error('Problem journey class is unavailable; scoped auto-promote needs its class ID.');
       const stats = await api(page.context().request, 'GET', '/api/stats/mentor');
       expect(stats.status()).toBe(200);
       expect((await stats.json()).success).toBe(true);
@@ -396,7 +469,7 @@ test.describe('mentor journeys', () => {
         });
       }
 
-      const scoped = await api(page.context().request, 'POST', '/api/test-sessions/auto-promote', { classId: createdClass!.id });
+      const scoped = await api(page.context().request, 'POST', '/api/test-sessions/auto-promote', { classId: problemClass.id });
       expect(scoped.status()).toBe(200);
       expect((await scoped.json()).success).toBe(true);
       await shot(page, 'mentor', 'filtered-auto-promote-result');
