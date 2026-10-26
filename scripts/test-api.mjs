@@ -191,6 +191,19 @@ async function registerAndLogin({ role, email, phone, companyId }) {
   assert.equal(registration.status, 200, 'registration should succeed');
   assert.equal(registrationBody.user.role, role);
 
+  const registrationCookie = registration.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(registrationCookie, 'registration should set a session cookie');
+  const registrationMeResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: registrationCookie } });
+  assert.equal(registrationMeResponse.status, 200, 'registration session should access /api/user/me');
+  const registrationMe = (await registrationMeResponse.json()).user;
+  assert.equal(registrationMe.role, role, 'registration session should preserve the registered role');
+  if (role === 'mentor') {
+    assert.equal(registrationMe.mentorApprovalStatus, 'pending');
+    const classesResponse = await fetch(`${apiOrigin}/api/classes`, { headers: { Cookie: registrationCookie } });
+    assert.equal(classesResponse.status, 403, 'pending mentor registration session should be blocked from classes');
+    assert.equal((await classesResponse.json()).code, 'MENTOR_APPROVAL_PENDING');
+  }
+
   const login = await jsonRequest('/api/user/login', {
     profileId: registrationBody.user.profileId,
     password,
