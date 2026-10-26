@@ -359,6 +359,12 @@ async function run() {
       const body = await response.json();
       assert.equal(body.code, 'EMAIL_VERIFICATION_REQUIRED');
       assert.match(body.error, /dashboard banner/);
+      const verify = await jsonRequest('/api/user/recover-credentials/verify', {
+        email: student.email,
+        code: '123456',
+      }, { cookie: student.cookie, ip: '198.51.100.44' });
+      assert.equal(verify.status, 400);
+      assert.match((await verify.json()).error, /Invalid or expired recovery code/);
     });
     const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
     const mentorId = new mongoose.Types.ObjectId().toString();

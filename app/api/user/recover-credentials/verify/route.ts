@@ -41,6 +41,13 @@ export async function POST(request: Request) {
       credentialRecoveryExpires: { $gt: new Date() },
     });
 
+    if (user?.role === 'student' && !user.emailVerified) {
+      return NextResponse.json(
+        { success: false, error: "Invalid or expired recovery code." },
+        { status: 400 },
+      );
+    }
+
     if (!user || !user.credentialRecoveryCode || !recoveryCodeMatches(code, user.credentialRecoveryCode)) {
       return NextResponse.json(
         { success: false, error: "Invalid or expired recovery code." },
