@@ -50,13 +50,13 @@ test.describe('student journeys', () => {
 
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
     const password = 'student-journey-password-123';
-    await page.getByLabel('Full Name').fill(`Student Journey ${suffix}`);
-    await page.getByLabel('Email address').fill(`student-journey-${suffix}@university.edu`);
-    await page.getByLabel('Phone number').fill(`+1555${suffix}`);
-    await page.getByLabel('Password', { exact: true }).fill(password);
-    await page.getByLabel('Confirm Password', { exact: true }).fill(password);
-    await page.getByLabel('College / University').fill('E2E Test College');
-    await page.getByLabel('College ID / Campus code').fill('E2E_TEST_COLLEGE');
+    await page.locator('#fullName').fill(`Student Journey ${suffix}`);
+    await page.locator('#email').fill(`student-journey-${suffix}@university.edu`);
+    await page.locator('#phone').fill(`+1555${suffix}`);
+    await page.locator('#password').fill(password);
+    await page.locator('#confirmPassword').fill(password);
+    await page.locator('#collegeName').fill('E2E Test College');
+    await page.locator('#collegeId').fill('E2E_TEST_COLLEGE');
     await shot(page, 'student', 'signup-form-before-submit');
 
     const registrationResponse = page.waitForResponse((response) =>
@@ -135,7 +135,7 @@ test.describe('student journeys', () => {
     await expect(page.getByRole('heading', { name: 'Available Problems', exact: true })).toBeVisible();
     await shot(page, 'student', 'problem-statements-arrival');
 
-    const problemIdInput = page.getByLabel('Problem ID');
+    const problemIdInput = page.locator('#problemId');
     await problemIdInput.fill(e2eIds.mentorProblem);
     await expect(page.getByText('Coding problem — PYTHON', { exact: true })).toBeVisible();
     await shot(page, 'student', 'mentor-problem-open-by-id');
@@ -224,7 +224,7 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'profile-page-arrival');
 
     const updatedName = `E2E Student Updated ${randomUUID().slice(0, 6)}`;
-    await page.getByLabel('Full Name').fill(updatedName);
+    await page.locator('#username').fill(updatedName);
     await shot(page, 'student', 'profile-form-before-submit');
     const profileResponsePromise = page.waitForResponse((response) =>
       response.url().endsWith('/api/user/profile') && response.request().method() === 'PATCH',
@@ -265,8 +265,8 @@ async function loginThroughForm(page: Page): Promise<void> {
   await page.goto('/login');
   await expect(page.getByRole('heading', { name: 'Welcome Back', exact: true })).toBeVisible();
   await shot(page, 'student', 'login-page-arrival');
-  await page.getByLabel('Profile ID').fill(e2eProfiles.student);
-  await page.getByLabel('Password', { exact: true }).fill(e2ePassword);
+  await page.locator('#profileId').fill(e2eProfiles.student);
+  await page.locator('#password').fill(e2ePassword);
   await shot(page, 'student', 'login-form-before-submit');
 
   const loginResponsePromise = page.waitForResponse((response) =>
