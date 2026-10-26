@@ -103,7 +103,7 @@ export async function POST(request: Request) {
       });
     }
 
-    if (user.role === 'hiring_manager' || user.role === 'mentor') {
+    if (user.role === 'student' || user.role === 'hiring_manager' || user.role === 'mentor') {
       let verificationLink: string;
       let tokenIssuedAt: Date;
       try {

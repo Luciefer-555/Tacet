@@ -91,7 +91,7 @@ export async function sendCredentialRecoveryEmail(email: string, code: string): 
 }
 
 export async function sendVerificationEmail(email: string, verificationLink: string, role?: string): Promise<void> {
-  const roleLabel = role === 'mentor' ? 'mentor account' : 'hiring manager account';
+  const roleLabel = role === 'mentor' ? 'mentor account' : role === 'student' ? 'student account' : 'hiring manager account';
   await sendEmail({
     to: email,
     subject: `Verify your Tacet ${roleLabel}`,
