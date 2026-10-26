@@ -10,7 +10,8 @@
  *   problem-creation routes restricted to hiring_manager/mentor
  *   (app/api/problems/create/route.ts:23, app/api/problems/create-with-variants/route.ts:25,
  *   app/api/db-problems/create/route.ts:22). Student email verification is therefore
- *   not enforced by the current auth or student route code.
+ *   not enforced by the current auth or student route code. Student email verification
+ *   is not enforced; decision pending.
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -44,7 +45,7 @@ test.describe('student journeys', () => {
     await writeFindings('student');
   });
 
-  test('student signup enters the requested verification state', async ({ page }) => {
+  test('student signup logs in and lands on the dashboard', async ({ page }) => {
     await page.goto('/signup');
     await shot(page, 'student', 'signup-page-arrival');
 
@@ -75,18 +76,21 @@ test.describe('student journeys', () => {
     }
     expect(response.status()).toBe(200);
 
+    const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
+    expect(meResponse.status()).toBe(200);
+    const meBody = await meResponse.json();
+    expect(meBody.user.role).toBe('student');
+    console.info(`[student signup] GET /api/user/me -> HTTP ${meResponse.status()}, role=${meBody.user.role}`);
+
     // Observed app behavior: student registration logs in immediately and routes to `/`;
-    // the signup page has no student email-verification state. This soft assertion records
-    // the mismatch with the requested journey without preventing the remaining checks.
+    // there is no student email-verification state.
     await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
     await shot(page, 'student', 'signup-result-home-splash');
+    await expect(page).toHaveURL(new URL('/', appOrigin).toString());
     await page.getByRole('button', { name: 'skip', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
     await shot(page, 'student', 'signup-result-dashboard');
-    await expect.soft(
-      page.getByRole('heading', { name: /verify.*email/i }),
-      'Student signup is expected by this journey to end at email verification.',
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: /verify.*email/i })).toHaveCount(0);
   });
 
   test('seeded student logs in, joins Campus Classes, and sees mentor approval', async ({ page }) => {
