@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import mongoose, { type Connection } from 'mongoose';
+import { request, type Page } from '@playwright/test';
+import { appOrigin } from './env';
+import { e2eClass, e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
+import { expect, shot, test, writeFindings } from './support/fixtures';
+
+const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
+let testConnection: Connection | undefined;
+let seededStudentId = '';
+
+test.describe('student journeys', () => {
+  test.use({ journeyRole: 'student' });
+
+  test.beforeAll(async () => {
+    const testMongoUri = process.env[testMongoUriEnv];
+    if (!testMongoUri) throw new Error('Global setup did not provide the isolated E2E MongoDB URI.');
+    const databaseName = decodeURIComponent(new URL(testMongoUri).pathname.replace(/^\//, ''));
+    if (!/test/i.test(databaseName)) throw new Error(`Refusing non-test database name: ${databaseName}`);
+
+    testConnection = await mongoose.createConnection(testMongoUri).asPromise();
+    const user = await testConnection.collection('users').findOne({ profileId: e2eProfiles.student });
+    assert.ok(user, 'Global setup must seed the student account.');
+    seededStudentId = user._id.toString();
+  });
+
+  test.afterAll(async () => {
+    await testConnection?.close();
+    await writeFindings('student');
+  });
+
+  test('student signup enters the requested verification state', async ({ page }) => {
+    await page.goto('/signup');
+    await shot(page, 'student', 'signup-page-arrival');
+
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
+    const password = 'student-journey-password-123';
+    await page.getByLabel('Full Name').fill(`Student Journey ${suffix}`);
+    await page.getByLabel('Email address').fill(`student-journey-${suffix}@university.edu`);
+    await page.getByLabel('Phone number').fill(`+1555${suffix}`);
+    await page.getByLabel('Password').fill(password);
+    await page.getByLabel('Confirm Password').fill(password);
+    await page.getByLabel('College / University').fill('E2E Test College');
+    await page.getByLabel('College ID / Campus code').fill('E2E_TEST_COLLEGE');
+    await shot(page, 'student', 'signup-form-before-submit');
+
+    const registrationResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/user/register') && response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Create Account', exact: true }).click();
+    const response = await registrationResponse;
+    console.info(`[student signup] POST /api/user/register -> HTTP ${response.status()}`);
+    expect(response.status()).toBe(200);
+
+    // Observed app behavior: student registration logs in immediately and routes to `/`;
+    // the signup page has no student email-verification state. This soft assertion records
+    // the mismatch with the requested journey without preventing the remaining checks.
+    await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
+    await shot(page, 'student', 'signup-result-home-splash');
+    await page.getByRole('button', { name: 'skip', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+    await shot(page, 'student', 'signup-result-dashboard');
+    await expect.soft(
+      page.getByRole('heading', { name: /verify.*email/i }),
+      'Student signup is expected by this journey to end at email verification.',
+    ).toBeVisible();
+  });
+
+  test('seeded student logs in, joins Campus Classes, and sees mentor approval', async ({ page }) => {
+    await loginThroughForm(page);
+
+    await page.getByRole('button', { name: 'Classes', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Classes', exact: true })).toBeVisible();
+    await shot(page, 'student', 'campus-classes-arrival');
+
+    await page.getByRole('button', { name: 'Join Class', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Join a Class', exact: true })).toBeVisible();
+    await shot(page, 'student', 'join-class-form-arrival');
+    await page.getByPlaceholder('e.g. CS301-A1B2').fill(e2eClass.classId);
+    await page.getByPlaceholder('Enter class password').fill(e2eClass.password);
+    await shot(page, 'student', 'join-class-form-before-submit');
+
+    const joinResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/classes/${e2eClass.classId}/join`) && response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Submit Join Request', exact: true }).click();
+    const joinResponse = await joinResponsePromise;
+    expect(joinResponse.status()).toBe(201);
+    await expect(page.getByText(/Awaiting mentor approval/i)).toBeVisible();
+    await shot(page, 'student', 'class-request-pending');
+
+    const mentorApi = await request.newContext({ baseURL: appOrigin });
+    try {
+      const mentorLogin = await mentorApi.post('/api/user/login', {
+        data: { profileId: e2eProfiles.mentor, password: e2ePassword },
+      });
+      expect(mentorLogin.status()).toBe(200);
+      const approval = await mentorApi.post(
+        `/api/classes/${e2eClass.classId}/requests/${seededStudentId}/approve`,
+      );
+      expect(approval.status()).toBe(200);
+      expect((await approval.json()).status).toBe('approved');
+    } finally {
+      await mentorApi.dispose();
+    }
+
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+    await page.getByRole('button', { name: 'Classes', exact: true }).click();
+    await expect(page.getByText('E2E Algorithms', { exact: true })).toBeVisible();
+    await expect(page.getByText('1 Enrolled', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'class-request-approved');
+  });
+
+  test('student opens the mentor problem by ID, runs and submits a solution', async ({ page }) => {
+    await loginThroughForm(page);
+    await ensureStudentHasApprovedClass(page);
+
+    await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Available Problems', exact: true })).toBeVisible();
+    await shot(page, 'student', 'problem-statements-arrival');
+
+    const problemIdInput = page.getByLabel('Problem ID');
+    await problemIdInput.fill(e2eIds.mentorProblem);
+    await expect(page.getByText('Coding problem — PYTHON', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'mentor-problem-open-by-id');
+
+    // CodeMirror's app markup has no accessible name; use its single contenteditable editor.
+    const codeEditor = page.locator('.cm-content[contenteditable="true"]');
+    await codeEditor.fill('a, b = map(int, input().split())\nprint(a + b)');
+    await shot(page, 'student', 'coding-solution-before-run');
+
+    await page.getByRole('button', { name: 'Run Code (Visible Cases)', exact: true }).click();
+    await expect(page.getByText('Run complete: 1/1 visible test cases passed.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Test 1 — Passed ✓', { exact: true })).toBeVisible();
+    await expect(page.getByText('3', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'coding-run-success');
+
+    const submissionResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Submit Solution', exact: true }).click();
+    const submissionResponse = await submissionResponsePromise;
+    expect(submissionResponse.status()).toBe(201);
+    await expect(page.getByText('Submitted successfully!', { exact: false })).toBeVisible();
+    const mySubmissions = page.getByRole('heading', { name: 'My Submissions', exact: true }).locator('xpath=../../..');
+    await expect(mySubmissions.getByText('E2E Add Two Numbers', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'submission-visible-under-my-submissions');
+
+    const databaseProblem = await testConnection?.collection('dbproblems').findOne({ status: 'open' });
+    if (databaseProblem) {
+      await problemIdInput.fill(databaseProblem._id.toString());
+      await expect(page.getByText(/Database Query —/)).toBeVisible();
+      await shot(page, 'student', 'seeded-database-problem-open');
+    } else {
+      test.info().annotations.push({
+        type: 'optional database problem',
+        description: 'The shared e2e setup seeds no database problem, so this optional path was not available.',
+      });
+    }
+  });
+
+  test('student creates and types a plain-text note', async ({ page }) => {
+    await loginThroughForm(page);
+    await page.getByRole('link', { name: 'Notes', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();
+    await shot(page, 'student', 'notes-page-arrival');
+
+    const emptyMessage = page.getByText('No notes yet. Create one to get started.', { exact: true });
+    if (await emptyMessage.count()) await shot(page, 'student', 'notes-empty-state');
+
+    const createResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith('/api/notes') && response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'New note', exact: true }).click();
+    const createResponse = await createResponsePromise;
+    expect(createResponse.status()).toBe(201);
+    const createdNote = await createResponse.json();
+    await expect(page.getByRole('textbox', { name: 'Note content' })).toBeVisible();
+    await shot(page, 'student', 'new-note-created');
+
+    const title = `Student journey ${randomUUID().slice(0, 8)}`;
+    const content = 'Plain-text notes from the student role journey.';
+    await page.getByRole('textbox', { name: 'Note title' }).fill(title);
+    const saveResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/notes/${createdNote.note.id}`) && response.request().method() === 'PATCH',
+    );
+    await page.getByRole('textbox', { name: 'Note content' }).fill(content);
+    const saveResponse = await saveResponsePromise;
+    expect(saveResponse.ok()).toBeTruthy();
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    await expect(page.getByText(title, { exact: true })).toBeVisible();
+    await shot(page, 'student', 'note-text-saved');
+  });
+
+  test('student edits profile and logs out', async ({ page }) => {
+    await loginThroughForm(page);
+    await page.getByRole('banner').getByRole('button').filter({ hasText: 'E2E student' }).click();
+    await expect(page.getByRole('button', { name: 'Profile', exact: true })).toBeVisible();
+    await shot(page, 'student', 'profile-menu-open');
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your Profile', exact: true })).toBeVisible();
+    await shot(page, 'student', 'profile-page-arrival');
+
+    const updatedName = `E2E Student Updated ${randomUUID().slice(0, 6)}`;
+    await page.getByLabel('Full Name').fill(updatedName);
+    await shot(page, 'student', 'profile-form-before-submit');
+    const profileResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith('/api/user/profile') && response.request().method() === 'PATCH',
+    );
+    await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    const profileResponse = await profileResponsePromise;
+    expect(profileResponse.status()).toBe(200);
+    await expect(page.getByText('Profile saved successfully.', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'profile-saved');
+
+    await page.getByRole('banner').getByRole('button').filter({ hasText: updatedName }).click();
+    await shot(page, 'student', 'logout-menu-open');
+    await page.getByRole('button', { name: 'Log Out', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Log In', exact: true })).toBeVisible();
+    const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
+    expect(meResponse.status()).toBe(401);
+    await shot(page, 'student', 'logged-out-home');
+  });
+
+  test('student sees student surfaces and is denied mentor and hiring-manager APIs', async ({ page }) => {
+    await loginThroughForm(page);
+    await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Available Problems', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Submit a Solution', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Add Assignment|Add Problem/ })).toHaveCount(0);
+    await shot(page, 'student', 'student-problem-statements-role-view');
+
+    for (const role of ['mentor', 'hiring-manager'] as const) {
+      const response = await page.context().request.get(`${appOrigin}/api/stats/${role}`);
+      expect(response.status(), `${role} stats must be role protected`).toBe(403);
+      console.info(`[student access] GET /api/stats/${role} -> HTTP ${response.status()}`);
+      await shot(page, 'student', `${role}-surface-denied`);
+    }
+  });
+});
+
+async function loginThroughForm(page: Page): Promise<void> {
+  await page.goto('/login');
+  await expect(page.getByRole('heading', { name: 'Welcome Back', exact: true })).toBeVisible();
+  await shot(page, 'student', 'login-page-arrival');
+  await page.getByLabel('Profile ID').fill(e2eProfiles.student);
+  await page.getByLabel('Password').fill(e2ePassword);
+  await shot(page, 'student', 'login-form-before-submit');
+
+  const loginResponsePromise = page.waitForResponse((response) =>
+    response.url().endsWith('/api/user/login') && response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Log In', exact: true }).click();
+  const loginResponse = await loginResponsePromise;
+  expect(loginResponse.status()).toBe(200);
+  const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
+  expect(meResponse.status()).toBe(200);
+
+  await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
+  await shot(page, 'student', 'dashboard-splash-arrival');
+  await page.getByRole('button', { name: 'skip', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+  await shot(page, 'student', 'dashboard-arrival');
+}
+
+async function ensureStudentHasApprovedClass(page: Page): Promise<void> {
+  const classesResponse = await page.context().request.get(`${appOrigin}/api/classes`);
+  expect(classesResponse.status()).toBe(200);
+  const classesBody = await classesResponse.json();
+  if (classesBody.classes?.some((classItem: { classId: string }) => classItem.classId === e2eClass.classId)) return;
+
+  const joinResponse = await page.context().request.post(`${appOrigin}/api/classes/${e2eClass.classId}/join`, {
+    data: { password: e2eClass.password },
+  });
+  expect([200, 201]).toContain(joinResponse.status());
+  const joinBody = await joinResponse.json();
+  if (joinBody.status === 'approved') return;
+
+  const mentorApi = await request.newContext({ baseURL: appOrigin });
+  try {
+    const mentorLogin = await mentorApi.post('/api/user/login', {
+      data: { profileId: e2eProfiles.mentor, password: e2ePassword },
+    });
+    expect(mentorLogin.status()).toBe(200);
+    const approval = await mentorApi.post(
+      `/api/classes/${e2eClass.classId}/requests/${seededStudentId}/approve`,
+    );
+    expect(approval.status()).toBe(200);
+  } finally {
+    await mentorApi.dispose();
+  }
+}
