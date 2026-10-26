@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
-import { request, type APIRequestContext, type APIResponse, type Page } from '@playwright/test';
+import { request, type APIRequestContext, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
@@ -41,6 +41,26 @@ async function api(
 async function action(page: Page, name: string, run: () => Promise<unknown>): Promise<void> {
   await run();
   await shot(page, 'mentor', name);
+}
+
+async function expectVisibleWithContainerText(locator: Locator, container: Locator, description: string): Promise<void> {
+  try {
+    await expect(locator).toBeVisible();
+  } catch (error) {
+    const visibleText = await container.innerText().catch(() => '<container text unavailable>');
+    console.error(`[mentor selector] ${description} not found. Container text:\n${visibleText}`);
+    throw error;
+  }
+}
+
+function membershipRequestsPanel(page: Page, className: string): Locator {
+  return page.locator('.fixed.inset-0.z-50').filter({
+    has: page.getByRole('heading', { name: `Membership Requests: ${className}`, exact: true }),
+  });
+}
+
+function pendingStudentRow(panel: Locator, name: string): Locator {
+  return panel.locator('div.rounded-xl.border').filter({ has: panel.getByText(name, { exact: false }) });
 }
 
 async function finishDashboardSplash(page: Page): Promise<void> {
@@ -283,10 +303,14 @@ test.describe('mentor journeys', () => {
 
       await keepGoing(page, 'mentor reviews and decides the pending requests', async () => {
         const pendingRequestsButton = classCard.getByRole('button', { name: '2 Pending Requests', exact: true });
-        await expect(pendingRequestsButton).toBeVisible();
+        await expectVisibleWithContainerText(pendingRequestsButton, classCard, '2 Pending Requests class-card button');
         await action(page, 'pending-requests-opened', () => pendingRequestsButton.click());
-        await expect(page.getByText('E2E student A', { exact: true })).toBeVisible();
-        await expect(page.getByText('E2E student B', { exact: true })).toBeVisible();
+        const requestsPanel = membershipRequestsPanel(page, createdClass!.name);
+        await expectVisibleWithContainerText(requestsPanel, page.locator('body'), 'membership requests panel');
+        const studentARow = pendingStudentRow(requestsPanel, 'E2E student A');
+        const studentBRow = pendingStudentRow(requestsPanel, 'E2E student B');
+        await expectVisibleWithContainerText(studentARow, requestsPanel, 'pending row for E2E student A');
+        await expectVisibleWithContainerText(studentBRow, requestsPanel, 'pending row for E2E student B');
         await shot(page, 'mentor', 'seeded-join-requests-visible');
 
         // App bug: pending request rows offer Overview, but the overview route requires
@@ -296,19 +320,16 @@ test.describe('mentor journeys', () => {
           description: 'Pending request Overview is offered by the UI, but the overview API returns 404 until the student is approved.',
         });
         const overview = page.waitForResponse((item) => item.url().includes('/students/') && item.url().endsWith('/overview'));
-        const studentBRow = page.getByText('E2E student B', { exact: true }).locator('xpath=../../..');
         await action(page, 'pending-student-overview-clicked', () => studentBRow.getByRole('button', { name: 'Overview', exact: true }).click());
         expect((await overview).status()).toBe(404);
         await expect(page.getByText('Failed to load student class overview.', { exact: true })).toBeVisible();
         await shot(page, 'mentor', 'pending-student-overview-404');
         await action(page, 'pending-overview-error-closed', () => page.locator('.fixed.inset-0.z-50').last().getByRole('button').first().click());
 
-        const refreshedStudentBRow = page.getByText('E2E student B', { exact: true }).locator('xpath=../../..');
-        await action(page, 'student-b-approved', () => refreshedStudentBRow.getByRole('button', { name: 'Approve', exact: true }).click());
+        await action(page, 'student-b-approved', () => studentBRow.getByRole('button', { name: 'Approve', exact: true }).click());
         await expect(page.getByText('Student successfully approved.', { exact: true })).toBeVisible();
         await shot(page, 'mentor', 'student-b-approved-result');
 
-        const studentARow = page.getByText('E2E student A', { exact: true }).locator('xpath=../../..');
         await action(page, 'student-a-rejected', () => studentARow.getByRole('button', { name: 'Reject', exact: true }).click());
         await expect(page.getByText('Student successfully rejectd.', { exact: true })).toBeVisible();
         await shot(page, 'mentor', 'student-a-rejected-result');
@@ -326,11 +347,17 @@ test.describe('mentor journeys', () => {
         const refreshedCard = page.locator('div.rounded-2xl.border').filter({
           has: page.getByRole('heading', { name: createdClass!.name, exact: true }),
         });
-        await expect(refreshedCard.getByRole('button', { name: '1 Pending Requests', exact: true })).toBeVisible();
+        const refreshedPendingRequestsButton = refreshedCard.getByRole('button', { name: '1 Pending Requests', exact: true });
+        await expectVisibleWithContainerText(refreshedPendingRequestsButton, refreshedCard, '1 Pending Requests class-card button');
         await shot(page, 'mentor', 'class-card-before-approve-all');
-        await action(page, 'roster-reopened', () => refreshedCard.getByRole('button', { name: '1 Pending Requests', exact: true }).click());
-        await expect(page.getByText('E2E student A', { exact: true })).toBeVisible();
-        await action(page, 'all-pending-requests-approved', () => page.getByRole('button', { name: 'Approve All (1)', exact: true }).click());
+        await action(page, 'roster-reopened-for-approve-all', () => refreshedPendingRequestsButton.click());
+        const updatedRequestsPanel = membershipRequestsPanel(page, createdClass!.name);
+        await expectVisibleWithContainerText(updatedRequestsPanel, page.locator('body'), 'membership requests panel for approve-all');
+        const reRequestedStudentRow = pendingStudentRow(updatedRequestsPanel, 'E2E student A');
+        await expectVisibleWithContainerText(reRequestedStudentRow, updatedRequestsPanel, 're-requested E2E student A row');
+        const approveAll = updatedRequestsPanel.getByRole('button', { name: 'Approve All (1)', exact: true });
+        await expectVisibleWithContainerText(approveAll, updatedRequestsPanel, 'Approve All (1) button');
+        await action(page, 'all-pending-requests-approved', () => approveAll.click());
         await expect(page.getByText('Approved 1 students!', { exact: true })).toBeVisible();
         await shot(page, 'mentor', 'approve-all-result');
 
@@ -392,7 +419,11 @@ test.describe('mentor journeys', () => {
       await action(page, 'coding-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(codingTitle));
       await action(page, 'coding-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read five integers and print their sum.'));
       await action(page, 'coding-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      await action(page, 'coding-class-assigned', () => page.getByRole('option', { name: new RegExp(problemClass.classId) }).click());
+      const codingPicker = page.locator('[data-slot="select-content"][data-state="open"]');
+      const codingClassOption = codingPicker.getByRole('option').filter({ hasText: problemClass.name });
+      await expectVisibleWithContainerText(codingPicker, page.locator('body'), 'open coding class picker');
+      await expectVisibleWithContainerText(codingClassOption, codingPicker, `coding class option containing ${problemClass.name}`);
+      await action(page, 'coding-class-assigned', () => codingClassOption.click());
       await action(page, 'coding-language-picker-opened', () => form.locator('[role="combobox"]').nth(2).click());
       await action(page, 'coding-language-python-selected', () => page.getByRole('option', { name: 'Python (3.10+)', exact: true }).click());
 
@@ -443,7 +474,11 @@ test.describe('mentor journeys', () => {
       await action(page, 'database-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(databaseTitle));
       await action(page, 'database-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Return the engineering users from the sample class dataset.'));
       await action(page, 'database-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      await action(page, 'database-class-assigned', () => page.getByRole('option', { name: new RegExp(problemClass.classId) }).click());
+      const databasePicker = page.locator('[data-slot="select-content"][data-state="open"]');
+      const databaseClassOption = databasePicker.getByRole('option').filter({ hasText: problemClass.name });
+      await expectVisibleWithContainerText(databasePicker, page.locator('body'), 'open database class picker');
+      await expectVisibleWithContainerText(databaseClassOption, databasePicker, `database class option containing ${problemClass.name}`);
+      await action(page, 'database-class-assigned', () => databaseClassOption.click());
       await action(page, 'database-csv-preview-loaded', () => page.locator('input[type="file"]').setInputFiles({
         name: 'mentor-users.csv',
         mimeType: 'text/csv',
