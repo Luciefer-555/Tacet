@@ -8,12 +8,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Eye, EyeOff, GraduationCap, Briefcase, Sparkles } from "lucide-react"
+import { Check, Copy, Eye, EyeOff, GraduationCap, Briefcase, Sparkles } from "lucide-react"
 import Logo from "@/components/logo"
 import { Rise, Morph } from "cube-motion/react"
 
 type Status = { kind: "error" | "success"; message: string } | null
 type SupportedRole = "student" | "hiring_manager" | "mentor"
+type CreatedAccount = { profileId: string; role: SupportedRole; message?: string }
 
 const ROLE_MESSAGES: Record<SupportedRole, Array<{ headline: string; subtext: string }>> = {
   student: [
@@ -149,6 +150,8 @@ export default function SignupPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [status, setStatus] = useState<Status>(null)
+  const [createdAccount, setCreatedAccount] = useState<CreatedAccount | null>(null)
+  const [copiedProfileId, setCopiedProfileId] = useState(false)
 
   const { login } = useAuth()
   const router = useRouter()
@@ -160,6 +163,16 @@ export default function SignupPage() {
 
   const handleYearChange = (value: string) => {
     setFormData((prev) => ({ ...prev, year: value }))
+  }
+
+  const handleCopyProfileId = async () => {
+    if (!createdAccount) return
+    try {
+      await navigator.clipboard.writeText(createdAccount.profileId)
+      setCopiedProfileId(true)
+    } catch {
+      setStatus({ kind: "error", message: "Could not copy the Profile ID. Please select and copy it manually." })
+    }
   }
 
   const handleSignup = async (e: React.FormEvent) => {
@@ -227,14 +240,70 @@ export default function SignupPage() {
       }
 
       login(json.user)
-      setStatus({ kind: "success", message: `Account created! Your profile ID is ${json.user.profileId}.` })
-      router.push("/")
+      setStatus(null)
+      setCreatedAccount({
+        profileId: json.user.profileId,
+        role: selectedRole,
+        ...(typeof json.message === "string" ? { message: json.message } : {}),
+      })
     } catch (error) {
       console.error("Signup failed", error)
       setStatus({ kind: "error", message: error instanceof Error ? error.message : "An unexpected error occurred." })
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (createdAccount) {
+    return (
+      <main className="dark flex min-h-screen items-center justify-center bg-zinc-950 px-6 py-12 text-white">
+        <section className="w-full max-w-xl space-y-7 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 text-center shadow-xl sm:p-12">
+          <div className="space-y-2">
+            <h1 className="text-3xl font-semibold tracking-tight">Account created</h1>
+            <p className="text-sm text-zinc-300">Your Tacet account is ready.</p>
+          </div>
+
+          {createdAccount.role === "mentor" && (
+            <p className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+              Your mentor account is awaiting approval.
+            </p>
+          )}
+          {createdAccount.role === "hiring_manager" && (
+            <p className="rounded-xl border border-blue-400/30 bg-blue-400/10 px-4 py-3 text-sm text-blue-100">
+              Email verification is required before you can post.
+            </p>
+          )}
+          {createdAccount.message && (
+            <p role="alert" className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+              {createdAccount.message}
+            </p>
+          )}
+          {status?.kind === "error" && (
+            <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+              {status.message}
+            </p>
+          )}
+
+          <div className="space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Your Profile ID</p>
+            <div className="flex flex-col items-center justify-center gap-4 rounded-xl border border-zinc-700 bg-zinc-950/70 p-5 sm:flex-row">
+              <p className="break-all font-mono text-3xl font-semibold tracking-wider text-white">
+                {createdAccount.profileId}
+              </p>
+              <Button type="button" variant="outline" onClick={handleCopyProfileId}>
+                {copiedProfileId ? <Check className="mr-2 size-4" /> : <Copy className="mr-2 size-4" />}
+                {copiedProfileId ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <p className="text-sm text-zinc-300">You’ll need this Profile ID to log in.</p>
+          </div>
+
+          <Button type="button" className="w-full" onClick={() => router.push("/")}>
+            Continue
+          </Button>
+        </section>
+      </main>
+    )
   }
 
   return (
