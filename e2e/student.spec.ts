@@ -75,19 +75,24 @@ test.describe('student journeys', () => {
       });
     }
     expect(response.status()).toBe(200);
+    const registrationBody = await response.json();
+    const profileId = registrationBody.user.profileId as string;
 
-    // Observed app behavior: student registration logs in immediately and routes to `/`;
-    // there is no student email-verification state.
+    await expect(page.getByRole('heading', { name: 'Account created', exact: true })).toBeVisible();
+    expect(profileId).toMatch(/^tacet@[A-Z]{3}\d{3}$/);
+    await expect(page.getByText(profileId, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
+    await expect(page.getByText('You’ll need this Profile ID to log in.', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'signup-account-created-profile-id');
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page).toHaveURL(new URL('/', appOrigin).toString());
     await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
     await shot(page, 'student', 'signup-result-home-splash');
-    await expect(page).toHaveURL(new URL('/', appOrigin).toString());
     await page.getByRole('button', { name: 'skip', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
     await shot(page, 'student', 'signup-result-dashboard');
     await expect(page.getByRole('heading', { name: /verify.*email/i })).toHaveCount(0);
 
-    // App bug: signup does not establish a server session. The client redirects to
-    // the dashboard, but registration never sets the session cookie required by /me.
     const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
     if (meResponse.status() !== 200) {
       const responseBody = await meResponse.text();

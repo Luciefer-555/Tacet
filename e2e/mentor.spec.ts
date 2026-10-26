@@ -142,17 +142,27 @@ test.describe('mentor journeys', () => {
       expect(body.user.role).toBe('mentor');
       expect(body.user.mentorApprovalStatus).toBe('pending');
       mentorProfileId = body.user.profileId;
+      expect(mentorProfileId).toMatch(/^tacet@[A-Z]{3}\d{3}$/);
+      const registrationMe = await api(page.context().request, 'GET', '/api/user/me');
+      expect(registrationMe.status()).toBe(200);
+      const registeredUser = (await registrationMe.json()).user;
+      expect(registeredUser.role).toBe('mentor');
+      expect(registeredUser.mentorApprovalStatus).toBe('pending');
 
+      await expect(page.getByRole('heading', { name: 'Account created', exact: true })).toBeVisible();
+      await expect(page.getByText(mentorProfileId, { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
+      await expect(page.getByText('You’ll need this Profile ID to log in.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Your mentor account is awaiting approval.', { exact: true })).toBeVisible();
+      await shot(page, 'mentor', 'signup-account-created-profile-id');
+      await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
+      await action(page, 'signup-continue-clicked', () => page.getByRole('button', { name: 'Continue', exact: true }).click());
+      await expect(page).toHaveURL(new URL('/', appOrigin).toString());
       await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
       await shot(page, 'mentor', 'pending-approval-screen');
-      await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
       await action(page, 'pending-signup-page-reloaded', () => page.reload());
-      await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
-      await shot(page, 'mentor', 'pending-signup-reload-splash');
-      await action(page, 'pending-signup-reload-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
-      await expect(page.getByRole('link', { name: 'Log In', exact: true })).toBeVisible();
-      console.info(`[mentor signup] page after reload: ${(await page.locator('body').innerText()).slice(0, 500)}`);
-      await shot(page, 'mentor', 'pending-signup-after-reload-logged-out-home');
+      await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
+      await shot(page, 'mentor', 'pending-signup-reload-awaiting-approval');
     });
 
     if (mentorProfileId) {
