@@ -8,6 +8,7 @@ type Finding = { type: string; pageUrl: string; detail: string; status?: number 
 const findings = new Map<string, Finding[]>();
 const watchedPages = new WeakSet<Page>();
 const screenshotCounts = new Map<string, number>();
+const responseAttachments = new WeakMap<Page, Promise<void>[]>();
 
 function addFinding(role: string, finding: Finding): void {
   const roleFindings = findings.get(role) ?? [];
@@ -18,12 +19,26 @@ function addFinding(role: string, finding: Finding): void {
 export function watchPage(page: Page, role: string): void {
   if (watchedPages.has(page)) return;
   watchedPages.add(page);
+  const attachments = responseAttachments.get(page) ?? [];
+  responseAttachments.set(page, attachments);
   page.on('console', (message) => {
     if (message.type() === 'error') addFinding(role, { type: 'Console error', pageUrl: page.url(), detail: message.text() });
   });
   page.on('pageerror', (error) => addFinding(role, { type: 'Page error', pageUrl: page.url(), detail: error.message }));
   page.on('response', (response) => {
     if (response.status() >= 400) {
+      const artifact = (async () => {
+        const body = await response.text().catch(() => '<response body unavailable>');
+        console.error(`[e2e response] ${response.request().method()} ${response.url()} -> HTTP ${response.status()}: ${body}`);
+        const name = response.url().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(-90) || 'request';
+        await test.info().attach(`http-${response.status()}-${name}.txt`, {
+          body: Buffer.from(body),
+          contentType: response.headers()['content-type'] ?? 'text/plain',
+        });
+      })().catch((error: unknown) => {
+        console.error(`[e2e response] Could not attach HTTP ${response.status()} body: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      attachments.push(artifact);
       addFinding(role, {
         type: 'HTTP response',
         pageUrl: page.url(),
@@ -72,6 +87,7 @@ export const test = base.extend<JourneyFixtures>({
   context: async ({ context, journeyRole }, use) => {
     await watchContext(context, journeyRole);
     await use(context);
+    await Promise.all(context.pages().flatMap((page) => responseAttachments.get(page) ?? []));
     const serverErrors = (findings.get(journeyRole) ?? []).filter((finding) => (finding.status ?? 0) >= 500);
     expect(serverErrors, `Unexpected 5xx response(s) recorded for ${journeyRole}`).toEqual([]);
   },
