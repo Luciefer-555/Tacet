@@ -92,11 +92,12 @@ async function loginThroughForm(page: Page, profileId: string): Promise<void> {
   await shot(page, 'mentor', 'login-page-arrival');
   await action(page, 'login-profile-id-filled', () => page.locator('#profileId').fill(profileId));
   await action(page, 'login-password-filled', () => page.locator('#password').fill(e2ePassword));
-  const responsePromise = page.waitForResponse((response) =>
-    response.url().endsWith('/api/user/login') && response.request().method() === 'POST',
-  );
-  await action(page, 'login-submit-clicked', () => page.getByRole('button', { name: 'Log In', exact: true }).click());
-  const response = await responsePromise;
+  const [response] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.url().endsWith('/api/user/login') && response.request().method() === 'POST',
+    ),
+    action(page, 'login-submit-clicked', () => page.getByRole('button', { name: 'Log In', exact: true }).click()),
+  ]);
   expect(response.status()).toBe(200);
   const me = await api(page.context().request, 'GET', '/api/user/me');
   expect(me.status()).toBe(200);
@@ -316,18 +317,9 @@ test.describe('mentor journeys', () => {
         await expectVisibleWithContainerText(studentBRow, modal, 'pending row for e2e-student-b@example.test');
         await shot(page, 'mentor', 'seeded-join-requests-visible');
 
-        // App bug: pending request rows offer Overview, but the overview route requires
-        // approved membership. Record the real 404 and continue with the decisions.
-        test.info().annotations.push({
-          type: 'app-bug',
-          description: 'Pending request Overview is offered by the UI, but the overview API returns 404 until the student is approved.',
-        });
-        const overview = page.waitForResponse((item) => item.url().includes('/students/') && item.url().endsWith('/overview'));
-        await action(page, 'pending-student-overview-clicked', () => studentBRow.getByRole('button', { name: 'Overview', exact: true }).click());
-        expect((await overview).status()).toBe(404);
-        await expect(page.getByText('Failed to load student class overview.', { exact: true })).toBeVisible();
-        await shot(page, 'mentor', 'pending-student-overview-404');
-        await action(page, 'pending-overview-error-closed', () => page.locator('.fixed.inset-0.z-50').last().getByRole('button').first().click());
+        await expect(studentARow.getByRole('button', { name: 'Overview', exact: true })).toHaveCount(0);
+        await expect(studentBRow.getByRole('button', { name: 'Overview', exact: true })).toHaveCount(0);
+        await shot(page, 'mentor', 'pending-overview-not-offered');
 
         await action(page, 'student-b-approved', () => studentBRow.getByRole('button', { name: 'Approve', exact: true }).click());
         await expect(page.getByText('Student successfully approved.', { exact: true })).toBeVisible();
@@ -421,9 +413,13 @@ test.describe('mentor journeys', () => {
       const codingTitle = `E2E Mentor Coding ${randomUUID().slice(0, 6)}`;
       await action(page, 'coding-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(codingTitle));
       await action(page, 'coding-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read five integers and print their sum.'));
-      await action(page, 'coding-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      const codingPicker = page.locator('[data-slot="select-content"][data-state="open"]');
-      const codingClassOption = codingPicker.getByRole('option').filter({ hasText: problemClass.name });
+      const codingClassTrigger = form.getByText('Assign to Class (Optional)', { exact: true }).locator('..').getByRole('combobox');
+      await action(page, 'coding-class-picker-opened', () => codingClassTrigger.click());
+      const codingPicker = page.getByRole('listbox');
+      const codingClassOption = codingPicker.getByRole('option', {
+        name: `${problemClass.name} (${problemClass.classId})`,
+        exact: true,
+      });
       await expectVisibleWithContainerText(codingPicker, page.locator('body'), 'open coding class picker');
       await expectVisibleWithContainerText(codingClassOption, codingPicker, `coding class option containing ${problemClass.name}`);
       await action(page, 'coding-class-assigned', () => codingClassOption.click());
@@ -476,9 +472,13 @@ test.describe('mentor journeys', () => {
       const databaseTitle = `E2E Mentor SQL ${randomUUID().slice(0, 6)}`;
       await action(page, 'database-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(databaseTitle));
       await action(page, 'database-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Return the engineering users from the sample class dataset.'));
-      await action(page, 'database-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      const databasePicker = page.locator('[data-slot="select-content"][data-state="open"]');
-      const databaseClassOption = databasePicker.getByRole('option').filter({ hasText: problemClass.name });
+      const databaseClassTrigger = form.getByText('Assign to Class (Optional)', { exact: true }).locator('..').getByRole('combobox');
+      await action(page, 'database-class-picker-opened', () => databaseClassTrigger.click());
+      const databasePicker = page.getByRole('listbox');
+      const databaseClassOption = databasePicker.getByRole('option', {
+        name: `${problemClass.name} (${problemClass.classId})`,
+        exact: true,
+      });
       await expectVisibleWithContainerText(databasePicker, page.locator('body'), 'open database class picker');
       await expectVisibleWithContainerText(databaseClassOption, databasePicker, `database class option containing ${problemClass.name}`);
       await action(page, 'database-class-assigned', () => databaseClassOption.click());

@@ -527,14 +527,6 @@ export function MentorClassesSection() {
                     <div className="flex items-center gap-2 shrink-0">
                       <Button
                         size="sm"
-                        variant="ghost"
-                        onClick={() => openStudentOverview(activeRequestsClass.classId, r.studentId)}
-                        className="text-xs text-[#3F3FF3] hover:text-[#3F3FF3] hover:bg-[#3F3FF3]/10 h-8 px-2"
-                      >
-                        Overview
-                      </Button>
-                      <Button
-                        size="sm"
                         variant="outline"
                         onClick={() => handleDecision(r.studentId, "reject")}
                         disabled={processingStudentId === r.studentId}
