@@ -37,12 +37,13 @@ export async function POST(_req: Request) {
       );
     }
 
-    const token = await createVerificationToken(String((user as any)._id));
+    const tokenIssuedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const token = await createVerificationToken(String((user as any)._id), tokenIssuedAt);
     const verificationLink = `${getAppBaseUrl()}/verify-email?token=${token}`;
 
     await sendVerificationEmail(user.email, verificationLink);
 
-    user.emailVerificationTokenIssuedAt = new Date();
+    user.emailVerificationTokenIssuedAt = tokenIssuedAt;
     await user.save();
 
     return NextResponse.json({ success: true, message: 'Verification email sent.' });

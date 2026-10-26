@@ -97,16 +97,19 @@ export async function POST(request: Request) {
 
     if (user.role === 'hiring_manager' || user.role === 'mentor') {
       let verificationLink: string;
+      let tokenIssuedAt: Date;
       try {
-        const token = await createVerificationToken(String((user as any)._id));
+        tokenIssuedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+        const token = await createVerificationToken(String((user as any)._id), tokenIssuedAt);
         verificationLink = `${getAppBaseUrl()}/verify-email?token=${token}`;
         await sendVerificationEmail(user.email, verificationLink, user.role);
       } catch {
         console.error('Signup verification email could not be delivered.');
         verificationLink = '';
+        tokenIssuedAt = new Date(0);
       }
       if (verificationLink) {
-        user.emailVerificationTokenIssuedAt = new Date();
+        user.emailVerificationTokenIssuedAt = tokenIssuedAt;
         await user.save();
       }
     }

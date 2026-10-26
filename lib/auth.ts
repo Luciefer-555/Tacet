@@ -29,12 +29,13 @@ export interface SessionPayload {
 interface VerificationTokenPayload {
   userId: string;
   purpose: 'email_verification';
+  iat?: number;
 }
 
-export async function createVerificationToken(userId: string): Promise<string> {
+export async function createVerificationToken(userId: string, issuedAt = new Date()): Promise<string> {
   const token = await new SignJWT({ userId, purpose: 'email_verification' })
     .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
+    .setIssuedAt(Math.floor(issuedAt.getTime() / 1000))
     .setExpirationTime('24h')
     .sign(getJwtSecret());
   return token;

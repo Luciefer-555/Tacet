@@ -7,6 +7,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
 import { sendCredentialRecoveryEmail } from "@/lib/email";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
+import { hashRecoveryCode } from "@/lib/emailSecurity";
 
 export const runtime = "nodejs";
 
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
 
     try {
       const recoveryCode = randomInt(100000, 999999).toString();
-      user.credentialRecoveryCode = recoveryCode;
+      user.credentialRecoveryCode = hashRecoveryCode(recoveryCode);
       user.credentialRecoveryExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
       await user.save();
       await sendCredentialRecoveryEmail(user.email, recoveryCode);

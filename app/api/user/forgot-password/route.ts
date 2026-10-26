@@ -7,6 +7,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
 import { getAppBaseUrl, sendPasswordResetEmail } from "@/lib/email";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
+import { hashResetToken } from "@/lib/emailSecurity";
 
 export const runtime = "nodejs";
 
@@ -57,7 +58,7 @@ export async function POST(request: Request) {
     }
     const resetToken = randomBytes(32).toString("hex");
     const resetLink = `${resetBaseUrl}/reset-password?token=${resetToken}`;
-    user.passwordResetToken = resetToken;
+    user.passwordResetToken = hashResetToken(resetToken);
     user.passwordResetExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
     await user.save();
 
