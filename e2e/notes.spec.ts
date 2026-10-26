@@ -90,18 +90,35 @@ function noteRow(page: Page, title: string) {
   return page.getByRole('listitem').filter({ hasText: title });
 }
 
-test('signup UI: student role reports its registration API status', async ({ page }) => {
-  await submitSignup(page, 'student');
+test('signup UI: student sees the account-created ID and continues with a session', async ({ page }) => {
+  const body = await submitSignup(page, 'student');
+  const profileId = body.user.profileId as string;
+  expect(profileId).toMatch(/^tacet@[A-Z]{3}\d{3}$/);
+  await expect(page.getByRole('heading', { name: 'Account created', exact: true })).toBeVisible();
+  await expect(page.getByText(profileId, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
+  await expect(page.getByText('You’ll need this Profile ID to log in.', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/signup$/);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page).toHaveURL(new URL('/', appOrigin).toString());
 });
 
 test('signup UI: hiring manager role reports its registration API status', async ({ page }) => {
   await submitSignup(page, 'hiring_manager');
+  await expect(page.getByRole('heading', { name: 'Account created', exact: true })).toBeVisible();
+  await expect(page.getByText('Email verification is required before you can post.', { exact: true })).toBeVisible();
 });
 
-test('signup UI: mentor role registers pending and sees approval status', async ({ page }) => {
+test('signup UI: mentor registration establishes a pending session that survives reload', async ({ page }) => {
   await submitSignup(page, 'mentor');
-  await expect(page.getByRole('heading', { name: 'Awaiting approval' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Account created', exact: true })).toBeVisible();
+  await expect(page.getByText('Your mentor account is awaiting approval.', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page).toHaveURL(new URL('/', appOrigin).toString());
+  await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
 });
 
 async function submitSignup(page: Page, role: SeededUser['role']) {
@@ -114,19 +131,19 @@ async function submitSignup(page: Page, role: SeededUser['role']) {
   await page.getByRole('button', { name: roleButton }).click();
 
   const suffix = randomUUID().slice(0, 8);
-  await page.getByLabel(/Full Name/).fill(`E2E Signup ${role} ${suffix}`);
-  await page.getByLabel(/Email address/).fill(role === 'student'
+  await page.locator('#fullName').fill(`E2E Signup ${role} ${suffix}`);
+  await page.locator('#email').fill(role === 'student'
     ? `signup-${suffix}@university.edu`
     : `signup-${role}-${suffix}@example.test`);
-  await page.getByLabel(/Phone number/).fill(`+1555${Date.now()}${Math.floor(Math.random() * 1000)}`);
-  await page.getByLabel(/^Password/).fill(password);
-  await page.getByLabel(/Confirm Password/).fill(password);
+  await page.locator('#phone').fill(`+1555${Date.now()}${Math.floor(Math.random() * 1000)}`);
+  await page.locator('#password').fill(password);
+  await page.locator('#confirmPassword').fill(password);
 
   if (role === 'hiring_manager') {
-    await page.getByLabel(/Company \/ Organization Name/).fill(`E2E Company ${suffix}`);
+    await page.locator('#companyName').fill(`E2E Company ${suffix}`);
   } else {
-    await page.getByLabel(/College \/ University/).fill('E2E University');
-    await page.getByLabel(/College ID \/ Campus code/).fill('E2E_TEST_COLLEGE');
+    await page.locator('#collegeName').fill('E2E University');
+    await page.locator('#collegeId').fill('E2E_TEST_COLLEGE');
   }
 
   const registrationResponse = page.waitForResponse((response) =>
@@ -135,11 +152,34 @@ async function submitSignup(page: Page, role: SeededUser['role']) {
   await page.getByRole('button', { name: 'Create Account', exact: true }).click();
   const response = await registrationResponse;
   const status = response.status();
-  const body = await response.json();
   console.info(`[signup] ${role}: POST /api/user/register -> HTTP ${status}`);
   test.info().annotations.push({ type: 'signup-api-status', description: `${role}: HTTP ${status}` });
+  if (status < 200 || status >= 300) {
+    const responseBody = await response.text();
+    console.error(`[signup] ${role} registration response body: ${responseBody}`);
+    await test.info().attach(`signup-${role}-registration-error.txt`, {
+      body: Buffer.from(responseBody),
+      contentType: response.headers()['content-type'] ?? 'text/plain',
+    });
+  }
   expect(status, `${role} signup API status was HTTP ${status}`).toBe(200);
+  const body = await response.json();
   if (role === 'mentor') expect(body.user.mentorApprovalStatus).toBe('pending');
+
+  const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`, { timeout: 10_000 });
+  if (meResponse.status() !== 200) {
+    const responseBody = await meResponse.text();
+    console.error(`[signup] ${role} GET /api/user/me -> HTTP ${meResponse.status()}: ${responseBody}`);
+    await test.info().attach(`signup-${role}-session-error.txt`, {
+      body: Buffer.from(responseBody),
+      contentType: meResponse.headers()['content-type'] ?? 'text/plain',
+    });
+  }
+  expect(meResponse.status()).toBe(200);
+  const me = (await meResponse.json()).user;
+  expect(me.role).toBe(role);
+  if (role === 'mentor') expect(me.mentorApprovalStatus).toBe('pending');
+  return body;
 }
 
 test('login UI accepts the seeded student credentials', async ({ page }) => {
