@@ -24,14 +24,18 @@ export default function EmailVerificationBanner() {
 
   useEffect(() => {
     if (!cooldownUntil) return
+    let timer: number | undefined
     const update = () => {
       const remaining = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000))
       setSecondsLeft(remaining)
-      if (!remaining && state === "cooldown") setState(null)
+      if (!remaining) {
+        if (timer !== undefined) window.clearInterval(timer)
+        if (state === "cooldown") setState(null)
+      }
     }
     update()
-    const timer = window.setInterval(update, 1000)
-    return () => window.clearInterval(timer)
+    timer = window.setInterval(update, 1000)
+    return () => { if (timer !== undefined) window.clearInterval(timer) }
   }, [cooldownUntil, state])
 
   if (dismissed !== false || user?.role !== "student" || user.emailVerified !== false) return null
