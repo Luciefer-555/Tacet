@@ -52,7 +52,7 @@ test.describe('student journeys', () => {
     const password = 'student-journey-password-123';
     await page.locator('#fullName').fill(`Student Journey ${suffix}`);
     await page.locator('#email').fill(`student-journey-${suffix}@university.edu`);
-    await page.locator('#phone').fill(`+1555${suffix}`);
+    await page.locator('#phone').fill(`+1 555 123-${Math.floor(1000 + Math.random() * 9000)}`);
     await page.locator('#password').fill(password);
     await page.locator('#confirmPassword').fill(password);
     await page.locator('#collegeName').fill('E2E Test College');
@@ -65,6 +65,14 @@ test.describe('student journeys', () => {
     await page.getByRole('button', { name: 'Create Account', exact: true }).click();
     const response = await registrationResponse;
     console.info(`[student signup] POST /api/user/register -> HTTP ${response.status()}`);
+    if (response.status() !== 200) {
+      const responseBody = await response.text();
+      console.error(`[student signup] registration response body: ${responseBody}`);
+      await test.info().attach(`student-registration-error-${suffix}.txt`, {
+        body: Buffer.from(responseBody),
+        contentType: response.headers()['content-type'] ?? 'text/plain',
+      });
+    }
     expect(response.status()).toBe(200);
 
     // Observed app behavior: student registration logs in immediately and routes to `/`;
@@ -161,9 +169,18 @@ test.describe('student journeys', () => {
       response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST',
     );
     await page.getByRole('button', { name: 'Submit Solution', exact: true }).click();
+    await shot(page, 'student', 'submission-immediately-after-click');
     const submissionResponse = await submissionResponsePromise;
     expect(submissionResponse.status()).toBe(201);
-    await expect(page.getByText('Submitted successfully!', { exact: false })).toBeVisible();
+    const submissionBody = await submissionResponse.json();
+    expect(submissionBody.correctnessGatePassed).toBe(true);
+    const successMessage = `All ${submissionBody.totalCases} test cases passed! Your submission is eligible for ranking. 🎉`;
+    await expect(page.locator('form p.rounded-xl.border').filter({ hasText: successMessage })).toHaveText(successMessage);
+    await shot(page, 'student', 'submission-response-rendered');
+    const inlineStatusText = await page.locator('form p.rounded-xl.border').allTextContents();
+    const roleStatusText = await page.getByRole('status').allTextContents();
+    const alertText = await page.getByRole('alert').allTextContents();
+    console.info(`[submission UI] inline status=${JSON.stringify(inlineStatusText)}; role=status=${JSON.stringify(roleStatusText)}; role=alert=${JSON.stringify(alertText)}`);
     const mySubmissions = page.getByRole('heading', { name: 'My Submissions', exact: true }).locator('xpath=../../..');
     await expect(mySubmissions.getByText('E2E Add Two Numbers', { exact: true })).toBeVisible();
     await shot(page, 'student', 'submission-visible-under-my-submissions');
