@@ -24,6 +24,19 @@ export function getAppBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   return baseUrl.replace(/\/+$/, '');
 }
 
+export async function deliverEmailOrRespond<T>(
+  deliver: () => Promise<void>,
+  response: T,
+  failureMessage: string,
+): Promise<T> {
+  try {
+    await deliver();
+  } catch {
+    console.error(failureMessage);
+  }
+  return response;
+}
+
 export async function sendEmail({ to, subject, body }: SendEmailParams): Promise<void> {
   const env = process.env;
   if (env.NODE_ENV === 'production' && !env.RESEND_API_KEY) {

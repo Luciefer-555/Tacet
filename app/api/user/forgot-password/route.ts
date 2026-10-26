@@ -5,7 +5,7 @@ import { randomBytes } from "crypto";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
-import { getAppBaseUrl, sendPasswordResetEmail } from "@/lib/email";
+import { deliverEmailOrRespond, getAppBaseUrl, sendPasswordResetEmail } from "@/lib/email";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 import { hashResetToken } from "@/lib/emailSecurity";
 
@@ -15,6 +15,7 @@ const requestSchema = z.object({
   email: z.string().email("A valid college email is required"),
   profileId: z.string().trim().optional(),
 });
+const genericResponse = { success: true, message: "If an account exists, password reset instructions have been generated." };
 
 export async function POST(request: Request) {
   try {
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
     await connectToDatabase();
 
     if (!(await allowRecoveryAttempt(normalizedEmail, request, 'request'))) {
-      return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
+      return NextResponse.json(genericResponse);
     }
 
     const user = await User.findOne(
@@ -46,7 +47,7 @@ export async function POST(request: Request) {
 
     if (!user) {
       // Do not reveal which emails exist
-      return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
+      return NextResponse.json(genericResponse);
     }
 
     let resetBaseUrl: string;
@@ -54,7 +55,7 @@ export async function POST(request: Request) {
       resetBaseUrl = getAppBaseUrl();
     } catch {
       console.error("Password reset email delivery failed.");
-      return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
+      return NextResponse.json(genericResponse);
     }
     const resetToken = randomBytes(32).toString("hex");
     const resetLink = `${resetBaseUrl}/reset-password?token=${resetToken}`;
@@ -62,13 +63,12 @@ export async function POST(request: Request) {
     user.passwordResetExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
     await user.save();
 
-    try {
-      await sendPasswordResetEmail(user.email, resetLink);
-    } catch {
-      console.error("Password reset email delivery failed.");
-    }
-
-    return NextResponse.json({ success: true, message: "If an account exists, password reset instructions have been generated." });
+    const response = await deliverEmailOrRespond(
+      () => sendPasswordResetEmail(user.email, resetLink),
+      genericResponse,
+      "Password reset email delivery failed."
+    );
+    return NextResponse.json(response);
   } catch (error) {
     console.error("Password reset request could not be processed.");
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });

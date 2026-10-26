@@ -5,7 +5,7 @@ import { randomInt } from "crypto";
 
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
-import { sendCredentialRecoveryEmail } from "@/lib/email";
+import { deliverEmailOrRespond, sendCredentialRecoveryEmail } from "@/lib/email";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 import { hashRecoveryCode } from "@/lib/emailSecurity";
 
@@ -14,6 +14,10 @@ export const runtime = "nodejs";
 const requestSchema = z.object({
   email: z.string().email("A valid college email is required"),
 });
+const genericResponse = {
+  success: true,
+  message: "If that email is registered, an access code has been generated.",
+};
 
 export async function POST(request: Request) {
   try {
@@ -34,16 +38,13 @@ export async function POST(request: Request) {
     await connectToDatabase();
 
     if (!(await allowRecoveryAttempt(normalizedEmail, request, 'request'))) {
-      return NextResponse.json({ success: true, message: "If that email is registered, an access code has been generated." });
+      return NextResponse.json(genericResponse);
     }
 
     const user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
-      return NextResponse.json({
-        success: true,
-        message: "If that email is registered, an access code has been generated.",
-      });
+      return NextResponse.json(genericResponse);
     }
 
     try {
@@ -51,15 +52,16 @@ export async function POST(request: Request) {
       user.credentialRecoveryCode = hashRecoveryCode(recoveryCode);
       user.credentialRecoveryExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
       await user.save();
-      await sendCredentialRecoveryEmail(user.email, recoveryCode);
+      await deliverEmailOrRespond(
+        () => sendCredentialRecoveryEmail(user.email, recoveryCode),
+        genericResponse,
+        "Credential recovery email delivery failed."
+      );
     } catch {
       console.error("Credential recovery email delivery failed.");
     }
 
-    return NextResponse.json({
-      success: true,
-      message: "If that email is registered, an access code has been generated.",
-    });
+    return NextResponse.json(genericResponse);
   } catch (error) {
     console.error("Credential recovery request could not be processed.");
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
