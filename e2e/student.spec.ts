@@ -1,18 +1,3 @@
-/*
- * Email-verification finding from the current app source:
- * - Student signup has no verify-email state: after successful registration it shows
- *   an account-created status and routes to `/` (app/signup/page.tsx:230-231).
- * - Registration only issues verification email for hiring_manager and mentor
- *   (app/api/user/register/route.ts:98-104).
- * - requireAuth checks authentication, role, and mentor approval, but not
- *   emailVerified (lib/auth.ts:126-145). Login copies emailVerified into the session
- *   (app/api/user/login/route.ts:74), and the only enforcement found is on three
- *   problem-creation routes restricted to hiring_manager/mentor
- *   (app/api/problems/create/route.ts:23, app/api/problems/create-with-variants/route.ts:25,
- *   app/api/db-problems/create/route.ts:22). Student email verification is therefore
- *   not enforced by the current auth or student route code. Student email verification
- *   is not enforced; decision pending.
- */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
@@ -93,7 +78,10 @@ test.describe('student journeys', () => {
     await page.getByRole('button', { name: 'skip', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
     await shot(page, 'student', 'signup-result-dashboard');
-    await expect(page.getByRole('heading', { name: /verify.*email/i })).toHaveCount(0);
+    const verificationBanner = page.getByRole('region', { name: 'Email verification' });
+    await expect(verificationBanner.getByText('Verify your email', { exact: true })).toBeVisible();
+    await expect(verificationBanner.getByRole('button', { name: 'Resend verification email', exact: true })).toBeVisible();
+    await shot(page, 'student', 'signup-dashboard-email-verification-banner');
 
     const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
     if (meResponse.status() !== 200) {
@@ -107,7 +95,33 @@ test.describe('student journeys', () => {
     expect(meResponse.status()).toBe(200);
     const meBody = await meResponse.json();
     expect(meBody.user.role).toBe('student');
+    expect(meBody.user.emailVerified).toBe(false);
     console.info(`[student signup] GET /api/user/me -> HTTP ${meResponse.status()}, role=${meBody.user.role}`);
+
+    const gatedRecovery = await page.context().request.post(`${appOrigin}/api/user/forgot-password`, {
+      data: { email: `student-journey-${suffix}@university.edu` },
+    });
+    expect(gatedRecovery.status()).toBe(403);
+    expect((await gatedRecovery.json()).code).toBe('EMAIL_VERIFICATION_REQUIRED');
+  });
+
+  test('verified student no longer sees the email verification banner', async ({ page }) => {
+    const users = testConnection!.collection('users');
+    const userFilter = { _id: new mongoose.Types.ObjectId(seededStudentId) };
+    await users.updateOne(userFilter, { $set: { emailVerified: false } });
+    try {
+      await loginThroughForm(page);
+      const banner = page.getByRole('region', { name: 'Email verification' });
+      await expect(banner).toBeVisible();
+      await users.updateOne(userFilter, { $set: { emailVerified: true } });
+      await page.reload();
+      await expect(banner).toHaveCount(0);
+      const me = await page.context().request.get(`${appOrigin}/api/user/me`);
+      expect(me.status()).toBe(200);
+      expect((await me.json()).user.emailVerified).toBe(true);
+    } finally {
+      await users.updateOne(userFilter, { $set: { emailVerified: true } });
+    }
   });
 
   test('seeded student logs in, joins Campus Classes, and sees mentor approval', async ({ page }) => {

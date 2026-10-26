@@ -349,6 +349,17 @@ async function run() {
     const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
+    await probe('unverified student recovery is gated with a stable reason code', async () => {
+      assert.equal(student.me.emailVerified, false);
+      const response = await jsonRequest('/api/user/forgot-password', { email: student.email }, {
+        cookie: student.cookie,
+        ip: '198.51.100.44',
+      });
+      assert.equal(response.status, 403);
+      const body = await response.json();
+      assert.equal(body.code, 'EMAIL_VERIFICATION_REQUIRED');
+      assert.match(body.error, /dashboard banner/);
+    });
     const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
     const mentorId = new mongoose.Types.ObjectId().toString();
     await seedConnection.db.collection('users').insertOne({
