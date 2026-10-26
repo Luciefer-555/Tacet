@@ -76,12 +76,6 @@ test.describe('student journeys', () => {
     }
     expect(response.status()).toBe(200);
 
-    const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
-    expect(meResponse.status()).toBe(200);
-    const meBody = await meResponse.json();
-    expect(meBody.user.role).toBe('student');
-    console.info(`[student signup] GET /api/user/me -> HTTP ${meResponse.status()}, role=${meBody.user.role}`);
-
     // Observed app behavior: student registration logs in immediately and routes to `/`;
     // there is no student email-verification state.
     await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
@@ -91,6 +85,22 @@ test.describe('student journeys', () => {
     await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
     await shot(page, 'student', 'signup-result-dashboard');
     await expect(page.getByRole('heading', { name: /verify.*email/i })).toHaveCount(0);
+
+    // App bug: signup does not establish a server session. The client redirects to
+    // the dashboard, but registration never sets the session cookie required by /me.
+    const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
+    if (meResponse.status() !== 200) {
+      const responseBody = await meResponse.text();
+      console.error(`[student signup] GET /api/user/me -> HTTP ${meResponse.status()}: ${responseBody}`);
+      await test.info().attach(`student-session-error-${suffix}.txt`, {
+        body: Buffer.from(responseBody),
+        contentType: meResponse.headers()['content-type'] ?? 'text/plain',
+      });
+    }
+    expect(meResponse.status()).toBe(200);
+    const meBody = await meResponse.json();
+    expect(meBody.user.role).toBe('student');
+    console.info(`[student signup] GET /api/user/me -> HTTP ${meResponse.status()}, role=${meBody.user.role}`);
   });
 
   test('seeded student logs in, joins Campus Classes, and sees mentor approval', async ({ page }) => {
