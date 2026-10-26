@@ -43,6 +43,12 @@ async function action(page: Page, name: string, run: () => Promise<unknown>): Pr
   await shot(page, 'mentor', name);
 }
 
+async function finishDashboardSplash(page: Page): Promise<void> {
+  await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
+  await action(page, 'dashboard-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
+  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+}
+
 // Softly records an unexpected UI/API failure and continues into later journey steps.
 async function keepGoing<T>(page: Page, name: string, run: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -75,9 +81,7 @@ async function loginThroughForm(page: Page, profileId: string): Promise<void> {
   const me = await api(page.context().request, 'GET', '/api/user/me');
   expect(me.status()).toBe(200);
   expect((await me.json()).user.role).toBe('mentor');
-  await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
-  await action(page, 'dashboard-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+  await finishDashboardSplash(page);
   await shot(page, 'mentor', 'dashboard-arrival');
 }
 
@@ -258,6 +262,7 @@ test.describe('mentor journeys', () => {
       });
 
       await action(page, 'mentor-page-reloaded-after-join-requests', () => page.reload());
+      await finishDashboardSplash(page);
       await action(page, 'problem-statements-reopened-after-join-requests', () => page.getByRole('button', { name: 'Problem Statements', exact: true }).click());
       await action(page, 'classes-rosters-reopened-after-join-requests', () => page.getByRole('button', { name: 'Classes & Rosters', exact: true }).click());
       const classCard = page.locator('div.rounded-2xl.border').filter({
@@ -305,6 +310,7 @@ test.describe('mentor journeys', () => {
 
         await action(page, 'requests-modal-closed', () => page.locator('.fixed.inset-0.z-50').first().getByRole('button').first().click());
         await action(page, 'roster-reloaded-for-approve-all', () => page.reload());
+        await finishDashboardSplash(page);
         await action(page, 'problem-statements-reopened-for-approve-all', () => page.getByRole('button', { name: 'Problem Statements', exact: true }).click());
         await action(page, 'classes-rosters-reopened-for-approve-all', () => page.getByRole('button', { name: 'Classes & Rosters', exact: true }).click());
         const refreshedCard = page.locator('div.rounded-2xl.border').filter({
@@ -376,7 +382,7 @@ test.describe('mentor journeys', () => {
       await action(page, 'coding-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(codingTitle));
       await action(page, 'coding-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read five integers and print their sum.'));
       await action(page, 'coding-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      await action(page, 'coding-class-assigned', () => page.getByRole('option', { name: `${problemClass.name} (${problemClass.classId})`, exact: true }).click());
+      await action(page, 'coding-class-assigned', () => page.getByRole('option', { name: new RegExp(problemClass.classId) }).click());
       await action(page, 'coding-language-picker-opened', () => form.locator('[role="combobox"]').nth(2).click());
       await action(page, 'coding-language-python-selected', () => page.getByRole('option', { name: 'Python (3.10+)', exact: true }).click());
 
@@ -427,7 +433,7 @@ test.describe('mentor journeys', () => {
       await action(page, 'database-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(databaseTitle));
       await action(page, 'database-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Return the engineering users from the sample class dataset.'));
       await action(page, 'database-class-picker-opened', () => form.locator('[role="combobox"]').nth(1).click());
-      await action(page, 'database-class-assigned', () => page.getByRole('option', { name: `${problemClass.name} (${problemClass.classId})`, exact: true }).click());
+      await action(page, 'database-class-assigned', () => page.getByRole('option', { name: new RegExp(problemClass.classId) }).click());
       await action(page, 'database-csv-preview-loaded', () => page.locator('input[type="file"]').setInputFiles({
         name: 'mentor-users.csv',
         mimeType: 'text/csv',
