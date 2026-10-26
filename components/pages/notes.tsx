@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/app/providers"
 import Navbar from "@/components/navbar"
+import EmailVerificationBanner from "@/components/email-verification-banner"
 
 type NoteSummary = { id: string; title: string; createdAt: string; updatedAt: string }
 type NoteDetail = NoteSummary & { content: string }
@@ -53,6 +54,7 @@ export function NotesRoute() {
     <div className="min-h-screen bg-[#FAF7F2] text-[#1A1A1A]">
       <Navbar currentPage="notes" onNavigate={() => router.push("/")} />
       <main className="min-h-screen pt-16">
+        <EmailVerificationBanner />
         <NotesWorkspace />
       </main>
     </div>

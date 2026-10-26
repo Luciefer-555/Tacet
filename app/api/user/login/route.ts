@@ -82,6 +82,7 @@ export async function POST(request: Request) {
       user: {
         username: user.username,
         role: user.role,
+        ...(user.role === 'student' ? { emailVerified: Boolean(user.emailVerified) } : {}),
         ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus ?? 'approved' } : {}),
       },
     });

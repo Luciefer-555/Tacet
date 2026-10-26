@@ -15,6 +15,7 @@ function sanitizeProfile(userDoc: any) {
     username: userDoc.username ?? '',
     email: userDoc.email ?? '',
     role: userDoc.role ?? 'student',
+    ...(userDoc.role === 'student' ? { emailVerified: Boolean(userDoc.emailVerified) } : {}),
     ...(userDoc.role === 'mentor' ? { mentorApprovalStatus: userDoc.mentorApprovalStatus ?? 'approved' } : {}),
     collegeId: userDoc.collegeId ?? '',
     collegeName: userDoc.collegeName ?? '',

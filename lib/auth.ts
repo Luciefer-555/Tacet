@@ -80,7 +80,7 @@ export async function getSession(): Promise<SessionPayload | null> {
     const session = payload as unknown as SessionPayload;
     if (!session.userId) return null;
     await connectToDatabase();
-    const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus').lean() as any;
+    const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus emailVerified').lean() as any;
     if (!user) return null;
     if (user.loggedOutAt && session.iat) {
       const loggedOutTime = new Date(user.loggedOutAt).getTime();
@@ -88,6 +88,7 @@ export async function getSession(): Promise<SessionPayload | null> {
       if (tokenIssuedTime < loggedOutTime) return null;
     }
     session.role = user.role as SessionPayload['role'];
+    if (session.role === 'student') session.emailVerified = Boolean(user.emailVerified);
     if (session.role === 'mentor') {
       // Legacy mentor records without an approval status remain usable.
       session.mentorApprovalStatus = user.mentorApprovalStatus ?? 'approved';

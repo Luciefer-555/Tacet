@@ -2,6 +2,7 @@
 
 import { useAuth } from "./providers"
 import Navbar from "@/components/navbar"
+import EmailVerificationBanner from "@/components/email-verification-banner"
 import HomePage from "@/components/home-page"
 import ProblemStatements from "@/components/pages/problem-statements"
 import ClassesPage from "@/components/pages/classes"
@@ -62,6 +63,7 @@ export default function Page() {
     <div className={`min-h-screen ${isLoggedIn ? "bg-[#FAF7F2] text-[#1A1A1A]" : "bg-background"}`}>
       {isLoggedIn && <Navbar currentPage={currentPage} onNavigate={setCurrentPage} />}
       <main className={isLoggedIn ? "pt-16 min-h-screen bg-[#FAF7F2] text-[#1A1A1A]" : ""}>
+        {isLoggedIn && <EmailVerificationBanner />}
         {renderPage()}
       </main>
     </div>

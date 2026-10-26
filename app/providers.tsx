@@ -61,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               collegeId: data.profile.collegeId,
               collegeName: data.profile.collegeName,
               companyId: data.profile.companyId,
+              emailVerified: data.profile.emailVerified,
               branch: data.profile.branch,
               year: data.profile.year,
               skills: data.profile.skills,
