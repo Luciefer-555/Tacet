@@ -59,8 +59,8 @@ function membershipRequestsPanel(page: Page, className: string): Locator {
   });
 }
 
-function pendingStudentRow(panel: Locator, name: string): Locator {
-  return panel.locator('div.rounded-xl.border').filter({ has: panel.getByText(name, { exact: false }) });
+function pendingStudentRow(panel: Locator, email: string): Locator {
+  return panel.locator('div.rounded-xl.border').filter({ hasText: email });
 }
 
 async function finishDashboardSplash(page: Page): Promise<void> {
@@ -305,12 +305,15 @@ test.describe('mentor journeys', () => {
         const pendingRequestsButton = classCard.getByRole('button', { name: '2 Pending Requests', exact: true });
         await expectVisibleWithContainerText(pendingRequestsButton, classCard, '2 Pending Requests class-card button');
         await action(page, 'pending-requests-opened', () => pendingRequestsButton.click());
-        const requestsPanel = membershipRequestsPanel(page, createdClass!.name);
-        await expectVisibleWithContainerText(requestsPanel, page.locator('body'), 'membership requests panel');
-        const studentARow = pendingStudentRow(requestsPanel, 'E2E student A');
-        const studentBRow = pendingStudentRow(requestsPanel, 'E2E student B');
-        await expectVisibleWithContainerText(studentARow, requestsPanel, 'pending row for E2E student A');
-        await expectVisibleWithContainerText(studentBRow, requestsPanel, 'pending row for E2E student B');
+        const modal = page.locator('.fixed.inset-0.z-50').filter({
+          has: page.getByRole('heading', { name: /Membership Requests/ }),
+        });
+        await expectVisibleWithContainerText(modal, page.locator('body'), 'membership requests modal');
+        const rowFor = (email: string) => modal.locator('div.rounded-xl.border').filter({ hasText: email });
+        const studentARow = rowFor('e2e-student@example.test');
+        const studentBRow = rowFor('e2e-student-b@example.test');
+        await expectVisibleWithContainerText(studentARow, modal, 'pending row for e2e-student@example.test');
+        await expectVisibleWithContainerText(studentBRow, modal, 'pending row for e2e-student-b@example.test');
         await shot(page, 'mentor', 'seeded-join-requests-visible');
 
         // App bug: pending request rows offer Overview, but the overview route requires
@@ -353,8 +356,8 @@ test.describe('mentor journeys', () => {
         await action(page, 'roster-reopened-for-approve-all', () => refreshedPendingRequestsButton.click());
         const updatedRequestsPanel = membershipRequestsPanel(page, createdClass!.name);
         await expectVisibleWithContainerText(updatedRequestsPanel, page.locator('body'), 'membership requests panel for approve-all');
-        const reRequestedStudentRow = pendingStudentRow(updatedRequestsPanel, 'E2E student A');
-        await expectVisibleWithContainerText(reRequestedStudentRow, updatedRequestsPanel, 're-requested E2E student A row');
+        const reRequestedStudentRow = pendingStudentRow(updatedRequestsPanel, 'e2e-student@example.test');
+        await expectVisibleWithContainerText(reRequestedStudentRow, updatedRequestsPanel, 're-requested e2e-student@example.test row');
         const approveAll = updatedRequestsPanel.getByRole('button', { name: 'Approve All (1)', exact: true });
         await expectVisibleWithContainerText(approveAll, updatedRequestsPanel, 'Approve All (1) button');
         await action(page, 'all-pending-requests-approved', () => approveAll.click());
