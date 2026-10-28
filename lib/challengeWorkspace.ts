@@ -3,6 +3,7 @@ import ClassMembership from '@/models/classMembership';
 import ProblemUnlock from '@/models/problemUnlock';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
 import { generateShareCode } from '@/lib/shareCode';
+import { canAccessProblem } from '@/lib/challengeAccessDecision';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
 
 export function enabledLanguagesFor(problem: any): string[] {
@@ -18,11 +19,11 @@ export async function studentCanAccessProblem(problem: any, userId: string, coll
       (!collegeId || !problem.collegeIds.includes(collegeId))) return false;
   if ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') &&
       problem.collegeId && problem.collegeId !== collegeId) return false;
-  if (problem.classId) {
-    const membership = await ClassMembership.exists({ classId: problem.classId, studentId: userId, status: 'approved' });
-    if (membership) return true;
-  }
-  return Boolean(await ProblemUnlock.exists({ userId, problemId: problem._id }));
+  const [membership, unlocked] = await Promise.all([
+    problem.classId ? ClassMembership.exists({ classId: problem.classId, studentId: userId, status: 'approved' }) : null,
+    ProblemUnlock.exists({ userId, problemId: problem._id }),
+  ]);
+  return canAccessProblem({ classMember: Boolean(membership), unlocked: Boolean(unlocked) });
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');

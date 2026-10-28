@@ -29,10 +29,11 @@ export async function PATCH(request: Request) {
     await connectToDatabase();
 
     const problem = await Problem.findById(problemId).lean() as any;
-    if (!problem || (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId))) {
+    if (!problem || (problem.classId && !await studentCanAccessProblem(problem, session.userId, session.collegeId)) ||
+      (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId))) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
-    if (problem.problemFormat === 'coding' && language && !enabledLanguagesFor(problem).includes(language)) {
+    if (problem.problemFormat === 'coding' && (!language || !enabledLanguagesFor(problem).includes(language))) {
       return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
     }
 

@@ -51,16 +51,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (body.action === 'revoke') {
     problem.shareRevokedAt = new Date();
   } else if (body.action === 'regenerate') {
-    let next = '';
+    let regenerated: any = null;
     for (let i = 0; i < 8; i++) {
-      next = generateShareCode();
-      const collision = await Problem.exists({ shareCode: next, _id: { $ne: problem._id } });
-      if (!collision) break;
-      next = '';
+      const next = generateShareCode();
+      try {
+        regenerated = await Problem.findOneAndUpdate({ _id: problem._id }, { $set: { shareCode: next, shareRevokedAt: null } }, { new: true }).lean();
+        if (regenerated) break;
+      } catch (error: any) { if (error?.code !== 11000) throw error; }
     }
-    if (!next) return NextResponse.json({ success: false, code: 'CODE_GENERATION_FAILED' }, { status: 503 });
-    problem.shareCode = next;
-    problem.shareRevokedAt = null;
+    if (!regenerated) return NextResponse.json({ success: false, code: 'CODE_GENERATION_FAILED' }, { status: 503 });
+    return NextResponse.json({ success: true, shareCode: regenerated.shareCode, expiresAt: regenerated.shareExpiresAt ?? null, revokedAt: regenerated.shareRevokedAt ?? null, url: `/challenge/${regenerated.shareCode}` });
   } else if (body.action === 'expiry') {
     if (body.expiresAt === null || body.expiresAt === '') problem.shareExpiresAt = null;
     else {

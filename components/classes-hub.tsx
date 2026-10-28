@@ -823,11 +823,13 @@ export function TimedTestController({
   timeLimitMinutes,
   onAutoSubmit,
   currentCode,
+  language,
 }: {
   problemId: string
   timeLimitMinutes: number
   onAutoSubmit: () => void
   currentCode: string
+  language?: string
 }) {
   const [sessionState, setSessionState] = useState<{
     started: boolean
@@ -942,7 +944,7 @@ export function TimedTestController({
         await fetch("/api/test-sessions/draft", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ problemId, draftCode: currentCode }),
+          body: JSON.stringify({ problemId, draftCode: currentCode, ...(language ? { language } : {}) }),
         })
       } catch {
         // best-effort autosave
@@ -952,7 +954,7 @@ export function TimedTestController({
     return () => {
       if (autoSaveRef.current) clearInterval(autoSaveRef.current)
     }
-  }, [sessionState.started, sessionState.expired, problemId, currentCode])
+  }, [sessionState.started, sessionState.expired, problemId, currentCode, language])
 
   const formatTime = (ms: number) => {
     const totalSeconds = Math.max(0, Math.floor(ms / 1000))

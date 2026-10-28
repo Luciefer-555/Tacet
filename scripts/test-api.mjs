@@ -248,6 +248,21 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, shareCode, classId }) {
+  const _id = new mongoose.Types.ObjectId();
+  await seedConnection.db.collection('problems').insertOne({
+    _id, title: 'Share link coding challenge', description: 'Input a value and output it.', difficulty: 'Easy',
+    status: 'open', problemType: postedByRole === 'mentor' ? 'class_assignment' : 'company', problemFormat: 'coding',
+    gradingMode: 'stdin_stdout', language: 'python', enabledLanguages: ['python'], starterCode: { python: '# solution' },
+    testCases: [
+      { input: 'visible input', expectedOutput: 'visible output', hidden: false },
+      { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
+    ], variants: [], requiredSkills: [], collegeId, classId,
+    ...(shareCode ? { shareCode } : {}), postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
+  });
+  return _id.toString();
+}
+
 async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 'hiring_manager' }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('dbproblems').insertOne({
@@ -383,6 +398,8 @@ async function run() {
       loggedOutAt: null,
     });
     const mentorCookie = await signedSessionCookie({ userId: mentorId, profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
+    const challengeCode = 'TACET234';
+    const sharedChallengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: challengeCode });
     const adminId = new mongoose.Types.ObjectId().toString();
     await seedConnection.db.collection('users').insertOne({
       _id: new mongoose.Types.ObjectId(adminId),
@@ -425,6 +442,66 @@ async function run() {
       for (const excludedId of [peerCoding, otherCollegeCoding, peerDatabase, otherCollegeDatabase]) {
         assert.equal(ids.has(excludedId), false, `unexpected problem listed: ${excludedId}`);
       }
+    });
+
+    await probe('coding challenge raw ID is hidden until code unlock; valid code unlocks student', async () => {
+      const blocked = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: student.cookie } });
+      assert.equal(blocked.status, 404);
+      const opened = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
+      assert.equal(opened.status, 200);
+      const body = await opened.json();
+      assert.equal(body.problem._id, sharedChallengeId);
+      assert.equal(JSON.stringify(body).includes('hidden input'), false);
+      assert.equal(JSON.stringify(body).includes('hidden output'), false);
+      const nowAllowed = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: student.cookie } });
+      assert.equal(nowAllowed.status, 200);
+      const safeDetail = JSON.stringify(await nowAllowed.json());
+      assert.equal(safeDetail.includes('hidden input'), false);
+      assert.equal(safeDetail.includes('hidden output'), false);
+    });
+
+    await probe('owner lazily receives stable share code; non-owner cannot view it', async () => {
+      const lazyChallengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      const ownerFirst = await fetch(`${apiOrigin}/api/problems/${lazyChallengeId}/share`, { headers: { Cookie: mentorCookie } });
+      const ownerSecond = await fetch(`${apiOrigin}/api/problems/${lazyChallengeId}/share`, { headers: { Cookie: mentorCookie } });
+      assert.equal(ownerFirst.status, 200);
+      assert.equal(ownerSecond.status, 200);
+      const firstInfo = await ownerFirst.json();
+      const secondInfo = await ownerSecond.json();
+      assert.match(firstInfo.shareCode, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      assert.equal(secondInfo.shareCode, firstInfo.shareCode, 'lazy generation should be idempotent');
+      const response = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}/share`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(response.status, 404);
+      assert.equal((await response.json()).code, 'PROBLEM_NOT_FOUND');
+    });
+
+    await probe('revoked and expired share codes return the same not-found response', async () => {
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareRevokedAt: new Date() } });
+      const revoked = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareRevokedAt: null, shareExpiresAt: new Date(Date.now() - 1000) } });
+      const expired = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
+      assert.equal(revoked.status, 404);
+      assert.equal(expired.status, 404);
+      assert.deepEqual(await revoked.json(), await expired.json());
+    });
+
+    await probe('disabled languages are rejected by run and submit', async () => {
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
+      const run = await jsonRequest('/api/submissions/run', { problemId: sharedChallengeId, code: 'print(1)', language: 'java' }, { cookie: student.cookie });
+      assert.equal(run.status, 400);
+      assert.equal((await run.json()).code, 'LANGUAGE_NOT_ENABLED');
+      const submit = await jsonRequest('/api/submissions/create', { problemId: sharedChallengeId, code: 'class Main {}', language: 'java' }, { cookie: student.cookie });
+      assert.equal(submit.status, 400);
+      assert.equal((await submit.json()).code, 'LANGUAGE_NOT_ENABLED');
+    });
+
+    await probe('challenge code lookup is rate limited per authenticated user', async () => {
+      let response;
+      for (let i = 0; i < 40; i++) {
+        response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie, 'X-Forwarded-For': `198.51.100.${(i % 200) + 1}` } });
+        if (response.status === 429) break;
+      }
+      assert.equal(response?.status, 429);
     });
 
     const pendingMentor = await registerAndLogin({

@@ -225,6 +225,33 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'seeded-public-database-problem-open');
   });
 
+  test('student opens a shared coding challenge, sees enabled language, runs and submits', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+    await expect(page).toHaveURL(/\/login\?returnTo=%2Fchallenge%2FE2ESHARE/i);
+    await loginThroughForm(page, e2eProfiles.studentB, false);
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Language')).toHaveValue('python');
+    await expect(page.getByLabel('Language').locator('option')).toHaveCount(1);
+    const codeEditor = page.locator('.cm-content[contenteditable="true"]').first();
+    await codeEditor.fill('a, b = map(int, input().split())\nprint(a + b)');
+    const runResponsePromise = page.waitForResponse((response) => response.url().endsWith('/api/submissions/run') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+    const runResponse = await runResponsePromise;
+    expect(runResponse.status()).toBe(200);
+    await expect(page.getByText('Passed', { exact: true }).first()).toBeVisible();
+    const submitResponsePromise = page.waitForResponse((response) => response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Submit', exact: true }).first().click();
+    expect((await submitResponsePromise).status()).toBe(201);
+    await expect(page.getByText('Submission received.', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'share-code-challenge-submitted');
+    await page.goto('/problem-statements');
+    await page.locator('#open-challenge-code').fill(e2eIds.mentorProblemShareCode.toLowerCase());
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
+  });
+
   test('student creates and types a plain-text note', async ({ page }) => {
     await loginThroughForm(page);
     await page.getByRole('link', { name: 'Notes', exact: true }).click();
@@ -305,11 +332,11 @@ test.describe('student journeys', () => {
   });
 });
 
-async function loginThroughForm(page: Page): Promise<void> {
-  await page.goto('/login');
+async function loginThroughForm(page: Page, profileId: string = e2eProfiles.student, navigate = true): Promise<void> {
+  if (navigate) await page.goto('/login');
   await expect(page.getByRole('heading', { name: 'Welcome Back', exact: true })).toBeVisible();
   await shot(page, 'student', 'login-page-arrival');
-  await page.locator('#profileId').fill(e2eProfiles.student);
+  await page.locator('#profileId').fill(profileId);
   await page.locator('#password').fill(e2ePassword);
   await shot(page, 'student', 'login-form-before-submit');
 

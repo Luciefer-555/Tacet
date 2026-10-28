@@ -8,6 +8,7 @@
     "lint": "eslint .",
     "start": "next start",
     "test:api": "node scripts/test-api.mjs",
+    "test:challenge-unit": "node --experimental-strip-types --test scripts/challenge-workspace-unit.test.mjs",
     "test:email": "node --experimental-strip-types --test scripts/email-unit.test.mjs",
     "test:e2e": "playwright test",
     "test:ranking": "node scripts/test-ranking.mjs",

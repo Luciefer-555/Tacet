@@ -4,6 +4,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import Problem from '@/models/problem';
 import ProblemUnlock from '@/models/problemUnlock';
 import { allowChallengeLookup, challengeUnavailableResponse, enabledLanguagesFor } from '@/lib/challengeWorkspace';
+import { canOpenShareCode } from '@/lib/challengeAccessDecision';
 
 export const runtime = 'nodejs';
 
@@ -19,9 +20,10 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) return challengeUnavailableResponse();
   const problem = await Problem.findOne({ shareCode: code, problemFormat: 'coding', status: 'open' }).lean() as any;
   const now = new Date();
-  if (!problem || problem.shareRevokedAt || (problem.shareExpiresAt && problem.shareExpiresAt <= now) ||
-      ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') && problem.collegeId && problem.collegeId !== session.collegeId) ||
-      (problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length && !problem.collegeIds.includes(session.collegeId ?? ''))) {
+  if (!problem) return challengeUnavailableResponse();
+  const audienceAllowed = !((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') && problem.collegeId && problem.collegeId !== session.collegeId) &&
+    !(problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length && !problem.collegeIds.includes(session.collegeId ?? ''));
+  if (!canOpenShareCode({ hasCode: Boolean(problem.shareCode), revoked: Boolean(problem.shareRevokedAt), expired: Boolean(problem.shareExpiresAt && problem.shareExpiresAt <= now), audienceAllowed })) {
     return challengeUnavailableResponse();
   }
   try {
@@ -37,7 +39,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
     starterCode: problem.starterCode ?? {},
-    testCases: (problem.testCases ?? []).filter((tc: any) => !tc.hidden).map(({ input, hidden }: any) => ({ input, hidden })),
+    testCases: (problem.testCases ?? []).filter((tc: any) => !tc.hidden).map(({ input, expectedOutput, hidden }: any) => ({ input, expectedOutput, hidden })),
     functionTestCases: (problem.functionTestCases ?? []).filter((tc: any) => !tc.hidden).map(({ inputs, hidden }: any) => ({ inputs, hidden })),
   } });
 }

@@ -487,6 +487,7 @@ function StudentView() {
                 handleSubmit(fakeEvent)
               }}
               currentCode={codeContent}
+              language={problemMeta?.language ?? undefined}
             />
           )}
 
@@ -2218,7 +2219,7 @@ function MyProblemsList({
                 {shareInfo[prob.id] ? <>
                   <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Code</span><code className="rounded bg-white px-2 py-1 font-mono">{shareInfo[prob.id].shareCode}</code><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(shareInfo[prob.id].shareCode)}>Copy code</Button><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(`${window.location.origin}${shareInfo[prob.id].url}`)}>Copy link</Button></div>
                   <div className="mt-3 flex flex-wrap items-center gap-2"><label className="text-xs" htmlFor={`share-expiry-${prob.id}`}>Expires</label><input id={`share-expiry-${prob.id}`} type="datetime-local" value={shareExpiryInput} onChange={(e) => setShareExpiryInput(e.target.value)} className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs"/><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "expiry", shareExpiryInput ? new Date(shareExpiryInput).toISOString() : null)}>Save expiry</Button><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "regenerate")}>Regenerate</Button><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "revoke")}>Revoke</Button></div>
-                  <p className="mt-2 text-xs text-indigo-800">{shareInfo[prob.id].revokedAt ? "Revoked — regenerate to allow new students." : shareInfo[prob.id].expiresAt ? `Expires ${new Date(shareInfo[prob.id].expiresAt).toLocaleString()}` : "No expiry"}</p>
+                  <p className="mt-2 text-xs text-indigo-800">{shareInfo[prob.id].revokedAt ? "Revoked — regenerate to allow new students." : shareInfo[prob.id].expiresAt ? `Expires ${new Date(shareInfo[prob.id].expiresAt as string).toLocaleString()}` : "No expiry"}</p>
                 </> : <p className="text-xs text-indigo-800">Loading link settings…</p>}
               </div>}
             </div>

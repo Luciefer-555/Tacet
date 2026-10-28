@@ -2,8 +2,15 @@ import { randomBytes } from 'node:crypto';
 
 export const SHARE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export function generateShareCode(bytes = randomBytes): string {
-  const raw = bytes(8);
-  return Array.from(raw, (b) => SHARE_ALPHABET[b % SHARE_ALPHABET.length]).join('');
+  const ceiling = 256 - (256 % SHARE_ALPHABET.length);
+  let result = '';
+  while (result.length < 8) {
+    for (const byte of bytes(16)) {
+      if (byte < ceiling) result += SHARE_ALPHABET[byte % SHARE_ALPHABET.length];
+      if (result.length === 8) break;
+    }
+  }
+  return result;
 }
 
 export function isSafeChallengeReturnPath(value: unknown): value is string {

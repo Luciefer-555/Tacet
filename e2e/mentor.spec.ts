@@ -471,6 +471,37 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('1 submission(s)', { exact: true })).toBeVisible();
       await expect(page.getByText('E2E student B', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'coding-submission-visible');
+
+      const shareResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${codingProblemId}/share`) && response.request().method() === 'GET');
+      await page.getByRole('button', { name: 'Share Link', exact: true }).click();
+      const shareResponse = await shareResponsePromise;
+      expect(shareResponse.status()).toBe(200);
+      const shareBody = await shareResponse.json();
+      expect(shareBody.shareCode).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      await expect(page.getByText(shareBody.shareCode, { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Copy code', exact: true }).click();
+      const revokeResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${codingProblemId}/share`) && response.request().method() === 'PATCH');
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+      const revokeResponse = await revokeResponsePromise;
+      expect(revokeResponse.status()).toBe(200);
+      const studentBForRevocation = await loginApi(e2eProfiles.studentB);
+      try {
+        const unavailable = await api(studentBForRevocation, 'GET', `/api/challenges/${shareBody.shareCode}`);
+        expect(unavailable.status()).toBe(404);
+        expect(await unavailable.json()).toEqual({ success: false, error: 'Challenge not found.' });
+      } finally { await studentBForRevocation.dispose(); }
+      await page.goto('/login');
+      await page.locator('#profileId').fill(e2eProfiles.studentB);
+      await page.locator('#password').fill(e2ePassword);
+      const studentLogin = page.waitForResponse((response) => response.url().endsWith('/api/user/login') && response.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Log In', exact: true }).click();
+      expect((await studentLogin).status()).toBe(200);
+      await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'skip', exact: true }).click();
+      await page.goto(`/challenge/${shareBody.shareCode}`);
+      await expect(page.getByRole('heading', { name: 'Challenge unavailable', exact: true })).toBeVisible();
+      await expect(page.getByText('Challenge not found or no longer available.', { exact: true })).toBeVisible();
     });
 
     await keepGoing(page, 'mentor previews and posts a database problem', async () => {

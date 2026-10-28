@@ -71,6 +71,7 @@ export async function POST(req: Request) {
 
   // Coding-problem validation
   const problemFormat = body.problemFormat ?? 'open_ended';
+  let normalizedEnabledLanguages: string[] | undefined;
   if (problemFormat === 'coding') {
     if (!body.language || !['python', 'java', 'c', 'cpp'].includes(body.language)) {
       return NextResponse.json(
@@ -79,8 +80,11 @@ export async function POST(req: Request) {
       );
     }
     const supportedLanguages = ['java', 'c', 'cpp', 'python'];
+    if (body.enabledLanguages !== undefined && (!Array.isArray(body.enabledLanguages) || body.enabledLanguages.length === 0)) {
+      return NextResponse.json({ success: false, error: 'Choose one or more supported coding languages.' }, { status: 400 });
+    }
     const enabledLanguages = Array.isArray(body.enabledLanguages) && body.enabledLanguages.length
-      ? [...new Set(body.enabledLanguages)].filter((language: string) => supportedLanguages.includes(language))
+      ? Array.from(new Set(body.enabledLanguages as unknown[])).filter((language): language is string => typeof language === 'string' && supportedLanguages.includes(language))
       : [body.language];
     if (enabledLanguages.length === 0 || enabledLanguages.length !== (Array.isArray(body.enabledLanguages) && body.enabledLanguages.length ? new Set(body.enabledLanguages).size : 1)) {
       return NextResponse.json({ success: false, error: 'Choose one or more supported coding languages.' }, { status: 400 });
@@ -88,6 +92,7 @@ export async function POST(req: Request) {
     if (body.gradingMode === 'function_signature' && (enabledLanguages.length !== 1 || enabledLanguages[0] !== 'java')) {
       return NextResponse.json({ success: false, error: 'Function-signature grading is currently available only for Java.' }, { status: 400 });
     }
+    normalizedEnabledLanguages = enabledLanguages;
     const isFunctionGrading = body.gradingMode === 'function_signature';
     if (isFunctionGrading) {
       if (!Array.isArray(body.functionTestCases) || body.functionTestCases.length === 0) {
@@ -122,7 +127,7 @@ export async function POST(req: Request) {
     returnType: body.returnType,
     functionTestCases: body.functionTestCases ?? [],
     language: problemFormat === 'coding' ? body.language : undefined,
-    enabledLanguages: problemFormat === 'coding' ? (body.enabledLanguages ?? [body.language]) : undefined,
+    enabledLanguages: problemFormat === 'coding' ? normalizedEnabledLanguages : undefined,
     starterCode: problemFormat === 'coding' && body.starterCode && typeof body.starterCode === 'object' ? body.starterCode : undefined,
     testCases: problemFormat === 'coding' ? (body.testCases ?? []) : [],
     companyId: session.role === 'hiring_manager' ? session.companyId : undefined,

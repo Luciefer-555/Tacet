@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.ts';
+import { canAccessProblem, canOpenShareCode } from '../lib/challengeAccessDecision.ts';
+
+test('share code is eight unambiguous characters', () => {
+  const code = generateShareCode();
+  assert.equal(code.length, 8);
+  assert.match(code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+});
+
+test('share codes are independently generated', () => {
+  const generated = new Set(Array.from({ length: 100 }, () => generateShareCode()));
+  assert.ok(generated.size > 95);
+});
+
+test('challenge return paths accept only local challenge routes', () => {
+  assert.equal(isSafeChallengeReturnPath('/challenge/ABCDEFG2'), true);
+  assert.equal(isSafeChallengeReturnPath('//evil.example/challenge/ABCDEFG2'), false);
+  assert.equal(isSafeChallengeReturnPath('https://evil.example'), false);
+  assert.equal(isSafeChallengeReturnPath('/dashboard'), false);
+});
+
+test('access decision accepts class members, prior unlocks, and owners', () => {
+  assert.equal(canAccessProblem({ classMember: true }), true);
+  assert.equal(canAccessProblem({ unlocked: true }), true);
+  assert.equal(canAccessProblem({ owner: true }), true);
+  assert.equal(canAccessProblem({}), false);
+});
+
+test('revoked and expired links block new unlocks but preserve existing access', () => {
+  assert.equal(canOpenShareCode({ hasCode: true, revoked: true }), false);
+  assert.equal(canOpenShareCode({ hasCode: true, expired: true }), false);
+  assert.equal(canOpenShareCode({ hasCode: true, audienceAllowed: false }), false);
+  assert.equal(canOpenShareCode({ hasCode: true }), true);
+  assert.equal(canAccessProblem({ unlocked: true, revoked: true, expired: true }), true);
+});

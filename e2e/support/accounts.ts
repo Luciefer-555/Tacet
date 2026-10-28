@@ -17,6 +17,7 @@ export const e2eClass = {
 export const e2eIds = {
   class: '650000000000000000000001',
   mentorProblem: '650000000000000000000002',
+  mentorProblemShareCode: 'E2ESHARE',
   hiringManagerProblem: '650000000000000000000003',
   submission: '650000000000000000000004',
   publicDatabaseProblem: '650000000000000000000005',

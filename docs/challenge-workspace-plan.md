@@ -51,3 +51,5 @@ Coding problems gain `shareCode`, `shareExpiresAt`, `shareRevokedAt`, `enabledLa
 ## Verification constraints
 
 Do not run `git pull`, `git fetch`, `git push`, Playwright, or any database-writing script. The supplied instructions permit only `npx tsc --noEmit`, `npm run test:email`, and `npm run build` as local verification commands. `npm run test:api` and two Playwright runs are listed for the requester to run later, not for this environment.
+
+The challenge lookup limiter is configurable with `CHALLENGE_RATE_LIMIT_WINDOW_MS` (default 15 minutes), `CHALLENGE_RATE_LIMIT_USER_MAX` (default 30), and `CHALLENGE_RATE_LIMIT_IP_MAX` (default 60). Keys store SHA-256 digests; rate limiting is bypassed only when `NODE_ENV=test`.
