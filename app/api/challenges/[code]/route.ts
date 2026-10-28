@@ -28,7 +28,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   }
   try {
     await ProblemUnlock.updateOne({ userId: session.userId, problemId: problem._id },
-      { $setOnInsert: { userId: session.userId, problemId: problem._id, unlockedAt: now } }, { upsert: true });
+      { $setOnInsert: { userId: session.userId, problemId: problem._id, unlockedAt: now, shareCode: problem.shareCode } }, { upsert: true });
   } catch (err: any) {
     if (err?.code !== 11000) throw err;
   }

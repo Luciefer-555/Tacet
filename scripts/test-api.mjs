@@ -369,6 +369,7 @@ async function run() {
     const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
+    const revokedStudent = await registerAndLogin({ role: 'student', email: `revoked-student-${runId}@student.example.edu`, phone: randomPhone(8) });
     await probe('unverified student recovery is gated with a stable reason code', async () => {
       assert.equal(student.me.emailVerified, false);
       const response = await jsonRequest('/api/user/forgot-password', { email: student.email }, {
@@ -454,6 +455,8 @@ async function run() {
       assert.equal(blocked.status, 404);
       const opened = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
       assert.equal(opened.status, 200);
+      const secondUnlock = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: revokedStudent.cookie } });
+      assert.equal(secondUnlock.status, 200);
       const body = await opened.json();
       assert.equal(body.problem._id, sharedChallengeId);
       assert.equal(JSON.stringify(body).includes('hidden input'), false);
@@ -463,6 +466,38 @@ async function run() {
       const safeDetail = JSON.stringify(await nowAllowed.json());
       assert.equal(safeDetail.includes('hidden input'), false);
       assert.equal(safeDetail.includes('hidden output'), false);
+    });
+
+    await probe('an existing share unlock continues to work after expiry', async () => {
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: new Date(Date.now() - 1000) } });
+      const detail = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: revokedStudent.cookie } });
+      assert.equal(detail.status, 200);
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
+    });
+
+    await probe('revoking a code cuts off prior unlock access while class membership remains valid', async () => {
+      const classId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { classId } });
+      await seedConnection.db.collection('classmemberships').insertOne({
+        classId, studentId: new mongoose.Types.ObjectId(student.me.userId), status: 'approved', requestedAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
+      });
+      await seedConnection.db.collection('testsessions').insertOne({
+        problemId: new mongoose.Types.ObjectId(sharedChallengeId), studentId: new mongoose.Types.ObjectId(revokedStudent.me.userId),
+        startedAt: new Date(), timeLimitMinutes: 30, draftCode: '', status: 'active', createdAt: new Date(), updatedAt: new Date(),
+      });
+      const revoke = await jsonRequest(`/api/problems/${sharedChallengeId}/share`, { action: 'revoke' }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(revoke.status, 200);
+      const headers = { Cookie: revokedStudent.cookie };
+      const generic404 = async (response) => {
+        assert.equal(response.status, 404);
+        assert.equal((await response.json()).error, 'Problem not found.');
+      };
+      await generic404(await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers }));
+      await generic404(await jsonRequest('/api/submissions/run', { problemId: sharedChallengeId, code: 'print(1)', language: 'python' }, { cookie: revokedStudent.cookie }));
+      await generic404(await jsonRequest('/api/submissions/create', { problemId: sharedChallengeId, content: 'print(1)', code: 'print(1)', language: 'python' }, { cookie: revokedStudent.cookie }));
+      await generic404(await jsonRequest('/api/test-sessions/draft', { problemId: sharedChallengeId, draftCode: 'print(1)', language: 'python' }, { method: 'PATCH', cookie: revokedStudent.cookie }));
+      const classMember = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: student.cookie } });
+      assert.equal(classMember.status, 200);
     });
 
     await probe('owner lazily receives stable share code; non-owner cannot view it', async () => {

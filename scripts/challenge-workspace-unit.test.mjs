@@ -28,10 +28,13 @@ test('access decision accepts class members, prior unlocks, and owners', () => {
   assert.equal(canAccessProblem({}), false);
 });
 
-test('revoked and expired links block new unlocks but preserve existing access', () => {
+test('revoked links block new and existing share access while expiry blocks only new unlocks', () => {
   assert.equal(canOpenShareCode({ hasCode: true, revoked: true }), false);
   assert.equal(canOpenShareCode({ hasCode: true, expired: true }), false);
   assert.equal(canOpenShareCode({ hasCode: true, audienceAllowed: false }), false);
   assert.equal(canOpenShareCode({ hasCode: true }), true);
-  assert.equal(canAccessProblem({ unlocked: true, revoked: true, expired: true }), true);
+  assert.equal(canAccessProblem({ unlocked: true, revoked: true }), false);
+  assert.equal(canAccessProblem({ unlocked: true, expired: true }), true);
+  assert.equal(canAccessProblem({ unlocked: true, shareCode: 'NEWA2345', unlockedShareCode: 'OLDA2345' }), false);
+  assert.equal(canAccessProblem({ classMember: true, revoked: true }), true);
 });

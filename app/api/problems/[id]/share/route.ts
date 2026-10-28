@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
 import Problem from '@/models/problem';
+import ProblemUnlock from '@/models/problemUnlock';
 import { generateShareCode } from '@/lib/challengeWorkspace';
 
 export const runtime = 'nodejs';
@@ -50,6 +51,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   try { body = await request.json(); } catch { return NextResponse.json({ success: false, code: 'INVALID_BODY' }, { status: 400 }); }
   if (body.action === 'revoke') {
     problem.shareRevokedAt = new Date();
+    await problem.save();
+    // Clear grants now; code-bound unlocks also prevent regenerated codes from reviving old grants.
+    await ProblemUnlock.deleteMany({ problemId: problem._id });
+    return NextResponse.json({ success: true, shareCode: problem.shareCode, expiresAt: problem.shareExpiresAt ?? null, revokedAt: problem.shareRevokedAt ?? null, url: `/challenge/${problem.shareCode}` });
   } else if (body.action === 'regenerate') {
     let regenerated: any = null;
     for (let i = 0; i < 8; i++) {

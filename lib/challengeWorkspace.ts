@@ -19,11 +19,14 @@ export async function studentCanAccessProblem(problem: any, userId: string, coll
       (!collegeId || !problem.collegeIds.includes(collegeId))) return false;
   if ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') &&
       problem.collegeId && problem.collegeId !== collegeId) return false;
-  const [membership, unlocked] = await Promise.all([
+  const [membership, unlock] = await Promise.all([
     problem.classId ? ClassMembership.exists({ classId: problem.classId, studentId: userId, status: 'approved' }) : null,
-    ProblemUnlock.exists({ userId, problemId: problem._id }),
+    ProblemUnlock.findOne({ userId, problemId: problem._id }).select('shareCode').lean(),
   ]);
-  return canAccessProblem({ classMember: Boolean(membership), unlocked: Boolean(unlocked) });
+  return canAccessProblem({
+    classMember: Boolean(membership), unlocked: Boolean(unlock), unlockedShareCode: (unlock as any)?.shareCode,
+    shareCode: problem.shareCode, revoked: Boolean(problem.shareRevokedAt),
+  });
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
