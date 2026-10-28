@@ -85,10 +85,10 @@ export default function ChallengePage() {
 
   const loadSubmissions = useCallback(async () => {
     if (!problem) return
-    const response = await fetch(`/api/submissions/for-problem/${problem._id}`)
+    const response = await fetch("/api/submissions/mine")
     if (!response.ok) return
     const data = await response.json()
-    setSubmissions(data.submissions ?? [])
+    setSubmissions((data.submissions ?? []).filter((submission: any) => String(submission.problemId?._id ?? submission.problemId) === problem._id))
   }, [problem])
 
   async function run() {
