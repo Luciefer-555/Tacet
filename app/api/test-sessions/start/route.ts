@@ -6,6 +6,7 @@ import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
 import ClassMembership from '@/models/classMembership';
 import { autoPromoteTestSession, AUTO_PROMOTION_MESSAGE } from '@/lib/submissionGrading';
+import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 
 export const runtime = 'nodejs';
 
@@ -34,8 +35,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
+    if (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId)) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+
     if (!problem.timeLimit) {
       return NextResponse.json({ success: false, error: 'This problem is not a timed test.' }, { status: 400 });
+    }
+
+    if (problem.problemFormat === 'coding' && !enabledLanguagesFor(problem).length) {
+      return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED' }, { status: 400 });
     }
 
     // If problem has opensAt, check if it's past the gate

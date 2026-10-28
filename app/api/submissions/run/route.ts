@@ -8,12 +8,15 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
+import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 
 export const runtime = 'nodejs';
 
 const runSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty'),
+  language: z.enum(['python', 'java', 'c', 'cpp']).optional(),
+  customInput: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -40,7 +43,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const { problemId, code } = parseResult.data;
+  const { problemId, code, language: requestedLanguage, customInput } = parseResult.data;
 
   if (!Types.ObjectId.isValid(problemId)) {
     return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
@@ -50,6 +53,10 @@ export async function POST(req: Request) {
 
   const problem = await Problem.findById(problemId).lean();
   if (!problem) {
+    return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+  }
+
+  if ((problem as any).problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId)) {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
   }
 
@@ -64,6 +71,10 @@ export async function POST(req: Request) {
   }
 
   const isFunctionSignature = (problem as any).gradingMode === 'function_signature';
+  const language = requestedLanguage || (problem as any).language || enabledLanguagesFor(problem)[0] || 'python';
+  if ((problem as any).problemFormat === 'coding' && !enabledLanguagesFor(problem).includes(language)) {
+    return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
+  }
 
   if (isFunctionSignature) {
     const visibleCases = ((problem as any).functionTestCases || []).filter((tc: any) => !tc.hidden);
@@ -130,7 +141,9 @@ export async function POST(req: Request) {
     });
   } else {
     // Standard stdin/stdout coding problem
-    const visibleCases = ((problem as any).testCases || []).filter((tc: any) => !tc.hidden);
+    const visibleCases = customInput !== undefined
+      ? [{ input: customInput, expectedOutput: '' }]
+      : ((problem as any).testCases || []).filter((tc: any) => !tc.hidden);
     const results: Array<{
       input: string;
       expectedOutput: string;
@@ -139,8 +152,6 @@ export async function POST(req: Request) {
       time: number | null;
       memory: number | null;
     }> = [];
-
-    const language = (problem as any).language || 'python';
 
     for (const tc of visibleCases) {
       try {

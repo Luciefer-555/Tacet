@@ -42,6 +42,11 @@ export interface ProblemDocument extends Document {
     hidden: boolean;
   }[];
   language?: string;
+  shareCode?: string;
+  shareExpiresAt?: Date | null;
+  shareRevokedAt?: Date | null;
+  enabledLanguages?: string[];
+  starterCode?: Record<string, string>;
   testCases: TestCase[];
   referenceSolution?: string;
   postedBy: Types.ObjectId;
@@ -116,6 +121,11 @@ const ProblemSchema = new Schema<ProblemDocument>(
       enum: ['python', 'java', 'c', 'cpp'],
       default: null,
     },
+    shareCode: { type: String, trim: true, uppercase: true },
+    shareExpiresAt: { type: Date, default: null },
+    shareRevokedAt: { type: Date, default: null },
+    enabledLanguages: { type: [String], enum: ['python', 'java', 'c', 'cpp'], default: undefined },
+    starterCode: { type: Schema.Types.Mixed, default: {} },
     testCases: {
       type: [
         new Schema<{ input: string; expectedOutput: string; hidden: boolean }>(
@@ -168,6 +178,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
 
 ProblemSchema.index({ postedBy: 1 });
 ProblemSchema.index({ status: 1, difficulty: 1 });
+ProblemSchema.index({ shareCode: 1 }, { unique: true, sparse: true });
 
 export const Problem: Model<ProblemDocument> =
   mongoose.models.Problem || mongoose.model<ProblemDocument>('Problem', ProblemSchema);

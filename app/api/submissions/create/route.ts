@@ -32,6 +32,7 @@ import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
@@ -187,6 +188,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
     }
 
+    const isCodingProblem = (problem as any).problemFormat === 'coding';
+    if (isCodingProblem && !await studentCanAccessProblem(problem, session.userId, session.collegeId)) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+
     // Option A: Class assignments are restricted to students belonging to the mentor's college
     if ((problem as any).problemType === 'class_assignment' || (problem as any).postedByRole === 'mentor') {
       if ((problem as any).collegeId && session.collegeId !== (problem as any).collegeId) {
@@ -198,7 +204,7 @@ export async function POST(req: Request) {
     }
 
     // Class-scoped membership enforcement
-    if ((problem as any).classId) {
+    if ((problem as any).classId && (problem as any).problemFormat !== 'coding') {
       const membership = await ClassMembership.findOne({
         classId: (problem as any).classId,
         studentId: session.userId,
@@ -269,6 +275,10 @@ export async function POST(req: Request) {
 
       const submittedCode = codeFromPayload;
       const submittedLanguage = languageFromPayload || (problem as any).language;
+
+      if (!enabledLanguagesFor(problem).includes(submittedLanguage)) {
+        return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
+      }
 
       if ((problem as any).language && submittedLanguage !== (problem as any).language) {
         return NextResponse.json(

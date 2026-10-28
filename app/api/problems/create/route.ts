@@ -78,6 +78,16 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+    const supportedLanguages = ['java', 'c', 'cpp', 'python'];
+    const enabledLanguages = Array.isArray(body.enabledLanguages) && body.enabledLanguages.length
+      ? [...new Set(body.enabledLanguages)].filter((language: string) => supportedLanguages.includes(language))
+      : [body.language];
+    if (enabledLanguages.length === 0 || enabledLanguages.length !== (Array.isArray(body.enabledLanguages) && body.enabledLanguages.length ? new Set(body.enabledLanguages).size : 1)) {
+      return NextResponse.json({ success: false, error: 'Choose one or more supported coding languages.' }, { status: 400 });
+    }
+    if (body.gradingMode === 'function_signature' && (enabledLanguages.length !== 1 || enabledLanguages[0] !== 'java')) {
+      return NextResponse.json({ success: false, error: 'Function-signature grading is currently available only for Java.' }, { status: 400 });
+    }
     const isFunctionGrading = body.gradingMode === 'function_signature';
     if (isFunctionGrading) {
       if (!Array.isArray(body.functionTestCases) || body.functionTestCases.length === 0) {
@@ -112,6 +122,8 @@ export async function POST(req: Request) {
     returnType: body.returnType,
     functionTestCases: body.functionTestCases ?? [],
     language: problemFormat === 'coding' ? body.language : undefined,
+    enabledLanguages: problemFormat === 'coding' ? (body.enabledLanguages ?? [body.language]) : undefined,
+    starterCode: problemFormat === 'coding' && body.starterCode && typeof body.starterCode === 'object' ? body.starterCode : undefined,
     testCases: problemFormat === 'coding' ? (body.testCases ?? []) : [],
     companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
     collegeIds: session.role === 'hiring_manager' ? body.collegeIds : undefined,

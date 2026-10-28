@@ -3,6 +3,8 @@ import { readJson } from '@/lib/http';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
+import Problem from '@/models/problem';
+import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 
 export const runtime = 'nodejs';
 
@@ -18,13 +20,21 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await readJson(request); if (body instanceof Response) return body;
-    const { problemId, draftCode } = body;
+    const { problemId, draftCode, language } = body;
 
     if (!problemId) {
       return NextResponse.json({ success: false, error: 'problemId is required.' }, { status: 400 });
     }
 
     await connectToDatabase();
+
+    const problem = await Problem.findById(problemId).lean() as any;
+    if (!problem || (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId))) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+    if (problem.problemFormat === 'coding' && language && !enabledLanguagesFor(problem).includes(language)) {
+      return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
+    }
 
     const testSession = await TestSession.findOne({
       problemId,
