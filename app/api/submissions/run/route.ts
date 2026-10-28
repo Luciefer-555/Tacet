@@ -82,6 +82,7 @@ export async function POST(req: Request) {
       inputs: Record<string, any>;
       expectedOutput: any;
       actualOutput: string;
+      stderr: string;
       passed: boolean;
       time: number | null;
       memory: number | null;
@@ -112,6 +113,7 @@ export async function POST(req: Request) {
           inputs: tc.inputs,
           expectedOutput: tc.expectedOutput,
           actualOutput: execRes.output,
+          stderr: execRes.stderr,
           passed,
           time: execRes.time,
           memory: execRes.memory,
@@ -122,6 +124,7 @@ export async function POST(req: Request) {
           inputs: tc.inputs,
           expectedOutput: tc.expectedOutput,
           actualOutput: `Execution error: ${err.message}`,
+          stderr: '',
           passed: false,
           time: null,
           memory: null,
@@ -148,6 +151,7 @@ export async function POST(req: Request) {
       input: string;
       expectedOutput: string;
       actualOutput: string;
+      stderr: string;
       passed: boolean;
       time: number | null;
       memory: number | null;
@@ -161,6 +165,7 @@ export async function POST(req: Request) {
           input: tc.input,
           expectedOutput: tc.expectedOutput,
           actualOutput: execRes.output,
+          stderr: execRes.stderr,
           passed,
           time: execRes.time,
           memory: execRes.memory,
@@ -170,6 +175,7 @@ export async function POST(req: Request) {
           input: tc.input,
           expectedOutput: tc.expectedOutput,
           actualOutput: `Execution error: ${err.message}`,
+          stderr: '',
           passed: false,
           time: null,
           memory: null,

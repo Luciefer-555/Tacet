@@ -1,0 +1,155 @@
+"use client"
+
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { useParams, useRouter } from "next/navigation"
+import CodeMirror from "@uiw/react-codemirror"
+import { java } from "@codemirror/lang-java"
+import { python } from "@codemirror/lang-python"
+import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
+
+type Problem = {
+  _id: string; title: string; description: string; difficulty: string; gradingMode?: string
+  language: string; enabledLanguages: string[]; starterCode: Record<string, string>
+  testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
+}
+type Result = { input?: string; actualOutput: string; stderr?: string; passed: boolean; time?: number | null; memory?: number | null }
+
+function MarkdownDescription({ text }: { text: string }) {
+  const inline = (value: string) => value.split(/(`[^`]+`)/g).map((part, index) => part.startsWith("`") && part.endsWith("`")
+    ? <code key={index} className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-indigo-200">{part.slice(1, -1)}</code>
+    : part)
+  return <div className="space-y-3 text-sm leading-6 text-zinc-300">{text.split(/\n{2,}/).map((block, index) => {
+    const heading = block.match(/^(#{1,4})\s+(.+)$/)
+    if (heading) return <h2 key={index} className="text-base font-semibold text-white">{inline(heading[2])}</h2>
+    const lines = block.split("\n")
+    if (lines.every((line) => /^\s*[-*]\s+/.test(line))) return <ul key={index} className="list-disc space-y-1 pl-5">{lines.map((line, i) => <li key={i}>{inline(line.replace(/^\s*[-*]\s+/, ""))}</li>)}</ul>
+    return <p key={index}>{inline(block)}</p>
+  })}</div>
+}
+
+const fallbackStarter: Record<string, string> = {
+  python: "import sys\n\n# Write your solution here\n",
+  java: "public class Main {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}\n",
+  c: "#include <stdio.h>\n\nint main(void) {\n    // Write your solution here\n    return 0;\n}\n",
+  cpp: "#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
+}
+
+export default function ChallengePage() {
+  const { code: rawCode } = useParams<{ code: string }>()
+  const code = String(rawCode ?? "").trim().toUpperCase()
+  const router = useRouter()
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [message, setMessage] = useState("")
+  const [language, setLanguage] = useState("python")
+  const [source, setSource] = useState("")
+  const [tab, setTab] = useState<"problem" | "submissions">("problem")
+  const [resultTab, setResultTab] = useState<"tests" | "result">("tests")
+  const [results, setResults] = useState<Result[]>([])
+  const [customInput, setCustomInput] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [submissions, setSubmissions] = useState<any[]>([])
+  const [mobileView, setMobileView] = useState<"problem" | "editor">("problem")
+  const [fullscreen, setFullscreen] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      try {
+        const response = await fetch(`/api/challenges/${encodeURIComponent(code)}`)
+        if (response.status === 401) {
+          router.replace(`/login?returnTo=${encodeURIComponent(`/challenge/${code}`)}`)
+          return
+        }
+        const data = await response.json()
+        if (!response.ok || !data.success) throw new Error(response.status === 429 ? "Too many attempts. Try again shortly." : "Challenge not found or no longer available.")
+        if (!active) return
+        setProblem(data.problem)
+        const initialLanguage = data.problem.enabledLanguages?.[0] ?? data.problem.language ?? "python"
+        setLanguage(initialLanguage)
+        const saved = localStorage.getItem(`tacet:draft:${data.problem._id}:${initialLanguage}`)
+        setSource(saved ?? data.problem.starterCode?.[initialLanguage] ?? fallbackStarter[initialLanguage] ?? "")
+      } catch (error) { if (active) setMessage(error instanceof Error ? error.message : "Unable to load challenge.") }
+      finally { if (active) setLoading(false) }
+    }
+    if (/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) void load()
+    else { setMessage("Challenge not found or no longer available."); setLoading(false) }
+    return () => { active = false }
+  }, [code, router])
+
+  useEffect(() => {
+    if (!problem) return
+    const timer = window.setTimeout(() => localStorage.setItem(`tacet:draft:${problem._id}:${language}`, source), 350)
+    return () => window.clearTimeout(timer)
+  }, [problem, language, source])
+
+  const loadSubmissions = useCallback(async () => {
+    if (!problem) return
+    const response = await fetch(`/api/submissions/for-problem/${problem._id}`)
+    if (!response.ok) return
+    const data = await response.json()
+    setSubmissions(data.submissions ?? [])
+  }, [problem])
+
+  async function run() {
+    if (!problem) return
+    setBusy(true); setMessage(""); setResultTab("result")
+    try {
+      const response = await fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source, ...(customInput ? { customInput } : {}) }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error ?? "Run failed.")
+      setResults(data.results ?? [])
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Run failed.") }
+    finally { setBusy(false) }
+  }
+
+  async function submit() {
+    if (!problem) return
+    setBusy(true); setMessage("")
+    try {
+      const response = await fetch("/api/submissions/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error ?? "Submission failed.")
+      setResults(data.testResults ?? []); setResultTab("result"); setMessage("Submission received."); await loadSubmissions()
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Submission failed.") }
+    finally { setBusy(false) }
+  }
+
+  const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : [], [language])
+  if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
+  if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || "Challenge not found or no longer available."}</p></main>
+
+  return <main className="h-screen min-h-[600px] overflow-hidden bg-zinc-950 text-zinc-100">
+    <header className="flex h-14 items-center justify-between border-b border-zinc-800 px-5">
+      <a className="font-bold tracking-wide text-indigo-400" href="/problem-statements">TACET / CHALLENGE</a>
+      <div className="truncate px-3 text-sm font-medium">{problem.title}</div>
+      <div className="text-xs text-zinc-400">{problem.difficulty}</div>
+    </header>
+    <PanelGroup direction="horizontal" className="hidden h-[calc(100vh-56px)] md:flex">
+      <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
+        <div className="mb-4 flex gap-2"><button onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button><button onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button></div>
+        {tab === "problem" ? <><h1 className="mb-3 text-2xl font-bold">{problem.title}</h1><div className="mb-5"><MarkdownDescription text={problem.description} /></div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Examples</h2>{(problem.testCases ?? []).map((test, i) => <pre key={i} className="mb-3 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">{`TC ${String(i + 1).padStart(2, "0")}\nInput:\n${test.input}${test.expectedOutput ? `\nOutput:\n${test.expectedOutput}` : ""}`}</pre>)}</> : <div className="space-y-3">{submissions.map((sub) => <article key={sub._id} className="rounded-lg border border-zinc-800 p-3 text-sm"><strong>{sub.status}</strong><p className="text-zinc-400">{sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ""}</p></article>)}{submissions.length === 0 && <p className="text-sm text-zinc-400">No submissions yet.</p>}</div>}
+      </Panel>
+      <PanelResizeHandle className="w-1 bg-zinc-800 hover:bg-indigo-500" />
+      <Panel defaultSize={65} minSize={35} className="flex min-w-0 flex-col">
+        <section className="flex min-h-0 flex-1 flex-col">
+          <div className="flex h-12 items-center gap-3 border-b border-zinc-800 px-3">
+            <label className="sr-only" htmlFor="challenge-language">Language</label><select id="challenge-language" value={language} onChange={(event) => { const next = event.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm">{problem.enabledLanguages.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}</select>
+            <button className="ml-auto text-xs text-zinc-400 hover:text-white" onClick={() => { const node = document.querySelector(".challenge-editor") as HTMLElement | null; if (!node) return; if (!document.fullscreenElement) void node.requestFullscreen().then(() => setFullscreen(true)); else void document.exitFullscreen().then(() => setFullscreen(false)) }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
+            <button className="text-xs text-zinc-400 hover:text-white" onClick={() => { if (window.confirm("Reset this language draft to the starter code?")) setSource(problem.starterCode?.[language] ?? fallbackStarter[language] ?? "") }}>Reset starter</button>
+          </div>
+          <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={extensions} height="100%" theme="dark" basicSetup={{ lineNumbers: true, foldGutter: true }} aria-label="Challenge code editor" /></div>
+          <div className="flex h-14 items-center justify-between border-t border-zinc-800 px-4"><span className="truncate text-sm text-amber-300" aria-live="polite">{message}</span><div className="flex gap-2"><button disabled={busy} onClick={() => void run()} className="rounded-md border border-zinc-700 px-4 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button><button disabled={busy} onClick={() => void submit()} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">Submit</button></div></div>
+        </section>
+        <section className="h-[34%] min-h-40 border-t border-zinc-800">
+          <div className="flex h-10 items-center gap-2 border-b border-zinc-800 px-3"><button onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button><button onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button></div>
+          {resultTab === "tests" ? <div className="p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed ? "text-emerald-400" : "text-red-400"}>{item.passed ? "Passed" : "Failed"}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Runtime: {item.time ?? "n/a"} ms · Memory: {item.memory ?? "n/a"}</p></article>)}</div>}
+        </section>
+      </Panel>
+    </PanelGroup>
+    <div className="flex h-[calc(100vh-56px)] flex-col md:hidden">
+      <div className="flex gap-2 border-b border-zinc-800 p-2"><button onClick={() => setMobileView("problem")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Problem</button><button onClick={() => setMobileView("editor")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Editor</button></div>
+      {mobileView === "problem" ? <div className="flex-1 overflow-auto p-4"><h1 className="text-xl font-bold">{problem.title}</h1><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{problem.description}</p></div> : <><div className="flex items-center gap-2 p-2"><select aria-label="Language" value={language} onChange={(e) => { const next = e.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded bg-zinc-900 p-2">{problem.enabledLanguages.map((lang) => <option key={lang}>{lang}</option>)}</select><button onClick={() => void run()} className="ml-auto rounded border border-zinc-700 px-3 py-2 text-sm">Run</button><button onClick={() => void submit()} className="rounded bg-indigo-600 px-3 py-2 text-sm">Submit</button></div><div className="min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={extensions} theme="dark" basicSetup={{ lineNumbers: true }} aria-label="Challenge code editor" /></div><div className="h-1/3 overflow-auto border-t border-zinc-800 p-3 text-xs">{message}{results.map((item, i) => <p key={i} className={item.passed ? "text-emerald-400" : "text-red-400"}>TC {i + 1}: {item.passed ? "Passed" : item.actualOutput}</p>)}</div></>}
+    </div>
+  </main>
+}

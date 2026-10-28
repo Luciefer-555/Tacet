@@ -67,7 +67,8 @@ export default function LoginPage() {
       })
 
       setStatus({ kind: "success", message: "Signed in successfully." })
-      router.push("/")
+      const returnTo = new URLSearchParams(window.location.search).get("returnTo")
+      router.push(returnTo && /^\/challenge\/[A-Z0-9]{8}(?:\?.*)?$/i.test(returnTo) ? returnTo : "/")
     } catch (error) {
       setStatus({ kind: "error", message: error instanceof Error ? error.message : "An unexpected error occurred." })
     } finally {

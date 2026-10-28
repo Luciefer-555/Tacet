@@ -12,7 +12,7 @@ export async function executeSnippet(
   language: string,
   code: string,
   stdin: string = ''
-): Promise<{ output: string; time: number | null; memory: number | null }> {
+): Promise<{ output: string; stderr: string; time: number | null; memory: number | null }> {
   // 1. Try Piston only if a custom/self-hosted instance is configured (public emkc.org is whitelist-only)
   if (PISTON_URL && !PISTON_URL.includes('emkc.org')) {
     try {
@@ -32,7 +32,8 @@ export async function executeSnippet(
       if (pistonRes.ok) {
         const pistonResult = await pistonRes.json();
         return {
-          output: (pistonResult.run?.stdout ?? pistonResult.run?.stderr ?? '').trimEnd(),
+          output: (pistonResult.run?.stdout ?? '').trimEnd(),
+          stderr: (pistonResult.run?.stderr ?? '').trimEnd(),
           time: null,
           memory: null,
         };
@@ -59,9 +60,10 @@ export async function executeSnippet(
   }
 
   const judgeResult = await judgeRes.json();
-  const output = (judgeResult.stdout ?? judgeResult.stderr ?? judgeResult.compile_output ?? judgeResult.message ?? '').trimEnd();
+  const output = (judgeResult.stdout ?? judgeResult.compile_output ?? judgeResult.message ?? '').trimEnd();
+  const stderr = (judgeResult.stderr ?? '').trimEnd();
   const time = judgeResult.time != null ? parseFloat(judgeResult.time) : null;
   const memory = judgeResult.memory != null ? Number(judgeResult.memory) : null;
 
-  return { output, time, memory };
+  return { output, stderr, time, memory };
 }
