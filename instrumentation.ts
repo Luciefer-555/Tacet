@@ -1,5 +1,5 @@
-import { validateRuntimeEnv } from './lib/env';
+import { loadRuntimeEnv } from './lib/env';
 
 export async function register(): Promise<void> {
-  validateRuntimeEnv(process.env);
+  loadRuntimeEnv(process.env);
 }

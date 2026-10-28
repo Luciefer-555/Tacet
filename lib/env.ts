@@ -1,12 +1,26 @@
-export type RuntimeEnv = NodeJS.ProcessEnv;
+import { getRequiredEnv as getRequiredEnvRuntime, validateJwtSecret as validateJwtSecretRuntime } from './env-runtime.mjs';
 
-const PLACEHOLDER_RE = /(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|placeholder|dummy|secret123|password123)/i;
+export type RuntimeEnv = NodeJS.ProcessEnv;
+export interface TacetRuntimeEnv extends RuntimeEnv {
+  MONGODB_URI?: string;
+  JWT_SECRET?: string;
+  APP_BASE_URL?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  RANKING_SERVICE_SECRET?: string;
+  NEO4J_URI?: string;
+  NEO4J_USER?: string;
+  NEO4J_PASSWORD?: string;
+  SANDBOX_MONGODB_URI?: string;
+  NVIDIA_API_KEY?: string;
+}
 
 export function validateJwtSecret(secret: string | undefined): string | undefined {
-  if (!secret) return undefined;
-  if (secret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters long.');
-  if (PLACEHOLDER_RE.test(secret)) throw new Error('JWT_SECRET must not contain an obvious placeholder value.');
-  return secret;
+  return validateJwtSecretRuntime(secret);
+}
+
+export function getRequiredEnv(name: string, env: RuntimeEnv = process.env): string {
+  return getRequiredEnvRuntime(name, env);
 }
 
 const PRODUCTION_REQUIRED = [
@@ -22,6 +36,13 @@ const PRODUCTION_REQUIRED = [
 ] as const;
 
 export type ProductionEnvName = typeof PRODUCTION_REQUIRED[number];
+
+export type ValidatedProductionEnv = Pick<RuntimeEnv, ProductionEnvName>;
+
+export function loadRuntimeEnv(env: RuntimeEnv = process.env): TacetRuntimeEnv {
+  validateRuntimeEnv(env);
+  return env;
+}
 
 export function validateRuntimeEnv(env: RuntimeEnv): void {
   if (env.NODE_ENV !== 'production') return;
@@ -43,11 +64,4 @@ export function validateRuntimeEnv(env: RuntimeEnv): void {
     throw new Error('APP_BASE_URL must be a valid absolute URL.');
   }
   if (parsed.protocol !== 'https:') throw new Error('APP_BASE_URL must use HTTPS in production.');
-}
-
-export function getRequiredEnv(name: string, env: RuntimeEnv = process.env): string {
-  const value = env[name]?.trim();
-  if (!value) throw new Error(`${name} environment variable is missing.`);
-  if (name === 'JWT_SECRET' && env.NODE_ENV === 'production') validateJwtSecret(value);
-  return value;
 }

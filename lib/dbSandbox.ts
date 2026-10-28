@@ -221,7 +221,7 @@ export async function gradeMongoQuery(params: {
   let queryData: any;
   try {
     queryData = JSON.parse(params.studentQuery);
-  } catch {
+  } catch (err: any) {
     return {
       passed: false,
       actualResult: [],
@@ -321,7 +321,7 @@ export async function gradeMongoQuery(params: {
       expectedResult: expected,
       error: null,
     };
-  } catch (err: any) {
+  } catch {
     return {
       passed: false,
       actualResult: [],

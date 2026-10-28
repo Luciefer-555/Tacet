@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { appOrigin } from './e2e/env';
 
-process.env.NODE_ENV ??= 'test';
+Reflect.set(process.env, 'NODE_ENV', process.env.NODE_ENV ?? 'test');
 
 const playwrightArtifacts = path.join(os.tmpdir(), 'tacet-e2e');
 

@@ -17,6 +17,7 @@ const result = spawnSync(python, ['-m', 'pytest', 'ranking-service/tests'], {
   cwd: root,
   stdio: 'inherit',
   env: {
+    NODE_ENV: 'test',
     PATH: process.env.PATH,
     SYSTEMROOT: process.env.SYSTEMROOT,
     TEMP: process.env.TEMP,

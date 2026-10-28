@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { getRequiredEnv } from '@/lib/env';
+import { getRequiredEnv } from './env-runtime.mjs';
 
 export function hashResetToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');

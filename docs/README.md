@@ -35,8 +35,8 @@ Start here. One line per doc, plus when to read it.
 
 ## Development accounts
 
-- Set `MONGODB_URI` in `.env.local` to a development database whose name contains `dev` or `test`, then run `npm run seed:dev`.
-- The script refuses other database names, prints only the database host and name before writing, and prints each generated password once to the terminal. Re-running it resets the same four accounts without creating duplicates.
+- Set `MONGODB_URI` in `.env.local` to a development database whose name ends in `_dev` or `_test`, then run `npm run seed:dev -- --allow`.
+- The script refuses production, requires the explicit `--allow` flag, and never prints generated passwords or connection strings. It resets the same four accounts with new random passwords; use the approved local account recovery/reset workflow before signing in.
 
 ## Email delivery
 

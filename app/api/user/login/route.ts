@@ -29,6 +29,7 @@ export async function POST(request: Request) {
 
     const { email, profileId, collegeId, password } = parseResult.data;
 
+    await connectToDatabase();
     const loginKey = email?.toLowerCase() || profileId.toLowerCase();
     if (!(await allowLoginAttempt(loginKey, request))) {
       return NextResponse.json({ success: false, error: 'Too many login attempts. Try again later.' }, { status: 429 });
@@ -41,8 +42,6 @@ export async function POST(request: Request) {
         // Optional warning for college email
       }
     }
-
-    await connectToDatabase();
 
     const query: Record<string, any> = { profileId };
     if (email) query.email = email.toLowerCase();
