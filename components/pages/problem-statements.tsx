@@ -140,6 +140,7 @@ function ScoreBadge({ score }: { score: number }) {
 
 function StudentView() {
   const { isLoggedIn, isLoading: authLoading } = useAuth()
+  const [challengeCode, setChallengeCode] = useState("")
   // — Submission form state —
   const [problemId, setProblemId] = useState("")
   const [textContent, setTextContent] = useState("")
@@ -466,6 +467,13 @@ function StudentView() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          <div className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">
+            <Label htmlFor="open-challenge-code" className="text-sm font-medium text-[#1A1A1A]">Open a challenge link code</Label>
+            <div className="mt-2 flex gap-2">
+              <Input id="open-challenge-code" value={challengeCode} onChange={(e) => setChallengeCode(e.target.value.toUpperCase().replace(/\s/g, ""))} maxLength={8} placeholder="8-character code" className="font-mono uppercase" />
+              <Button type="button" disabled={challengeCode.length !== 8} onClick={() => { window.location.assign(`/challenge/${encodeURIComponent(challengeCode)}`) }}>Open</Button>
+            </div>
+          </div>
           {submitStatus && (
             <StatusBanner kind={submitStatus.kind}>{submitStatus.message}</StatusBanner>
           )}
@@ -985,6 +993,8 @@ function UnifiedAddProblemForm({
 
   // Coding problem fields
   const [codingLanguage, setCodingLanguage] = useState<"java" | "python" | "c" | "cpp">("java")
+  const [enabledLanguages, setEnabledLanguages] = useState<Array<"java" | "python" | "c" | "cpp">>(["java"])
+  const [starterCode, setStarterCode] = useState<Record<string, string>>({ ...BOILERPLATES })
   const [gradingMode, setGradingMode] = useState<"function_signature" | "stdin_stdout">("function_signature")
   const [functionName, setFunctionName] = useState("isMirrorSequence")
   const [returnType, setReturnType] = useState("boolean")
@@ -1173,6 +1183,8 @@ function UnifiedAddProblemForm({
             problemFormat: "coding",
             gradingMode: "function_signature",
             language: codingLanguage,
+            enabledLanguages: ["java"],
+            starterCode,
             functionName: functionName.trim(),
             returnType: returnType.trim(),
             parameters: parameters.map((p) => ({ name: p.name.trim(), type: p.type.trim() })),
@@ -1191,6 +1203,8 @@ function UnifiedAddProblemForm({
             problemFormat: "coding",
             gradingMode: "stdin_stdout",
             language: codingLanguage,
+            enabledLanguages,
+            starterCode: { ...starterCode, java: `class Solution {\n    public ${returnType.trim()} ${functionName.trim()}(${parameters.map((p) => `${p.type.trim()} ${p.name.trim()}`).join(", ")}) {\n        // TODO: implement\n    }\n}` },
             testCases: validCases,
           }
         }
@@ -1608,6 +1622,21 @@ function UnifiedAddProblemForm({
               </div>
             </div>
 
+            <div className="space-y-3 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">
+              <Label className="text-sm font-medium text-[#1A1A1A]">Enabled languages for this challenge</Label>
+              <div className="flex flex-wrap gap-4">
+                {(["java", "c", "cpp", "python"] as const).map((lang) => <label key={lang} className="flex items-center gap-2 text-sm text-[#1A1A1A]">
+                  <input type="checkbox" checked={enabledLanguages.includes(lang)} disabled={(gradingMode === "function_signature" && lang !== "java") || (enabledLanguages.length === 1 && enabledLanguages.includes(lang))} onChange={(event) => setEnabledLanguages((current) => event.target.checked ? [...current, lang] : current.filter((value) => value !== lang))} />
+                  {lang.toUpperCase()}
+                </label>)}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {enabledLanguages.map((lang) => <label key={lang} className="block text-xs font-medium text-[#57534E]">{lang.toUpperCase()} starter code
+                  <Textarea value={starterCode[lang] ?? ""} onChange={(event) => setStarterCode((current) => ({ ...current, [lang]: event.target.value }))} className="mt-1 min-h-24 bg-white font-mono text-xs" aria-label={`${lang} starter code`} />
+                </label>)}
+              </div>
+            </div>
+
             {/* Function-Signature Parameters & Cases Builder (Java) */}
             {gradingMode === "function_signature" ? (
               <div className="space-y-4 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-5">
@@ -1988,6 +2017,33 @@ function MyProblemsList({
   const [problems, setProblems] = useState<ProblemListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [sharePanelId, setSharePanelId] = useState<string | null>(null)
+  const [shareInfo, setShareInfo] = useState<Record<string, { shareCode: string; url: string; expiresAt: string | null; revokedAt: string | null }>>({})
+  const [shareExpiryInput, setShareExpiryInput] = useState("")
+  const [shareError, setShareError] = useState("")
+
+  async function loadShare(id: string) {
+    setShareError("")
+    setSharePanelId(id)
+    try {
+      const response = await fetch(`/api/problems/${id}/share`)
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error ?? "Could not load challenge link.")
+      setShareInfo((current) => ({ ...current, [id]: data }))
+      setShareExpiryInput(data.expiresAt ? new Date(data.expiresAt).toISOString().slice(0, 16) : "")
+    } catch (error) { setShareError(error instanceof Error ? error.message : "Could not load challenge link.") }
+  }
+
+  async function updateShare(id: string, action: string, expiresAt?: string | null) {
+    if (action === "revoke" && !window.confirm("Revoke this link? Existing student unlocks will continue to work.")) return
+    setShareError("")
+    try {
+      const response = await fetch(`/api/problems/${id}/share`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...(action === "expiry" ? { expiresAt } : {}) }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error ?? "Could not update challenge link.")
+      setShareInfo((current) => ({ ...current, [id]: data }))
+    } catch (error) { setShareError(error instanceof Error ? error.message : "Could not update challenge link.") }
+  }
 
   useEffect(() => {
     async function loadProblems() {
@@ -2092,10 +2148,11 @@ function MyProblemsList({
           return (
             <div
               key={prob.id}
-              className={`p-4 sm:p-5 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+              className={`p-4 sm:p-5 transition-all flex flex-col gap-3 ${
                 isSelected ? "bg-[#FAF7F2] border-l-4 border-l-[#1A1A1A]" : "hover:bg-[#FAF7F2]"
               }`}
             >
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="font-semibold text-sm text-[#1A1A1A] font-sans truncate">{prob.title}</h3>
@@ -2141,6 +2198,7 @@ function MyProblemsList({
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
                 <Button
                   size="sm"
                   onClick={() => onSelectProblem(prob.id, Boolean(prob.isDbProblem))}
@@ -2154,6 +2212,15 @@ function MyProblemsList({
                   {isSelected ? "Inspecting" : "Inspect Submissions"}
                 </Button>
               </div>
+              </div>
+              {sharePanelId === prob.id && <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm">
+                {shareError && <p role="alert" className="mb-2 text-red-700">{shareError}</p>}
+                {shareInfo[prob.id] ? <>
+                  <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Code</span><code className="rounded bg-white px-2 py-1 font-mono">{shareInfo[prob.id].shareCode}</code><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(shareInfo[prob.id].shareCode)}>Copy code</Button><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(`${window.location.origin}${shareInfo[prob.id].url}`)}>Copy link</Button></div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2"><label className="text-xs" htmlFor={`share-expiry-${prob.id}`}>Expires</label><input id={`share-expiry-${prob.id}`} type="datetime-local" value={shareExpiryInput} onChange={(e) => setShareExpiryInput(e.target.value)} className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs"/><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "expiry", shareExpiryInput ? new Date(shareExpiryInput).toISOString() : null)}>Save expiry</Button><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "regenerate")}>Regenerate</Button><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "revoke")}>Revoke</Button></div>
+                  <p className="mt-2 text-xs text-indigo-800">{shareInfo[prob.id].revokedAt ? "Revoked — regenerate to allow new students." : shareInfo[prob.id].expiresAt ? `Expires ${new Date(shareInfo[prob.id].expiresAt).toLocaleString()}` : "No expiry"}</p>
+                </> : <p className="text-xs text-indigo-800">Loading link settings…</p>}
+              </div>}
             </div>
           )
         })}
