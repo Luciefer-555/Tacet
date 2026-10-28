@@ -70,7 +70,7 @@ git status --short ; git diff --stat      # before every commit
 - Brand casing: `TACET` in wordmarks, `Tacet` in prose.
 - SQL DbProblem Run is browser-local sql.js/WASM using the exact stored `schemaDefinition`; Mongo Run remains `mongo-preview` server-side. The SQL seed route must never select answer-key fields.
 - SQL DbProblem creation also uses in-process sql.js for reference-query verification; the old ranking-service `/execute-sql` fetch caused saves to fail when that service was unavailable.
-- `MONGODB_URI` is the only supported Mongo connection variable. Use `npm run seed:dev -- --allow` only against a database ending `_dev` or `_test`; generated passwords are intentionally not logged. Test harnesses set `TACET_TEST_HARNESS` and must use local/in-memory Mongo, never Atlas.
+- `MONGODB_URI` is the only supported Mongo connection variable. Use `npm run seed:dev -- --allow` only against a database ending `_dev` or `_test`; generated passwords are intentionally not logged. For a chosen local-only password, pass `TACET_DEV_SEED_PASSWORD` in the shell and add `--set-password`. Test harnesses set `TACET_TEST_HARNESS` and must use local/in-memory Mongo, never Atlas.
 - Design: cream `#FAF7F2`, text `#1A1A1A`, accent `#3F3FF3`. Landing is dark on purpose.
 
 ## Known bugs / risks

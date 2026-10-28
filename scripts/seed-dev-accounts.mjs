@@ -3,12 +3,13 @@ import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import { generateCompanyId, generateProfileId } from '../lib/registrationHelpers.mjs';
-import { validateSeedTarget } from './seed-guard.mjs';
+import { validateSeedPassword, validateSeedTarget } from './seed-guard.mjs';
 
 dotenv.config({ path: '.env.local' });
 
 const uri = process.env.MONGODB_URI;
 const { databaseName } = validateSeedTarget({ argv: process.argv, env: process.env });
+const sharedDevPassword = validateSeedPassword({ argv: process.argv, env: process.env });
 console.log(`Seed target database: ${databaseName}`);
 
 const definitions = [
@@ -33,7 +34,7 @@ try {
     }
     if (!profileId) throw new Error(`Could not generate a unique profile ID for ${definition.key}.`);
 
-    const password = randomBytes(18).toString('base64url');
+    const password = sharedDevPassword ?? randomBytes(18).toString('base64url');
     const passwordHash = await bcrypt.hash(password, 12);
     const companyId = definition.role === 'hiring_manager'
       ? (prior?.companyId || generateCompanyId())

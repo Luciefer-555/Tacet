@@ -32,7 +32,7 @@ Configure production values in the Vercel project's encrypted Environment Variab
 | `NEXT_DIST_DIR` | No | No | Optional Next.js build-directory override; normally omit. |
 | `OLLAMA_MODEL`, `OLLAMA_SYSTEM_PROMPT` | No | No | Legacy Vercel config entries; current source does not read them. |
 
-The `BASE_URL`, upload URLs/cookies, `TEST_ACCOUNT_PASSWORD_1` through `TEST_ACCOUNT_PASSWORD_8`, `E2E_TEST_MONGODB_URI`, and `TACET_TEST_HARNESS` variables belong to local verification or test harnesses. Do not configure them in Vercel production. `PATH`, `SYSTEMROOT`, `TEMP`, and `TMP` are inherited operating-system variables, not application secrets.
+The `BASE_URL`, upload URLs/cookies, `TEST_ACCOUNT_PASSWORD_1` through `TEST_ACCOUNT_PASSWORD_8`, `TACET_DEV_SEED_PASSWORD`, `E2E_TEST_MONGODB_URI`, and `TACET_TEST_HARNESS` variables belong to local verification or test harnesses. Do not configure them in Vercel production. `TACET_DEV_SEED_PASSWORD` applies only to accounts in explicitly allowed `_dev` or `_test` databases, requires `--set-password`, and must never be reused for real accounts. `PATH`, `SYSTEMROOT`, `TEMP`, and `TMP` are inherited operating-system variables, not application secrets.
 
 ## Atlas production setup
 

@@ -57,6 +57,7 @@ Names below are from static source references. Test-only and operational verific
 | `RESEND_VERIFICATION_RATE_LIMIT_IP_MAX`, `RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS` | Optional verification resend throttle | Defaults are used | Yes |
 | `BASE_URL`, `OWN_UPLOAD_URL`, `OTHER_UPLOAD_URL`, `OWN_COOKIE`, `OTHER_COOKIE`, `SCOPE_COOKIE`, `LOGO_URL` | Upload verification script inputs | Script-specific skips/errors | Yes |
 | `TEST_ACCOUNT_PASSWORD_1`–`TEST_ACCOUNT_PASSWORD_8` | Verification scripts only | Script-specific failure if missing | Yes |
+| `TACET_DEV_SEED_PASSWORD` | Optional local dev seeder password override; requires `--set-password`, applies to seeded dev accounts only | Seeder fails if shorter than 12 chars or missing explicit flag | Yes |
 | `OLLAMA_MODEL`, `OLLAMA_SYSTEM_PROMPT` | Present in Vercel config; no source reads found | No application behavior found | Yes |
 | `PATH`, `SYSTEMROOT`, `TEMP`, `TMP` | Ranking test process environment | Inherited OS values | No |
 

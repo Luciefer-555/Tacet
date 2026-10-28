@@ -15,3 +15,13 @@ export function validateSeedTarget({ argv = process.argv, env = process.env } = 
   }
   return { databaseName };
 }
+
+export function validateSeedPassword({ argv = process.argv, env = process.env } = {}) {
+  const password = env.TACET_DEV_SEED_PASSWORD;
+  if (!password) return undefined;
+  if (!argv.includes('--set-password')) {
+    throw new Error('Pass --set-password to apply TACET_DEV_SEED_PASSWORD to the dev accounts.');
+  }
+  if (password.length < 12) throw new Error('TACET_DEV_SEED_PASSWORD must be at least 12 characters.');
+  return password;
+}

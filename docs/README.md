@@ -36,7 +36,7 @@ Start here. One line per doc, plus when to read it.
 ## Development accounts
 
 - Set `MONGODB_URI` in `.env.local` to a development database whose name ends in `_dev` or `_test`, then run `npm run seed:dev -- --allow`.
-- The script refuses production, requires the explicit `--allow` flag, and never prints generated passwords or connection strings. It resets the same four accounts with new random passwords; use the approved local account recovery/reset workflow before signing in.
+- The script refuses production, requires the explicit `--allow` flag, and never prints passwords or connection strings. By default it resets the same four accounts with new random passwords. To choose one temporary password for all four accounts, set `TACET_DEV_SEED_PASSWORD` in the shell and pass `--set-password`; use only for local dev accounts and never reuse it for a real account.
 
 ## Email delivery
 

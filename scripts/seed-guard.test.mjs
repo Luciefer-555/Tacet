@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateSeedTarget } from './seed-guard.mjs';
+import { validateSeedPassword, validateSeedTarget } from './seed-guard.mjs';
 
 const devEnv = { NODE_ENV: 'development', MONGODB_URI: 'mongodb://127.0.0.1:27017/tacet_local_dev' };
 
@@ -27,4 +27,14 @@ test('seed accepts an explicitly allowed development database', () => {
     validateSeedTarget({ argv: ['--allow'], env: devEnv }),
     { databaseName: 'tacet_local_dev' },
   );
+});
+
+test('a chosen development password requires an explicit flag and minimum length', () => {
+  const env = { ...devEnv, TACET_DEV_SEED_PASSWORD: 'temporary-dev-only-password' };
+  assert.throws(() => validateSeedPassword({ argv: ['--allow'], env }), /--set-password/);
+  assert.throws(
+    () => validateSeedPassword({ argv: ['--set-password'], env: { ...env, TACET_DEV_SEED_PASSWORD: 'short' } }),
+    /at least 12 characters/,
+  );
+  assert.equal(validateSeedPassword({ argv: ['--set-password'], env }), env.TACET_DEV_SEED_PASSWORD);
 });
