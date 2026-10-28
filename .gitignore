@@ -28,6 +28,7 @@ yarn-error.log*
 next-env.d.ts
 /uploads/
 /e2e-artifacts/
+/screenshots/
 /playwright-report/
 
 # local ranking runtime and cache
