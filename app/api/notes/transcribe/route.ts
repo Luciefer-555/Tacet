@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAuth } from '@/lib/auth';
+import { allowNotesTranscription } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
 const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
@@ -13,6 +14,10 @@ export async function POST(request: Request) {
     const apiKey = process.env.GNANI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json({ error: 'Voice notes are not configured yet. Add GNANI_API_KEY on the server.' }, { status: 503 });
+    }
+
+    if (!await allowNotesTranscription(session.userId, request)) {
+      return NextResponse.json({ error: 'Too many dictation requests. Try again later.' }, { status: 429 });
     }
 
     const declaredLength = Number(request.headers.get('content-length'));

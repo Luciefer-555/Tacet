@@ -68,6 +68,20 @@ export async function allowRecoveryAttempt(email: string, request: Request, kind
   return accountAllowed && ipAllowed;
 }
 
+export async function allowNotesTranscription(userId: string, request: Request): Promise<boolean> {
+  if (process.env.NODE_ENV === 'test') return true;
+
+  const windowMs = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000);
+  const userLimit = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX', 10);
+  const ipLimit = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_IP_MAX', 60);
+  const ip = requestIp(request);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`notes-transcription:user:${digest(userId)}`, userLimit, windowMs, windowMs),
+    consume(`notes-transcription:ip:${digest(ip)}`, ipLimit, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
 export async function allowLoginAttempt(identifier: string, request: Request): Promise<boolean> {
   if (process.env.NODE_ENV === 'test' || process.env.TACET_TEST_HARNESS === '1') return true;
   const idKey = `login:account:${digest(identifier.trim().toLowerCase())}`;
