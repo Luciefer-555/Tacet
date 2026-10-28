@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { createSession, setSessionCookie } from '@/lib/auth';
+import { allowLoginAttempt } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
 
@@ -28,6 +29,12 @@ export async function POST(request: Request) {
 
     const { email, profileId, collegeId, password } = parseResult.data;
 
+    await connectToDatabase();
+    const loginKey = email?.toLowerCase() || profileId.toLowerCase();
+    if (!(await allowLoginAttempt(loginKey, request))) {
+      return NextResponse.json({ success: false, error: 'Too many login attempts. Try again later.' }, { status: 429 });
+    }
+
     if (email) {
       const normalizedEmail = email.toLowerCase();
       const isCollegeEmail = /@(.*\.)?(edu|ac)(\.\w+)?$/i.test(normalizedEmail);
@@ -35,8 +42,6 @@ export async function POST(request: Request) {
         // Optional warning for college email
       }
     }
-
-    await connectToDatabase();
 
     const query: Record<string, any> = { profileId };
     if (email) query.email = email.toLowerCase();
@@ -86,8 +91,8 @@ export async function POST(request: Request) {
         ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus ?? 'approved' } : {}),
       },
     });
-  } catch (error) {
-    console.error('Error during user login:', error);
+  } catch {
+    console.error('Error during user login.');
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
 }

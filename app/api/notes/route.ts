@@ -11,6 +11,7 @@ const MAX_NOTES_PER_USER = 200;
 const createNoteSchema = z.object({
   title: z.string().trim().min(1).max(120),
   content: z.string().max(50_000).default(''),
+  contentFormat: z.enum(['text', 'html']).default('text'),
 }).strict();
 
 function rejectOversizeBody(request: Request): NextResponse | null {
@@ -23,7 +24,7 @@ function rejectOversizeBody(request: Request): NextResponse | null {
 
 export async function GET() {
   try {
-    const session = await requireAuth();
+    const session = await requireAuth(['student']);
 
     await connectToDatabase();
     const notes = await Note.find({ userId: session.userId })
@@ -43,7 +44,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const session = await requireAuth();
+    const session = await requireAuth(['student']);
 
     const tooLarge = rejectOversizeBody(request);
     if (tooLarge) return tooLarge;
@@ -62,7 +63,7 @@ export async function POST(request: Request) {
 
     const note = await Note.create({ ...parsed.data, userId: session.userId });
     return NextResponse.json({ success: true, note: {
-      id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
+      id: note._id.toString(), title: note.title, content: note.content, contentFormat: note.contentFormat ?? 'text', createdAt: note.createdAt, updatedAt: note.updatedAt,
     } }, { status: 201 });
   } catch (error) {
     if (error instanceof AuthError) return error;

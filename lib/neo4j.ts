@@ -1,15 +1,10 @@
 import neo4j, { Driver, Session } from 'neo4j-driver';
+import { getRequiredEnv } from '@/lib/env';
 
-const NEO4J_URI = process.env.NEO4J_URI as string;
-const NEO4J_USER = process.env.NEO4J_USER as string;
-const NEO4J_PASSWORD = process.env.NEO4J_PASSWORD as string;
+const NEO4J_URI = getRequiredEnv('NEO4J_URI');
+const NEO4J_USER = getRequiredEnv('NEO4J_USER');
+const NEO4J_PASSWORD = getRequiredEnv('NEO4J_PASSWORD');
 const NEO4J_DATABASE = process.env.NEO4J_DATABASE ?? 'neo4j';
-
-if (!NEO4J_URI || !NEO4J_USER || !NEO4J_PASSWORD) {
-  throw new Error(
-    'Please define NEO4J_URI, NEO4J_USER, and NEO4J_PASSWORD environment variables inside .env.local'
-  );
-}
 
 /**
  * Global is used here to maintain a cached driver across hot reloads

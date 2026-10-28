@@ -88,8 +88,8 @@ def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
                 "time": time_val,
                 "memory": mem_val,
             }
-    except Exception as e:
-        return {"status": "error", "stdout": "", "stderr": str(e), "time": None, "memory": None}
+    except Exception:
+        return {"status": "error", "stdout": "", "stderr": "Sandbox request failed.", "time": None, "memory": None}
 
     return {"status": "error", "stdout": "", "stderr": "Sandbox unavailable", "time": None, "memory": None}
 
@@ -154,7 +154,7 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
             if reference_solution and candidate_inputs:
                 break
         except Exception as e:
-            print(f"[generate_and_verify_test_cases] Generation attempt {attempt+1} failed: {e}", flush=True)
+            print(f"[generate_and_verify_test_cases] Generation attempt {attempt+1} failed ({type(e).__name__}).", flush=True)
 
     if not reference_solution or not candidate_inputs:
         raise ValueError("Failed to generate valid reference solution and candidate inputs.")
@@ -170,7 +170,7 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
                 "hidden": len(verified_cases) >= 2,
             })
         else:
-            print(f"[generate_and_verify_test_cases] Candidate input {idx+1} failed ({result['stderr']}). Regenerating once...", flush=True)
+            print(f"[generate_and_verify_test_cases] Candidate input {idx+1} failed. Regenerating once...", flush=True)
             try:
                 regen_resp = client.chat.completions.create(
                     model=model_name,
@@ -194,7 +194,7 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
                     else:
                         print(f"[generate_and_verify_test_cases] Regenerated input also failed. Dropping.", flush=True)
             except Exception as re:
-                print(f"[generate_and_verify_test_cases] Regeneration error: {re}. Dropping.", flush=True)
+                print(f"[generate_and_verify_test_cases] Regeneration failed ({type(re).__name__}). Dropping.", flush=True)
 
     return verified_cases, reference_solution
 
@@ -423,7 +423,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
                     if attempt < max_retries - 1:
                         time.sleep(3 * (attempt + 1))
                         continue
-                raise
+                raise RuntimeError(f"Ranking request failed ({type(e).__name__}).") from None
 
     _chat_with_retry(
         user_proxy,
@@ -516,7 +516,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
             }
             previous_variants_text += f"\n[{variant_entry['variantId']}] {variant_entry['title']}: {variant_entry['description']}\n"
         else:
-            print(f"[WARNING] VariantGeneratorAgent failed all {max_attempts} attempts for variant {i+1}. Raw output:\n{raw}\n", flush=True)
+            print(f"[WARNING] VariantGeneratorAgent failed all {max_attempts} attempts for variant {i+1}.", flush=True)
             variant_entry = {
                 "variantId": f"v{i+1}",
                 "title": f"Variant {i+1} (Generation Failed)",

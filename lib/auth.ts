@@ -3,12 +3,10 @@ import { cookies } from 'next/headers';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { AUTH_COOKIE_NAME } from '@/lib/constants/auth';
+import { getRequiredEnv } from '@/lib/env';
 
 function getJwtSecret(): Uint8Array {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error('JWT_SECRET environment variable is missing.');
-  }
+  const secret = getRequiredEnv('JWT_SECRET');
   return new TextEncoder().encode(secret);
 }
 export const COOKIE_NAME = AUTH_COOKIE_NAME;

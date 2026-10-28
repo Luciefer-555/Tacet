@@ -55,9 +55,9 @@ export async function POST(request: Request) {
       }
     }
 
-    if (!process.env.MONGO_URI && !process.env.MONGODB_URI) {
+    if (!process.env.MONGODB_URI) {
       return NextResponse.json(
-        { success: false, error: 'Database connection is not configured. Please set MONGO_URI in your environment.' },
+        { success: false, error: 'Database connection is not configured. Please set MONGODB_URI in your environment.' },
         { status: 503 },
       );
     }

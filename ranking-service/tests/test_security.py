@@ -1,5 +1,7 @@
 import os
 import sys
+if os.environ.get("NODE_ENV") != "test":
+    raise RuntimeError("Ranking test fixtures are available only when NODE_ENV=test.")
 import pytest
 import httpx
 from pathlib import Path

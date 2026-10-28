@@ -2,11 +2,15 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const dotenv = require('dotenv');
 const path = require('path');
+const { randomBytes } = require('crypto');
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env.local') });
 
 async function run() {
-  await mongoose.connect(process.env.MONGODB_URI);
+  const uri = process.env.MONGODB_URI;
+  if (process.env.NODE_ENV !== 'test') throw new Error('This legacy fixture seeder only runs in NODE_ENV=test.');
+  if (!uri || /^mongodb\+srv:\/\//i.test(uri)) throw new Error('Test seeding requires a local MongoDB URI, never Atlas.');
+  await mongoose.connect(uri);
   const db = mongoose.connection.db;
   const hash = await bcrypt.hash('TestPassword123!', 12);
 
@@ -49,7 +53,7 @@ async function run() {
       {
         $set: {
           ...acc,
-          passwordHash: hash,
+          passwordHash: await bcrypt.hash(randomBytes(24).toString('base64url'), 12),
           emailVerified: true,
         },
       },
@@ -61,4 +65,7 @@ async function run() {
   await mongoose.disconnect();
 }
 
-run().catch(console.error);
+run().catch(() => {
+  console.error('Legacy test seeding failed (details redacted).');
+  process.exitCode = 1;
+});

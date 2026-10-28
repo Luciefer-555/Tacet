@@ -36,10 +36,11 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
 
   Object.assign(env, {
     NODE_ENV: nodeEnv,
+    TACET_TEST_HARNESS: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
-    JWT_SECRET: 'e2e-only-jwt-secret',
+    JWT_SECRET: 'e2e-only-test-secret-that-is-at-least-32-characters',
     NEO4J_URI: `bolt://${e2eHost}:1`,
     NEO4J_USER: 'e2e-only',
     NEO4J_PASSWORD: 'e2e-only',

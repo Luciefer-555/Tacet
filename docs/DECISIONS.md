@@ -129,3 +129,8 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Decision:** SQL Run uses lazily loaded sql.js/WASM in the browser, initialized from the same `schemaDefinition` string used by the server grading sandbox. Mongo Run remains a scoped server preview because it uses ephemeral collections.
 - **Why:** Students need instant SQLite feedback without turning practice queries into submissions or adding a network round trip.
 - **Consequences:** The SQL seed route exposes only `dbType` and `schemaDefinition`; Submit remains server-authoritative and unchanged. The bundled WASM asset is loaded only when a SQL editor opens.
+
+## D-28 Central production environment validation and test database guard
+- **Decision:** Validate required production configuration in Next.js server instrumentation, require a strong `JWT_SECRET`, and reject Atlas Mongo URIs whenever test mode or the repository test harness is active.
+- **Why:** Missing or placeholder deployment values should fail at startup, and isolated tests must not be able to mutate configured Atlas databases.
+- **Consequences:** Production deployment must configure the required variables in `docs/deployment-secrets.md`. Mongo grading writes and drops ephemeral collections, so its dedicated sandbox user needs narrowly scoped write access; a read-only user is not compatible with the current grader.

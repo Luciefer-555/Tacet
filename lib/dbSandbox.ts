@@ -321,11 +321,11 @@ export async function gradeMongoQuery(params: {
       expectedResult: expected,
       error: null,
     };
-  } catch (err: any) {
+  } catch {
     return {
       passed: false,
       actualResult: [],
-      error: err.message || 'Database query execution failed.',
+      error: 'Database query execution failed.',
     };
   } finally {
     // Drop ephemeral collection unconditionally

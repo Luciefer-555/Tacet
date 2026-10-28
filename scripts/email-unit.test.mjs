@@ -51,7 +51,6 @@ test('email delivery failure returns the same generic body as an unknown account
     console.error = originalError;
   }
 });
-
 test('student email verification gate exposes a stable reason code only for unverified students', () => {
   const blocked = studentEmailVerificationGate('student', false);
   assert.equal(blocked.allowed, false);
@@ -65,3 +64,4 @@ test('student email verification gate exposes a stable reason code only for unve
   assert.deepEqual(studentEmailVerificationGate('hiring_manager', false), { allowed: true });
   assert.deepEqual(studentEmailVerificationGate(undefined, false), { allowed: true });
 });
+process.env.NODE_ENV ??= 'test';
