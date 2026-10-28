@@ -21,3 +21,6 @@ export const e2eIds = {
   submission: '650000000000000000000004',
   publicDatabaseProblem: '650000000000000000000005',
 } as const;
+import { assertTestMode } from '../../scripts/assert-test-mode.mjs';
+
+assertTestMode();

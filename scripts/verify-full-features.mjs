@@ -5,9 +5,9 @@ import path from 'path';
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const BASE_URL = process.env.APP_BASE_URL || 'http://localhost:3000';
-const MONGO_URI = process.env.MONGODB_URI || process.env.MONGO_URI;
+const MONGODB_URI = process.env.MONGODB_URI;
 
-if (!MONGO_URI) {
+if (!MONGODB_URI) {
   throw new Error('MONGODB_URI not found in environment');
 }
 
@@ -21,7 +21,7 @@ async function run() {
   console.log('=== STARTING LIVE VERIFICATION ===\n');
 
   // Connect directly to Mongo for fixture setups
-  await mongoose.connect(MONGO_URI);
+  await mongoose.connect(MONGODB_URI);
   const db = mongoose.connection.db;
 
   // ──────────────────────────────────────────────────────────────────────────

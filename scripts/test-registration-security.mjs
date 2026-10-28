@@ -24,3 +24,6 @@ assert.equal('companyId' in student, false, 'student signup must have no company
 assert.equal(companyIdForRegistration(student.role), undefined, 'student signup must not generate companyId');
 
 console.log('Registration security checks passed: admin rejected; supplied companyId stripped; distinct HM IDs; student defaults unchanged.');
+import { assertTestMode } from './assert-test-mode.mjs';
+
+assertTestMode();

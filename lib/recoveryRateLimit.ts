@@ -8,6 +8,8 @@ const REQUEST_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LIMIT = 6;
 const VERIFY_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LOCKOUT_MS = 15 * 60 * 1000;
+const LOGIN_LIMIT = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
 function configuredLimit(name: string, fallback: number): number {
   const value = Number(process.env[name]);
@@ -63,6 +65,17 @@ export async function allowRecoveryAttempt(email: string, request: Request, kind
     consume(ipKey, limit, windowMs, lockoutMs),
   ]);
 
+  return accountAllowed && ipAllowed;
+}
+
+export async function allowLoginAttempt(identifier: string, request: Request): Promise<boolean> {
+  if (process.env.NODE_ENV === 'test' || process.env.TACET_TEST_HARNESS === '1') return true;
+  const idKey = `login:account:${digest(identifier.trim().toLowerCase())}`;
+  const ipKey = `login:ip:${digest(requestIp(request))}`;
+  const [accountAllowed, ipAllowed] = await Promise.all([
+    consume(idKey, LOGIN_LIMIT, LOGIN_WINDOW_MS, LOGIN_WINDOW_MS),
+    consume(ipKey, LOGIN_LIMIT, LOGIN_WINDOW_MS, LOGIN_WINDOW_MS),
+  ]);
   return accountAllowed && ipAllowed;
 }
 

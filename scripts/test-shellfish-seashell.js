@@ -6,7 +6,7 @@ require('dotenv').config({ path: '.env.local' });
  */
 
 const { MongoClient, ObjectId } = require('mongodb');
-const MONGO_URI = process.env.MONGODB_URI;
+const MONGODB_URI = process.env.MONGODB_URI;
 const BASE_URL = 'http://localhost:3000';
 const TS = Date.now();
 
@@ -39,7 +39,7 @@ async function login(profileId, password, email) {
 }
 
 async function run() {
-  const mongo = await MongoClient.connect(MONGO_URI);
+  const mongo = await MongoClient.connect(MONGODB_URI);
   const db = mongo.db('seeby');
 
   try {

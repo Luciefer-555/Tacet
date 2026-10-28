@@ -50,3 +50,4 @@ test('email delivery failure returns the same generic body as an unknown account
     console.error = originalError;
   }
 });
+process.env.NODE_ENV ??= 'test';

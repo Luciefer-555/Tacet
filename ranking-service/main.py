@@ -27,6 +27,15 @@ app = FastAPI(dependencies=[Depends(require_ranking_service_secret)])
 MAX_DOCUMENT_SIZE_BYTES = 15 * 1024 * 1024
 
 
+@app.on_event("startup")
+async def validate_production_environment():
+    if os.environ.get("NODE_ENV") != "production":
+        return
+    missing = [name for name in ("RANKING_SERVICE_SECRET", "NVIDIA_API_KEY") if not os.environ.get(name, "").strip()]
+    if missing:
+        raise RuntimeError("Missing required production environment variable(s): " + ", ".join(missing))
+
+
 class Problem(BaseModel):
     title: str
     description: str

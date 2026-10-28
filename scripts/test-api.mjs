@@ -8,6 +8,10 @@ import { spawn } from 'node:child_process';
 import mongoose from 'mongoose';
 import { SignJWT } from 'jose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { assertTestMode } from './assert-test-mode.mjs';
+
+process.env.NODE_ENV = 'test';
+assertTestMode();
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const apiOrigin = 'http://127.0.0.1:3100';
@@ -43,6 +47,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri) {
 
   Object.assign(env, {
     NODE_ENV: 'development',
+    TACET_TEST_HARNESS: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,

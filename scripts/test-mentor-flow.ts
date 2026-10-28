@@ -3,8 +3,10 @@ import path from 'path';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { createVerificationToken } from '../lib/auth';
+import { assertTestMode } from './assert-test-mode.mjs';
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env.local') });
+assertTestMode();
 
 const BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const TEST_PASSWORD = 'TestPassword123!';
@@ -31,7 +33,8 @@ async function login(profileId: string) {
 async function main() {
   console.log('=== Starting End-to-End Mentor Role & Authorization Test ===\n');
 
-  const mongoUri = process.env.MONGODB_URI || process.env.MONGO_URI;
+  const mongoUri = process.env.MONGODB_URI;
+  assertTestMode({ uri: mongoUri });
   if (!mongoUri) throw new Error('MONGODB_URI not set');
 
   await mongoose.connect(mongoUri);

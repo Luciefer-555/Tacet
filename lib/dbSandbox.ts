@@ -221,7 +221,7 @@ export async function gradeMongoQuery(params: {
   let queryData: any;
   try {
     queryData = JSON.parse(params.studentQuery);
-  } catch (err: any) {
+  } catch {
     return {
       passed: false,
       actualResult: [],
@@ -325,7 +325,7 @@ export async function gradeMongoQuery(params: {
     return {
       passed: false,
       actualResult: [],
-      error: err.message || 'Database query execution failed.',
+      error: 'Database query execution failed.',
     };
   } finally {
     // Drop ephemeral collection unconditionally

@@ -1,6 +1,7 @@
+import { getRequiredEnv } from '@/lib/env';
+
 export function rankingServiceHeaders(contentType?: string): Record<string, string> {
-  const secret = process.env.RANKING_SERVICE_SECRET;
-  if (!secret) throw new Error('RANKING_SERVICE_SECRET environment variable is missing.');
+  const secret = getRequiredEnv('RANKING_SERVICE_SECRET');
 
   return {
     ...(contentType ? { 'Content-Type': contentType } : {}),

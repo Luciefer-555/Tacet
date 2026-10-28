@@ -35,15 +35,14 @@ async function main() {
   const session = driver.session({ database: NEO4J_DATABASE });
 
   try {
-    console.log(`Connecting to Neo4j at ${NEO4J_URI} (database: ${NEO4J_DATABASE})...\n`);
+    console.log(`Connecting to configured Neo4j database: ${NEO4J_DATABASE}...\n`);
 
     for (const constraint of CONSTRAINTS) {
       try {
         await session.run(constraint.cypher);
         console.log(`  ✓ ${constraint.name}`);
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`  ✗ ${constraint.name}: ${message}`);
+      } catch {
+        console.error(`  ✗ ${constraint.name}: migration failed (details redacted)`);
       }
     }
 
@@ -54,7 +53,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('Migration failed:', err);
+main().catch(() => {
+  console.error('Migration failed (details redacted).');
   process.exit(1);
 });

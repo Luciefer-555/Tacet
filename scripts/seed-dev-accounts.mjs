@@ -3,19 +3,13 @@ import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import { generateCompanyId, generateProfileId } from '../lib/registrationHelpers.mjs';
+import { validateSeedTarget } from './seed-guard.mjs';
 
 dotenv.config({ path: '.env.local' });
 
 const uri = process.env.MONGODB_URI;
-if (!uri) throw new Error('MONGODB_URI is required in .env.local.');
-
-const parsedUri = new URL(uri);
-const databaseName = decodeURIComponent(parsedUri.pathname.replace(/^\//, ''));
-if (!/(dev|test)/i.test(databaseName)) {
-  throw new Error(`Refusing to seed database "${databaseName}": its name must contain "dev" or "test".`);
-}
-
-console.log(`Seed target: ${parsedUri.host}/${databaseName}`);
+const { databaseName } = validateSeedTarget({ argv: process.argv, env: process.env });
+console.log(`Seed target database: ${databaseName}`);
 
 const definitions = [
   { key: 'student', role: 'student', username: 'Tacet Dev Student', email: 'dev-student@example.test', phone: '+15550001001', collegeId: 'DEV_TEST_COLLEGE', collegeName: 'Tacet Dev College' },
@@ -29,7 +23,6 @@ try {
   connection = await mongoose.createConnection(uri).asPromise();
   const users = connection.collection('users');
   const companies = connection.collection('companies');
-  const results = [];
 
   for (const definition of definitions) {
     const prior = await users.findOne({ email: definition.email });
@@ -77,12 +70,11 @@ try {
         { upsert: true },
       );
     }
-    results.push({ role: definition.role, profileId, password });
+    console.log(`Seeded ${definition.role}: ${profileId}`);
   }
-
-  for (const account of results) {
-    console.log(`${account.role}: Profile ID ${account.profileId} | Password ${account.password}`);
-  }
+} catch {
+  console.error('Development seeding failed (details redacted).');
+  process.exitCode = 1;
 } finally {
   await connection?.close();
 }
