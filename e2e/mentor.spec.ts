@@ -488,23 +488,34 @@ test.describe('mentor journeys', () => {
       await revokeDialog.getByRole('button', { name: 'Revoke link', exact: true }).click();
       const revokeResponse = await revokeResponsePromise;
       expect(revokeResponse.status()).toBe(200);
+      await expect(revokeDialog).toBeHidden();
       const studentBForRevocation = await loginApi(e2eProfiles.studentB);
       try {
         const unavailable = await api(studentBForRevocation, 'GET', `/api/challenges/${shareBody.shareCode}`);
         expect(unavailable.status()).toBe(404);
         expect(await unavailable.json()).toEqual({ success: false, error: 'Challenge not found.' });
       } finally { await studentBForRevocation.dispose(); }
-      await page.goto('/login');
-      await page.locator('#profileId').fill(e2eProfiles.studentB);
-      await page.locator('#password').fill(e2ePassword);
-      const studentLogin = page.waitForResponse((response) => response.url().endsWith('/api/user/login') && response.request().method() === 'POST');
-      await page.getByRole('button', { name: 'Log In', exact: true }).click();
-      expect((await studentLogin).status()).toBe(200);
-      await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
-      await page.getByRole('button', { name: 'skip', exact: true }).click();
-      await page.goto(`/challenge/${shareBody.shareCode}`);
-      await expect(page.getByRole('heading', { name: 'Challenge unavailable', exact: true })).toBeVisible();
-      await expect(page.getByText('Challenge not found or no longer available.', { exact: true })).toBeVisible();
+      const browser = page.context().browser();
+      if (!browser) throw new Error('The student revocation check requires an isolated browser context.');
+      const studentContext = await browser.newContext();
+      try {
+        const studentPage = await studentContext.newPage();
+        await studentPage.goto(new URL('/login', appOrigin).toString());
+        await studentPage.locator('#profileId').fill(e2eProfiles.studentB);
+        await studentPage.locator('#password').fill(e2ePassword);
+        const studentLogin = studentPage.waitForResponse((response) => response.url().endsWith('/api/user/login') && response.request().method() === 'POST');
+        await studentPage.getByRole('button', { name: 'Log In', exact: true }).click();
+        expect((await studentLogin).status()).toBe(200);
+        const studentMe = await studentContext.request.get(`${appOrigin}/api/user/me`);
+        expect(studentMe.status()).toBe(200);
+        await expect(studentPage.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
+        await studentPage.getByRole('button', { name: 'skip', exact: true }).click();
+        await studentPage.goto(new URL(`/challenge/${shareBody.shareCode}`, appOrigin).toString());
+        await expect(studentPage.getByRole('heading', { name: 'Challenge unavailable', exact: true })).toBeVisible();
+        await expect(studentPage.getByText('Challenge not found or no longer available.', { exact: true })).toBeVisible();
+      } finally {
+        await studentContext.close();
+      }
     });
 
     await keepGoing(page, 'mentor previews and posts a database problem', async () => {
