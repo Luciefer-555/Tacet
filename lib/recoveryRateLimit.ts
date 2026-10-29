@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
+import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
 
 type LimitKind = 'request' | 'verify';
 
@@ -69,7 +70,7 @@ export async function allowRecoveryAttempt(email: string, request: Request, kind
 }
 
 export async function allowNotesTranscription(userId: string, request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test') return true;
+  if (shouldBypassRateLimits()) return true;
 
   const windowMs = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000);
   const userLimit = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX', 10);
@@ -83,7 +84,7 @@ export async function allowNotesTranscription(userId: string, request: Request):
 }
 
 export async function allowLoginAttempt(identifier: string, request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test' || process.env.TACET_TEST_HARNESS === '1') return true;
+  if (shouldBypassRateLimits()) return true;
   const idKey = `login:account:${digest(identifier.trim().toLowerCase())}`;
   const ipKey = `login:ip:${digest(requestIp(request))}`;
   const [accountAllowed, ipAllowed] = await Promise.all([
@@ -94,7 +95,7 @@ export async function allowLoginAttempt(identifier: string, request: Request): P
 }
 
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test') return true;
+  if (shouldBypassRateLimits()) return true;
 
   const ip = requestIp(request);
   const windowMs = configuredLimit('REGISTER_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
@@ -108,7 +109,7 @@ export async function allowRegistrationAttempt(email: string, request: Request):
 }
 
 export async function allowVerificationResend(request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test') return true;
+  if (shouldBypassRateLimits()) return true;
 
   const windowMs = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
   const limit = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_IP_MAX', 20);

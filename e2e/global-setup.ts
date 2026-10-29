@@ -25,7 +25,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nodeEnv = 'production'): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -36,7 +36,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
 
   Object.assign(env, {
     NODE_ENV: nodeEnv,
-    TACET_TEST_HARNESS: '1',
+    TACET_TEST_ENFORCE_RATE_LIMITS: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,

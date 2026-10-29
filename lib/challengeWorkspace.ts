@@ -5,6 +5,7 @@ import RecoveryRateLimit from '@/models/recoveryRateLimit';
 import { generateShareCode } from '@/lib/shareCode';
 import { canAccessProblem } from '@/lib/challengeAccessDecision';
 import { enabledLanguagesFor } from '@/lib/challengeLanguages';
+import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
 export { enabledLanguagesFor } from '@/lib/challengeLanguages';
 
@@ -41,7 +42,7 @@ async function consumeLimit(key: string, max: number, windowMs: number): Promise
 }
 
 export async function allowChallengeLookup(userId: string, request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test') return true;
+  if (shouldBypassRateLimits()) return true;
   const windowMs = positiveEnv('CHALLENGE_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000);
   const perUser = positiveEnv('CHALLENGE_RATE_LIMIT_USER_MAX', 30);
   const perIp = positiveEnv('CHALLENGE_RATE_LIMIT_IP_MAX', 60);

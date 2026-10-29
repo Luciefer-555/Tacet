@@ -46,8 +46,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri) {
   }
 
   Object.assign(env, {
-    NODE_ENV: 'development',
-    TACET_TEST_HARNESS: '1',
+    NODE_ENV: 'test',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,

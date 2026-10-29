@@ -46,3 +46,11 @@ test('development and test do not gain production-only validation behavior', () 
 test('complete production configuration validates', () => {
   assert.doesNotThrow(() => validateRuntimeEnv(validProductionEnv()));
 });
+
+test('production fails closed when the test harness flag is set', () => {
+  assert.throws(
+    () => validateRuntimeEnv({ ...validProductionEnv(), TACET_TEST_HARNESS: '1' }),
+    /TACET_TEST_HARNESS must not be set in production/,
+  );
+  assert.doesNotThrow(() => validateRuntimeEnv({ NODE_ENV: 'test', TACET_TEST_HARNESS: '1' }));
+});

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.ts';
 import { canAccessProblem, canOpenShareCode, challengeViewerMode } from '../lib/challengeAccessDecision.ts';
 import { enabledLanguagesFor } from '../lib/challengeLanguages.ts';
+import { shouldBypassRateLimits } from '../lib/rateLimitMode.ts';
 
 test('legacy coding problems retain their stored language when enabledLanguages is absent', () => {
   assert.deepEqual(enabledLanguagesFor({ language: 'python' }), ['python']);
@@ -40,6 +41,13 @@ test('challenge viewer distinguishes student access, owner preview, and non-owne
   assert.equal(challengeViewerMode({ student: false, owner: true }), 'owner-preview');
   assert.equal(challengeViewerMode({ student: false, owner: false }), null);
   assert.equal(challengeViewerMode({ student: true, owner: true }), 'student');
+});
+
+test('rate limit bypass is server test-mode only and can be disabled by e2e', () => {
+  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'test' }), true);
+  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: '1' }), false);
+  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'production' }), false);
+  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'development', TACET_TEST_HARNESS: '1' }), false);
 });
 
 test('revoked links block new and existing share access while expiry blocks only new unlocks', () => {

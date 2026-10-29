@@ -6,6 +6,7 @@ import { EMAIL_VERIFICATION_REQUIRED_CODE, studentEmailVerificationGate } from '
 
 test('selects Resend only when configured outside tests', () => {
   assert.equal(selectEmailTransport({ NODE_ENV: 'production', RESEND_API_KEY: 'configured' }), 'resend');
+  assert.equal(selectEmailTransport({ NODE_ENV: 'production', RESEND_API_KEY: 'configured', TACET_TEST_HARNESS: '1' }), 'resend');
   assert.equal(selectEmailTransport({ NODE_ENV: 'test', RESEND_API_KEY: 'configured' }), 'dev');
   assert.equal(selectEmailTransport({ NODE_ENV: 'development' }), 'dev');
 });

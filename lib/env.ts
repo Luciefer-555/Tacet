@@ -47,16 +47,14 @@ export function loadRuntimeEnv(env: RuntimeEnv = process.env): TacetRuntimeEnv {
 
 export function validateRuntimeEnv(env: RuntimeEnv): void {
   if (env.NODE_ENV !== 'production') return;
-  const testHarness = env.TACET_TEST_HARNESS === '1';
-  const required = testHarness
-    ? PRODUCTION_REQUIRED.filter((name) => !['APP_BASE_URL', 'RESEND_API_KEY', 'EMAIL_FROM'].includes(name))
-    : PRODUCTION_REQUIRED;
-  const missing = required.filter((name) => !env[name]?.trim());
+  if (env.TACET_TEST_HARNESS === '1') {
+    throw new Error('TACET_TEST_HARNESS must not be set in production.');
+  }
+  const missing = PRODUCTION_REQUIRED.filter((name) => !env[name]?.trim());
   if (missing.length) {
     throw new Error(`Missing required production environment variable(s): ${missing.join(', ')}.`);
   }
   validateJwtSecret(env.JWT_SECRET);
-  if (testHarness) return;
   const baseUrl = env.APP_BASE_URL!.trim();
   let parsed: URL;
   try {

@@ -9,7 +9,7 @@ interface SendEmailParams {
 export type EmailTransport = 'dev' | 'resend';
 
 export function selectEmailTransport(env: NodeJS.ProcessEnv = process.env): EmailTransport {
-  return env.RESEND_API_KEY && env.NODE_ENV !== 'test' && env.TACET_TEST_HARNESS !== '1' ? 'resend' : 'dev';
+  return env.RESEND_API_KEY && env.NODE_ENV !== 'test' ? 'resend' : 'dev';
 }
 
 export function getAppBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -39,7 +39,7 @@ export async function deliverEmailOrRespond<T>(
 
 export async function sendEmail({ to, subject, body }: SendEmailParams): Promise<void> {
   const env = process.env;
-  if (env.NODE_ENV === 'production' && env.TACET_TEST_HARNESS !== '1' && !env.RESEND_API_KEY) {
+  if (env.NODE_ENV === 'production' && !env.RESEND_API_KEY) {
     console.error('Email delivery is unavailable: RESEND_API_KEY is not configured.');
     throw new Error('Email delivery is not configured.');
   }

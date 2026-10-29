@@ -10,10 +10,9 @@ test('NODE_ENV=test refuses an Atlas URI', () => {
   );
 });
 
-test('the test harness flag also refuses Atlas when the app is in development mode', () => {
-  assert.throws(
+test('the test harness flag does not make development mode behave like a test', () => {
+  assert.doesNotThrow(
     () => assertMongoUriSafeForTests('mongodb+srv://example.test/app', { NODE_ENV: 'development', TACET_TEST_HARNESS: '1' }),
-    /cannot connect to Atlas/,
   );
 });
 
