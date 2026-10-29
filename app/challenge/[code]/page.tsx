@@ -145,7 +145,16 @@ export default function ChallengePage() {
       <PanelResizeHandle className="w-1 bg-zinc-800 hover:bg-indigo-500" />
       <Panel defaultSize={65} minSize={35} className="flex min-w-0 flex-col">
         <section className="flex min-h-0 flex-1 flex-col">
-          <div ref={fullscreenShellRef} className="challenge-editor-shell flex min-h-0 flex-1 flex-col">
+          <div
+            ref={fullscreenShellRef}
+            className="challenge-editor-shell flex min-h-0 flex-1 flex-col"
+            onKeyDownCapture={(event) => {
+              if (event.key !== "Escape" || document.fullscreenElement !== fullscreenShellRef.current) return
+              event.preventDefault()
+              event.stopPropagation()
+              void document.exitFullscreen()
+            }}
+          >
           <div className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800 px-3">
             <label className="sr-only" htmlFor="challenge-language">Language</label><select id="challenge-language" value={language} onChange={(event) => { const next = event.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm">{problem.enabledLanguages.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}</select>
             <button ref={fullscreenButtonRef} type="button" className="ml-auto text-xs text-zinc-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" onClick={() => { if (!fullscreenShellRef.current) return; if (!document.fullscreenElement) void fullscreenShellRef.current.requestFullscreen(); else void document.exitFullscreen() }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
