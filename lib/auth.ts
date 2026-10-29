@@ -50,9 +50,12 @@ export async function verifyVerificationToken(token: string): Promise<Verificati
 }
 
 export async function createSession(payload: SessionPayload): Promise<string> {
+  // Keep subsecond precision so a session created just after logout in the
+  // same second is distinguishable from the previous session's whole-second iat.
+  const issuedAt = Date.now() / 1000;
   const token = await new SignJWT({ ...payload })
     .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
+    .setIssuedAt(issuedAt)
     .setExpirationTime(SESSION_DURATION)
     .sign(getJwtSecret());
   return token;
