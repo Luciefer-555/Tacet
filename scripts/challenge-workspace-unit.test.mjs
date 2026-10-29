@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.ts';
-import { canAccessProblem, canOpenShareCode } from '../lib/challengeAccessDecision.ts';
+import { canAccessProblem, canOpenShareCode, challengeViewerMode } from '../lib/challengeAccessDecision.ts';
 import { enabledLanguagesFor } from '../lib/challengeLanguages.ts';
 
 test('legacy coding problems retain their stored language when enabledLanguages is absent', () => {
@@ -33,6 +33,13 @@ test('access decision accepts class members, prior unlocks, and owners', () => {
   assert.equal(canAccessProblem({ unlocked: true }), true);
   assert.equal(canAccessProblem({ owner: true }), true);
   assert.equal(canAccessProblem({}), false);
+});
+
+test('challenge viewer distinguishes student access, owner preview, and non-owner denial', () => {
+  assert.equal(challengeViewerMode({ student: true, owner: false }), 'student');
+  assert.equal(challengeViewerMode({ student: false, owner: true }), 'owner-preview');
+  assert.equal(challengeViewerMode({ student: false, owner: false }), null);
+  assert.equal(challengeViewerMode({ student: true, owner: true }), 'student');
 });
 
 test('revoked links block new and existing share access while expiry blocks only new unlocks', () => {

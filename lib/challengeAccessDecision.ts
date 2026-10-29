@@ -10,6 +10,14 @@ export interface ChallengeAccessFacts {
   audienceAllowed?: boolean;
 }
 
+export type ChallengeViewerMode = 'student' | 'owner-preview' | null;
+
+export function challengeViewerMode(facts: { student: boolean; owner: boolean }): ChallengeViewerMode {
+  if (facts.student) return 'student';
+  if (facts.owner) return 'owner-preview';
+  return null;
+}
+
 // Class access is independent of sharing. Share unlocks are invalidated on revocation
 // (and when a new code replaces the one that granted access); expiry affects new unlocks only.
 export function canAccessProblem(facts: ChallengeAccessFacts): boolean {

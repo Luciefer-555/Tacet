@@ -13,6 +13,7 @@ type Problem = {
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
 }
+type Preview = { mode: "owner"; revoked: boolean; expired: boolean }
 type Result = { input?: string; actualOutput: string; stderr?: string; passed: boolean; time?: number | null; memory?: number | null }
 
 function MarkdownDescription({ text }: { text: string }) {
@@ -40,6 +41,7 @@ export default function ChallengePage() {
   const code = String(rawCode ?? "").trim().toUpperCase()
   const router = useRouter()
   const [problem, setProblem] = useState<Problem | null>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState("")
   const [language, setLanguage] = useState("python")
@@ -87,9 +89,10 @@ export default function ChallengePage() {
         if (!response.ok || !data.success) throw new Error(response.status === 429 ? "Too many attempts. Try again shortly." : "Challenge not found or no longer available.")
         if (!active) return
         setProblem(data.problem)
+        setPreview(data.preview?.mode === "owner" ? data.preview : null)
         const initialLanguage = data.problem.enabledLanguages?.[0] ?? data.problem.language ?? "python"
         setLanguage(initialLanguage)
-        const saved = localStorage.getItem(`tacet:draft:${data.problem._id}:${initialLanguage}`)
+        const saved = data.preview?.mode === "owner" ? null : localStorage.getItem(`tacet:draft:${data.problem._id}:${initialLanguage}`)
         setSource(saved ?? data.problem.starterCode?.[initialLanguage] ?? fallbackStarter[initialLanguage] ?? "")
       } catch (error) { if (active) setMessage(error instanceof Error ? error.message : "Unable to load challenge.") }
       finally { if (active) setLoading(false) }
@@ -100,10 +103,10 @@ export default function ChallengePage() {
   }, [code, router])
 
   useEffect(() => {
-    if (!problem) return
+    if (!problem || preview) return
     const timer = window.setTimeout(() => localStorage.setItem(`tacet:draft:${problem._id}:${language}`, source), 350)
     return () => window.clearTimeout(timer)
-  }, [problem, language, source])
+  }, [problem, language, source, preview])
 
   const loadSubmissions = useCallback(async () => {
     if (!problem) return
@@ -114,7 +117,7 @@ export default function ChallengePage() {
   }, [problem])
 
   async function run() {
-    if (!problem) return
+    if (!problem || preview) return
     setBusy(true); setMessage(""); setResultTab("result")
     try {
       const response = await fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source, ...(customInput ? { customInput } : {}) }) })
@@ -126,7 +129,7 @@ export default function ChallengePage() {
   }
 
   async function submit() {
-    if (!problem) return
+    if (!problem || preview) return
     setBusy(true); setMessage("")
     try {
       const response = await fetch("/api/submissions/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source }) })
@@ -145,15 +148,20 @@ export default function ChallengePage() {
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
   if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || "Challenge not found or no longer available."}</p></main>
 
-  return <main className="h-screen min-h-[600px] overflow-hidden bg-zinc-950 text-zinc-100">
-    <header className="flex h-14 items-center justify-between border-b border-zinc-800 px-5">
+  return <main className="flex h-screen min-h-[600px] flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-800 px-5">
       <a className="font-bold tracking-wide text-indigo-400" href="/problem-statements">TACET / CHALLENGE</a>
       <div className="truncate px-3 text-sm font-medium">{problem.title}</div>
       <div className="text-xs text-zinc-400">{problem.difficulty}</div>
     </header>
-    {isDesktopLayout ? <PanelGroup direction="horizontal" className="h-[calc(100vh-56px)]">
+    {preview && <aside role="status" aria-label="Student challenge preview" className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-indigo-500/40 bg-indigo-950/70 px-5 py-2 text-sm text-indigo-100">
+      <span className="font-semibold">Preview as student</span>
+      <span>{preview.revoked ? "This link is revoked for students." : preview.expired ? "This link is expired for students." : "Read-only preview; students see this challenge after opening the link."}</span>
+      <a className="ml-auto underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300" href={`/problem-statements#problem-${problem._id}`}>Back to problem</a>
+    </aside>}
+    {isDesktopLayout ? <PanelGroup direction="horizontal" className="min-h-0 flex-1">
       <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
-        <div className="mb-4 flex gap-2"><button onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button><button onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button></div>
+        <div className="mb-4 flex gap-2"><button type="button" onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button>{!preview && <button type="button" onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button>}</div>
         {tab === "problem" ? <><h1 className="mb-3 text-2xl font-bold">{problem.title}</h1><div className="mb-5"><MarkdownDescription text={problem.description} /></div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Examples</h2>{(problem.testCases ?? []).map((test, i) => <pre key={i} className="mb-3 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">{`TC ${String(i + 1).padStart(2, "0")}\nInput:\n${test.input}${test.expectedOutput ? `\nOutput:\n${test.expectedOutput}` : ""}`}</pre>)}</> : <div className="space-y-3">{submissions.map((sub) => <article key={sub._id} className="rounded-lg border border-zinc-800 p-3 text-sm"><strong>{sub.status}</strong><p className="text-zinc-400">{sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ""}</p></article>)}{submissions.length === 0 && <p className="text-sm text-zinc-400">No submissions yet.</p>}</div>}
       </Panel>
       <PanelResizeHandle className="w-1 bg-zinc-800 hover:bg-indigo-500" />
@@ -170,27 +178,27 @@ export default function ChallengePage() {
             }}
           >
           <div className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800 px-3">
-            <label className="sr-only" htmlFor="challenge-language">Language</label><select id="challenge-language" value={language} onChange={(event) => { const next = event.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm">{problem.enabledLanguages.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}</select>
-            <button ref={fullscreenButtonRef} type="button" className="ml-auto text-xs text-zinc-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" onClick={() => { if (!fullscreenShellRef.current) return; if (!document.fullscreenElement) void fullscreenShellRef.current.requestFullscreen(); else void document.exitFullscreen() }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
-            <button className="text-xs text-zinc-400 hover:text-white" onClick={() => { if (window.confirm("Reset this language draft to the starter code?")) setSource(problem.starterCode?.[language] ?? fallbackStarter[language] ?? "") }}>Reset starter</button>
+            <label className="sr-only" htmlFor="challenge-language">Language</label><select id="challenge-language" value={language} onChange={(event) => { const next = event.target.value; setLanguage(next); setSource(preview ? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "" : localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm">{problem.enabledLanguages.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}</select>
+            {!preview && <button ref={fullscreenButtonRef} type="button" className="ml-auto text-xs text-zinc-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" onClick={() => { if (!fullscreenShellRef.current) return; if (!document.fullscreenElement) void fullscreenShellRef.current.requestFullscreen(); else void document.exitFullscreen() }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>}
+            {!preview && <button type="button" className="text-xs text-zinc-400 hover:text-white" onClick={() => { if (window.confirm("Reset this language draft to the starter code?")) setSource(problem.starterCode?.[language] ?? fallbackStarter[language] ?? "") }}>Reset starter</button>}
           </div>
-          <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} height="100%" theme="dark" basicSetup={{ lineNumbers: true, foldGutter: true }} aria-label="Challenge code editor" /></div>
+          <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} height="100%" theme="dark" basicSetup={{ lineNumbers: true, foldGutter: true }} readOnly={Boolean(preview)} aria-label="Challenge code editor" /></div>
           </div>
-          <div className="flex h-14 items-center justify-between border-t border-zinc-800 px-4"><span className="truncate text-sm text-amber-300" aria-live="polite">{message}</span><div className="flex gap-2"><button disabled={busy} onClick={() => void run()} className="rounded-md border border-zinc-700 px-4 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button><button disabled={busy} onClick={() => void submit()} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">Submit</button></div></div>
+          <div className="flex h-14 items-center justify-between border-t border-zinc-800 px-4"><span className="truncate text-sm text-amber-300" aria-live="polite">{message}</span><div className="flex items-center gap-2">{preview && <span className="text-xs text-zinc-400">Preview is read-only; Run and submit require student access.</span>}<button disabled={busy || Boolean(preview)} onClick={() => void run()} className="rounded-md border border-zinc-700 px-4 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button>{!preview && <button disabled={busy} onClick={() => void submit()} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">Submit</button>}</div></div>
         </section>
         <section className="h-[34%] min-h-40 border-t border-zinc-800">
           <div className="flex h-10 items-center gap-2 border-b border-zinc-800 px-3"><button onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button><button onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button></div>
           {resultTab === "tests" ? <div className="p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed ? "text-emerald-400" : "text-red-400"}>{item.passed ? "Passed" : "Failed"}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Runtime: {item.time ?? "n/a"} ms · Memory: {item.memory ?? "n/a"}</p></article>)}</div>}
         </section>
       </Panel>
-    </PanelGroup> : <div className="flex h-[calc(100vh-56px)] flex-col">
+    </PanelGroup> : <div className="flex min-h-0 flex-1 flex-col">
       <nav aria-label="Challenge sections" className="flex gap-2 border-b border-zinc-800 p-2">
         <button type="button" aria-current={mobileView === "problem" ? "page" : undefined} onClick={() => setMobileView("problem")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Problem</button>
         <button type="button" aria-current={mobileView === "editor" ? "page" : undefined} onClick={() => setMobileView("editor")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Editor</button>
       </nav>
       {mobileView === "problem" ? <div className="flex-1 overflow-auto p-4"><h1 className="text-xl font-bold">{problem.title}</h1><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{problem.description}</p></div> : <section className="flex min-h-0 flex-1 flex-col" aria-label="Mobile challenge editor">
-        <div className="flex items-center gap-2 border-b border-zinc-800 p-2"><label className="sr-only" htmlFor="mobile-challenge-language">Language</label><select id="mobile-challenge-language" aria-label="Language" value={language} onChange={(e) => { const next = e.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded bg-zinc-900 p-2">{problem.enabledLanguages.map((lang) => <option key={lang}>{lang.toUpperCase()}</option>)}</select><button disabled={busy} onClick={() => void run()} className="ml-auto rounded border border-zinc-700 px-3 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button><button disabled={busy} onClick={() => void submit()} className="rounded bg-indigo-600 px-3 py-2 text-sm disabled:opacity-50">Submit</button></div>
-        <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} theme="dark" basicSetup={{ lineNumbers: true }} aria-label="Challenge code editor" /></div>
+        <div className="flex items-center gap-2 border-b border-zinc-800 p-2"><label className="sr-only" htmlFor="mobile-challenge-language">Language</label><select id="mobile-challenge-language" aria-label="Language" value={language} onChange={(e) => { const next = e.target.value; setLanguage(next); setSource(preview ? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "" : localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded bg-zinc-900 p-2">{problem.enabledLanguages.map((lang) => <option key={lang}>{lang.toUpperCase()}</option>)}</select><button disabled={busy || Boolean(preview)} onClick={() => void run()} className="ml-auto rounded border border-zinc-700 px-3 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button>{!preview && <button disabled={busy} onClick={() => void submit()} className="rounded bg-indigo-600 px-3 py-2 text-sm disabled:opacity-50">Submit</button>}</div>
+        <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} theme="dark" basicSetup={{ lineNumbers: true }} readOnly={Boolean(preview)} aria-label="Challenge code editor" /></div>
         <section className="flex h-[34%] min-h-40 flex-col border-t border-zinc-800" aria-label="Mobile editor output">
           <div role="tablist" aria-label="Editor output" className="flex h-10 shrink-0 items-center gap-3 border-b border-zinc-800 px-3">
             <button type="button" role="tab" aria-selected={resultTab === "tests"} id="mobile-test-case-tab" onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button>

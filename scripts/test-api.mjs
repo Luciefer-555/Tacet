@@ -411,6 +411,13 @@ async function run() {
       loggedOutAt: null,
     });
     const mentorCookie = await signedSessionCookie({ userId: mentorId, profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
+    const otherMentorId = new mongoose.Types.ObjectId().toString();
+    await seedConnection.db.collection('users').insertOne({
+      _id: new mongoose.Types.ObjectId(otherMentorId), username: 'Other approved mentor', profileId: 'tacet@OTHERMENTOR',
+      collegeId: 'COLLEGE_TEST', collegeName: 'Test College', email: `other-mentor-${runId}@example.test`, phone: randomPhone(10),
+      skills: [], role: 'mentor', mentorApprovalStatus: 'approved', joinedAt: new Date(), emailVerified: true, loggedOutAt: null,
+    });
+    const otherMentorCookie = await signedSessionCookie({ userId: otherMentorId, profileId: 'tacet@OTHERMENTOR', username: 'Other approved mentor', role: 'mentor', collegeId: 'COLLEGE_TEST' });
     const challengeCode = 'TACET234';
     const sharedChallengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: challengeCode });
     const adminId = new mongoose.Types.ObjectId().toString();
@@ -558,6 +565,57 @@ async function run() {
       const safeDetail = JSON.stringify(await nowAllowed.json());
       assert.equal(safeDetail.includes('hidden input'), false);
       assert.equal(safeDetail.includes('hidden output'), false);
+    });
+
+    await probe('challenge owner preview is redacted and does not create a student unlock', async () => {
+      const existingUnlocks = await seedConnection.db.collection('problemunlocks').countDocuments({
+        userId: new mongoose.Types.ObjectId(mentorId), problemId: new mongoose.Types.ObjectId(sharedChallengeId),
+      });
+      assert.equal(existingUnlocks, 0);
+      const preview = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(preview.status, 200, `owner preview returned HTTP ${preview.status}`);
+      const body = await preview.json();
+      assert.deepEqual(body.preview, { mode: 'owner', revoked: false, expired: false });
+      assert.equal(body.problem._id, sharedChallengeId);
+      assert.equal(body.problem.title, 'Share link coding challenge');
+      assert.equal(body.problem.difficulty, 'Easy');
+      assert.deepEqual(body.problem.enabledLanguages, ['python']);
+      assert.equal(body.problem.starterCode.python, '# solution');
+      assert.deepEqual(body.problem.testCases, [{ input: 'visible input', hidden: false }]);
+      assert.equal('expectedOutput' in body.problem.testCases[0], false);
+      assert.equal(JSON.stringify(body).includes('hidden input'), false);
+      assert.equal(JSON.stringify(body).includes('hidden output'), false);
+      assert.equal(JSON.stringify(body).includes('visible output'), false);
+      assert.equal(JSON.stringify(body).includes('referenceSolution'), false);
+      const resultingUnlocks = await seedConnection.db.collection('problemunlocks').countDocuments({
+        userId: new mongoose.Types.ObjectId(mentorId), problemId: new mongoose.Types.ObjectId(sharedChallengeId),
+      });
+      assert.equal(resultingUnlocks, 0);
+    });
+
+    await probe('non-owner mentor receives the same generic challenge 404', async () => {
+      const response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: otherMentorCookie } });
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), { success: false, error: 'Challenge not found.' });
+    });
+
+    await probe('owner preview remains available for revoked and expired links', async () => {
+      const problemId = new mongoose.Types.ObjectId(sharedChallengeId);
+      await seedConnection.db.collection('problems').updateOne({ _id: problemId }, { $set: { shareRevokedAt: new Date() } });
+      const revoked = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(revoked.status, 200);
+      assert.deepEqual((await revoked.json()).preview, { mode: 'owner', revoked: true, expired: false });
+      await seedConnection.db.collection('problems').updateOne({ _id: problemId }, { $set: { shareRevokedAt: null, shareExpiresAt: new Date(Date.now() - 1000) } });
+      const expired = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(expired.status, 200);
+      assert.deepEqual((await expired.json()).preview, { mode: 'owner', revoked: false, expired: true });
+      await seedConnection.db.collection('problems').updateOne({ _id: problemId }, { $set: { shareExpiresAt: null } });
+    });
+
+    await probe('non-owner challenge roles still receive generic 404', async () => {
+      const response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), { success: false, error: 'Challenge not found.' });
     });
 
     await probe('an existing share unlock continues to work after expiry', async () => {

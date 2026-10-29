@@ -309,6 +309,29 @@ test('challenge screenshots: revoked, expired, and rate limited', async ({ page 
   await capture(page, 'challenge-rate-limited');
 });
 
+test('mentor owner challenge preview screenshot', async ({ page }) => {
+  await desktop(page);
+  const db = await database();
+  await login(page, e2eProfiles.mentor);
+
+  await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+  await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
+  const previewBanner = page.getByRole('status', { name: 'Student challenge preview', exact: true });
+  await expect(previewBanner).toBeVisible();
+  await expect(previewBanner).toContainText('Preview as student');
+  await expect(previewBanner.getByRole('link', { name: 'Back to problem', exact: true })).toHaveAttribute('href', `/problem-statements#problem-${e2eIds.mentorProblem}`);
+  await expect(page.getByRole('button', { name: 'Submit', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+  const mentor = await db.collection('users').findOne({ profileId: e2eProfiles.mentor }, { projection: { _id: 1 } });
+  expect(mentor?._id).toBeTruthy();
+  const ownerUnlocks = await db.collection('problemunlocks').countDocuments({
+    userId: mentor!._id,
+    problemId: new mongoose.Types.ObjectId(e2eIds.mentorProblem),
+  });
+  expect(ownerUnlocks).toBe(0);
+  await capture(page, 'challenge-owner-preview');
+});
+
 test('student Notes rich editor and mocked dictation screenshots', async ({ page }) => {
   await desktop(page);
   await page.addInitScript(() => {
