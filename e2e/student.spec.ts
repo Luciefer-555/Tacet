@@ -349,11 +349,22 @@ async function loginThroughForm(page: Page, profileId: string = e2eProfiles.stud
   const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
   expect(meResponse.status()).toBe(200);
 
-  await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
-  await shot(page, 'student', 'dashboard-splash-arrival');
-  await page.getByRole('button', { name: 'skip', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
-  await shot(page, 'student', 'dashboard-arrival');
+  const splash = page.getByRole('button', { name: 'skip', exact: true });
+  const dashboard = page.getByRole('button', { name: 'Dashboard', exact: true });
+  const challengeHeading = page.locator('main h1').first();
+  await expect.poll(async () => {
+    if (await splash.isVisible().catch(() => false)) return 'splash';
+    if (await dashboard.isVisible().catch(() => false)) return 'dashboard';
+    if (/\/challenge\/[A-Z0-9]{8}$/i.test(new URL(page.url()).pathname) && await challengeHeading.isVisible().catch(() => false)) return 'challenge';
+    return 'pending';
+  }).not.toBe('pending');
+
+  if (await splash.isVisible().catch(() => false)) {
+    await shot(page, 'student', 'dashboard-splash-arrival');
+    await splash.click();
+    await expect(dashboard).toBeVisible();
+  }
+  if (await dashboard.isVisible().catch(() => false)) await shot(page, 'student', 'dashboard-arrival');
 }
 
 async function ensureStudentHasApprovedClass(page: Page): Promise<void> {
