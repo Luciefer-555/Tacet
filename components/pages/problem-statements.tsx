@@ -2159,6 +2159,7 @@ function MyProblemsList({
           return (
             <div
               key={prob.id}
+              data-testid="mentor-problem-card"
               className={`p-4 sm:p-5 transition-all flex flex-col gap-3 ${
                 isSelected ? "bg-[#FAF7F2] border-l-4 border-l-[#1A1A1A]" : "hover:bg-[#FAF7F2]"
               }`}

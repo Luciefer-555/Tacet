@@ -482,7 +482,10 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('E2E student B', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'coding-submission-visible');
 
-      const codingProblemCard = page.getByRole('heading', { level: 3, name: codingTitle, exact: true }).locator('xpath=../../../../');
+      const codingProblemCard = page.getByTestId('mentor-problem-card').filter({
+        has: page.getByRole('heading', { level: 3, name: codingTitle, exact: true }),
+      });
+      await expect(codingProblemCard).toHaveCount(1);
       const shareResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${codingProblemId}/share`) && response.request().method() === 'GET');
       await codingProblemCard.getByRole('button', { name: 'Share Link', exact: true }).click();
       const shareResponse = await shareResponsePromise;
