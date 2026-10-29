@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import CodeMirror from "@uiw/react-codemirror"
+import { EditorView } from "@codemirror/view"
 import { java } from "@codemirror/lang-java"
 import { python } from "@codemirror/lang-python"
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
@@ -51,6 +52,7 @@ export default function ChallengePage() {
   const [submissions, setSubmissions] = useState<any[]>([])
   const [mobileView, setMobileView] = useState<"problem" | "editor">("problem")
   const [fullscreen, setFullscreen] = useState(false)
+  const [isDesktopLayout, setIsDesktopLayout] = useState(false)
   const fullscreenShellRef = useRef<HTMLDivElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
 
@@ -62,6 +64,14 @@ export default function ChallengePage() {
     }
     document.addEventListener("fullscreenchange", syncFullscreen)
     return () => document.removeEventListener("fullscreenchange", syncFullscreen)
+  }, [])
+
+  useEffect(() => {
+    const breakpoint = window.matchMedia("(min-width: 768px)")
+    const updateLayout = () => setIsDesktopLayout(breakpoint.matches)
+    updateLayout()
+    breakpoint.addEventListener("change", updateLayout)
+    return () => breakpoint.removeEventListener("change", updateLayout)
   }, [])
 
   useEffect(() => {
@@ -128,6 +138,10 @@ export default function ChallengePage() {
   }
 
   const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : [], [language])
+  const editorExtensions = useMemo(() => [
+    ...extensions,
+    EditorView.contentAttributes.of({ "aria-label": "Challenge code editor" }),
+  ], [extensions])
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
   if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || "Challenge not found or no longer available."}</p></main>
 
@@ -137,8 +151,7 @@ export default function ChallengePage() {
       <div className="truncate px-3 text-sm font-medium">{problem.title}</div>
       <div className="text-xs text-zinc-400">{problem.difficulty}</div>
     </header>
-    <div className="hidden h-[calc(100vh-56px)] md:flex">
-    <PanelGroup direction="horizontal" className="h-full w-full">
+    {isDesktopLayout ? <PanelGroup direction="horizontal" className="h-[calc(100vh-56px)]">
       <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
         <div className="mb-4 flex gap-2"><button onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button><button onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button></div>
         {tab === "problem" ? <><h1 className="mb-3 text-2xl font-bold">{problem.title}</h1><div className="mb-5"><MarkdownDescription text={problem.description} /></div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Examples</h2>{(problem.testCases ?? []).map((test, i) => <pre key={i} className="mb-3 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">{`TC ${String(i + 1).padStart(2, "0")}\nInput:\n${test.input}${test.expectedOutput ? `\nOutput:\n${test.expectedOutput}` : ""}`}</pre>)}</> : <div className="space-y-3">{submissions.map((sub) => <article key={sub._id} className="rounded-lg border border-zinc-800 p-3 text-sm"><strong>{sub.status}</strong><p className="text-zinc-400">{sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ""}</p></article>)}{submissions.length === 0 && <p className="text-sm text-zinc-400">No submissions yet.</p>}</div>}
@@ -161,7 +174,7 @@ export default function ChallengePage() {
             <button ref={fullscreenButtonRef} type="button" className="ml-auto text-xs text-zinc-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" onClick={() => { if (!fullscreenShellRef.current) return; if (!document.fullscreenElement) void fullscreenShellRef.current.requestFullscreen(); else void document.exitFullscreen() }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
             <button className="text-xs text-zinc-400 hover:text-white" onClick={() => { if (window.confirm("Reset this language draft to the starter code?")) setSource(problem.starterCode?.[language] ?? fallbackStarter[language] ?? "") }}>Reset starter</button>
           </div>
-          <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={extensions} height="100%" theme="dark" basicSetup={{ lineNumbers: true, foldGutter: true }} aria-label="Challenge code editor" /></div>
+          <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} height="100%" theme="dark" basicSetup={{ lineNumbers: true, foldGutter: true }} aria-label="Challenge code editor" /></div>
           </div>
           <div className="flex h-14 items-center justify-between border-t border-zinc-800 px-4"><span className="truncate text-sm text-amber-300" aria-live="polite">{message}</span><div className="flex gap-2"><button disabled={busy} onClick={() => void run()} className="rounded-md border border-zinc-700 px-4 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button><button disabled={busy} onClick={() => void submit()} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">Submit</button></div></div>
         </section>
@@ -170,11 +183,22 @@ export default function ChallengePage() {
           {resultTab === "tests" ? <div className="p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed ? "text-emerald-400" : "text-red-400"}>{item.passed ? "Passed" : "Failed"}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Runtime: {item.time ?? "n/a"} ms · Memory: {item.memory ?? "n/a"}</p></article>)}</div>}
         </section>
       </Panel>
-    </PanelGroup>
-    </div>
-    <div className="flex h-[calc(100vh-56px)] flex-col md:hidden">
-      <nav aria-label="Challenge sections" className="flex gap-2 border-b border-zinc-800 p-2"><button onClick={() => setMobileView("problem")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Problem</button><button onClick={() => setMobileView("editor")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Editor</button></nav>
-      {mobileView === "problem" ? <div className="flex-1 overflow-auto p-4"><h1 className="text-xl font-bold">{problem.title}</h1><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{problem.description}</p></div> : <><div className="flex items-center gap-2 p-2"><select aria-label="Language" value={language} onChange={(e) => { const next = e.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded bg-zinc-900 p-2">{problem.enabledLanguages.map((lang) => <option key={lang}>{lang}</option>)}</select><button onClick={() => void run()} className="ml-auto rounded border border-zinc-700 px-3 py-2 text-sm">Run</button><button onClick={() => void submit()} className="rounded bg-indigo-600 px-3 py-2 text-sm">Submit</button></div><div className="min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={extensions} theme="dark" basicSetup={{ lineNumbers: true }} aria-label="Challenge code editor" /></div><div className="h-1/3 overflow-auto border-t border-zinc-800 p-3 text-xs">{message}{results.map((item, i) => <p key={i} className={item.passed ? "text-emerald-400" : "text-red-400"}>TC {i + 1}: {item.passed ? "Passed" : item.actualOutput}</p>)}</div></>}
-    </div>
+    </PanelGroup> : <div className="flex h-[calc(100vh-56px)] flex-col">
+      <nav aria-label="Challenge sections" className="flex gap-2 border-b border-zinc-800 p-2">
+        <button type="button" aria-current={mobileView === "problem" ? "page" : undefined} onClick={() => setMobileView("problem")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Problem</button>
+        <button type="button" aria-current={mobileView === "editor" ? "page" : undefined} onClick={() => setMobileView("editor")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Editor</button>
+      </nav>
+      {mobileView === "problem" ? <div className="flex-1 overflow-auto p-4"><h1 className="text-xl font-bold">{problem.title}</h1><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{problem.description}</p></div> : <section className="flex min-h-0 flex-1 flex-col" aria-label="Mobile challenge editor">
+        <div className="flex items-center gap-2 border-b border-zinc-800 p-2"><label className="sr-only" htmlFor="mobile-challenge-language">Language</label><select id="mobile-challenge-language" aria-label="Language" value={language} onChange={(e) => { const next = e.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded bg-zinc-900 p-2">{problem.enabledLanguages.map((lang) => <option key={lang}>{lang.toUpperCase()}</option>)}</select><button disabled={busy} onClick={() => void run()} className="ml-auto rounded border border-zinc-700 px-3 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button><button disabled={busy} onClick={() => void submit()} className="rounded bg-indigo-600 px-3 py-2 text-sm disabled:opacity-50">Submit</button></div>
+        <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} theme="dark" basicSetup={{ lineNumbers: true }} aria-label="Challenge code editor" /></div>
+        <section className="flex h-[34%] min-h-40 flex-col border-t border-zinc-800" aria-label="Mobile editor output">
+          <div role="tablist" aria-label="Editor output" className="flex h-10 shrink-0 items-center gap-3 border-b border-zinc-800 px-3">
+            <button type="button" role="tab" aria-selected={resultTab === "tests"} id="mobile-test-case-tab" onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button>
+            <button type="button" role="tab" aria-selected={resultTab === "result"} id="mobile-result-tab" onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button>
+          </div>
+          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="mobile-test-case-tab" className="overflow-auto p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div role="tabpanel" aria-labelledby="mobile-result-tab" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">{message && <p className="text-amber-300" aria-live="polite">{message}</p>}{results.length === 0 ? <p className="text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed ? "text-emerald-400" : "text-red-400"}>{item.passed ? "Passed" : "Failed"}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Runtime: {item.time ?? "n/a"} ms · Memory: {item.memory ?? "n/a"}</p></article>)}</div>}
+        </section>
+      </section>}
+    </div>}
   </main>
 }
