@@ -472,8 +472,9 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('E2E student B', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'coding-submission-visible');
 
+      const codingProblemCard = page.getByRole('heading', { level: 3, name: codingTitle, exact: true }).locator('xpath=../../../../');
       const shareResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${codingProblemId}/share`) && response.request().method() === 'GET');
-      await page.getByRole('button', { name: 'Share Link', exact: true }).click();
+      await codingProblemCard.getByRole('button', { name: 'Share Link', exact: true }).click();
       const shareResponse = await shareResponsePromise;
       expect(shareResponse.status()).toBe(200);
       const shareBody = await shareResponse.json();
@@ -488,6 +489,9 @@ test.describe('mentor journeys', () => {
       await revokeDialog.getByRole('button', { name: 'Revoke link', exact: true }).click();
       const revokeResponse = await revokeResponsePromise;
       expect(revokeResponse.status()).toBe(200);
+      await expect(revokeDialog).toBeHidden();
+      await codingProblemCard.getByRole('button', { name: 'Close Link', exact: true }).click();
+      await expect(codingProblemCard.getByRole('button', { name: 'Share Link', exact: true })).toBeVisible();
       await expect(revokeDialog).toBeHidden();
       const studentBForRevocation = await loginApi(e2eProfiles.studentB);
       try {
