@@ -258,11 +258,26 @@ test('challenge workspace screenshots: load, run, submit, fullscreen, and mobile
 
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileSections = page.getByRole('navigation', { name: 'Challenge sections', exact: true });
-  await expect(mobileSections.getByRole('button', { name: 'Problem', exact: true })).toBeVisible();
+  const mobileProblemTab = mobileSections.getByRole('button', { name: 'Problem', exact: true });
+  await expect(mobileProblemTab).toBeVisible();
+  await expect(mobileProblemTab).toHaveAttribute('aria-current', 'page');
   await capture(page, 'challenge-mobile-problem-390x844');
-  await page.getByRole('button', { name: 'Editor', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Challenge code editor' })).toBeVisible();
+  const mobileEditorTab = mobileSections.getByRole('button', { name: 'Editor', exact: true });
+  await mobileEditorTab.click();
+  await expect(mobileEditorTab).toHaveAttribute('aria-current', 'page');
+  const mobileCodeEditor = page.getByRole('textbox', { name: 'Challenge code editor', exact: true });
+  await expect(mobileCodeEditor).toHaveCount(1);
+  await expect(mobileCodeEditor).toBeVisible();
   await capture(page, 'challenge-mobile-editor-390x844');
+  const mobileTestCaseTab = page.getByRole('tab', { name: 'Test Case', exact: true });
+  const mobileResultTab = page.getByRole('tab', { name: 'Result', exact: true });
+  await mobileTestCaseTab.click();
+  await expect(mobileTestCaseTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByLabel('Custom input')).toBeVisible();
+  await mobileResultTab.click();
+  await expect(mobileResultTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Passed', { exact: true })).toBeVisible();
+  await capture(page, 'challenge-mobile-result-390x844');
 });
 
 test('challenge screenshots: revoked, expired, and rate limited', async ({ page }) => {
