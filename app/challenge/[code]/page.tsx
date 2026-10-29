@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import CodeMirror from "@uiw/react-codemirror"
 import { java } from "@codemirror/lang-java"
@@ -51,6 +51,18 @@ export default function ChallengePage() {
   const [submissions, setSubmissions] = useState<any[]>([])
   const [mobileView, setMobileView] = useState<"problem" | "editor">("problem")
   const [fullscreen, setFullscreen] = useState(false)
+  const fullscreenShellRef = useRef<HTMLDivElement>(null)
+  const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const active = document.fullscreenElement === fullscreenShellRef.current
+      setFullscreen(active)
+      if (!active) window.requestAnimationFrame(() => fullscreenButtonRef.current?.focus())
+    }
+    document.addEventListener("fullscreenchange", syncFullscreen)
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -133,12 +145,14 @@ export default function ChallengePage() {
       <PanelResizeHandle className="w-1 bg-zinc-800 hover:bg-indigo-500" />
       <Panel defaultSize={65} minSize={35} className="flex min-w-0 flex-col">
         <section className="flex min-h-0 flex-1 flex-col">
-          <div className="flex h-12 items-center gap-3 border-b border-zinc-800 px-3">
+          <div ref={fullscreenShellRef} className="challenge-editor-shell flex min-h-0 flex-1 flex-col">
+          <div className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800 px-3">
             <label className="sr-only" htmlFor="challenge-language">Language</label><select id="challenge-language" value={language} onChange={(event) => { const next = event.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm">{problem.enabledLanguages.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}</select>
-            <button className="ml-auto text-xs text-zinc-400 hover:text-white" onClick={() => { const node = document.querySelector(".challenge-editor") as HTMLElement | null; if (!node) return; if (!document.fullscreenElement) void node.requestFullscreen().then(() => setFullscreen(true)); else void document.exitFullscreen().then(() => setFullscreen(false)) }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
+            <button ref={fullscreenButtonRef} type="button" className="ml-auto text-xs text-zinc-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" onClick={() => { if (!fullscreenShellRef.current) return; if (!document.fullscreenElement) void fullscreenShellRef.current.requestFullscreen(); else void document.exitFullscreen() }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
             <button className="text-xs text-zinc-400 hover:text-white" onClick={() => { if (window.confirm("Reset this language draft to the starter code?")) setSource(problem.starterCode?.[language] ?? fallbackStarter[language] ?? "") }}>Reset starter</button>
           </div>
           <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={extensions} height="100%" theme="dark" basicSetup={{ lineNumbers: true, foldGutter: true }} aria-label="Challenge code editor" /></div>
+          </div>
           <div className="flex h-14 items-center justify-between border-t border-zinc-800 px-4"><span className="truncate text-sm text-amber-300" aria-live="polite">{message}</span><div className="flex gap-2"><button disabled={busy} onClick={() => void run()} className="rounded-md border border-zinc-700 px-4 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button><button disabled={busy} onClick={() => void submit()} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">Submit</button></div></div>
         </section>
         <section className="h-[34%] min-h-40 border-t border-zinc-800">

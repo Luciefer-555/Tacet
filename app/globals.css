@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+.challenge-editor-shell:fullscreen {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  flex-direction: column;
+  background: #09090b;
+}
+
+.challenge-editor-shell:fullscreen > .challenge-editor {
+  min-height: 0;
+  flex: 1;
+}
+
 .notes-paper-grid {
   background-image:
     linear-gradient(to right, #e6e6e6 1px, transparent 1px),

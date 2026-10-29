@@ -249,7 +249,12 @@ test('challenge workspace screenshots: load, run, submit, fullscreen, and mobile
   await fullscreenButton.click();
   await expect(page.getByRole('button', { name: 'Exit fullscreen editor', exact: true })).toBeVisible();
   await capture(page, 'challenge-fullscreen-editor');
+  await page.keyboard.press('Escape');
+  await expect(fullscreenButton).toBeFocused();
+  await fullscreenButton.click();
+  await expect(page.getByRole('button', { name: 'Exit fullscreen editor', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Exit fullscreen editor', exact: true }).click();
+  await expect(fullscreenButton).toBeFocused();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('button', { name: 'Problem', exact: true })).toBeVisible();
