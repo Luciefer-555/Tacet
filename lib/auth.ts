@@ -83,7 +83,7 @@ export async function getSession(): Promise<SessionPayload | null> {
     await connectToDatabase();
     const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus emailVerified').lean() as any;
     if (!user) return null;
-    if (user.loggedOutAt && session.iat) {
+    if (user.loggedOutAt && session.iat !== undefined) {
       const loggedOutTime = new Date(user.loggedOutAt).getTime();
       const tokenIssuedTime = session.iat * 1000;
       if (tokenIssuedTime < loggedOutTime) return null;

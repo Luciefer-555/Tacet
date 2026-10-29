@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import mongoose from 'mongoose';
-import { SignJWT } from 'jose';
+import { decodeJwt, jwtVerify, SignJWT } from 'jose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { assertTestMode } from './assert-test-mode.mjs';
 
@@ -168,10 +168,10 @@ function routeSpecs(file, source) {
   });
 }
 
-async function signedSessionCookie(session) {
+async function signedSessionCookie(session, issuedAt = Math.floor(Date.now() / 1000)) {
   const token = await new SignJWT(session)
     .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
+    .setIssuedAt(issuedAt)
     .setExpirationTime('1h')
     .sign(new TextEncoder().encode(testSecret));
   return `tacet_session=${token}`;
@@ -369,6 +369,7 @@ async function run() {
     const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
+    const sessionLifecycleUser = await registerAndLogin({ role: 'student', email: `session-lifecycle-${runId}@student.example.edu`, phone: randomPhone(9) });
     const revokedStudent = await registerAndLogin({ role: 'student', email: `revoked-student-${runId}@student.example.edu`, phone: randomPhone(8) });
     await probe('unverified student recovery is gated with a stable reason code', async () => {
       assert.equal(student.me.emailVerified, false);
@@ -434,6 +435,91 @@ async function run() {
       assert.notEqual(hmOne.me.companyId, hmTwo.me.companyId);
       assert.equal(student.me.role, 'student');
       assert.equal(student.me.companyId, undefined);
+    });
+
+    await probe('logout followed by same-second login accepts the new fractional-iat session', async () => {
+      let currentCookie = sessionLifecycleUser.cookie;
+      let previousCookie = currentCookie;
+      let sameSecondSession = null;
+
+      // Retry around a wall-clock second boundary, without sleeping, so this
+      // specifically exercises logout and login within the same second.
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        previousCookie = currentCookie;
+        const logout = await jsonRequest('/api/user/logout', {}, { cookie: currentCookie });
+        assert.equal(logout.status, 200, `logout returned HTTP ${logout.status}`);
+        const userAfterLogout = await seedConnection.db.collection('users').findOne(
+          { _id: new mongoose.Types.ObjectId(sessionLifecycleUser.me.userId) },
+          { projection: { loggedOutAt: 1 } },
+        );
+        assert.ok(userAfterLogout?.loggedOutAt, 'logout should record loggedOutAt');
+
+        const login = await jsonRequest('/api/user/login', {
+          profileId: sessionLifecycleUser.profileId,
+          password: sessionLifecycleUser.password,
+        });
+        assert.equal(login.status, 200, `re-login returned HTTP ${login.status}`);
+        currentCookie = login.headers.get('set-cookie')?.split(';')[0];
+        assert.ok(currentCookie, 're-login should set a session cookie');
+        const token = currentCookie.split('=')[1];
+        const verifiedToken = await jwtVerify(token, new TextEncoder().encode(testSecret));
+        assert.equal(typeof verifiedToken.payload.iat, 'number');
+
+        if (Math.floor(verifiedToken.payload.iat) === Math.floor(userAfterLogout.loggedOutAt.getTime() / 1000)) {
+          assert.notEqual(verifiedToken.payload.iat % 1, 0, 'same-second login should preserve subsecond iat precision');
+          assert.equal(decodeJwt(token).iat, verifiedToken.payload.iat);
+          sameSecondSession = currentCookie;
+          break;
+        }
+      }
+
+      assert.ok(sameSecondSession, 'could not produce a same-second logout and re-login session');
+      const accepted = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: sameSecondSession } });
+      assert.equal(accepted.status, 200, `new same-second session returned HTTP ${accepted.status}`);
+      assert.equal((await accepted.json()).user.userId, sessionLifecycleUser.me.userId);
+
+      // Keep the immediately preceding pre-logout cookie for the next case.
+      sessionLifecycleUser.preLogoutCookie = previousCookie;
+      sessionLifecycleUser.currentCookie = sameSecondSession;
+    });
+
+    await probe('token issued before logout remains rejected after logout', async () => {
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: sessionLifecycleUser.currentCookie });
+      assert.equal(logout.status, 200);
+      const oldSession = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: sessionLifecycleUser.preLogoutCookie } });
+      assert.equal(oldSession.status, 401, `pre-logout session returned HTTP ${oldSession.status}`);
+    });
+
+    await probe('legacy integer-iat session issued after logout remains accepted', async () => {
+      const issuedAt = Math.floor(Date.now() / 1000) - 2;
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(sessionLifecycleUser.me.userId) },
+        { $set: { loggedOutAt: new Date(issuedAt * 1000 - 1) } },
+      );
+      const cookie = await signedSessionCookie({
+        userId: sessionLifecycleUser.me.userId,
+        profileId: sessionLifecycleUser.profileId,
+        username: sessionLifecycleUser.me.username,
+        role: 'student',
+      }, issuedAt);
+      const accepted = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
+      assert.equal(accepted.status, 200, `post-logout integer-iat session returned HTTP ${accepted.status}`);
+    });
+
+    await probe('legacy integer-iat session issued before logout remains rejected', async () => {
+      const issuedAt = Math.floor(Date.now() / 1000) - 2;
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(sessionLifecycleUser.me.userId) },
+        { $set: { loggedOutAt: new Date(issuedAt * 1000 + 1) } },
+      );
+      const cookie = await signedSessionCookie({
+        userId: sessionLifecycleUser.me.userId,
+        profileId: sessionLifecycleUser.profileId,
+        username: sessionLifecycleUser.me.username,
+        role: 'student',
+      }, issuedAt);
+      const rejected = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
+      assert.equal(rejected.status, 401, `pre-logout integer-iat session returned HTTP ${rejected.status}`);
     });
 
     await probe('mentor problem list contains only own same-college coding and database problems', async () => {
