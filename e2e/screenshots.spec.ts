@@ -257,7 +257,8 @@ test('challenge workspace screenshots: load, run, submit, fullscreen, and mobile
   await expect(fullscreenButton).toBeFocused();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('button', { name: 'Problem', exact: true })).toBeVisible();
+  const mobileSections = page.getByRole('navigation', { name: 'Challenge sections', exact: true });
+  await expect(mobileSections.getByRole('button', { name: 'Problem', exact: true })).toBeVisible();
   await capture(page, 'challenge-mobile-problem-390x844');
   await page.getByRole('button', { name: 'Editor', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Challenge code editor' })).toBeVisible();

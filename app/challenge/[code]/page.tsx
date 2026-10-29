@@ -137,7 +137,8 @@ export default function ChallengePage() {
       <div className="truncate px-3 text-sm font-medium">{problem.title}</div>
       <div className="text-xs text-zinc-400">{problem.difficulty}</div>
     </header>
-    <PanelGroup direction="horizontal" className="hidden h-[calc(100vh-56px)] md:flex">
+    <div className="hidden h-[calc(100vh-56px)] md:flex">
+    <PanelGroup direction="horizontal" className="h-full w-full">
       <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
         <div className="mb-4 flex gap-2"><button onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button><button onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button></div>
         {tab === "problem" ? <><h1 className="mb-3 text-2xl font-bold">{problem.title}</h1><div className="mb-5"><MarkdownDescription text={problem.description} /></div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Examples</h2>{(problem.testCases ?? []).map((test, i) => <pre key={i} className="mb-3 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">{`TC ${String(i + 1).padStart(2, "0")}\nInput:\n${test.input}${test.expectedOutput ? `\nOutput:\n${test.expectedOutput}` : ""}`}</pre>)}</> : <div className="space-y-3">{submissions.map((sub) => <article key={sub._id} className="rounded-lg border border-zinc-800 p-3 text-sm"><strong>{sub.status}</strong><p className="text-zinc-400">{sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ""}</p></article>)}{submissions.length === 0 && <p className="text-sm text-zinc-400">No submissions yet.</p>}</div>}
@@ -170,8 +171,9 @@ export default function ChallengePage() {
         </section>
       </Panel>
     </PanelGroup>
+    </div>
     <div className="flex h-[calc(100vh-56px)] flex-col md:hidden">
-      <div className="flex gap-2 border-b border-zinc-800 p-2"><button onClick={() => setMobileView("problem")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Problem</button><button onClick={() => setMobileView("editor")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Editor</button></div>
+      <nav aria-label="Challenge sections" className="flex gap-2 border-b border-zinc-800 p-2"><button onClick={() => setMobileView("problem")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Problem</button><button onClick={() => setMobileView("editor")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Editor</button></nav>
       {mobileView === "problem" ? <div className="flex-1 overflow-auto p-4"><h1 className="text-xl font-bold">{problem.title}</h1><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{problem.description}</p></div> : <><div className="flex items-center gap-2 p-2"><select aria-label="Language" value={language} onChange={(e) => { const next = e.target.value; setLanguage(next); setSource(localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded bg-zinc-900 p-2">{problem.enabledLanguages.map((lang) => <option key={lang}>{lang}</option>)}</select><button onClick={() => void run()} className="ml-auto rounded border border-zinc-700 px-3 py-2 text-sm">Run</button><button onClick={() => void submit()} className="rounded bg-indigo-600 px-3 py-2 text-sm">Submit</button></div><div className="min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={extensions} theme="dark" basicSetup={{ lineNumbers: true }} aria-label="Challenge code editor" /></div><div className="h-1/3 overflow-auto border-t border-zinc-800 p-3 text-xs">{message}{results.map((item, i) => <p key={i} className={item.passed ? "text-emerald-400" : "text-red-400"}>TC {i + 1}: {item.passed ? "Passed" : item.actualOutput}</p>)}</div></>}
     </div>
   </main>
