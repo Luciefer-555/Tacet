@@ -1570,6 +1570,7 @@ function UnifiedAddProblemForm({
                   value={codingLanguage}
                   onValueChange={(val: any) => {
                     setCodingLanguage(val)
+                    setEnabledLanguages((current) => current.includes(val) ? current : [...current, val])
                     if (val !== "java") setGradingMode("stdin_stdout")
                   }}
                 >

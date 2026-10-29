@@ -4,15 +4,9 @@ import ProblemUnlock from '@/models/problemUnlock';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
 import { generateShareCode } from '@/lib/shareCode';
 import { canAccessProblem } from '@/lib/challengeAccessDecision';
+import { enabledLanguagesFor } from '@/lib/challengeLanguages';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
-
-export function enabledLanguagesFor(problem: any): string[] {
-  const supported = ['java', 'c', 'cpp', 'python'];
-  const set = Array.isArray(problem.enabledLanguages) && problem.enabledLanguages.length
-    ? problem.enabledLanguages
-    : problem.language ? [problem.language] : ['python'];
-  return supported.filter((language) => set.includes(language));
-}
+export { enabledLanguagesFor } from '@/lib/challengeLanguages';
 
 export async function studentCanAccessProblem(problem: any, userId: string, collegeId?: string): Promise<boolean> {
   if (problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length &&

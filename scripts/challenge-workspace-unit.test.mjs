@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.ts';
 import { canAccessProblem, canOpenShareCode } from '../lib/challengeAccessDecision.ts';
+import { enabledLanguagesFor } from '../lib/challengeLanguages.ts';
+
+test('legacy coding problems retain their stored language when enabledLanguages is absent', () => {
+  assert.deepEqual(enabledLanguagesFor({ language: 'python' }), ['python']);
+  assert.deepEqual(enabledLanguagesFor({ language: 'java', enabledLanguages: [] }), ['java']);
+  assert.deepEqual(enabledLanguagesFor({ language: null }), ['python']);
+});
 
 test('share code is eight unambiguous characters', () => {
   const code = generateShareCode();

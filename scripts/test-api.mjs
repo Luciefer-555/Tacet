@@ -535,6 +535,19 @@ async function run() {
       assert.equal((await submit.json()).code, 'LANGUAGE_NOT_ENABLED');
     });
 
+    await probe('legacy coding problem without enabledLanguages remains runnable and submittable in its stored language', async () => {
+      const problemFilter = { _id: new mongoose.Types.ObjectId(sharedChallengeId) };
+      await seedConnection.db.collection('problems').updateOne(problemFilter, { $unset: { enabledLanguages: '' } });
+      try {
+        const run = await jsonRequest('/api/submissions/run', { problemId: sharedChallengeId, code: 'print(1)', language: 'python' }, { cookie: student.cookie });
+        assert.equal(run.status, 200, `legacy run returned HTTP ${run.status}`);
+        const submit = await jsonRequest('/api/submissions/create', { problemId: sharedChallengeId, code: 'print(1)', language: 'python' }, { cookie: student.cookie });
+        assert.equal(submit.status, 201, `legacy submit returned HTTP ${submit.status}`);
+      } finally {
+        await seedConnection.db.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python'] } });
+      }
+    });
+
     await probe('challenge code lookup is rate limited per authenticated user', async () => {
       let response;
       for (let i = 0; i < 40; i++) {
