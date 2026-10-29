@@ -108,16 +108,26 @@ async function loginThroughForm(page: Page, profileId: string): Promise<void> {
   await shot(page, 'mentor', 'login-page-arrival');
   await action(page, 'login-profile-id-filled', () => page.locator('#profileId').fill(profileId));
   await action(page, 'login-password-filled', () => page.locator('#password').fill(e2ePassword));
-  const [response] = await Promise.all([
-    page.waitForResponse((response) =>
-      response.url().endsWith('/api/user/login') && response.request().method() === 'POST',
-    ),
-    action(page, 'login-submit-clicked', () => page.getByRole('button', { name: 'Log In', exact: true }).click()),
+  const loginResponsePromise = page.waitForResponse((response) =>
+    response.url().endsWith('/api/user/login') && response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Log In', exact: true }).click();
+  const loginResponse = await loginResponsePromise;
+  expect(loginResponse.status()).toBe(200);
+  await shot(page, 'mentor', 'login-submit-clicked');
+
+  const meResponsePromise = page.waitForResponse((response) =>
+    response.url().endsWith('/api/user/me') && response.request().method() === 'GET',
+  );
+  const [meResponse, meBody] = await Promise.all([
+    meResponsePromise,
+    page.evaluate(async () => {
+      const response = await fetch('/api/user/me', { credentials: 'include', cache: 'no-store' });
+      return response.json();
+    }),
   ]);
-  expect(response.status()).toBe(200);
-  const me = await api(page.context().request, 'GET', '/api/user/me');
-  expect(me.status()).toBe(200);
-  expect((await me.json()).user.role).toBe('mentor');
+  expect(meResponse.status()).toBe(200);
+  expect(meBody.user.role).toBe('mentor');
   await finishDashboardSplash(page);
   await shot(page, 'mentor', 'dashboard-arrival');
 }
