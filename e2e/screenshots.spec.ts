@@ -99,19 +99,62 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeVisible();
   await capture(page, 'mentor-share-panel');
 
+  let sharePatchCalls = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith(`/api/problems/${e2eIds.mentorProblem}/share`) && request.method() === 'PATCH') sharePatchCalls++;
+  });
   const revokeButton = page.getByRole('button', { name: 'Revoke', exact: true });
-  const revokeDialogPromise = page.waitForEvent('dialog');
-  const revokeClick = revokeButton.click({ noWaitAfter: true });
-  const revokeDialog = await revokeDialogPromise;
-  try { await capture(page, 'mentor-revoke-confirm'); }
-  catch (error) { console.warn(`Could not capture the browser-native revoke prompt: ${String(error)}`); }
-  await revokeDialog.dismiss();
-  await revokeClick;
+  await revokeButton.click();
+  const revokeDialog = page.getByRole('dialog');
+  await expect(revokeDialog).toBeVisible();
+  await expect(revokeDialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await expect(revokeDialog).toContainText('The code will stop working. Students who already opened the problem with this code will lose access.');
+  await capture(page, 'mentor-revoke-confirm');
+  await revokeDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(revokeDialog).toBeHidden();
+  await expect(revokeButton).toBeFocused();
+  expect(sharePatchCalls).toBe(0);
 
-  // Current UI regenerates directly and does not present a confirmation prompt.
+  await revokeButton.click();
+  await expect(revokeDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(revokeDialog).toBeHidden();
+  await expect(revokeButton).toBeFocused();
+  expect(sharePatchCalls).toBe(0);
+
+  const revokeResponse = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${e2eIds.mentorProblem}/share`) && response.request().method() === 'PATCH');
+  await revokeButton.click();
+  await expect(revokeDialog).toBeVisible();
+  await revokeDialog.getByRole('button', { name: 'Revoke link', exact: true }).click();
+  expect((await revokeResponse).status()).toBe(200);
+  await expect(revokeDialog).toBeHidden();
+  expect(sharePatchCalls).toBe(1);
+
+  const regenerateButton = page.getByRole('button', { name: 'Regenerate', exact: true });
+  await regenerateButton.click();
+  const regenerateDialog = page.getByRole('dialog');
+  await expect(regenerateDialog).toBeVisible();
+  await expect(regenerateDialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await expect(regenerateDialog).toContainText('The old code and link will stop working. Students who already opened the problem with the old code will lose access.');
+  await capture(page, 'mentor-regenerate-confirm');
+  await regenerateDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(regenerateDialog).toBeHidden();
+  await expect(regenerateButton).toBeFocused();
+  expect(sharePatchCalls).toBe(1);
+
+  await regenerateButton.click();
+  await expect(regenerateDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(regenerateDialog).toBeHidden();
+  await expect(regenerateButton).toBeFocused();
+  expect(sharePatchCalls).toBe(1);
+
   const regenerateResponse = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${e2eIds.mentorProblem}/share`) && response.request().method() === 'PATCH');
-  await page.getByRole('button', { name: 'Regenerate', exact: true }).click();
+  await regenerateButton.click();
+  await expect(regenerateDialog).toBeVisible();
+  await regenerateDialog.getByRole('button', { name: 'Regenerate link', exact: true }).click();
   expect((await regenerateResponse).status()).toBe(200);
+  expect(sharePatchCalls).toBe(2);
   await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeVisible();
   await capture(page, 'mentor-share-regenerated');
 });

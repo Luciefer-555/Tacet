@@ -481,8 +481,11 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText(shareBody.shareCode, { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Copy code', exact: true }).click();
       const revokeResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${codingProblemId}/share`) && response.request().method() === 'PATCH');
-      page.once('dialog', (dialog) => dialog.accept());
       await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+      const revokeDialog = page.getByRole('dialog');
+      await expect(revokeDialog).toBeVisible();
+      await expect(revokeDialog).toContainText('The code will stop working. Students who already opened the problem with this code will lose access.');
+      await revokeDialog.getByRole('button', { name: 'Revoke link', exact: true }).click();
       const revokeResponse = await revokeResponsePromise;
       expect(revokeResponse.status()).toBe(200);
       const studentBForRevocation = await loginApi(e2eProfiles.studentB);

@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   FileText,
   Upload,
@@ -2022,6 +2023,8 @@ function MyProblemsList({
   const [shareInfo, setShareInfo] = useState<Record<string, { shareCode: string; url: string; expiresAt: string | null; revokedAt: string | null }>>({})
   const [shareExpiryInput, setShareExpiryInput] = useState("")
   const [shareError, setShareError] = useState("")
+  const [pendingShareAction, setPendingShareAction] = useState<{ problemId: string; action: "regenerate" | "revoke" } | null>(null)
+  const shareActionTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   async function loadShare(id: string) {
     setShareError("")
@@ -2036,7 +2039,6 @@ function MyProblemsList({
   }
 
   async function updateShare(id: string, action: string, expiresAt?: string | null) {
-    if (action === "revoke" && !window.confirm("Revoke this link? Existing student unlocks will continue to work.")) return
     setShareError("")
     try {
       const response = await fetch(`/api/problems/${id}/share`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...(action === "expiry" ? { expiresAt } : {}) }) })
@@ -2044,6 +2046,13 @@ function MyProblemsList({
       if (!response.ok) throw new Error(data.error ?? "Could not update challenge link.")
       setShareInfo((current) => ({ ...current, [id]: data }))
     } catch (error) { setShareError(error instanceof Error ? error.message : "Could not update challenge link.") }
+  }
+
+  function confirmShareAction() {
+    if (!pendingShareAction) return
+    const { problemId, action } = pendingShareAction
+    setPendingShareAction(null)
+    void updateShare(problemId, action)
   }
 
   useEffect(() => {
@@ -2218,7 +2227,7 @@ function MyProblemsList({
                 {shareError && <p role="alert" className="mb-2 text-red-700">{shareError}</p>}
                 {shareInfo[prob.id] ? <>
                   <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Code</span><code className="rounded bg-white px-2 py-1 font-mono">{shareInfo[prob.id].shareCode}</code><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(shareInfo[prob.id].shareCode)}>Copy code</Button><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(`${window.location.origin}${shareInfo[prob.id].url}`)}>Copy link</Button></div>
-                  <div className="mt-3 flex flex-wrap items-center gap-2"><label className="text-xs" htmlFor={`share-expiry-${prob.id}`}>Expires</label><input id={`share-expiry-${prob.id}`} type="datetime-local" value={shareExpiryInput} onChange={(e) => setShareExpiryInput(e.target.value)} className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs"/><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "expiry", shareExpiryInput ? new Date(shareExpiryInput).toISOString() : null)}>Save expiry</Button><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "regenerate")}>Regenerate</Button><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "revoke")}>Revoke</Button></div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2"><label className="text-xs" htmlFor={`share-expiry-${prob.id}`}>Expires</label><input id={`share-expiry-${prob.id}`} type="datetime-local" value={shareExpiryInput} onChange={(e) => setShareExpiryInput(e.target.value)} className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs"/><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "expiry", shareExpiryInput ? new Date(shareExpiryInput).toISOString() : null)}>Save expiry</Button><Button size="sm" variant="outline" onClick={(event) => { shareActionTriggerRef.current = event.currentTarget; setPendingShareAction({ problemId: prob.id, action: "regenerate" }) }}>Regenerate</Button><Button size="sm" variant="outline" onClick={(event) => { shareActionTriggerRef.current = event.currentTarget; setPendingShareAction({ problemId: prob.id, action: "revoke" }) }}>Revoke</Button></div>
                   <p className="mt-2 text-xs text-indigo-800">{shareInfo[prob.id].revokedAt ? "Revoked — regenerate to allow new students." : shareInfo[prob.id].expiresAt ? `Expires ${new Date(shareInfo[prob.id].expiresAt as string).toLocaleString()}` : "No expiry"}</p>
                 </> : <p className="text-xs text-indigo-800">Loading link settings…</p>}
               </div>}
@@ -2226,6 +2235,32 @@ function MyProblemsList({
           )
         })}
       </div>
+      <Dialog open={pendingShareAction !== null} onOpenChange={(open) => { if (!open) setPendingShareAction(null) }}>
+        <DialogContent
+          showCloseButton={false}
+          aria-describedby="share-action-description"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            shareActionTriggerRef.current?.focus()
+            shareActionTriggerRef.current = null
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{pendingShareAction?.action === "regenerate" ? "Regenerate challenge link?" : "Revoke challenge link?"}</DialogTitle>
+            <DialogDescription id="share-action-description">
+              {pendingShareAction?.action === "regenerate"
+                ? "The old code and link will stop working. Students who already opened the problem with the old code will lose access."
+                : "The code will stop working. Students who already opened the problem with this code will lose access."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPendingShareAction(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" onClick={confirmShareAction}>
+              {pendingShareAction?.action === "regenerate" ? "Regenerate link" : "Revoke link"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
