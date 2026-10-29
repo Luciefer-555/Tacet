@@ -380,6 +380,12 @@ async function run() {
       const body = await response.json();
       assert.equal(body.code, 'EMAIL_VERIFICATION_REQUIRED');
       assert.match(body.error, /dashboard banner/);
+      const credentialRecovery = await jsonRequest('/api/user/recover-credentials/request', { email: student.email }, {
+        cookie: student.cookie,
+        ip: '198.51.100.45',
+      });
+      assert.equal(credentialRecovery.status, 403);
+      assert.equal((await credentialRecovery.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
       const verify = await jsonRequest('/api/user/recover-credentials/verify', {
         email: student.email,
         code: '123456',

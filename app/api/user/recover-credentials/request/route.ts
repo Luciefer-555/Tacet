@@ -23,11 +23,12 @@ const genericResponse = {
 
 export async function POST(request: Request) {
   try {
+    const payload = await readJson(request); if (payload instanceof Response) return payload;
+
     const session = await getSession();
     const gate = studentEmailVerificationGate(session?.role, session?.emailVerified);
     if (!gate.allowed) return NextResponse.json(gate.body, { status: gate.status });
 
-    const payload = await readJson(request); if (payload instanceof Response) return payload;
     const parseResult = requestSchema.safeParse(payload);
 
     if (!parseResult.success) {
