@@ -42,7 +42,7 @@ async function consumeLimit(key: string, max: number, windowMs: number): Promise
 }
 
 export async function allowChallengeLookup(userId: string, request: Request): Promise<boolean> {
-  if (shouldBypassRateLimits()) return true;
+  if (shouldBypassRateLimits('challenge')) return true;
   const windowMs = positiveEnv('CHALLENGE_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000);
   const perUser = positiveEnv('CHALLENGE_RATE_LIMIT_USER_MAX', 30);
   const perIp = positiveEnv('CHALLENGE_RATE_LIMIT_IP_MAX', 60);

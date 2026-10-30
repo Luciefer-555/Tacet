@@ -297,10 +297,13 @@ test('challenge screenshots: revoked, expired, and rate limited', async ({ page 
 
   await db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) }, { $set: { shareExpiresAt: null } });
   await page.context().clearCookies();
-  await login(page, e2eProfiles.studentB);
+  await page.context().setExtraHTTPHeaders({ 'X-Forwarded-For': '198.51.100.42' });
+  await login(page, e2eProfiles.studentRateLimit);
   let responseStatus = 0;
   for (let attempt = 0; attempt < 35 && responseStatus !== 429; attempt++) {
-    const response = await page.context().request.get(`${appOrigin}/api/challenges/${e2eIds.mentorProblemShareCode}`);
+    const response = await page.context().request.get(`${appOrigin}/api/challenges/${e2eIds.mentorProblemShareCode}`, {
+      headers: { 'X-Forwarded-For': '198.51.100.42' },
+    });
     responseStatus = response.status();
   }
   expect(responseStatus).toBe(429);

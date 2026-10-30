@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.ts';
 import { canAccessProblem, canOpenShareCode, challengeViewerMode } from '../lib/challengeAccessDecision.ts';
 import { enabledLanguagesFor } from '../lib/challengeLanguages.ts';
-import { shouldBypassRateLimits } from '../lib/rateLimitMode.ts';
+import { isRateLimiterEnforced, shouldBypassRateLimits } from '../lib/rateLimitMode.ts';
 
 test('legacy coding problems retain their stored language when enabledLanguages is absent', () => {
   assert.deepEqual(enabledLanguagesFor({ language: 'python' }), ['python']);
@@ -43,11 +43,19 @@ test('challenge viewer distinguishes student access, owner preview, and non-owne
   assert.equal(challengeViewerMode({ student: true, owner: true }), 'student');
 });
 
-test('rate limit bypass is server test-mode only and can be disabled by e2e', () => {
-  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'test' }), true);
-  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: '1' }), false);
-  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'production' }), false);
-  assert.equal(shouldBypassRateLimits({ NODE_ENV: 'development', TACET_TEST_HARNESS: '1' }), false);
+test('test enforcement allowlist turns on only named limiters and is inert outside test mode', () => {
+  const testEnv = { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: ' challenge, notes-transcription,challenge,unknown ' };
+  assert.equal(isRateLimiterEnforced('challenge', testEnv), true);
+  assert.equal(isRateLimiterEnforced('notes-transcription', testEnv), true);
+  assert.equal(isRateLimiterEnforced('login', testEnv), false);
+  assert.equal(isRateLimiterEnforced('recovery', testEnv), false);
+  assert.equal(shouldBypassRateLimits('login', testEnv), true);
+  assert.equal(shouldBypassRateLimits('challenge', testEnv), false);
+  assert.equal(shouldBypassRateLimits('challenge', { NODE_ENV: 'test' }), true);
+  assert.equal(isRateLimiterEnforced('recovery', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'recovery' }), true);
+  assert.equal(isRateLimiterEnforced('challenge', { NODE_ENV: 'production', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge' }), false);
+  assert.equal(shouldBypassRateLimits('challenge', { NODE_ENV: 'production', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge' }), false);
+  assert.equal(shouldBypassRateLimits('login', { NODE_ENV: 'development', TACET_TEST_HARNESS: '1' }), false);
 });
 
 test('revoked links block new and existing share access while expiry blocks only new unlocks', () => {

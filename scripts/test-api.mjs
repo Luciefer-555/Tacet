@@ -47,6 +47,14 @@ function testEnvironment(testMongoUri, sandboxMongoUri) {
 
   Object.assign(env, {
     NODE_ENV: 'test',
+    TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge,notes-transcription',
+    CHALLENGE_RATE_LIMIT_WINDOW_MS: '900000',
+    CHALLENGE_RATE_LIMIT_USER_MAX: '3',
+    CHALLENGE_RATE_LIMIT_IP_MAX: '100',
+    NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS: '900000',
+    NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX: '2',
+    NOTES_TRANSCRIPTION_RATE_LIMIT_IP_MAX: '100',
+    GNANI_API_KEY: 'api-test-only-dummy-key',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
@@ -368,6 +376,8 @@ async function run() {
     const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
+    const challengeLimitStudent = await registerAndLogin({ role: 'student', email: `challenge-limit-${runId}@student.example.edu`, phone: randomPhone(5) });
+    const transcriptionLimitStudent = await registerAndLogin({ role: 'student', email: `transcription-limit-${runId}@student.example.edu`, phone: randomPhone(6) });
     const sessionLifecycleUser = await registerAndLogin({ role: 'student', email: `session-lifecycle-${runId}@student.example.edu`, phone: randomPhone(9) });
     const revokedStudent = await registerAndLogin({ role: 'student', email: `revoked-student-${runId}@student.example.edu`, phone: randomPhone(8) });
     await probe('unverified student recovery is gated with a stable reason code', async () => {
@@ -697,13 +707,37 @@ async function run() {
       }
     });
 
+    await probe('login-heavy sequence stays below 429 unless login limiter is explicitly enforced', async () => {
+      for (let i = 0; i < 12; i++) {
+        const response = await jsonRequest('/api/user/login', {
+          profileId: `tacet@LOGINHEAVY${i}`,
+          password: 'wrong-password-123',
+        }, { ip: '198.51.100.210' });
+        assert.notEqual(response.status, 429, `login attempt ${i + 1} was unexpectedly rate limited`);
+      }
+    });
+
     await probe('challenge code lookup is rate limited per authenticated user', async () => {
       let response;
-      for (let i = 0; i < 40; i++) {
-        response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie, 'X-Forwarded-For': `198.51.100.${(i % 200) + 1}` } });
+      for (let i = 0; i < 8; i++) {
+        response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: challengeLimitStudent.cookie, 'X-Forwarded-For': `198.51.100.${(i % 200) + 1}` } });
         if (response.status === 429) break;
       }
       assert.equal(response?.status, 429);
+    });
+
+    await probe('notes transcription returns 429 when its limiter is enforced', async () => {
+      let lastResponse;
+      for (let i = 0; i < 3; i++) {
+        lastResponse = await fetch(`${apiOrigin}/api/notes/transcribe`, {
+          method: 'POST',
+          headers: { Cookie: transcriptionLimitStudent.cookie, 'X-Forwarded-For': '198.51.100.211' },
+          body: new FormData(),
+        });
+        if (lastResponse.status === 429) break;
+        assert.equal(lastResponse.status, 400, 'invalid empty audio should be rejected before any Gnani request');
+      }
+      assert.equal(lastResponse?.status, 429);
     });
 
     const pendingMentor = await registerAndLogin({

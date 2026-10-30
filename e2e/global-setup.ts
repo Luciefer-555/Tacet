@@ -36,7 +36,10 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
 
   Object.assign(env, {
     NODE_ENV: nodeEnv,
-    TACET_TEST_ENFORCE_RATE_LIMITS: '1',
+    TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge',
+    CHALLENGE_RATE_LIMIT_WINDOW_MS: '900000',
+    CHALLENGE_RATE_LIMIT_USER_MAX: '5',
+    CHALLENGE_RATE_LIMIT_IP_MAX: '1000',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,

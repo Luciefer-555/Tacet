@@ -3,6 +3,7 @@ export const e2ePassword = 'e2e-test-password-123';
 export const e2eProfiles = {
   student: 'tacet@E2E101',
   studentB: 'tacet@E2E102',
+  studentRateLimit: 'tacet@E2E103',
   hiringManager: 'tacet@E2E201',
   mentor: 'tacet@E2E301',
   pendingMentor: 'tacet@E2E302',
