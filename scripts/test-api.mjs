@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import mongoose from 'mongoose';
 import { decodeJwt, jwtVerify, SignJWT } from 'jose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { hashRecoveryCode } from '../lib/emailSecurity.ts';
 import { assertTestMode } from './assert-test-mode.mjs';
 
 process.env.NODE_ENV = 'test';
@@ -49,7 +50,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri) {
     NODE_ENV: 'test',
     TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge,notes-transcription',
     CHALLENGE_RATE_LIMIT_WINDOW_MS: '900000',
-    CHALLENGE_RATE_LIMIT_USER_MAX: '3',
+    CHALLENGE_RATE_LIMIT_USER_MAX: '10',
     CHALLENGE_RATE_LIMIT_IP_MAX: '100',
     NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS: '900000',
     NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX: '2',
@@ -260,7 +261,7 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, shareCode, classId }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id, title: 'Share link coding challenge', description: 'Input a value and output it.', difficulty: 'Easy',
@@ -269,7 +270,7 @@ async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager'
     testCases: [
       { input: 'visible input', expectedOutput: 'visible output', hidden: false },
       { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
-    ], variants: [], requiredSkills: [], collegeId, classId,
+    ], variants: [], requiredSkills: [], collegeId, companyId, classId,
     ...(shareCode ? { shareCode } : {}), postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
   });
   return _id.toString();
@@ -378,6 +379,8 @@ async function run() {
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
     const challengeLimitStudent = await registerAndLogin({ role: 'student', email: `challenge-limit-${runId}@student.example.edu`, phone: randomPhone(5) });
     const transcriptionLimitStudent = await registerAndLogin({ role: 'student', email: `transcription-limit-${runId}@student.example.edu`, phone: randomPhone(6) });
+    const legacyStudent = await registerAndLogin({ role: 'student', email: `legacy-student-${runId}@student.example.edu`, phone: randomPhone(11) });
+    const verifiedStudent = await registerAndLogin({ role: 'student', email: `verified-student-${runId}@student.example.edu`, phone: randomPhone(12) });
     const sessionLifecycleUser = await registerAndLogin({ role: 'student', email: `session-lifecycle-${runId}@student.example.edu`, phone: randomPhone(9) });
     const revokedStudent = await registerAndLogin({ role: 'student', email: `revoked-student-${runId}@student.example.edu`, phone: randomPhone(8) });
     await probe('unverified student recovery is gated with a stable reason code', async () => {
@@ -403,6 +406,61 @@ async function run() {
       assert.equal(verify.status, 400);
       assert.match((await verify.json()).error, /Invalid or expired recovery code/);
     });
+    await seedConnection.db.collection('users').updateOne(
+      { _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) },
+      { $unset: { emailVerified: '' } },
+    );
+    const legacyStudentCookie = await signedSessionCookie({
+      userId: legacyStudent.me.userId,
+      profileId: legacyStudent.me.profileId,
+      username: legacyStudent.me.username,
+      role: 'student',
+      emailVerified: false,
+    });
+    await probe('legacy student without emailVerified can request password and credential recovery', async () => {
+      const legacyDoc = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) });
+      assert.equal(Object.hasOwn(legacyDoc, 'emailVerified'), false);
+
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: legacyStudent.email }, { cookie: legacyStudentCookie, ip: '198.51.100.46' });
+      assert.equal(passwordReset.status, 200);
+      const resetState = await seedConnection.db.collection('users').findOne(
+        { _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) }, { projection: { passwordResetToken: 1 } },
+      );
+      assert.equal(typeof resetState.passwordResetToken, 'string', 'legacy forgot-password must create a reset token');
+
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: legacyStudent.email }, { cookie: legacyStudentCookie, ip: '198.51.100.47' });
+      assert.equal(credentialRequest.status, 200);
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) },
+        { $set: { credentialRecoveryCode: hashRecoveryCode('654321', testSecret), credentialRecoveryExpires: new Date(Date.now() + 60_000) } },
+      );
+      const credentialVerify = await jsonRequest('/api/user/recover-credentials/verify', { email: legacyStudent.email, code: '654321' }, { ip: '198.51.100.48' });
+      assert.equal(credentialVerify.status, 200, 'legacy recovery code must verify');
+      assert.equal((await credentialVerify.json()).credentials.profileId, legacyStudent.me.profileId);
+
+      const unverifiedReset = await jsonRequest('/api/user/forgot-password', { email: student.email }, { cookie: student.cookie, ip: '198.51.100.49' });
+      assert.equal(unverifiedReset.status, 403);
+      assert.equal((await unverifiedReset.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+    });
+
+    await seedConnection.db.collection('users').updateOne(
+      { _id: new mongoose.Types.ObjectId(verifiedStudent.me.userId) },
+      { $set: { emailVerified: true } },
+    );
+    const verifiedStudentCookie = await signedSessionCookie({
+      userId: verifiedStudent.me.userId,
+      profileId: verifiedStudent.me.profileId,
+      username: verifiedStudent.me.username,
+      role: 'student',
+      emailVerified: true,
+    });
+    await probe('verified student can request both recovery flows', async () => {
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: verifiedStudent.email }, { cookie: verifiedStudentCookie, ip: '198.51.100.50' });
+      assert.equal(passwordReset.status, 200);
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: verifiedStudent.email }, { cookie: verifiedStudentCookie, ip: '198.51.100.51' });
+      assert.equal(credentialRequest.status, 200);
+    });
+
     const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
     const mentorId = new mongoose.Types.ObjectId().toString();
     await seedConnection.db.collection('users').insertOne({
@@ -674,6 +732,66 @@ async function run() {
       assert.equal((await response.json()).code, 'PROBLEM_NOT_FOUND');
     });
 
+    await probe('hiring-manager owner can manage and preview its coding challenge share code', async () => {
+      const hmChallengeId = await insertCodingChallenge({
+        postedBy: hmOne.me.userId,
+        postedByRole: 'hiring_manager',
+        companyId: hmOne.me.companyId,
+        shareCode: 'HMWNZ234',
+      });
+      const sharePath = `/api/problems/${hmChallengeId}/share`;
+      const ownerView = await fetch(`${apiOrigin}${sharePath}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(ownerView.status, 200);
+      assert.equal((await ownerView.json()).shareCode, 'HMWNZ234');
+
+      const expiryAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      const expiry = await jsonRequest(sharePath, { action: 'expiry', expiresAt: expiryAt }, { method: 'PATCH', cookie: verifiedHmCookie });
+      assert.equal(expiry.status, 200);
+      assert.equal((await expiry.json()).expiresAt, expiryAt);
+
+      const regenerated = await jsonRequest(sharePath, { action: 'regenerate' }, { method: 'PATCH', cookie: verifiedHmCookie });
+      assert.equal(regenerated.status, 200);
+      const regeneratedBody = await regenerated.json();
+      assert.match(regeneratedBody.shareCode, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      assert.notEqual(regeneratedBody.shareCode, 'HMWNZ234');
+
+      const preview = await fetch(`${apiOrigin}/api/challenges/${regeneratedBody.shareCode}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(preview.status, 200);
+      const previewBody = await preview.json();
+      assert.deepEqual(previewBody.preview, { mode: 'owner', revoked: false, expired: false });
+      assert.equal(previewBody.problem._id, hmChallengeId);
+      assert.deepEqual(previewBody.problem.testCases, [{ input: 'visible input', hidden: false }]);
+      assert.equal(JSON.stringify(previewBody).includes('hidden input'), false);
+      assert.equal(JSON.stringify(previewBody).includes('hidden output'), false);
+
+      const revoke = await jsonRequest(sharePath, { action: 'revoke' }, { method: 'PATCH', cookie: verifiedHmCookie });
+      assert.equal(revoke.status, 200);
+      assert.ok((await revoke.json()).revokedAt);
+      const revokedPreview = await fetch(`${apiOrigin}/api/challenges/${regeneratedBody.shareCode}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(revokedPreview.status, 200);
+      assert.deepEqual((await revokedPreview.json()).preview, { mode: 'owner', revoked: true, expired: false });
+
+      for (const [roleName, cookie] of [['other hiring manager', hmTwo.cookie], ['mentor', mentorCookie]]) {
+        const getShare = await fetch(`${apiOrigin}${sharePath}`, { headers: { Cookie: cookie } });
+        assert.equal(getShare.status, 404, `${roleName} share GET returned HTTP ${getShare.status}`);
+        assert.equal((await getShare.json()).code, 'PROBLEM_NOT_FOUND');
+
+        for (const body of [
+          { action: 'regenerate' },
+          { action: 'revoke' },
+          { action: 'expiry', expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() },
+        ]) {
+          const denied = await jsonRequest(sharePath, body, { method: 'PATCH', cookie });
+          assert.equal(denied.status, 404, `${roleName} ${body.action} returned HTTP ${denied.status}`);
+          assert.equal((await denied.json()).code, 'PROBLEM_NOT_FOUND');
+        }
+
+        const deniedPreview = await fetch(`${apiOrigin}/api/challenges/${regeneratedBody.shareCode}`, { headers: { Cookie: cookie } });
+        assert.equal(deniedPreview.status, 404, `${roleName} preview returned HTTP ${deniedPreview.status}`);
+        assert.deepEqual(await deniedPreview.json(), { success: false, error: 'Challenge not found.' });
+      }
+    });
+
     await probe('revoked and expired share codes return the same not-found response', async () => {
       await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareRevokedAt: new Date() } });
       const revoked = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
@@ -719,7 +837,7 @@ async function run() {
 
     await probe('challenge code lookup is rate limited per authenticated user', async () => {
       let response;
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 12; i++) {
         response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: challengeLimitStudent.cookie, 'X-Forwarded-For': `198.51.100.${(i % 200) + 1}` } });
         if (response.status === 429) break;
       }

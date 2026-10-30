@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     const payload = await readJson(request); if (payload instanceof Response) return payload;
 
     const session = await getSession();
-    const gate = studentEmailVerificationGate(session?.role, session?.emailVerified);
+    const gate = studentEmailVerificationGate(session?.role, session?.emailVerified, session?.emailVerificationLegacy);
     if (!gate.allowed) return NextResponse.json(gate.body, { status: gate.status });
 
     const parseResult = requestSchema.safeParse(payload);
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
       return NextResponse.json(genericResponse);
     }
 
-    if (user.role === 'student' && !user.emailVerified) return NextResponse.json(genericResponse);
+    if (user.role === 'student' && !user.$isDefault('emailVerified') && !user.emailVerified) return NextResponse.json(genericResponse);
 
     try {
       const recoveryCode = randomInt(100000, 999999).toString();

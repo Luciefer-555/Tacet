@@ -62,6 +62,8 @@ test('student email verification gate exposes a stable reason code only for unve
     assert.match(blocked.body.error, /dashboard banner/);
   }
   assert.deepEqual(studentEmailVerificationGate('student', true), { allowed: true });
+  assert.deepEqual(studentEmailVerificationGate('student', false, true), { allowed: true }, 'only a missing legacy field is grandfathered');
+  assert.deepEqual(studentEmailVerificationGate('student', undefined), blocked, 'unknown state stays gated without the DB legacy marker');
   assert.deepEqual(studentEmailVerificationGate('hiring_manager', false), { allowed: true });
   assert.deepEqual(studentEmailVerificationGate(undefined, false), { allowed: true });
 });

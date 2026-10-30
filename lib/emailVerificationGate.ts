@@ -1,7 +1,7 @@
 export const EMAIL_VERIFICATION_REQUIRED_CODE = "EMAIL_VERIFICATION_REQUIRED"
 
-export function studentEmailVerificationGate(role?: string, emailVerified?: boolean) {
-  if (role === "student" && !emailVerified) {
+export function studentEmailVerificationGate(role?: string, emailVerified?: boolean, legacyRecord = false) {
+  if (role === "student" && !emailVerified && !legacyRecord) {
     return {
       allowed: false as const,
       status: 403 as const,

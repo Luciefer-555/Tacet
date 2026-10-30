@@ -19,6 +19,7 @@ export interface SessionPayload {
   role: 'student' | 'hiring_manager' | 'mentor' | 'admin';
   mentorApprovalStatus?: 'pending' | 'approved' | 'rejected';
   emailVerified?: boolean;
+  emailVerificationLegacy?: boolean;
   companyId?: string;
   collegeId?: string;
   iat?: number;
@@ -89,7 +90,15 @@ export async function getSession(): Promise<SessionPayload | null> {
       if (tokenIssuedTime < loggedOutTime) return null;
     }
     session.role = user.role as SessionPayload['role'];
-    if (session.role === 'student') session.emailVerified = Boolean(user.emailVerified);
+    if (session.role === 'student') {
+      session.emailVerified = Boolean(user.emailVerified);
+      // Older student records predate verification and have no field. Keep
+      // this server-derived marker for recovery routes only; the account
+      // remains unverified for posting and other verified-student actions.
+      session.emailVerificationLegacy = user.emailVerified === undefined;
+    } else {
+      delete session.emailVerificationLegacy;
+    }
     if (session.role === 'mentor') {
       // Legacy mentor records without an approval status remain usable.
       session.mentorApprovalStatus = user.mentorApprovalStatus ?? 'approved';
