@@ -138,7 +138,7 @@ async function jsonRequest(route, body, options = {}) {
   const requestIp = options.ip ?? (route === '/api/user/login'
     ? `192.0.2.${(defaultLoginIpSequence++ % 254) + 1}`
     : undefined);
-  return fetch(`${apiOrigin}${route}`, {
+  const response = await fetch(`${apiOrigin}${route}`, {
     method: options.method ?? 'POST',
     headers: {
       ...(options.cookie ? { Cookie: options.cookie } : {}),
@@ -148,6 +148,15 @@ async function jsonRequest(route, body, options = {}) {
     ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
     signal: AbortSignal.timeout(30_000),
   });
+  if (route === '/api/user/login' && response.status === 429) {
+    const responseBody = await response.clone().json().catch(() => null);
+    console.error('[test-api] Unexpected login 429 diagnostics:', {
+      body: responseBody,
+      retryAfter: response.headers.get('retry-after'),
+      ip: requestIp ?? 'none',
+    });
+  }
+  return response;
 }
 
 async function walk(directory) {
@@ -501,34 +510,43 @@ async function run() {
       assert.equal(credentialRequest.status, 200);
     });
 
+    const unverifiedLifecycleStudent = await registerAndLogin({
+      role: 'student',
+      email: `unverified-lifecycle-${runId}@student.example.edu`,
+      phone: randomPhone(13),
+    });
     await probe('new unverified student stays gated after profile edit, logout, and login', async () => {
-      const userId = new mongoose.Types.ObjectId(student.me.userId);
+      const userId = new mongoose.Types.ObjectId(unverifiedLifecycleStudent.me.userId);
       const assertStillUnverified = async () => {
         const raw = await seedConnection.db.collection('users').findOne({ _id: userId });
         assert.equal(raw.emailVerified, false, 'explicit unverified state was changed');
       };
-      const profile = await jsonRequest('/api/user/profile', { username: 'Unverified student edited' }, { method: 'PATCH', cookie: student.cookie });
-      assert.equal(profile.status, 200);
+      const profile = await jsonRequest('/api/user/profile', { username: 'Unverified student edited' }, { method: 'PATCH', cookie: unverifiedLifecycleStudent.cookie });
+      assert.equal(profile.status, 200, await profile.clone().text());
       await assertStillUnverified();
 
-      const logout = await jsonRequest('/api/user/logout', {}, { cookie: student.cookie });
-      assert.equal(logout.status, 200);
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: unverifiedLifecycleStudent.cookie });
+      assert.equal(logout.status, 200, await logout.clone().text());
       await assertStillUnverified();
-      const login = await jsonRequest('/api/user/login', { profileId: student.profileId, password: student.password });
-      assert.equal(login.status, 200);
+      const login = await jsonRequest('/api/user/login', { profileId: unverifiedLifecycleStudent.profileId, password: unverifiedLifecycleStudent.password });
+      assert.equal(login.status, 200, await login.clone().text());
       const cookie = login.headers.get('set-cookie')?.split(';')[0];
       assert.ok(cookie);
       await assertStillUnverified();
 
+      await seedConnection.db.collection('users').updateOne(
+        { _id: userId },
+        { $unset: { emailVerificationTokenIssuedAt: '' } },
+      );
       const resend = await jsonRequest('/api/user/resend-verification', undefined, { method: 'POST', cookie, ip: '198.51.100.48' });
-      assert.equal(resend.status, 200);
+      assert.equal(resend.status, 200, await resend.clone().text());
       await assertStillUnverified();
 
-      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: student.email }, { cookie, ip: '198.51.100.49' });
-      assert.equal(passwordReset.status, 403);
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: unverifiedLifecycleStudent.email }, { cookie, ip: '198.51.100.49' });
+      assert.equal(passwordReset.status, 403, await passwordReset.clone().text());
       assert.equal((await passwordReset.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
-      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: student.email }, { cookie, ip: '198.51.100.52' });
-      assert.equal(credentialRequest.status, 403);
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: unverifiedLifecycleStudent.email }, { cookie, ip: '198.51.100.52' });
+      assert.equal(credentialRequest.status, 403, await credentialRequest.clone().text());
       assert.equal((await credentialRequest.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
     });
 
