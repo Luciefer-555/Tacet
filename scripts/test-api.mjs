@@ -6,9 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 import { decodeJwt, jwtVerify, SignJWT } from 'jose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import { hashRecoveryCode } from '../lib/emailSecurity.ts';
+import { hashRecoveryCode, hashResetToken } from '../lib/emailSecurity.ts';
 import { assertTestMode } from './assert-test-mode.mjs';
 
 process.env.NODE_ENV = 'test';
@@ -379,7 +380,6 @@ async function run() {
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
     const challengeLimitStudent = await registerAndLogin({ role: 'student', email: `challenge-limit-${runId}@student.example.edu`, phone: randomPhone(5) });
     const transcriptionLimitStudent = await registerAndLogin({ role: 'student', email: `transcription-limit-${runId}@student.example.edu`, phone: randomPhone(6) });
-    const legacyStudent = await registerAndLogin({ role: 'student', email: `legacy-student-${runId}@student.example.edu`, phone: randomPhone(11) });
     const verifiedStudent = await registerAndLogin({ role: 'student', email: `verified-student-${runId}@student.example.edu`, phone: randomPhone(12) });
     const sessionLifecycleUser = await registerAndLogin({ role: 'student', email: `session-lifecycle-${runId}@student.example.edu`, phone: randomPhone(9) });
     const revokedStudent = await registerAndLogin({ role: 'student', email: `revoked-student-${runId}@student.example.edu`, phone: randomPhone(8) });
@@ -406,41 +406,77 @@ async function run() {
       assert.equal(verify.status, 400);
       assert.match((await verify.json()).error, /Invalid or expired recovery code/);
     });
-    await seedConnection.db.collection('users').updateOne(
-      { _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) },
-      { $unset: { emailVerified: '' } },
-    );
-    const legacyStudentCookie = await signedSessionCookie({
-      userId: legacyStudent.me.userId,
-      profileId: legacyStudent.me.profileId,
-      username: legacyStudent.me.username,
+    const legacyStudentId = new mongoose.Types.ObjectId();
+    const legacyStudent = {
+      _id: legacyStudentId,
+      username: 'Legacy student',
+      profileId: `tacet@LEGACY${runId.slice(0, 6).toUpperCase()}`,
+      collegeId: 'COLLEGE_TEST',
+      collegeName: 'Test College',
+      email: `legacy-student-${runId}@student.example.edu`,
+      phone: randomPhone(11),
+      skills: [],
       role: 'student',
-      emailVerified: false,
-    });
-    await probe('legacy student without emailVerified can request password and credential recovery', async () => {
-      const legacyDoc = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) });
-      assert.equal(Object.hasOwn(legacyDoc, 'emailVerified'), false);
+      joinedAt: new Date(),
+      passwordHash: await bcrypt.hash('test-password-123', 12),
+      loggedOutAt: null,
+    };
+    await seedConnection.db.collection('users').insertOne(legacyStudent);
+    await probe('legacy student retains missing emailVerified through profile, logout, login, and both recovery flows', async () => {
+      const assertLegacyFieldAbsent = async () => {
+        const raw = await seedConnection.db.collection('users').findOne({ _id: legacyStudentId });
+        assert.equal(Object.hasOwn(raw, 'emailVerified'), false, 'legacy field was persisted by a write');
+      };
+      await assertLegacyFieldAbsent();
 
-      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: legacyStudent.email }, { cookie: legacyStudentCookie, ip: '198.51.100.46' });
+      const firstLogin = await jsonRequest('/api/user/login', { profileId: legacyStudent.profileId, password: 'test-password-123' });
+      assert.equal(firstLogin.status, 200);
+      let sessionCookie = firstLogin.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(sessionCookie);
+      await assertLegacyFieldAbsent();
+
+      const profile = await jsonRequest('/api/user/profile', { username: 'Legacy student edited' }, { method: 'PATCH', cookie: sessionCookie });
+      assert.equal(profile.status, 200);
+      await assertLegacyFieldAbsent();
+
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: sessionCookie });
+      assert.equal(logout.status, 200);
+      await assertLegacyFieldAbsent();
+      const secondLogin = await jsonRequest('/api/user/login', { profileId: legacyStudent.profileId, password: 'test-password-123' });
+      assert.equal(secondLogin.status, 200);
+      sessionCookie = secondLogin.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(sessionCookie);
+      await assertLegacyFieldAbsent();
+
+      const resend = await jsonRequest('/api/user/resend-verification', undefined, { method: 'POST', cookie: sessionCookie, ip: '198.51.100.45' });
+      assert.equal(resend.status, 200);
+      await assertLegacyFieldAbsent();
+
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: legacyStudent.email }, { cookie: sessionCookie, ip: '198.51.100.46' });
       assert.equal(passwordReset.status, 200);
-      const resetState = await seedConnection.db.collection('users').findOne(
-        { _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) }, { projection: { passwordResetToken: 1 } },
-      );
+      const resetState = await seedConnection.db.collection('users').findOne({ _id: legacyStudentId }, { projection: { passwordResetToken: 1 } });
       assert.equal(typeof resetState.passwordResetToken, 'string', 'legacy forgot-password must create a reset token');
-
-      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: legacyStudent.email }, { cookie: legacyStudentCookie, ip: '198.51.100.47' });
-      assert.equal(credentialRequest.status, 200);
+      await assertLegacyFieldAbsent();
+      const knownResetToken = 'legacy-reset-token-for-write-check';
       await seedConnection.db.collection('users').updateOne(
-        { _id: new mongoose.Types.ObjectId(legacyStudent.me.userId) },
+        { _id: legacyStudentId },
+        { $set: { passwordResetToken: hashResetToken(knownResetToken), passwordResetExpires: new Date(Date.now() + 60_000) } },
+      );
+      const resetPassword = await jsonRequest('/api/user/reset-password', { token: knownResetToken, password: 'test-password-reset-456' });
+      assert.equal(resetPassword.status, 200);
+      await assertLegacyFieldAbsent();
+
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: legacyStudent.email }, { cookie: sessionCookie, ip: '198.51.100.47' });
+      assert.equal(credentialRequest.status, 200);
+      await assertLegacyFieldAbsent();
+      await seedConnection.db.collection('users').updateOne(
+        { _id: legacyStudentId },
         { $set: { credentialRecoveryCode: hashRecoveryCode('654321', testSecret), credentialRecoveryExpires: new Date(Date.now() + 60_000) } },
       );
       const credentialVerify = await jsonRequest('/api/user/recover-credentials/verify', { email: legacyStudent.email, code: '654321' }, { ip: '198.51.100.48' });
       assert.equal(credentialVerify.status, 200, 'legacy recovery code must verify');
-      assert.equal((await credentialVerify.json()).credentials.profileId, legacyStudent.me.profileId);
-
-      const unverifiedReset = await jsonRequest('/api/user/forgot-password', { email: student.email }, { cookie: student.cookie, ip: '198.51.100.49' });
-      assert.equal(unverifiedReset.status, 403);
-      assert.equal((await unverifiedReset.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+      assert.equal((await credentialVerify.json()).credentials.profileId, legacyStudent.profileId);
+      await assertLegacyFieldAbsent();
     });
 
     await seedConnection.db.collection('users').updateOne(
@@ -459,6 +495,37 @@ async function run() {
       assert.equal(passwordReset.status, 200);
       const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: verifiedStudent.email }, { cookie: verifiedStudentCookie, ip: '198.51.100.51' });
       assert.equal(credentialRequest.status, 200);
+    });
+
+    await probe('new unverified student stays gated after profile edit, logout, and login', async () => {
+      const userId = new mongoose.Types.ObjectId(student.me.userId);
+      const assertStillUnverified = async () => {
+        const raw = await seedConnection.db.collection('users').findOne({ _id: userId });
+        assert.equal(raw.emailVerified, false, 'explicit unverified state was changed');
+      };
+      const profile = await jsonRequest('/api/user/profile', { username: 'Unverified student edited' }, { method: 'PATCH', cookie: student.cookie });
+      assert.equal(profile.status, 200);
+      await assertStillUnverified();
+
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: student.cookie });
+      assert.equal(logout.status, 200);
+      await assertStillUnverified();
+      const login = await jsonRequest('/api/user/login', { profileId: student.profileId, password: student.password });
+      assert.equal(login.status, 200);
+      const cookie = login.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(cookie);
+      await assertStillUnverified();
+
+      const resend = await jsonRequest('/api/user/resend-verification', undefined, { method: 'POST', cookie, ip: '198.51.100.48' });
+      assert.equal(resend.status, 200);
+      await assertStillUnverified();
+
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: student.email }, { cookie, ip: '198.51.100.49' });
+      assert.equal(passwordReset.status, 403);
+      assert.equal((await passwordReset.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: student.email }, { cookie, ip: '198.51.100.52' });
+      assert.equal(credentialRequest.status, 403);
+      assert.equal((await credentialRequest.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
     });
 
     const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });

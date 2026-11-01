@@ -55,6 +55,10 @@ test('test enforcement allowlist turns on only named limiters and is inert outsi
   assert.equal(isRateLimiterEnforced('recovery', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'recovery' }), true);
   assert.equal(isRateLimiterEnforced('challenge', { NODE_ENV: 'production', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge' }), false);
   assert.equal(shouldBypassRateLimits('challenge', { NODE_ENV: 'production', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge' }), false);
+  const nextDevTestEnv = { NODE_ENV: 'development', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge,notes-transcription' };
+  assert.equal(isRateLimiterEnforced('challenge', nextDevTestEnv), true);
+  assert.equal(shouldBypassRateLimits('login', nextDevTestEnv), true);
+  assert.equal(shouldBypassRateLimits('challenge', nextDevTestEnv), false);
   assert.equal(shouldBypassRateLimits('login', { NODE_ENV: 'development', TACET_TEST_HARNESS: '1' }), false);
 });
 

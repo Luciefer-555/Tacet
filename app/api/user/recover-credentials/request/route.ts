@@ -54,7 +54,7 @@ export async function POST(request: Request) {
       return NextResponse.json(genericResponse);
     }
 
-    if (user.role === 'student' && !user.$isDefault('emailVerified') && !user.emailVerified) return NextResponse.json(genericResponse);
+    if (user.role === 'student' && user.emailVerified === false) return NextResponse.json(genericResponse);
 
     try {
       const recoveryCode = randomInt(100000, 999999).toString();

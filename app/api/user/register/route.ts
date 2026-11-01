@@ -91,6 +91,7 @@ export async function POST(request: Request) {
       phone,
       skills,
       role,
+      emailVerified: false,
       ...(role === 'mentor' ? { mentorApprovalStatus: 'pending' as const } : {}),
       passwordHash,
     });
