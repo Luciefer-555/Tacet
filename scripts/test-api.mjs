@@ -37,8 +37,9 @@ let server;
 let seedConnection;
 let appReady = false;
 let startupOutput = '';
+let defaultLoginIpSequence = 0;
 
-function testEnvironment(testMongoUri, sandboxMongoUri) {
+function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = []) {
   const env = {};
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -49,7 +50,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri) {
 
   Object.assign(env, {
     NODE_ENV: 'test',
-    TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge,notes-transcription',
+    TACET_TEST_ENFORCE_RATE_LIMITS: enforcedRateLimiters.join(','),
     CHALLENGE_RATE_LIMIT_WINDOW_MS: '900000',
     CHALLENGE_RATE_LIMIT_USER_MAX: '10',
     CHALLENGE_RATE_LIMIT_IP_MAX: '100',
@@ -134,11 +135,14 @@ async function probe(name, fn) {
 }
 
 async function jsonRequest(route, body, options = {}) {
+  const requestIp = options.ip ?? (route === '/api/user/login'
+    ? `192.0.2.${(defaultLoginIpSequence++ % 254) + 1}`
+    : undefined);
   return fetch(`${apiOrigin}${route}`, {
     method: options.method ?? 'POST',
     headers: {
       ...(options.cookie ? { Cookie: options.cookie } : {}),
-      ...(options.ip ? { 'X-Forwarded-For': options.ip } : {}),
+      ...(requestIp ? { 'X-Forwarded-For': requestIp } : {}),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
@@ -316,7 +320,7 @@ async function run() {
     assertTestDatabase(SANDBOX_MONGODB_URI);
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'notes-transcription']);
     server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
       cwd: root,
       env,
