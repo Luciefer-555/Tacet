@@ -6,6 +6,8 @@ Configure production values in the Vercel project's encrypted Environment Variab
 
 “Required” means the current production app needs the variable to start or provide the configured feature. `SANDBOX_MONGODB_URI` is required when Mongo query grading is enabled. The ranking service has its own provider-key requirements, noted below.
 
+`JUDGE0_URL` must point to a dedicated, controlled Judge0 deployment before enabling code execution in production. The application requests `enable_network: false` and resource limits per job, but those request fields do not prove the remote server enforces them; verify the server-side maximums and network isolation directly.
+
 | Name | Required | Secret | Where to get / purpose |
 |---|---|---:|---|
 | `MONGODB_URI` | Yes | Yes | Atlas database connection string for the dedicated production app user. |
@@ -21,8 +23,7 @@ Configure production values in the Vercel project's encrypted Environment Variab
 | `SANDBOX_MONGODB_URI` | Feature-dependent | Yes | Separate sandbox Atlas database URI; see the permission note below. |
 | `RANKING_SERVICE_URL` | No | No | Ranking-service HTTPS endpoint; app defaults to localhost for development. Set the deployed service URL in Vercel. |
 | `NVIDIA_API_KEY` | Ranking service | Yes | NVIDIA developer account; set in ranking-service secret store, not necessarily Vercel. |
-| `JUDGE0_URL` | No | No | Judge0-compatible execution endpoint; defaults to public Judge0 CE. |
-| `PISTON_URL` | No | Yes | Optional custom/self-hosted Piston endpoint; omitted when unused. |
+| `JUDGE0_URL` | Production required | No | Dedicated Judge0-compatible execution endpoint. Production refuses the public development fallback. |
 | `NODE_ENV` | Platform-managed | No | Vercel sets production mode for production deployments. |
 | `REGISTER_RATE_LIMIT_EMAIL_MAX` | No | No | Optional registration limit override; defaults to 5. |
 | `REGISTER_RATE_LIMIT_IP_MAX` | No | No | Optional registration limit override; defaults to 20. |

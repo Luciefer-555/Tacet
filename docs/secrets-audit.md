@@ -49,8 +49,7 @@ Names below are from static source references. Test-only and operational verific
 | `RANKING_SERVICE_URL` | App to ranking-service endpoint | Falls back to localhost | Yes |
 | `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | Optional graph database connection | Neo4j operations fail when absent/invalid | Yes |
 | `NEO4J_DATABASE` | Optional graph database name | Defaults to `neo4j` | Yes |
-| `JUDGE0_URL` | Sandbox grading endpoint | Defaults to public Judge0 endpoint | Yes |
-| `PISTON_URL` | Optional custom/self-hosted execution fallback | Disabled when absent | Yes |
+| `JUDGE0_URL` | Sandbox grading endpoint | Development may use public CE fallback; production must configure a controlled endpoint | Yes |
 | `NODE_ENV` | Runtime mode, cookie security, throttling | Runtime/platform default | Yes |
 | `NEXT_DIST_DIR` | Next.js build directory | Defaults to `.next` | No |
 | `REGISTER_RATE_LIMIT_EMAIL_MAX`, `REGISTER_RATE_LIMIT_IP_MAX`, `REGISTER_RATE_LIMIT_WINDOW_MS` | Optional registration throttles | Defaults are used for invalid or absent values | Yes |
@@ -61,7 +60,7 @@ Names below are from static source references. Test-only and operational verific
 | `OLLAMA_MODEL`, `OLLAMA_SYSTEM_PROMPT` | Present in Vercel config; no source reads found | No application behavior found | Yes |
 | `PATH`, `SYSTEMROOT`, `TEMP`, `TMP` | Ranking test process environment | Inherited OS values | No |
 
-Dynamic test-harness environment forwarding exists in `e2e/global-setup.ts` and `scripts/test-api.mjs`; their explicit allowlists are inspected in those harnesses. Python code reads `NVIDIA_API_KEY`, `PISTON_URL`, `JUDGE0_URL`, and `RANKING_SERVICE_SECRET`.
+Dynamic test-harness environment forwarding exists in `e2e/global-setup.ts` and `scripts/test-api.mjs`; their explicit allowlists are inspected in those harnesses. The ranking service reads `NVIDIA_API_KEY`, `JUDGE0_URL`, and `RANKING_SERVICE_SECRET`.
 
 ## Account and test-safety review
 

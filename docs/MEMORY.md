@@ -51,6 +51,7 @@ TACET (formerly SyncIn → SEBBY → Rhiley/TACET) is a Next.js + MongoDB + Neo4
 20. **Failed Shellfish variants** (`generationFailed: true`) must never be assigned to students.
 21. **Codex's sandbox has no outbound DNS for the Mongo SRV lookup.** It cannot verify MongoDB connectivity from this environment.
 22. **The old `uploads/` ignore pattern hid `app/uploads/` from search and commits.** The repository now uses `/uploads/` for the runtime upload root, while `app/uploads/[...path]/route.ts` remains tracked and must stay included.
+23. **Code runs now pass explicit Judge0 CPU, wall-time, memory, process, file-size and `enable_network: false` limits.** Verify production's Judge0 server-side max settings and network-isolation config before launch; request fields alone do not prove a hosted instance is configured safely.
 
 ## Commands that work
 ```

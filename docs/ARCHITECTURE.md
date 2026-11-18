@@ -62,7 +62,7 @@ flowchart LR
 | Graph DB | Neo4j Desktop | Synced from Mongo (e.g. `syncSubmission()`, `lib/graphSync.ts`) |
 | AI service | Python FastAPI, AutoGen | `ranking-service/` |
 | LLM | NVIDIA NIM `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (Seashell, Shellfish), `meta/llama-3.2-11b-vision-instruct` (Sand Flea vision fallback) | Earlier local Ollama fallback tested and dropped |
-| Code sandbox | Judge0 CE (public) | Piston kept only as optional fallback for a self-hosted instance |
+| Code sandbox | Judge0-compatible endpoint | App sends fixed CPU, wall-time, memory, process, file-size and network-disabled settings; production must use a controlled instance whose server-side maximums enforce them |
 | OCR | Tesseract | Fallback before the vision model |
 | Editor | CodeMirror | Student coding UI |
 | Landing visuals | Three.js / R3F / Rapier (lanyard), WebGL dither, `DecryptedText` | Landing only |

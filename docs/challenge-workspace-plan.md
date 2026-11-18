@@ -18,7 +18,7 @@ Stage 2 should add enabled-language checkboxes and per-language starter template
 
 ## Run, submit, and timed-test behavior
 
-`POST /api/submissions/run` executes visible test cases and returns per-case output without writing a submission. `lib/codeExecutor.ts` tries a configured non-public Piston instance first, then Judge0 CE. Current Judge0 language IDs are Python 71, Java 62, C 50, and C++ 54. The executor does not send explicit CPU, wall-time, or memory limits; the configured runner’s defaults apply. Java function-signature Run uses the existing Java harness and type-aware output comparison.
+`POST /api/submissions/run` executes visible test cases and returns per-case output without writing a submission. Both the app and ranking service now call Judge0 with explicit CPU, wall-time, memory, process, file-size, and network-disabled settings; the app also caps request and returned-output sizes. Current Judge0 language IDs are Python 71, Java 62, C 50, and C++ 54. Production must use a controlled Judge0 instance configured with server-side maximum limits and verify those settings before launch. Java function-signature Run uses the existing Java harness and type-aware output comparison.
 
 `POST /api/submissions/create` is the existing graded submission pipeline. It enforces open status, class membership where `classId` is set, timed-test deadlines, eligibility/duplicate rules, correctness grading, and then preserves the existing AI-ranking path for passing submissions. The new workspace should call this route so ranking remains unchanged. Timed-test state is held in `TestSession`; `/api/test-sessions/start` is server-timed and idempotent, and `/api/test-sessions/draft` saves a draft only for an active session. The workspace’s per-language drafts can be keyed by problem and language in browser storage; any server-backed draft path must share the same access helper as run/submit.
 
@@ -34,7 +34,7 @@ Stage 2 should add enabled-language checkboxes and per-language starter template
 4. **Owner authorization errors:** every share-management operation must scope by both problem ID and authenticated owner/role; same-college membership alone is insufficient.
 5. **Expiry/revocation and unlock semantics:** expiry blocks new unlocks but preserves existing access. Revocation invalidates existing code-based unlocks while approved class membership remains valid; all workspace endpoints use the same access decision and generic 404 response.
 6. **Open redirects and brute-force response leaks:** only accept same-origin `/challenge/<code>` return paths; unknown, expired, revoked, and otherwise unavailable codes return the same 404 body.
-7. **Sandbox abuse and language tampering:** enforce an allowlist and enabled-language check on run and submit server-side. Judge0 currently has no app-specified per-language resource limits, so production execution limits remain a separate hardening need.
+7. **Sandbox abuse and language tampering:** enforce the language allowlist/enabled-language check and fixed Judge0 resource limits server-side. Production still needs a controlled Judge0 instance with server-side maximum limits and a deployment verification of its network-isolation configuration.
 
 ## Planned data and access decisions
 

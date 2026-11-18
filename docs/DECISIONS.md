@@ -134,3 +134,9 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Decision:** Validate required production configuration in Next.js server instrumentation, require a strong `JWT_SECRET`, and reject Atlas Mongo URIs whenever test mode or the repository test harness is active.
 - **Why:** Missing or placeholder deployment values should fail at startup, and isolated tests must not be able to mutate configured Atlas databases.
 - **Consequences:** Production deployment must configure the required variables in `docs/deployment-secrets.md`. Mongo grading writes and drops ephemeral collections, so its dedicated sandbox user needs narrowly scoped write access; a read-only user is not compatible with the current grader.
+
+## D-29 Explicit Judge0 limits for untrusted code
+- **Date:** Nov 2026
+- **Decision:** Route student and generated-reference code through Judge0 only, disable network on every job, and request fixed CPU, wall-time, memory, process, file-size, and output limits.
+- **Why:** The app previously relied on runner defaults and allowed an optional Piston path without a common network-isolation contract.
+- **Consequences:** Production must use a controlled Judge0 instance with server-side maximums configured and verified; public Judge0 remains a development fallback, not a production isolation guarantee.
