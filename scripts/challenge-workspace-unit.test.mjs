@@ -4,11 +4,47 @@ import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.t
 import { canAccessProblem, canOpenShareCode, challengeViewerMode } from '../lib/challengeAccessDecision.ts';
 import { enabledLanguagesFor } from '../lib/challengeLanguages.ts';
 import { isRateLimiterEnforced, shouldBypassRateLimits } from '../lib/rateLimitMode.ts';
+import { CODE_EXECUTION_LIMITS, judge0SubmissionPayload, judge0UrlForEnv, MAX_EXECUTION_OUTPUT_CHARS } from '../lib/codeExecutor.ts';
+import { filterRankingResults } from '../lib/rankingResultPolicy.ts';
 
 test('legacy coding problems retain their stored language when enabledLanguages is absent', () => {
   assert.deepEqual(enabledLanguagesFor({ language: 'python' }), ['python']);
   assert.deepEqual(enabledLanguagesFor({ language: 'java', enabledLanguages: [] }), ['java']);
   assert.deepEqual(enabledLanguagesFor({ language: null }), ['python']);
+});
+
+test('Judge0 payload applies resource and network isolation limits for every language', () => {
+  const payload = judge0SubmissionPayload('cpp', 'int main() {}', '');
+  assert.equal(payload.language_id, 54);
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(CODE_EXECUTION_LIMITS).map((key) => [key, payload[key]])),
+    CODE_EXECUTION_LIMITS,
+  );
+  assert.equal(payload.enable_network, false);
+  assert.equal(payload.cpu_time_limit, 2);
+  assert.equal(payload.wall_time_limit, 5);
+  assert.equal(payload.memory_limit, 128000);
+  assert.equal(MAX_EXECUTION_OUTPUT_CHARS, 65536);
+});
+
+test('production requires a dedicated Judge0 endpoint while development keeps its local fallback', () => {
+  assert.equal(judge0UrlForEnv({ NODE_ENV: 'production' }), null);
+  assert.equal(judge0UrlForEnv({ NODE_ENV: 'production', JUDGE0_URL: 'https://judge.example/submissions' }), 'https://judge.example/submissions');
+  assert.equal(judge0UrlForEnv({ NODE_ENV: 'development' }), 'https://ce.judge0.com/submissions?wait=true');
+});
+
+test('ranking results cannot update submissions outside the authorized problem batch', () => {
+  const results = filterRankingResults([
+    { submissionId: 'allowed', finalScore: 82, rationale: 'Good evidence', flags: ['review', { injected: true }, 'x'.repeat(200)] },
+    { submissionId: 'other-problem', finalScore: 100, rationale: 'cross-tenant' },
+    { submissionId: 'allowed', finalScore: 101, rationale: 'invalid score' },
+    { submissionId: 'allowed', finalScore: Number.NaN, rationale: 'invalid score' },
+    { submissionId: 'allowed', finalScore: 70, rationale: 'x'.repeat(5000) },
+  ], ['allowed']);
+  assert.equal(results.length, 2);
+  assert.equal(results[0].rationale, 'Good evidence');
+  assert.deepEqual(results[0].flags, ['review', 'x'.repeat(160)]);
+  assert.equal(results[1].rationale.length, 4000);
 });
 
 test('share code is eight unambiguous characters', () => {
@@ -50,6 +86,8 @@ test('test enforcement allowlist turns on only named limiters and is inert outsi
   assert.equal(isRateLimiterEnforced('login', testEnv), false);
   assert.equal(isRateLimiterEnforced('recovery', testEnv), false);
   assert.equal(shouldBypassRateLimits('login', testEnv), true);
+  assert.equal(isRateLimiterEnforced('submission', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'submission' }), true);
+  assert.equal(shouldBypassRateLimits('submission', testEnv), true);
   assert.equal(shouldBypassRateLimits('challenge', testEnv), false);
   assert.equal(shouldBypassRateLimits('challenge', { NODE_ENV: 'test' }), true);
   assert.equal(isRateLimiterEnforced('recovery', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'recovery' }), true);

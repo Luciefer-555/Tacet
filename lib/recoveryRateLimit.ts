@@ -11,6 +11,7 @@ const VERIFY_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LOCKOUT_MS = 15 * 60 * 1000;
 const LOGIN_LIMIT = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const SUBMISSION_WINDOW_MS = 60 * 1000;
 
 function configuredLimit(name: string, fallback: number): number {
   const value = Number(process.env[name]);
@@ -93,6 +94,18 @@ export async function allowLoginAttempt(identifier: string, request: Request): P
     consume(ipKey, LOGIN_LIMIT, LOGIN_WINDOW_MS, LOGIN_WINDOW_MS),
   ]);
   return accountAllowed && ipAllowed;
+}
+
+export async function allowSubmissionAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('submission')) return true;
+  const windowMs = configuredLimit('SUBMISSION_RATE_LIMIT_WINDOW_MS', SUBMISSION_WINDOW_MS);
+  const userLimit = configuredLimit('SUBMISSION_RATE_LIMIT_USER_MAX', 10);
+  const ipLimit = configuredLimit('SUBMISSION_RATE_LIMIT_IP_MAX', 60);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`submission:user:${digest(userId)}`, userLimit, windowMs, windowMs),
+    consume(`submission:ip:${digest(requestIp(request))}`, ipLimit, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
 }
 
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {

@@ -2735,7 +2735,6 @@ interface DbSubmissionItem {
   id: string
   _id?: string
   studentName: string
-  studentEmail?: string
   studentCollege?: string
   query: string
   actualResult: any
@@ -2826,9 +2825,6 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
                         <span className="text-xs text-[#78716C] font-sans font-mono">({sub.studentCollege})</span>
                       )}
                     </div>
-                    {sub.studentEmail && (
-                      <p className="text-xs text-[#78716C] font-sans truncate">{sub.studentEmail}</p>
-                    )}
                   </div>
                   <Badge
                     className={`text-xs font-sans border shrink-0 ${

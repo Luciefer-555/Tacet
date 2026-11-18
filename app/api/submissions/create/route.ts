@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { readJson } from '@/lib/http';
+import { readJson, readBoundedBody } from '@/lib/http';
 import { z } from 'zod';
 import { Types } from 'mongoose';
 import crypto from 'crypto';
@@ -17,7 +17,6 @@ import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES, hasValidUploadSignatu
 import { rankingServiceHeaders } from '@/lib/rankingService';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
-const PISTON_URL = 'https://emkc.org/api/v2/piston/execute';
 const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'submissions');
 const ALLOWED_FILE_TYPES: string[] = [...ALLOWED_UPLOAD_EXTENSIONS];
 const MAX_FILE_SIZE_BYTES = MAX_UPLOAD_SIZE_BYTES;
@@ -33,12 +32,14 @@ import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
-  code: z.string().min(1, 'Code cannot be empty'),
+  code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
   language: z.enum(['python', 'java', 'c', 'cpp'], { error: 'Language must be python, java, c, or cpp.' }).optional(),
 });
+const MAX_SUBMISSION_BODY_BYTES = 512 * 1024;
 
 function getVariantIdForStudent(studentId: string, problemId: string, variants: any[]): string | null {
   const validVariants = (variants || []).filter((v) => !v.generationFailed);
@@ -77,7 +78,14 @@ export async function POST(req: Request) {
 
     if (contentType.includes('multipart/form-data')) {
       // ── File upload path ──────────────────────────────────────────────
-      const formData = await req.formData();
+      const boundedBody = await readBoundedBody(req, MAX_MULTIPART_SIZE_BYTES);
+      if (boundedBody instanceof Response) return boundedBody;
+      const boundedRequest = new Request(req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: boundedBody as BodyInit,
+      });
+      const formData = await boundedRequest.formData();
       const problemIdField = formData.get('problemId');
       const file = formData.get('file') as File | null;
 
@@ -139,7 +147,7 @@ export async function POST(req: Request) {
       // ── JSON path: try coding schema first, fall back to text-only ────
       let payload: any;
       try {
-        payload = await readJson(req); if (payload instanceof Response) return payload;
+        payload = await readJson(req, MAX_SUBMISSION_BODY_BYTES); if (payload instanceof Response) return payload;
       } catch {
         return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
       }
@@ -183,6 +191,9 @@ export async function POST(req: Request) {
     const problem = await Problem.findById(problemId).lean();
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+    if (!await allowSubmissionAttempt(session.userId, req)) {
+      return NextResponse.json({ success: false, error: 'Too many submissions. Try again shortly.' }, { status: 429 });
     }
     if ((problem as any).status !== 'open') {
       return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });

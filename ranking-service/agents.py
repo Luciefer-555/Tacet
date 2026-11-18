@@ -21,73 +21,54 @@ llm_config = {
 
 
 def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
-    """
-    Executes code in the sandbox. Tries Piston first, falls back to Judge0 CE API.
-    Returns: {"status": "success" | "error", "stdout": str, "stderr": str, "time": float, "memory": int}
-    """
-    piston_url = os.environ.get("PISTON_URL")
-    judge0_url = os.environ.get("JUDGE0_URL", "https://ce.judge0.com/submissions?wait=true")
+    """Execute untrusted code through Judge0 with explicit resource limits."""
+    judge0_url = os.environ.get("JUDGE0_URL")
+    if not judge0_url and os.environ.get("NODE_ENV") == "production":
+        return {"status": "error", "stdout": "", "stderr": "Code execution is not configured.", "time": None, "memory": None}
+    judge0_url = judge0_url or "https://ce.judge0.com/submissions?wait=true"
+    if len(code.encode("utf-8")) > 64 * 1024 or len((stdin or "").encode("utf-8")) > 32 * 1024:
+        return {"status": "error", "stdout": "", "stderr": "Sandbox input exceeds the configured limit.", "time": None, "memory": None}
 
-    # 1. Try Piston only if a custom/self-hosted instance is configured (public emkc.org is whitelist-only)
-    if piston_url and "emkc.org" not in piston_url:
-        try:
-            piston_lang = {"python": "python", "java": "java", "c": "c", "cpp": "cpp"}.get(language, "python")
-            res = requests.post(
-                piston_url,
-                json={
-                    "language": piston_lang,
-                    "version": "*",
-                    "files": [{"content": code}],
-                    "stdin": stdin or "",
-                },
-                timeout=10,
-            )
-            if res.status_code == 200:
-                data = res.json()
-                run_data = data.get("run", {})
-                stdout = run_data.get("stdout", "").rstrip()
-                stderr = run_data.get("stderr", "").rstrip()
-                exit_code = run_data.get("code", 0)
-                status = "success" if (exit_code == 0 and not stderr) else "error"
-                return {
-                    "status": status,
-                    "stdout": stdout,
-                    "stderr": stderr,
-                    "time": None,
-                    "memory": None,
-                }
-        except Exception:
-            pass
-
-    # 2. Fallback to Judge0 CE
     language_map = {"python": 71, "java": 62, "c": 50, "cpp": 54}
     language_id = language_map.get(language, 71)
+    limits = {
+        "cpu_time_limit": 2,
+        "cpu_extra_time": 0.5,
+        "wall_time_limit": 5,
+        "memory_limit": 128000,
+        "stack_limit": 64000,
+        "max_processes_and_or_threads": 32,
+        "max_file_size": 1024,
+        "enable_network": False,
+    }
+
+    def bounded(value):
+        output = (value or "").rstrip()
+        return output if len(output) <= 64 * 1024 else output[:64 * 1024] + "\n[output truncated]"
+
     try:
         res = requests.post(
             judge0_url,
-            json={
-                "source_code": code,
-                "language_id": language_id,
-                "stdin": stdin or "",
-            },
-            timeout=15,
+            json={"source_code": code, "language_id": language_id, "stdin": stdin or "", **limits},
+            timeout=20,
+            stream=True,
         )
         if res.status_code in (200, 201):
-            data = res.json()
-            stdout = (data.get("stdout") or "").rstrip()
-            stderr = (data.get("stderr") or data.get("compile_output") or "").rstrip()
+            response_bytes = bytearray()
+            for chunk in res.iter_content(chunk_size=16 * 1024):
+                if not chunk:
+                    continue
+                response_bytes.extend(chunk)
+                if len(response_bytes) > 256 * 1024:
+                    return {"status": "error", "stdout": "", "stderr": "Sandbox response exceeded the size limit.", "time": None, "memory": None}
+            data = json.loads(response_bytes)
+            stdout = bounded(data.get("stdout"))
+            stderr = bounded(data.get("stderr") or data.get("compile_output"))
             status_id = data.get("status", {}).get("id")
-            # 3 = "Accepted"
             status = "success" if (status_id == 3 and not stderr) else "error"
             time_val = float(data["time"]) if data.get("time") is not None else None
             mem_val = int(data["memory"]) if data.get("memory") is not None else None
-            return {
-                "status": status,
-                "stdout": stdout,
-                "stderr": stderr,
-                "time": time_val,
-                "memory": mem_val,
-            }
+            return {"status": status, "stdout": stdout, "stderr": stderr, "time": time_val, "memory": mem_val}
     except Exception:
         return {"status": "error", "stdout": "", "stderr": "Sandbox request failed.", "time": None, "memory": None}
 

@@ -1113,10 +1113,28 @@ async function run() {
       assert.equal(response.status, 400, `received HTTP ${response.status}`);
     });
 
-    await probe('cross-company submission access returns 403', async () => {
+    await probe('cross-company submission access returns generic 404', async () => {
       const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
       const response = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmTwo.cookie } });
-      assert.equal(response.status, 403, `received HTTP ${response.status}`);
+      assert.equal(response.status, 404, `received HTTP ${response.status}`);
+      assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
+      const rank = await fetch(`${apiOrigin}/api/submissions/rank/${problemId}`, { method: 'POST', headers: { Cookie: hmTwo.cookie } });
+      assert.equal(rank.status, 404, `rank returned HTTP ${rank.status}`);
+      assert.deepEqual(await rank.json(), { success: false, error: 'Problem not found.' });
+    });
+
+    await probe('mentor cannot view or rank a peer mentor problem in the same college', async () => {
+      const problemId = await insertProblem({
+        postedBy: new mongoose.Types.ObjectId().toString(),
+        postedByRole: 'mentor',
+        collegeId: mentor.me.collegeId,
+      });
+      const view = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(view.status, 404, `view returned HTTP ${view.status}`);
+      assert.deepEqual(await view.json(), { success: false, error: 'Problem not found.' });
+      const rank = await fetch(`${apiOrigin}/api/submissions/rank/${problemId}`, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(rank.status, 404, `rank returned HTTP ${rank.status}`);
+      assert.deepEqual(await rank.json(), { success: false, error: 'Problem not found.' });
     });
 
     await probe('mentor cannot read another college problem by ID', async () => {

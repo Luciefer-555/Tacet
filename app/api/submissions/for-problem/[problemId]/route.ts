@@ -28,35 +28,21 @@ export async function GET(
   try {
     await connectToDatabase();
 
-    const problem = await Problem.findById(problemId).lean();
+    if ((session.role === 'hiring_manager' && !session.companyId) ||
+        (session.role === 'mentor' && !session.collegeId)) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+
+    const ownerScope = session.role === 'hiring_manager'
+      ? { companyId: session.companyId }
+      : { postedBy: new Types.ObjectId(session.userId), postedByRole: 'mentor', collegeId: session.collegeId };
+    const problem = await Problem.findOne({ _id: problemId, ...ownerScope }).lean();
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
-    // Ownership check:
-    // - Hiring managers may only view submissions for their own company's problems.
-    // - Mentors may only view submissions for problems they posted at their own college.
-    if (session.role === 'hiring_manager') {
-      if ((problem as any).companyId !== session.companyId) {
-        return NextResponse.json(
-          { success: false, error: 'You can only view submissions for your own company\'s problems.' },
-          { status: 403 }
-        );
-      }
-    } else if (session.role === 'mentor') {
-      if (
-        (problem as any).postedBy?.toString() !== session.userId ||
-        (problem as any).collegeId !== session.collegeId
-      ) {
-        return NextResponse.json(
-          { success: false, error: 'You can only view submissions for your own class assignments.' },
-          { status: 403 }
-        );
-      }
-    }
-
-    const submissions = await Submission.find({ problemId })
-      .populate('studentId', 'username email collegeName')
+    const submissions = await Submission.find({ problemId: problem._id })
+      .populate('studentId', 'username collegeName')
       .sort({ submittedAt: -1 })
       .lean();
 

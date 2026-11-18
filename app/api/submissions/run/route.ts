@@ -9,15 +9,18 @@ import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
 
 const runSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
-  code: z.string().min(1, 'Code cannot be empty'),
+  code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
   language: z.enum(['python', 'java', 'c', 'cpp']).optional(),
-  customInput: z.string().optional(),
+  customInput: z.string().max(32 * 1024, 'Custom input exceeds the 32 KB limit.').optional(),
 });
+
+const MAX_RUN_BODY_BYTES = 128 * 1024;
 
 export async function POST(req: Request) {
   let session;
@@ -30,7 +33,7 @@ export async function POST(req: Request) {
 
   let payload: any;
   try {
-    payload = await readJson(req); if (payload instanceof Response) return payload;
+    payload = await readJson(req, MAX_RUN_BODY_BYTES); if (payload instanceof Response) return payload;
   } catch {
     return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
   }
@@ -41,6 +44,10 @@ export async function POST(req: Request) {
       { success: false, error: parseResult.error.issues[0]?.message ?? 'Invalid run payload.' },
       { status: 400 }
     );
+  }
+
+  if (!await allowSubmissionAttempt(session.userId, req)) {
+    return NextResponse.json({ success: false, error: 'Too many code executions. Try again shortly.' }, { status: 429 });
   }
 
   const { problemId, code, language: requestedLanguage, customInput } = parseResult.data;
