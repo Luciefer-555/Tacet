@@ -10,6 +10,7 @@ export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
 export { enabledLanguagesFor } from '@/lib/challengeLanguages';
 
 export async function studentCanAccessProblem(problem: any, userId: string, collegeId?: string): Promise<boolean> {
+  if (problem.visibility === 'open') return true;
   if (problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length &&
       (!collegeId || !problem.collegeIds.includes(collegeId))) return false;
   if ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') &&

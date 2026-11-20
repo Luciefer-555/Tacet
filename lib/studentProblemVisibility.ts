@@ -3,12 +3,27 @@ import ClassMembership from '@/models/classMembership';
 export async function getStudentProblemScope(studentId: string, collegeId?: string) {
   const classIds = await ClassMembership.find({ studentId, status: 'approved' }).distinct('classId');
   const scopes: Record<string, unknown>[] = [
+    // Open (public practice) problems are visible to any verified student regardless of college
+    {
+      problemType: 'company',
+      visibility: 'open',
+    },
+    // Restricted company problems: visible only when college matches (or no college restriction set)
     {
       problemType: 'company',
       $or: [
-        { collegeIds: { $exists: false } },
-        { collegeIds: { $size: 0 } },
-        ...(collegeId ? [{ collegeIds: collegeId }] : []),
+        { visibility: { $exists: false } },
+        { visibility: 'restricted' },
+        { visibility: null },
+      ],
+      $and: [
+        {
+          $or: [
+            { collegeIds: { $exists: false } },
+            { collegeIds: { $size: 0 } },
+            ...(collegeId ? [{ collegeIds: collegeId }] : []),
+          ],
+        },
       ],
     },
   ];

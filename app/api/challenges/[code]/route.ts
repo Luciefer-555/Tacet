@@ -6,6 +6,7 @@ import ProblemUnlock from '@/models/problemUnlock';
 import { allowChallengeLookup, challengeUnavailableResponse, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 import { canOpenShareCode, challengeViewerMode } from '@/lib/challengeAccessDecision';
 import { Types } from 'mongoose';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 export const runtime = 'nodejs';
 
@@ -33,6 +34,15 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     !(problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length && !problem.collegeIds.includes(session.collegeId ?? ''));
   const revoked = Boolean(problem.shareRevokedAt);
   const expired = Boolean(problem.shareExpiresAt && problem.shareExpiresAt <= now);
+
+  // Unverified students cannot access open (public practice) problems via share code
+  if (viewerMode === 'student' && problem.visibility === 'open') {
+    const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
+    if (!gate.allowed) {
+      return NextResponse.json(gate.body, { status: gate.status });
+    }
+  }
+
   if (viewerMode === 'student') {
     if (!canOpenShareCode({ hasCode: Boolean(problem.shareCode), revoked, expired, audienceAllowed })) {
       return challengeUnavailableResponse();
@@ -48,6 +58,10 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const detail = {
     _id: String(problem._id), title: problem.title, description: problem.description,
     difficulty: problem.difficulty, problemFormat: 'coding', gradingMode: problem.gradingMode ?? 'stdin_stdout',
+    visibility: problem.visibility ?? 'restricted',
+    sourceUrl: problem.sourceUrl ?? null,
+    sourceLicence: problem.sourceLicence ?? null,
+    hintsEnabled: Boolean(problem.hintsEnabled),
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
     starterCode: problem.starterCode ?? {},

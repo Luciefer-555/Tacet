@@ -41,6 +41,11 @@ export interface ProblemInput {
   companyName?: string | null;
   companyIndustry?: string | null;
   requiredSkills?: { name: string; weight: number }[];
+  visibility?: 'open' | 'restricted' | null;
+  sourceUrl?: string | null;
+  sourceLicence?: string | null;
+  sourceFetchedAt?: Date | string | null;
+  isPublicPractice?: boolean;
 }
 
 /** Shape for syncing a submission node. Not hooked to any route yet. */
@@ -130,11 +135,16 @@ export async function syncProblemNode(problem: ProblemInput): Promise<void> {
     await session.run(
       `
       MERGE (p:Problem {id: $id})
-      SET p.title      = $title,
-          p.archetype  = $archetype,
-          p.difficulty = $difficulty,
-          p.status     = $status,
-          p.postedAt   = $postedAt
+      SET p.title            = $title,
+          p.archetype        = $archetype,
+          p.difficulty       = $difficulty,
+          p.status           = $status,
+          p.postedAt         = $postedAt,
+          p.visibility       = $visibility,
+          p.sourceUrl        = $sourceUrl,
+          p.sourceLicence    = $sourceLicence,
+          p.sourceFetchedAt  = $sourceFetchedAt,
+          p.isPublicPractice = $isPublicPractice
       `,
       {
         id: problem.id,
@@ -143,6 +153,11 @@ export async function syncProblemNode(problem: ProblemInput): Promise<void> {
         difficulty: problem.difficulty ?? null,
         status: problem.status ?? null,
         postedAt: problem.postedAt ? String(problem.postedAt) : null,
+        visibility: problem.visibility ?? 'restricted',
+        sourceUrl: problem.sourceUrl ?? null,
+        sourceLicence: problem.sourceLicence ?? null,
+        sourceFetchedAt: problem.sourceFetchedAt ? String(problem.sourceFetchedAt) : null,
+        isPublicPractice: problem.isPublicPractice ?? (problem.visibility === 'open' || Boolean(problem.sourceUrl)),
       }
     );
 

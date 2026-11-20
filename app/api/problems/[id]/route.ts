@@ -6,6 +6,7 @@ import Problem from '@/models/problem';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 export async function GET(
   _req: Request,
@@ -47,6 +48,14 @@ export async function GET(
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
+    // Unverified students cannot access open (public practice) problems
+    if (session.role === 'student' && p.visibility === 'open') {
+      const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
+      if (!gate.allowed) {
+        return NextResponse.json(gate.body, { status: gate.status });
+      }
+    }
+
     // Students only see non-hidden test cases
     const testCases = session.role === 'student'
       ? (p.testCases ?? []).filter((tc: any) => !tc.hidden)
@@ -60,6 +69,10 @@ export async function GET(
         description: p.description,
         difficulty: p.difficulty,
         status: p.status,
+        visibility: p.visibility ?? 'restricted',
+        sourceUrl: p.sourceUrl ?? null,
+        sourceLicence: p.sourceLicence ?? null,
+        hintsEnabled: Boolean(p.hintsEnabled),
         problemFormat: p.problemFormat ?? 'open_ended',
         language: p.language ?? null,
         enabledLanguages: p.problemFormat === 'coding' ? enabledLanguagesFor(p) : undefined,

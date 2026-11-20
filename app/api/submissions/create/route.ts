@@ -15,6 +15,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { syncSubmission } from '@/lib/graphSync';
 import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES, hasValidUploadSignature } from '@/lib/uploadSecurity';
 import { rankingServiceHeaders } from '@/lib/rankingService';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
 const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'submissions');
@@ -197,6 +198,14 @@ export async function POST(req: Request) {
     }
     if ((problem as any).status !== 'open') {
       return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
+    }
+
+    // Unverified students cannot submit to open (public practice) problems
+    if ((problem as any).visibility === 'open') {
+      const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
+      if (!gate.allowed) {
+        return NextResponse.json(gate.body, { status: gate.status });
+      }
     }
 
     const isCodingProblem = (problem as any).problemFormat === 'coding';

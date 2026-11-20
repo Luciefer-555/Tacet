@@ -10,6 +10,7 @@ import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 export const runtime = 'nodejs';
 
@@ -61,6 +62,14 @@ export async function POST(req: Request) {
   const problem = await Problem.findById(problemId).lean();
   if (!problem) {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+  }
+
+  // Unverified students cannot run code on open (public practice) problems
+  if ((problem as any).visibility === 'open') {
+    const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
+    if (!gate.allowed) {
+      return NextResponse.json(gate.body, { status: gate.status });
+    }
   }
 
   if ((problem as any).problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId)) {

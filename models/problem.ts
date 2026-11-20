@@ -42,6 +42,12 @@ export interface ProblemDocument extends Document {
     hidden: boolean;
   }[];
   language?: string;
+  visibility?: 'open' | 'restricted';
+  sourceUrl?: string | null;
+  sourceLicence?: string | null;
+  sourceFetchedAt?: Date | null;
+  hintsEnabled?: boolean;
+  hintTierWaitSeconds?: number[];
   shareCode?: string;
   shareExpiresAt?: Date | null;
   shareRevokedAt?: Date | null;
@@ -121,6 +127,17 @@ const ProblemSchema = new Schema<ProblemDocument>(
       enum: ['python', 'java', 'c', 'cpp'],
       default: null,
     },
+    visibility: {
+      type: String,
+      enum: ['open', 'restricted'],
+      default: 'restricted',
+      index: true,
+    },
+    sourceUrl: { type: String, trim: true, default: null },
+    sourceLicence: { type: String, trim: true, default: null },
+    sourceFetchedAt: { type: Date, default: null },
+    hintsEnabled: { type: Boolean, default: false },
+    hintTierWaitSeconds: { type: [Number], default: [30, 120, 300] },
     shareCode: { type: String, trim: true, uppercase: true },
     shareExpiresAt: { type: Date, default: null },
     shareRevokedAt: { type: Date, default: null },
