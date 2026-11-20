@@ -22,6 +22,8 @@ export const e2eIds = {
   hiringManagerProblem: '650000000000000000000003',
   submission: '650000000000000000000004',
   publicDatabaseProblem: '650000000000000000000005',
+  openProblem: '650000000000000000000007',
+  restrictedProblem: '650000000000000000000008',
 } as const;
 import { assertTestMode } from '../../scripts/assert-test-mode.mjs';
 

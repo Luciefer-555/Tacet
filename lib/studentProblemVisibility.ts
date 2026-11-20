@@ -3,7 +3,8 @@ import ClassMembership from '@/models/classMembership';
 export async function getStudentProblemScope(studentId: string, collegeId?: string) {
   const classIds = await ClassMembership.find({ studentId, status: 'approved' }).distinct('classId');
   const scopes: Record<string, unknown>[] = [
-    // Open (public practice) problems are visible to any verified student regardless of college
+    // Open (public practice) problems are visible to any student regardless of college
+    // The email verification gate is enforced in the route handler
     {
       problemType: 'company',
       visibility: 'open',

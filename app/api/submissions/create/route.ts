@@ -209,7 +209,7 @@ export async function POST(req: Request) {
     }
 
     const isCodingProblem = (problem as any).problemFormat === 'coding';
-    if (isCodingProblem && !await studentCanAccessProblem(problem, session.userId, session.collegeId)) {
+    if (isCodingProblem && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 

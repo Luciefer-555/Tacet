@@ -72,7 +72,7 @@ export async function POST(req: Request) {
     }
   }
 
-  if ((problem as any).problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId)) {
+  if ((problem as any).problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
   }
 

@@ -252,7 +252,9 @@ test.describe('student journeys', () => {
     await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
   });
 
-  test('student creates and types a plain-text note', async ({ page }) => {
+  // Notes link removed from navbar in commit 5a725d0 "docs: prepare security guidance for pilot"
+// Notes feature is parked for pilot; re-enable when Notes returns
+test.skip('student creates and types a plain-text note', async ({ page }) => {
     await loginThroughForm(page);
     await page.getByRole('link', { name: 'Notes', exact: true }).click();
     await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();

@@ -142,6 +142,56 @@ async function seedVerifiedUsers(connection: Connection) {
     createdAt: now,
     updatedAt: now,
   });
+
+  // Open (public practice) problem - visible to all verified students
+  const openProblemId = new mongoose.Types.ObjectId('650000000000000000000007');
+  await problems.insertOne({
+    _id: openProblemId,
+    title: 'E2E Open Practice Problem',
+    description: 'A public practice problem for all verified students.',
+    difficulty: 'Easy',
+    status: 'open',
+    visibility: 'open',
+    sourceUrl: 'https://example.com/open-problem',
+    sourceLicence: 'MIT',
+    hintsEnabled: false,
+    problemType: 'company',
+    problemFormat: 'coding',
+    gradingMode: 'stdin_stdout',
+    language: 'python',
+    enabledLanguages: ['python'],
+    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }],
+    referenceSolution: 'print(input()[::-1])',
+    postedBy: userIds.hiringManager,
+    postedByRole: 'hiring_manager',
+    requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
+    variants: [{ variantId: 'e2e-open-default', title: 'E2E Open Practice Problem', description: 'Reverse a string.' }],
+    createdAt: now,
+  });
+
+  // Restricted problem with collegeIds targeting a specific college
+  const restrictedProblemId = new mongoose.Types.ObjectId('650000000000000000000008');
+  await problems.insertOne({
+    _id: restrictedProblemId,
+    title: 'E2E Restricted College Problem',
+    description: 'A problem restricted to a specific college.',
+    difficulty: 'Medium',
+    status: 'open',
+    visibility: 'restricted',
+    collegeIds: ['TARGET_COLLEGE_ONLY'],
+    problemType: 'company',
+    problemFormat: 'coding',
+    gradingMode: 'stdin_stdout',
+    language: 'python',
+    enabledLanguages: ['python'],
+    testCases: [{ input: 'test', expectedOutput: 'tset', hidden: false }],
+    referenceSolution: 'print(input()[::-1])',
+    postedBy: userIds.hiringManager,
+    postedByRole: 'hiring_manager',
+    requiredSkills: [{ name: 'String manipulation', weight: 1 }],
+    variants: [{ variantId: 'e2e-restricted-default', title: 'E2E Restricted College Problem', description: 'Reverse a string.' }],
+    createdAt: now,
+  });
 }
 
 export async function resetAndSeedE2eDatabase(connection: Connection): Promise<void> {
