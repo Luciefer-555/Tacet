@@ -72,6 +72,7 @@ export async function GET(
         visibility: p.visibility ?? 'restricted',
         sourceUrl: p.sourceUrl ?? null,
         sourceLicence: p.sourceLicence ?? null,
+        sourceCompany: p.sourceCompany ?? null,
         hintsEnabled: Boolean(p.hintsEnabled),
         problemFormat: p.problemFormat ?? 'open_ended',
         language: p.language ?? null,

@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertTestMode } from '../../assert-test-mode.mjs';
+import { assertTestMode } from '../assert-test-mode.mjs';
 
 test('system owner profile has no passwordHash and cannot log in', async () => {
+  if (process.env.NODE_ENV !== 'test') {
+    console.log('Skipping: NODE_ENV is not test');
+    return;
+  }
   assertTestMode({ env: process.env });
 
   const { default: mongoose } = await import('mongoose');

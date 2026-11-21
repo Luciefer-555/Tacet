@@ -46,6 +46,7 @@ export interface ProblemDocument extends Document {
   sourceUrl?: string | null;
   sourceLicence?: string | null;
   sourceFetchedAt?: Date | null;
+  sourceCompany?: string | null;
   hintsEnabled?: boolean;
   hintTierWaitSeconds?: number[];
   shareCode?: string;
@@ -136,6 +137,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     sourceUrl: { type: String, trim: true, default: null },
     sourceLicence: { type: String, trim: true, default: null },
     sourceFetchedAt: { type: Date, default: null },
+    sourceCompany: { type: String, trim: true, default: null },
     hintsEnabled: { type: Boolean, default: false },
     hintTierWaitSeconds: { type: [Number], default: [30, 120, 300] },
     shareCode: { type: String, trim: true, uppercase: true },

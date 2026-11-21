@@ -65,7 +65,7 @@ export async function GET() {
     title: p.title,
     difficulty: p.difficulty,
     format: p.problemFormat || 'coding',
-    companyName: p.companyId ? (companyNames.get(p.companyId) ?? null) : null,
+    companyName: p.sourceCompany ?? (p.companyId ? (companyNames.get(p.companyId) ?? null) : null),
     sourceUrl: p.sourceUrl ?? null,
     sourceLicence: p.sourceLicence ?? null,
     submissionCount: countMap[String(p._id)] ?? 0,

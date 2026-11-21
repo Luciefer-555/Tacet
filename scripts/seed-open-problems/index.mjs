@@ -95,6 +95,7 @@ async function upsertProblem(connection, validated, normalizedUrl, ownerId, isAp
     sourceUrl: normalizedUrl,
     sourceLicence: validated.sourceLicence,
     sourceFetchedAt: new Date(validated.sourceFetchedAt),
+    sourceCompany: validated.sourceCompany,
     hintsEnabled: true,
     hintTierWaitSeconds: DEFAULT_HINT_TIER_WAIT_SECONDS,
     problemType: 'company',
