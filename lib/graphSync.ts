@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Neo4j write-through sync layer.
  *
  * Every function uses MERGE for idempotency so re-syncing is safe.
@@ -8,7 +8,7 @@
  * (IDs + minimal properties for traversal/ranking) and relationship edges.
  * All graph node IDs are derived from Mongo _id.toString().
  */
-import { getNeo4jSession } from '@/lib/neo4j';
+import { getNeo4jSession } from './neo4j';
 
 // ---------------------------------------------------------------------------
 // Type definitions for sync function inputs

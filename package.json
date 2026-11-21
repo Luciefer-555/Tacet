@@ -13,7 +13,8 @@
     "test:env": "node --experimental-strip-types --test scripts/env-unit.test.mjs scripts/seed-guard.test.mjs scripts/mongo-safety.test.mjs",
     "test:e2e": "playwright test",
     "test:ranking": "node scripts/test-ranking.mjs",
-    "seed:dev": "node scripts/seed-dev-accounts.mjs"
+    "seed:dev": "node scripts/seed-dev-accounts.mjs",
+    "seed:open": "node scripts/seed-open-problems/index.mjs"
   },
   "dependencies": {
     "@codemirror/lang-java": "^6.0.2",

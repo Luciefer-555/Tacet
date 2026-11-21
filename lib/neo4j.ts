@@ -1,5 +1,5 @@
 import neo4j, { Driver, Session } from 'neo4j-driver';
-import { getRequiredEnv } from '@/lib/env';
+import { getRequiredEnv } from './env';
 
 const NEO4J_URI = getRequiredEnv('NEO4J_URI');
 const NEO4J_USER = getRequiredEnv('NEO4J_USER');
