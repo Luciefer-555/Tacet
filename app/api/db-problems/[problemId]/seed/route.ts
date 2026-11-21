@@ -17,7 +17,7 @@ export async function GET(
   const { problemId } = await params;
   if (!Types.ObjectId.isValid(problemId)) return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
   await connectToDatabase();
-  const problem = await DbProblem.findOne({ _id: problemId, ...(await getStudentProblemScope(session.userId, session.collegeId)) })
+  const problem = await DbProblem.findOne({ _id: problemId, ...(await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified)) })
     .select('dbType schemaDefinition').lean() as { dbType: 'sql' | 'mongodb'; schemaDefinition: string } | null;
   if (!problem) return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
   return NextResponse.json({ success: true, seed: { dbType: problem.dbType, schemaDefinition: problem.schemaDefinition } });

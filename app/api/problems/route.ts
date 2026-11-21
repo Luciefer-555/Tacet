@@ -24,7 +24,7 @@ export async function GET() {
   await connectToDatabase();
 
   if (session.role === 'student') {
-    const scope = await getStudentProblemScope(session.userId, session.collegeId);
+    const scope = await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified);
     const [standardProblems, dbProblems] = await Promise.all([
       Problem.find(scope).select('title problemFormat companyId classId createdAt visibility sourceUrl sourceLicence').sort({ createdAt: -1 }).lean(),
       DbProblem.find(scope).select('title dbType companyId classId createdAt').sort({ createdAt: -1 }).lean(),

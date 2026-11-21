@@ -152,6 +152,7 @@ async function seedVerifiedUsers(connection: Connection) {
     difficulty: 'Easy',
     status: 'open',
     visibility: 'open',
+    timeLimit: 3600,
     sourceUrl: 'https://example.com/open-problem',
     sourceLicence: 'MIT',
     hintsEnabled: false,

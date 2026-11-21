@@ -304,3 +304,12 @@ test('studentEmailVerificationGate does not block hiring_manager or mentor', asy
   assert.equal(hmGate.allowed, true);
   assert.equal(mentorGate.allowed, true);
 });
+
+// Pure logic: open problem access depends only on emailVerified (fail closed)
+import { isOpenProblemAccessible } from '../lib/openProblemAccess.ts';
+
+test('isOpenProblemAccessible: verified=true allowed, verified=false denied, verified missing denied', () => {
+  assert.equal(isOpenProblemAccessible(true), true, 'verified student can access open problem');
+  assert.equal(isOpenProblemAccessible(false), false, 'unverified student cannot access open problem');
+  assert.equal(isOpenProblemAccessible(undefined), false, 'missing emailVerified means not verified, open problem blocked');
+});

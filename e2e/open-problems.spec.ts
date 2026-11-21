@@ -82,8 +82,8 @@ async function loginAndGetCookie(page: import('@playwright/test').Page, profileI
   return getCookieString(loginResponse);
 }
 
-// A: Unverified student sees open problems in list, but individual workspace access is blocked by email verification
-test('A: unverified student sees open problems in list via API, but workspace access is blocked by email verification', async ({ browser }) => {
+// A: Unverified student sees no open problems in list, and workspace access is blocked by email verification
+test('A: unverified student sees no open problems in list via API, and workspace access is blocked by email verification', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
   const page = await context.newPage();
 
@@ -97,9 +97,9 @@ test('A: unverified student sees open problems in list via API, but workspace ac
   expect(problemsResponse.status()).toBe(200);
   const problemsJson = await problemsResponse.json();
   expect(problemsJson.success).toBe(true);
-  // Unverified student SHOULD see open problems in the list (scope includes them)
+  // Unverified student should NOT see open problems in the list (fail closed)
   const openProblem = problemsJson.problems?.find((p: any) => p.title === 'E2E Open Practice Problem');
-  expect(openProblem).toBeDefined();
+  expect(openProblem).toBeUndefined();
 
   // Try to open the open problem workspace via API - should get email verification error (403)
   const workspaceResponse = await page.context().request.get(`${appOrigin}/api/problems/${OPEN_PROBLEM_ID}`, {
@@ -234,6 +234,98 @@ test('E: mentor calling the create API with visibility "open" gets a 400', async
   expect(response.status()).toBe(400);
   const body = await response.json();
   expect(body.error).toContain('visibility');
+
+  await context.close();
+});
+
+// F: test-sessions/start with unverified student + open problem → 404 (access denied)
+test('F: test-sessions/start rejects unverified student on open problem with 404', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
+  const page = await context.newPage();
+
+  const cookie = await loginAndGetCookie(page, unverifiedProfileId);
+
+  const response = await page.context().request.post(`${appOrigin}/api/test-sessions/start`, {
+    data: { problemId: OPEN_PROBLEM_ID },
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+  });
+  expect(response.status()).toBe(404);
+  const json = await response.json();
+  expect(json.error).toContain('Problem not found');
+
+  await context.close();
+});
+
+// G: test-sessions/draft with unverified student + open problem → 404 (access denied)
+test('G: test-sessions/draft rejects unverified student on open problem with 404', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
+  const page = await context.newPage();
+
+  const cookie = await loginAndGetCookie(page, unverifiedProfileId);
+
+  const response = await page.context().request.patch(`${appOrigin}/api/test-sessions/draft`, {
+    data: { problemId: OPEN_PROBLEM_ID, draftCode: 'print(1)', language: 'python' },
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+  });
+  expect(response.status()).toBe(404);
+
+  await context.close();
+});
+
+// H: test-sessions/start with verified student + open problem → passes access check (not 404)
+test('H: test-sessions/start allows verified student past access check on open problem', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
+  const page = await context.newPage();
+
+  const cookie = await loginAndGetCookie(page, seededUsers.student.profileId);
+
+  const response = await page.context().request.post(`${appOrigin}/api/test-sessions/start`, {
+    data: { problemId: OPEN_PROBLEM_ID },
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+  });
+  // Access check passes (verified), so not 404. May be 400 for missing timeLimit or 200.
+  expect(response.status()).not.toBe(404);
+
+  await context.close();
+});
+
+// I: test-sessions/draft with verified student + open problem → passes access check (not 404)
+test('I: test-sessions/draft allows verified student past access check on open problem', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
+  const page = await context.newPage();
+
+  const cookie = await loginAndGetCookie(page, seededUsers.student.profileId);
+
+  const response = await page.context().request.patch(`${appOrigin}/api/test-sessions/draft`, {
+    data: { problemId: OPEN_PROBLEM_ID, draftCode: 'print(1)', language: 'python' },
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+  });
+  // Access check passes (verified), so not 404. May be 404 for no active session.
+  const json = await response.json();
+  if (response.status() === 404) {
+    expect(json.error).toContain('No active test session found');
+  } else {
+    expect(response.status()).not.toBe(404);
+  }
+
+  await context.close();
+});
+
+// J: general problem list for unverified student contains no open problems
+test('J: unverified student problem list contains no open problems', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
+  const page = await context.newPage();
+
+  const cookie = await loginAndGetCookie(page, unverifiedProfileId);
+
+  const response = await page.context().request.get(`${appOrigin}/api/problems`, {
+    headers: { Cookie: cookie },
+  });
+  expect(response.status()).toBe(200);
+  const json = await response.json();
+  expect(json.success).toBe(true);
+  const openProblem = json.problems?.find((p: any) => p.id === OPEN_PROBLEM_ID || p.title === 'E2E Open Practice Problem');
+  expect(openProblem).toBeUndefined();
 
   await context.close();
 });

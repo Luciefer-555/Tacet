@@ -37,14 +37,14 @@ export async function GET(
     }
 
     const scope = session.role === 'student'
-      ? await getStudentProblemScope(session.userId, session.collegeId)
+      ? await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified)
       : session.role === 'mentor'
         ? { postedBy: new Types.ObjectId(session.userId), postedByRole: 'mentor', collegeId: session.collegeId }
         : { companyId: session.companyId };
     const problem = await Problem.findOne({ _id: id, ...scope }).lean();
     const unlockedProblem = session.role === 'student' ? await Problem.findById(id).lean() : null;
-    const p = (problem ?? (unlockedProblem && await studentCanAccessProblem(unlockedProblem, session.userId, session.collegeId, session.emailVerified) ? unlockedProblem : null)) as any;
-    if (!p || (session.role === 'student' && p.problemFormat === 'coding' && !await studentCanAccessProblem(p, session.userId, session.collegeId, session.emailVerified))) {
+    const p = (problem ?? (unlockedProblem && (unlockedProblem.visibility === 'open' || await studentCanAccessProblem(unlockedProblem, session.userId, session.collegeId, session.emailVerified)) ? unlockedProblem : null)) as any;
+    if (!p || (session.role === 'student' && p.problemFormat === 'coding' && p.visibility !== 'open' && !await studentCanAccessProblem(p, session.userId, session.collegeId, session.emailVerified))) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 

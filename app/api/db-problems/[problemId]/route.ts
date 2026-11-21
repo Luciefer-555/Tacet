@@ -28,7 +28,7 @@ export async function GET(
   await connectToDatabase();
 
   const problem = session.role === 'student'
-    ? await DbProblem.findOne({ _id: problemId, ...(await getStudentProblemScope(session.userId, session.collegeId)) }).lean()
+    ? await DbProblem.findOne({ _id: problemId, ...(await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified)) }).lean()
     : await DbProblem.findById(problemId).select('+expectedResult +referenceQuery').lean() as any;
 
   if (!problem) {

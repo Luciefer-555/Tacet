@@ -6,11 +6,13 @@ import { generateShareCode } from '@/lib/shareCode';
 import { canAccessProblem } from '@/lib/challengeAccessDecision';
 import { enabledLanguagesFor } from '@/lib/challengeLanguages';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
+import { isOpenProblemAccessible } from '@/lib/openProblemAccess';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
 export { enabledLanguagesFor } from '@/lib/challengeLanguages';
 
 export async function studentCanAccessProblem(problem: any, userId: string, collegeId?: string, emailVerified?: boolean): Promise<boolean> {
-  if (problem.visibility === 'open') return true;
+  // Fail closed: open problems require verified email. Missing/undefined → not verified.
+  if (problem.visibility === 'open') return isOpenProblemAccessible(emailVerified);
   if (problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length &&
       (!collegeId || !problem.collegeIds.includes(collegeId))) return false;
   if ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') &&

@@ -22,7 +22,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ problem
   const parsed = previewSchema.safeParse(payload);
   if (!parsed.success) return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid preview query.' }, { status: 400 });
   await connectToDatabase();
-  const problem = await DbProblem.findOne({ _id: problemId, dbType: 'mongodb', ...(await getStudentProblemScope(session.userId, session.collegeId)) }).select('schemaDefinition').lean() as { schemaDefinition: string } | null;
+  const problem = await DbProblem.findOne({ _id: problemId, dbType: 'mongodb', ...(await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified)) }).select('schemaDefinition').lean() as { schemaDefinition: string } | null;
   if (!problem) return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
   try {
     const result = await gradeMongoQuery({ schemaDefinition: problem.schemaDefinition, studentQuery: parsed.data.query });
