@@ -32,7 +32,7 @@ export async function GET() {
   await connectToDatabase();
 
   const problems = await Problem.find({ visibility: 'open', status: 'open' })
-    .select('title difficulty problemFormat companyId sourceUrl sourceLicence createdAt')
+    .select('title difficulty problemFormat companyId sourceUrl sourceLicence sourceCompany createdAt')
     .sort({ createdAt: -1 })
     .lean();
 

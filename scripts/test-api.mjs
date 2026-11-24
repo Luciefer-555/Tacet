@@ -1298,13 +1298,41 @@ async function run() {
     failures.push('API harness setup');
     console.error(`FAIL API harness setup: ${error instanceof Error ? error.message : 'unexpected error'}`);
   } finally {
-    await stopServer();
-    await seedConnection?.close().catch(() => {});
-    await mongo?.stop().catch(() => {});
+    await doCleanup();
+    removeSignalHandlers();
   }
 
   console.log(`API test summary: ${Math.max(0, checksRun - failures.length)} passed; ${failures.length} failed.`);
   if (failures.length) process.exitCode = 1;
 }
 
+let cleanupDone = false;
+let interrupt;
+
+async function doCleanup() {
+  if (cleanupDone) return;
+  cleanupDone = true;
+
+  await stopServer();
+  await seedConnection?.close().catch(() => {});
+  const dbPath = mongo?.instanceInfo?.dbPath;
+  await mongo?.stop().catch(() => {});
+  if (dbPath) {
+    const { rm } = await import('node:fs/promises');
+    await rm(dbPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
+}
+
+function setupSignalHandlers() {
+  interrupt = () => { void doCleanup().finally(() => process.exit(1)); };
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+}
+
+function removeSignalHandlers() {
+  process.removeListener('SIGINT', interrupt);
+  process.removeListener('SIGTERM', interrupt);
+}
+
+setupSignalHandlers();
 await run();

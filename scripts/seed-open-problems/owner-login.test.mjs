@@ -4,7 +4,6 @@ import { assertTestMode } from '../assert-test-mode.mjs';
 
 test('system owner profile has no passwordHash and cannot log in', async () => {
   if (process.env.NODE_ENV !== 'test') {
-    console.log('Skipping: NODE_ENV is not test');
     return;
   }
   assertTestMode({ env: process.env });

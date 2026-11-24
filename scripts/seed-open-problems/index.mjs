@@ -77,7 +77,18 @@ async function findSystemOwner(connection) {
       emailVerificationTokenIssuedAt: null,
       loggedOutAt: null,
     });
-    owner = { ...owner, _id: result.insertedId };
+    owner = await connection.collection('users').findOne({ _id: result.insertedId });
+  } else {
+    // Abort if the system owner already exists with a passwordHash or wrong role
+    if (owner.passwordHash) {
+      throw new Error(`System owner ${SYSTEM_PROFILE_ID} already has a passwordHash. Aborting to prevent credential takeover.`);
+    }
+    if (owner.role !== 'admin') {
+      throw new Error(`System owner ${SYSTEM_PROFILE_ID} has role '${owner.role}', expected 'admin'. Aborting.`);
+    }
+    if (owner.email !== 'system@tacet.internal') {
+      throw new Error(`System owner ${SYSTEM_PROFILE_ID} has email '${owner.email}', expected 'system@tacet.internal'. Aborting.`);
+    }
   }
   return owner;
 }
@@ -176,7 +187,7 @@ export async function confirmDatabaseName(databaseName, input = process.stdin) {
   }
 }
 
-export { refuseFile, checkExampleFlag, parseArgs, printDryRun, upsertProblem };
+export { refuseFile, checkExampleFlag, parseArgs, printDryRun, upsertProblem, findSystemOwner };
 
 export async function runSeedOpenProblems(argv = process.argv) {
   const { files, apply } = parseArgs(argv);

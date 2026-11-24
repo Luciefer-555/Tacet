@@ -45,6 +45,13 @@ export async function POST(request: Request) {
     const { username, collegeId, collegeName, email, phone, skills, role, password } = parseResult.data;
 
     const normalizedEmail = email.toLowerCase();
+    // Reserve system identity: no one may register as the system owner
+    if (normalizedEmail === 'system@tacet.internal' || normalizedEmail === 'tacet@system') {
+      return NextResponse.json(
+        { success: false, error: 'This email is reserved for the system owner and cannot be used for registration.' },
+        { status: 403 },
+      );
+    }
     if (role === 'student') {
       const isCollegeEmail = /@(.*\.)?(edu|ac)(\.\w+)?$/i.test(normalizedEmail);
       if (!isCollegeEmail) {

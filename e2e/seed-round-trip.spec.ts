@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -8,8 +7,8 @@ import os from 'node:os';
 import { studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 import { e2ePassword, e2eProfiles } from './support/accounts';
+import { appOrigin } from './env';
 
-let mongod: MongoMemoryServer | null = null;
 let uri: string;
 let tempDir: string;
 
@@ -34,16 +33,16 @@ const TEST_STUDENT_ID = new mongoose.Types.ObjectId().toString();
 test.describe.configure({ retries: 0 });
 
 test.beforeAll(async () => {
-  mongod = await MongoMemoryServer.create();
-  uri = mongod.getUri();
-  const url = new URL(uri);
-  url.pathname = '/e2e_seed_round_trip_test';
-  uri = url.toString();
+  uri = process.env.E2E_TEST_MONGODB_URI!;
+  if (!uri) throw new Error('E2E_TEST_MONGODB_URI not set');
+
+  // Construct a _test database URI for the seed CLI (seed-guard requires _dev or _test suffix)
+  const testDbUri = new URL(uri);
+  testDbUri.pathname = '/e2e_seed_round_trip_test';
 
   const seedEnv = {
     ...process.env,
-    MONGODB_URI: uri,
-    NODE_ENV: 'test' as const,
+    MONGODB_URI: testDbUri.toString(),
     NEO4J_URI: 'bolt://127.0.0.1:1',
     NEO4J_USER: 'test',
     NEO4J_PASSWORD: 'test',
@@ -64,6 +63,8 @@ test.beforeAll(async () => {
   // Run the REAL seed CLI (not a direct insert)
   try {
     execFileSync('node', [
+      '--import', './scripts/register-loader.mjs',
+      '--experimental-strip-types',
       'scripts/seed-open-problems/index.mjs',
       '--file=' + `${tempDir}/round-trip.json`,
       '--allow',
@@ -75,10 +76,25 @@ test.beforeAll(async () => {
       throw err;
     }
   }
+
+  // Copy the seeded round-trip problem into the E2E test database
+  const seedConn2 = await mongoose.createConnection(testDbUri.toString()).asPromise();
+  const rtProblem = await seedConn2.collection('problems').findOne({
+    sourceUrl: 'https://example.com/problems/round-trip',
+  });
+  await seedConn2.close();
+
+  if (rtProblem) {
+    const e2eConn = await mongoose.createConnection(uri).asPromise();
+    await e2eConn.collection('problems').insertOne({
+      ...rtProblem,
+      _id: new mongoose.Types.ObjectId(),
+    });
+    await e2eConn.close();
+  }
 });
 
 test.afterAll(async () => {
-  if (mongod) await mongod.stop();
   const fs2 = await import('node:fs/promises');
   await fs2.rm(tempDir, { recursive: true, force: true });
 });
@@ -100,14 +116,92 @@ test('c) seed CLI creates the problem with visibility open and system owner', as
   expect(problem.enabledLanguages).toContain('python');
   expect(problem.collegeIds).toEqual([]);
   await conn.close();
-
-  // E2E assertion through real routes: open-problems list and workspace return sourceCompany
-  const fs = await import('node:fs/promises');
-  const listSource = await fs.readFile('app/api/problems/open/route.ts', 'utf-8');
-  expect(listSource).toContain('sourceCompany');
-  const workspaceSource = await fs.readFile('app/api/problems/[id]/route.ts', 'utf-8');
-  expect(workspaceSource).toContain('sourceCompany');
 });
+
+test('e) source company "Acme" visible through real list and workspace routes', async ({ page }) => {
+  // Seed via real CLI into the E2E test database directly
+  const acmeProblem = {
+    ...SEED_PROBLEM,
+    title: 'Acme Problem',
+    sourceCompany: 'Acme',
+    sourceUrl: 'https://example.com/problems/acme',
+  };
+  await fs.writeFile(`${tempDir}/acme.json`, JSON.stringify(acmeProblem));
+
+  const testDbUri = new URL(uri);
+  testDbUri.pathname = '/e2e_seed_acme_test';
+
+  const { runSeedOpenProblems } = await import('../scripts/seed-open-problems/index.mjs');
+
+  process.env.MONGODB_URI = testDbUri.toString();
+  process.env.NEO4J_URI = 'bolt://127.0.0.1:1';
+  process.env.NEO4J_USER = 'test';
+  process.env.NEO4J_PASSWORD = 'test';
+
+  try {
+    await runSeedOpenProblems([
+      'node', 'index.mjs',
+      '--file=' + `${tempDir}/acme.json`,
+      '--allow',
+      '--apply',
+    ]);
+  } catch (err) {
+    const message = (err as { message?: string }).message ?? '';
+    if (!message.includes('Graph sync failed')) {
+      throw err;
+    }
+  }
+
+  // Read back from seed DB and copy into E2E test DB
+  const seedConn = await mongoose.createConnection(testDbUri.toString()).asPromise();
+  const acmeDoc = await seedConn.collection('problems').findOne({
+    sourceUrl: 'https://example.com/problems/acme',
+  });
+  await seedConn.close();
+
+  if (!acmeDoc) {
+    throw new Error('Acme problem was not seeded into test database');
+  }
+
+  const e2eConn = await mongoose.createConnection(uri).asPromise();
+  await e2eConn.collection('problems').insertOne({
+    ...acmeDoc,
+    _id: new mongoose.Types.ObjectId(),
+  });
+  await e2eConn.close();
+
+  // Login as verified student
+  const cookie = await loginAndGetCookie(page, e2eProfiles.student);
+
+  // Call REAL list endpoint /api/problems/open
+  const listResponse = await page.context().request.get(`${appOrigin}/api/problems/open`, {
+    headers: { Cookie: cookie },
+  });
+  expect(listResponse.status()).toBe(200);
+  const listJson = await listResponse.json();
+  const acmeInList = listJson.problems?.find((p: any) => p.companyName === 'Acme');
+  console.log('DEBUG e): acmeInList:', acmeInList ? { id: acmeInList.id, companyName: acmeInList.companyName } : 'NOT FOUND');
+  expect(acmeInList).toBeDefined();
+
+  // Call REAL workspace endpoint /api/problems/[id]
+  const workspaceResponse = await page.context().request.get(`${appOrigin}/api/problems/${acmeInList.id}`, {
+    headers: { Cookie: cookie },
+  });
+  expect(workspaceResponse.status()).toBe(200);
+  const workspaceJson = await workspaceResponse.json();
+  expect(workspaceJson.problem.sourceCompany).toBe('Acme');
+});
+
+// Helper: login and return cookie string
+async function loginAndGetCookie(page: import('@playwright/test').Page, profileId: string): Promise<string> {
+  const loginResponse = await page.context().request.post(`${appOrigin}/api/user/login`, {
+    data: { profileId, password: e2ePassword },
+    timeout: 10_000,
+  });
+  expect(loginResponse.status()).toBe(200);
+  const setCookie = loginResponse.headers()['set-cookie'];
+  return Array.isArray(setCookie) ? setCookie.join('; ') : (setCookie || '');
+}
 
 test('a) verified student can access seeded open problem', async () => {
   await mongoose.connect(uri);

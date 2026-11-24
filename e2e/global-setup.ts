@@ -159,7 +159,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     }
 
     await seedConnection?.close().catch(() => {});
+    const dbPath = mongo?.instanceInfo?.dbPath;
     await mongo?.stop().catch(() => {});
+    if (dbPath) {
+      const fs = await import('node:fs/promises');
+      await fs.rm(dbPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    }
     await fakeCodeRunner?.close().catch(() => {});
     await fakeRankingService?.close().catch(() => {});
     if (ownsTestUri) delete process.env[setupMongoUriEnv];

@@ -29,7 +29,14 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (mongod) await mongod.stop();
+  if (mongod) {
+    const dbPath = mongod.instanceInfo?.dbPath;
+    await mongod.stop();
+    if (dbPath) {
+      const { rm } = await import('node:fs/promises');
+      await rm(dbPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    }
+  }
   delete process.env.MONGODB_URI;
   delete process.env.NODE_ENV;
   delete process.env.NEO4J_URI;
