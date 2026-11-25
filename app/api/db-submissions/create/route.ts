@@ -7,6 +7,8 @@ import DbProblem from '@/models/dbProblem';
 import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { gradeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
+import { canSubmitToProblem, AccessUser, AccessProblem } from '@/lib/access';
+import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
 
 export const runtime = 'nodejs';
 
@@ -56,14 +58,36 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
   }
 
-  // Check college restrictions for class assignments
-  if (problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') {
-    if (problem.collegeId && session.collegeId !== problem.collegeId.toString()) {
-      return NextResponse.json(
-        { success: false, error: 'This class assignment is restricted to students of the hosting college.' },
-        { status: 403 }
-      );
-    }
+  // Access check using canSubmitToProblem
+  const user: AccessUser = {
+    userId: session.userId,
+    role: session.role,
+    collegeId: session.collegeId,
+    companyId: session.companyId,
+    emailVerified: session.emailVerified,
+    emailVerificationLegacy: session.emailVerificationLegacy,
+  };
+
+  const accessProblem: AccessProblem = {
+    _id: problem._id.toString(),
+    problemType: problem.problemType,
+    visibility: problem.visibility,
+    companyId: problem.companyId,
+    collegeId: problem.collegeId?.toString(),
+    collegeIds: problem.collegeIds,
+    postedBy: problem.postedBy?.toString(),
+    postedByRole: problem.postedByRole,
+    classId: problem.classId?.toString(),
+    shareCode: problem.shareCode,
+    shareRevokedAt: problem.shareRevokedAt,
+    shareExpiresAt: problem.shareExpiresAt,
+  };
+
+  const submitResult = await canSubmitToProblem(user, accessProblem, checkClassMembership, checkShareUnlock);
+  if (!submitResult.allowed) {
+    const status = submitResult.status ?? 404;
+    const body = submitResult.body ?? { success: false, error: 'Database problem not found.' };
+    return NextResponse.json(body, { status });
   }
 
   // Prevent duplicate submissions by the same student

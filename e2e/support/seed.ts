@@ -139,6 +139,7 @@ async function seedVerifiedUsers(connection: Connection) {
     postedByRole: 'hiring_manager',
     problemType: 'company',
     companyId: 'COMP_E2E_TEST',
+    collegeIds: ['E2E_TEST_COLLEGE'],
     createdAt: now,
     updatedAt: now,
   });
