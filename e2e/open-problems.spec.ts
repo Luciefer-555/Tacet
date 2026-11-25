@@ -150,7 +150,7 @@ test('B: unverified student run and submit on open problem are rejected via API'
 });
 
 // C: Verified student sees open problem in list, opens it, and can run code via API
-test('C: verified student sees open problem in list via API, opens it, and can run code', async ({ browser }) => {
+test('@smoke C: verified student sees open problem in list via API, opens it, and can run code', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } });
   const page = await context.newPage();
 

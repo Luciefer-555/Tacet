@@ -188,7 +188,7 @@ async function submitSignup(page: Page, role: SeededUser['role']) {
   return body;
 }
 
-test('login UI accepts the seeded student credentials', async ({ page }) => {
+test('@smoke login UI accepts the seeded student credentials', async ({ page }) => {
   const student = seededUsers.student;
   await page.goto('/login');
   await page.locator('#profileId').fill(student.profileId);

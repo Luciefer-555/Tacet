@@ -170,7 +170,7 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'class-request-approved');
   });
 
-  test('student opens the mentor problem by ID, runs and submits a solution', async ({ page }) => {
+  test('@smoke student opens the mentor problem by ID, runs and submits a solution', async ({ page }) => {
     await loginThroughForm(page);
     await ensureStudentHasApprovedClass(page);
 
