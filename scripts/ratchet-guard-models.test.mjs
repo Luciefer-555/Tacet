@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findModelImports } from './guardModels.mjs';
+import { findModelImports } from './guardModels.cjs';
 import { join, resolve } from 'node:path';
 
 const API_ROOT = join(process.cwd(), 'app', 'api');
 
 // Files that legitimately import models directly (write paths, must always be allowed)
 const PERMANENT = [
+  'db-problems/create/route.ts',
   'problems/create/route.ts',
   'problems/create-with-variants/route.ts',
-  'db-problems/create/route.ts',
 ];
 
 // All other routes that currently import models directly.
@@ -59,7 +59,7 @@ test('ratchet guard: no new direct model imports in app/api', () => {
     }
   }
   
-  // (2) any GRANDFATHERED file that exists but no longer matches -> fail
+  // (2) any GRANDFATHERED file that no longer matches -> fail
   const missing = [];
   for (const file of GRANDFATHERED) {
     if (!found.includes(file)) {
@@ -70,7 +70,6 @@ test('ratchet guard: no new direct model imports in app/api', () => {
   // (3) PERMANENT and GRANDFATHERED do not overlap
   const overlap = PERMANENT.filter(f => GRANDFATHERED.includes(f));
   
-  const errors = [];
   if (unexpected.length > 0) {
     throw new Error('NEW direct model imports detected in app/api (must use lib/scope.ts or lib/access.ts):\n' +
       unexpected.map(f => `  ${f}`).join('\n') +

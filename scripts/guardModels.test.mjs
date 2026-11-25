@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findModelImports } from './guardModels.mjs';
+import { findModelImports } from './guardModels.cjs';
 
 test('findModelImports detects various import styles', async () => {
   const tempDir = mkdtempSync(tmpdir() + '/guard-test-');
@@ -42,7 +42,6 @@ test('findModelImports detects various import styles', async () => {
     assert.deepStrictEqual(results, expected);
   } finally {
     // Cleanup
-    const fs = await import('node:fs');
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true });
   }
 });
