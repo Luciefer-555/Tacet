@@ -5,6 +5,8 @@ import Submission from '@/models/submission';
 import TestSession, { ITestSession } from '@/models/testSession';
 import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
+import { acquireJudge0Slot } from '@/lib/executionSlots';
+import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { verdictFor, type Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
@@ -230,35 +232,75 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
   });
 
   if (existingSub) {
-    testSession.status = 'submitted';
-    testSession.submissionId = existingSub._id as any;
-    await testSession.save();
+    await closeTestSession(testSession._id, existingSub._id);
     return { promoted: false, status: 'submitted', submission: existingSub };
   }
 
-  // Grade and create submission using the identical pipeline
-  const { submission } = await gradeAndCreateCodingSubmission({
-    problem,
-    studentId: testSession.studentId.toString(),
-    code: testSession.draftCode,
-    language: testSession.draftLanguage || problem.language || 'python',
-    autoPromoted: true,
-    autoPromotionReason: AUTO_PROMOTION_MESSAGE,
-  });
+  // One request promotes at a time: claim the session atomically. A claim older
+  // than the Judge0 slot lease is treated as abandoned (the claimer crashed).
+  const claimedAt = new Date();
+  const claimed = await TestSession.findOneAndUpdate(
+    {
+      _id: testSession._id,
+      status: 'active',
+      $or: [{ promotionClaimedAt: null }, { promotionClaimedAt: { $lt: new Date(claimedAt.getTime() - SLOT_LEASE_MS) } }],
+    },
+    { $set: { promotionClaimedAt: claimedAt } },
+    { new: true },
+  );
+  if (!claimed) return { promoted: false, status: 'active', reason: 'Another request is submitting this test' };
 
-  testSession.status = 'submitted';
-  testSession.autoPromoted = true;
-  testSession.autoPromotedAt = new Date();
-  testSession.submissionId = submission._id as any;
-  testSession.submittedAt = new Date();
-  await testSession.save();
+  // Grading uses a shared Judge0 slot like Run and Submit; when none is free the
+  // session stays active and the next request retries.
+  const releaseSlot = await acquireJudge0Slot();
+  if (!releaseSlot) {
+    await TestSession.updateOne({ _id: testSession._id, promotionClaimedAt: claimedAt }, { $set: { promotionClaimedAt: null } });
+    return { promoted: false, status: 'active', reason: 'Code runner busy; will retry' };
+  }
+
+  let submission;
+  try {
+    ({ submission } = await gradeAndCreateCodingSubmission({
+      problem,
+      studentId: testSession.studentId.toString(),
+      code: testSession.draftCode,
+      language: testSession.draftLanguage || problem.language || 'python',
+      autoPromoted: true,
+      autoPromotionReason: AUTO_PROMOTION_MESSAGE,
+    }));
+  } catch (err) {
+    await TestSession.updateOne({ _id: testSession._id, promotionClaimedAt: claimedAt }, { $set: { promotionClaimedAt: null } });
+    if (err instanceof AttemptLimitError) {
+      // A submission landed concurrently; the session belongs to it.
+      const landed = await Submission.findOne({ problemId: testSession.problemId, studentId: testSession.studentId }).select('_id').lean();
+      if (landed) await closeTestSession(testSession._id, (landed as any)._id);
+      return { promoted: false, status: 'submitted' };
+    }
+    throw err;
+  } finally {
+    await releaseSlot();
+  }
+
+  const closed = await closeTestSession(testSession._id, submission._id, { autoPromoted: true, autoPromotedAt: new Date() });
 
   return {
     promoted: true,
     status: 'submitted',
     submission,
-    testSession,
+    testSession: closed ?? testSession,
   };
+}
+
+/**
+ * Mark an active timed session submitted for a graded submission. Atomic, so a
+ * session is closed once, and only after a submission exists.
+ */
+export async function closeTestSession(sessionId: unknown, submissionId: unknown, extra: Record<string, unknown> = {}) {
+  return TestSession.findOneAndUpdate(
+    { _id: sessionId, status: 'active' },
+    { $set: { status: 'submitted', submittedAt: new Date(), submissionId, ...extra } },
+    { new: true },
+  );
 }
 
 /**

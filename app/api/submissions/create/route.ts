@@ -31,7 +31,7 @@ const textOnlySchema = z.object({
 import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
-import { AttemptLimitError, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
@@ -243,6 +243,7 @@ export async function POST(req: Request) {
     // Timed test deadline enforcement — server is source of truth
     // ponytail: 60s grace window is hardcoded; upgrade path: configurable per-problem grace
     const GRACE_PERIOD_MS = 60_000;
+    let timedSessionId: unknown = null;
     if ((problem as any).timeLimit) {
       const testSession = await TestSession.findOne({
         problemId,
@@ -271,10 +272,9 @@ export async function POST(req: Request) {
           { status: 403 }
         );
       }
-      // Mark test session as submitted
-      testSession.status = 'submitted';
-      testSession.submittedAt = new Date();
-      await testSession.save();
+      // The session closes only once a graded submission exists (below), so a
+      // failed or refused submit (busy runner, bad language) can be retried.
+      timedSessionId = testSession._id;
     }
 
     const isCoding = (problem as any).problemFormat === 'coding';
@@ -346,6 +346,7 @@ export async function POST(req: Request) {
         attemptNo,
         improved,
       } = gradedResult;
+      if (timedSessionId) await closeTestSession(timedSessionId, submission._id);
 
       // This attempt's results, with hidden cases reduced to pass/fail.
       const safeTestResults = studentSafeTestResults(testResults);
@@ -387,6 +388,7 @@ export async function POST(req: Request) {
       }
       throw err;
     }
+    if (timedSessionId) await closeTestSession(timedSessionId, (submission as any)._id);
 
     syncSubmission({
       id: String((submission as any)._id),

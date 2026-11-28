@@ -14,6 +14,7 @@ export interface ITestSession extends Document {
   autoPromoted?: boolean;
   autoPromotedAt?: Date;
   submissionId?: Types.ObjectId | null;
+  promotionClaimedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -38,6 +39,8 @@ const TestSessionSchema = new Schema<ITestSession>(
     autoPromoted: { type: Boolean, default: false },
     autoPromotedAt: { type: Date },
     submissionId: { type: Schema.Types.ObjectId, ref: 'Submission', default: null },
+    // Set while one request auto-submits this session, so concurrent requests grade once.
+    promotionClaimedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
