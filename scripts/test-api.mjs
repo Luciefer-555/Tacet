@@ -101,6 +101,9 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     CHALLENGE_RATE_LIMIT_WINDOW_MS: '900000',
     CHALLENGE_RATE_LIMIT_USER_MAX: '10',
     CHALLENGE_RATE_LIMIT_IP_MAX: '100',
+    RUN_RATE_LIMIT_WINDOW_MS: '60000',
+    RUN_RATE_LIMIT_USER_MAX: '5',
+    RUN_RATE_LIMIT_IP_MAX: '1000',
     NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS: '900000',
     NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX: '2',
     NOTES_TRANSCRIPTION_RATE_LIMIT_IP_MAX: '100',
@@ -379,7 +382,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeJudge0 = await startFakeJudge0();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'notes-transcription']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'notes-transcription', 'run']);
     server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
       cwd: root,
       env,
@@ -1169,6 +1172,46 @@ async function run() {
       assert.equal(response.status, 404, 'run returned HTTP ' + response.status);
       assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
       assert.equal(judge0Requests.length, 0, 'no code may execute for a non-coding problem');
+    });
+
+    await probe('Run has its own per-user limit and does not use up Submit', async () => {
+      const runner = await registerAndLogin({ role: 'student', email: 'runner-' + runId + '@student.example.edu', phone: randomPhone(17) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RUNQUTA2' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(runner.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'RUNQUTA2' });
+      for (let i = 0; i < 5; i++) {
+        const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: runner.cookie });
+        assert.equal(run.status, 200, 'run ' + (i + 1) + ' returned HTTP ' + run.status);
+      }
+      const limited = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: runner.cookie });
+      assert.equal(limited.status, 429, 'sixth run returned HTTP ' + limited.status);
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: runner.cookie });
+      assert.equal(submit.status, 201, 'submit after the run limit returned HTTP ' + submit.status);
+    });
+
+    await probe('Run and Submit return 503 EXECUTION_BUSY while every shared Judge0 slot is taken', async () => {
+      const busyStudent = await registerAndLogin({ role: 'student', email: 'busy-' + runId + '@student.example.edu', phone: randomPhone(18) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'BUSYSQT2' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(busyStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'BUSYSQT2' });
+      const slots = seedConnection.db.collection('executionslots');
+      const leases = (expiresAt) => Array.from({ length: 8 }, (_, index) => ({ id: 'held-' + index, expiresAt }));
+      await slots.updateOne({ _id: 'judge0' }, { $set: { leases: leases(new Date(Date.now() + 60_000)) } }, { upsert: true });
+      try {
+        judge0Requests.length = 0;
+        const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
+        assert.equal(run.status, 503);
+        assert.equal((await run.json()).code, 'EXECUTION_BUSY');
+        assert.equal(run.headers.get('retry-after'), '5');
+        const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
+        assert.equal(submit.status, 503);
+        assert.equal(judge0Requests.length, 0, 'no code may reach Judge0 while the pool is full');
+        await slots.updateOne({ _id: 'judge0' }, { $set: { leases: leases(new Date(Date.now() - 1000)) } });
+        const afterExpiry = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
+        assert.equal(afterExpiry.status, 200, 'expired leases must not block runs');
+        const pool = await slots.findOne({ _id: 'judge0' });
+        assert.equal(pool.leases.length, 0, 'the request releases its slot when it finishes');
+      } finally {
+        await slots.deleteOne({ _id: 'judge0' });
+      }
     });
 
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {

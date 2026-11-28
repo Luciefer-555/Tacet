@@ -35,6 +35,7 @@ import { AttemptLimitError, gradeAndCreateCodingSubmission } from '@/lib/submiss
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
+import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
@@ -313,6 +314,8 @@ export async function POST(req: Request) {
         );
       }
 
+      const releaseSlot = await acquireJudge0Slot();
+      if (!releaseSlot) return executionBusyResponse();
       let gradedResult;
       try {
         gradedResult = await gradeAndCreateCodingSubmission({
@@ -329,6 +332,8 @@ export async function POST(req: Request) {
           );
         }
         throw err;
+      } finally {
+        await releaseSlot();
       }
 
       const {

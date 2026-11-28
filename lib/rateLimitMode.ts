@@ -1,4 +1,4 @@
-export const RATE_LIMITER_NAMES = ['challenge', 'notes-transcription', 'login', 'recovery', 'submission'] as const;
+export const RATE_LIMITER_NAMES = ['challenge', 'notes-transcription', 'login', 'recovery', 'submission', 'run'] as const;
 export type RateLimiterName = (typeof RATE_LIMITER_NAMES)[number];
 
 // `recovery` groups registration, verification-resend, and credential-recovery limits.

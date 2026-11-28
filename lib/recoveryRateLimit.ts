@@ -108,6 +108,30 @@ export async function allowSubmissionAttempt(userId: string, request: Request): 
   return userAllowed && ipAllowed;
 }
 
+function positive(env: Record<string, string | undefined>, name: string, fallback: number): number {
+  const value = Number(env[name]);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
+/** Run limits (RUN_RATE_LIMIT_*), kept apart from Submit so practice runs never use up submits. */
+export function runRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    windowMs: positive(env, 'RUN_RATE_LIMIT_WINDOW_MS', 60 * 1000),
+    userMax: positive(env, 'RUN_RATE_LIMIT_USER_MAX', 20),
+    ipMax: positive(env, 'RUN_RATE_LIMIT_IP_MAX', 120),
+  };
+}
+
+export async function allowRunAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('run')) return true;
+  const { windowMs, userMax, ipMax } = runRateLimitConfig(process.env);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`run:user:${digest(userId)}`, userMax, windowMs, windowMs),
+    consume(`run:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('recovery')) return true;
 

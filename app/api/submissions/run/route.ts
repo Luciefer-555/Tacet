@@ -10,7 +10,8 @@ import { mapWithConcurrency } from '@/lib/concurrency';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
-import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
+import { allowRunAttempt } from '@/lib/recoveryRateLimit';
+import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 export const runtime = 'nodejs';
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
     );
   }
 
-  if (!await allowSubmissionAttempt(session.userId, req)) {
+  if (!await allowRunAttempt(session.userId, req)) {
     return NextResponse.json({ success: false, error: 'Too many code executions. Try again shortly.' }, { status: 429 });
   }
 
@@ -95,120 +96,127 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
   }
 
-  if (isFunctionSignature) {
-    const visibleCases = ((problem as any).functionTestCases || []).filter((tc: any) => !tc.hidden);
-    const results: Array<{
-      inputs: Record<string, any>;
-      expectedOutput: any;
-      actualOutput: string;
-      stderr: string;
-      passed: boolean;
-      time: number | null;
-      memory: number | null;
-      harnessSource?: string;
-    }> = [];
+  // One shared Judge0 slot per request caps load from a whole class at once.
+  const releaseSlot = await acquireJudge0Slot();
+  if (!releaseSlot) return executionBusyResponse();
+  try {
+    if (isFunctionSignature) {
+      const visibleCases = ((problem as any).functionTestCases || []).filter((tc: any) => !tc.hidden);
+      const results: Array<{
+        inputs: Record<string, any>;
+        expectedOutput: any;
+        actualOutput: string;
+        stderr: string;
+        passed: boolean;
+        time: number | null;
+        memory: number | null;
+        harnessSource?: string;
+      }> = [];
 
-    let harnesses: string[];
-    try {
-      harnesses = visibleCases.map((tc: any) => buildJavaHarness({
-        functionName: (problem as any).functionName,
-        parameters: (problem as any).parameters || [],
-        returnType: (problem as any).returnType,
-        studentCode: code,
-        testCaseInputsJson: JSON.stringify(tc.inputs),
+      let harnesses: string[];
+      try {
+        harnesses = visibleCases.map((tc: any) => buildJavaHarness({
+          functionName: (problem as any).functionName,
+          parameters: (problem as any).parameters || [],
+          returnType: (problem as any).returnType,
+          studentCode: code,
+          testCaseInputsJson: JSON.stringify(tc.inputs),
+        }));
+      } catch (err: any) {
+        return NextResponse.json(
+          { success: false, error: `Harness generation failed: ${err.message}` },
+          { status: 400 }
+        );
+      }
+
+      results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any, index) => {
+        const harnessCode = harnesses[index];
+        try {
+          const execRes = await executeSnippet('java', harnessCode, '');
+          return {
+            inputs: tc.inputs,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: execRes.output,
+            stderr: execRes.stderr,
+            passed: compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput),
+            time: execRes.time,
+            memory: execRes.memory,
+            harnessSource: harnessCode, // Included for inspection / verification
+          };
+        } catch (err: any) {
+          return {
+            inputs: tc.inputs,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: `Execution error: ${err.message}`,
+            stderr: '',
+            passed: false,
+            time: null,
+            memory: null,
+            harnessSource: harnessCode,
+          };
+        }
       }));
-    } catch (err: any) {
-      return NextResponse.json(
-        { success: false, error: `Harness generation failed: ${err.message}` },
-        { status: 400 }
-      );
+
+      // Do NOT write anything to MongoDB! Computed live only.
+      const passedCases = results.filter((r) => r.passed).length;
+      return NextResponse.json({
+        success: true,
+        testResults: results,
+        results,
+        passedCases,
+        totalCases: results.length,
+      });
+    } else {
+      // Standard stdin/stdout coding problem
+      const visibleCases = customInput !== undefined
+        ? [{ input: customInput, expectedOutput: '' }]
+        : ((problem as any).testCases || []).filter((tc: any) => !tc.hidden);
+      const results: Array<{
+        input: string;
+        expectedOutput: string;
+        actualOutput: string;
+        stderr: string;
+        passed: boolean;
+        time: number | null;
+        memory: number | null;
+      }> = [];
+
+      results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any) => {
+        try {
+          const execRes = await executeSnippet(language, code, tc.input ?? '');
+          return {
+            input: tc.input,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: execRes.output,
+            stderr: execRes.stderr,
+            passed: execRes.output === (tc.expectedOutput ?? '').trimEnd(),
+            time: execRes.time,
+            memory: execRes.memory,
+          };
+        } catch (err: any) {
+          return {
+            input: tc.input,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: `Execution error: ${err.message}`,
+            stderr: '',
+            passed: false,
+            time: null,
+            memory: null,
+          };
+        }
+      }));
+
+      // Do NOT write anything to MongoDB!
+      const passedCases = results.filter((r) => r.passed).length;
+      return NextResponse.json({
+        success: true,
+        testResults: results,
+        results,
+        passedCases,
+        totalCases: results.length,
+      });
     }
-
-    results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any, index) => {
-      const harnessCode = harnesses[index];
-      try {
-        const execRes = await executeSnippet('java', harnessCode, '');
-        return {
-          inputs: tc.inputs,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: execRes.output,
-          stderr: execRes.stderr,
-          passed: compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput),
-          time: execRes.time,
-          memory: execRes.memory,
-          harnessSource: harnessCode, // Included for inspection / verification
-        };
-      } catch (err: any) {
-        return {
-          inputs: tc.inputs,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: `Execution error: ${err.message}`,
-          stderr: '',
-          passed: false,
-          time: null,
-          memory: null,
-          harnessSource: harnessCode,
-        };
-      }
-    }));
-
-    // Do NOT write anything to MongoDB! Computed live only.
-    const passedCases = results.filter((r) => r.passed).length;
-    return NextResponse.json({
-      success: true,
-      testResults: results,
-      results,
-      passedCases,
-      totalCases: results.length,
-    });
-  } else {
-    // Standard stdin/stdout coding problem
-    const visibleCases = customInput !== undefined
-      ? [{ input: customInput, expectedOutput: '' }]
-      : ((problem as any).testCases || []).filter((tc: any) => !tc.hidden);
-    const results: Array<{
-      input: string;
-      expectedOutput: string;
-      actualOutput: string;
-      stderr: string;
-      passed: boolean;
-      time: number | null;
-      memory: number | null;
-    }> = [];
-
-    results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any) => {
-      try {
-        const execRes = await executeSnippet(language, code, tc.input ?? '');
-        return {
-          input: tc.input,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: execRes.output,
-          stderr: execRes.stderr,
-          passed: execRes.output === (tc.expectedOutput ?? '').trimEnd(),
-          time: execRes.time,
-          memory: execRes.memory,
-        };
-      } catch (err: any) {
-        return {
-          input: tc.input,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: `Execution error: ${err.message}`,
-          stderr: '',
-          passed: false,
-          time: null,
-          memory: null,
-        };
-      }
-    }));
-
-    // Do NOT write anything to MongoDB!
-    const passedCases = results.filter((r) => r.passed).length;
-    return NextResponse.json({
-      success: true,
-      testResults: results,
-      results,
-      passedCases,
-      totalCases: results.length,
-    });
+  } finally {
+    await releaseSlot();
   }
 }
