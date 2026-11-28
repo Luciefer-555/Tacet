@@ -5,6 +5,17 @@ export function judge0UrlForEnv(env: NodeJS.ProcessEnv): string | null {
   return env.JUDGE0_URL || 'https://ce.judge0.com/submissions?wait=true';
 }
 
+const DEFAULT_JUDGE0_CONCURRENCY = 4;
+const MAX_JUDGE0_CONCURRENCY = 16;
+
+/** Test cases one Run/Submit may send to Judge0 at once (JUDGE0_MAX_CONCURRENCY, 1-16, default 4). */
+export function judge0MaxConcurrency(env: Record<string, string | undefined>): number {
+  const configured = Number(env.JUDGE0_MAX_CONCURRENCY);
+  return Number.isInteger(configured) && configured >= 1 && configured <= MAX_JUDGE0_CONCURRENCY
+    ? configured
+    : DEFAULT_JUDGE0_CONCURRENCY;
+}
+
 export const CODE_EXECUTION_LIMITS = Object.freeze({
   cpu_time_limit: 2,
   cpu_extra_time: 0.5,

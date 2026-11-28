@@ -42,6 +42,7 @@ let defaultLoginIpSequence = 0;
 let fakeJudge0;
 const judge0Requests = [];
 const rankingRequests = [];
+const judge0Load = { inFlight: 0, peak: 0 };
 const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
 
 // Local, offline stand-in for Judge0 (POST /submissions) and the ranking service
@@ -65,6 +66,10 @@ async function startFakeJudge0() {
       return;
     }
     judge0Requests.push(body);
+    judge0Load.inFlight += 1;
+    judge0Load.peak = Math.max(judge0Load.peak, judge0Load.inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    judge0Load.inFlight -= 1;
     const source = String(body.source_code ?? '');
     const stdin = String(body.stdin ?? '');
     const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? stdin)
@@ -1085,6 +1090,27 @@ async function run() {
       const listed = (await view.json()).submissions;
       assert.deepEqual(listed.map((submission) => submission.rank), [1, null]);
       assert.equal(listed[0].attempts.length, 2);
+    });
+
+    await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
+      const problemId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('problems').insertOne({
+        _id: problemId, title: 'Parallel grading', description: 'Echo input.', difficulty: 'Easy', status: 'open',
+        problemType: 'class_assignment', problemFormat: 'coding', gradingMode: 'stdin_stdout', language: 'python',
+        enabledLanguages: ['python'], collegeId: 'COLLEGE_TEST', shareCode: 'PARALE23',
+        testCases: Array.from({ length: 8 }, (_, index) => ({ input: 'case-' + index, expectedOutput: 'case-' + index, hidden: index > 1 })),
+        variants: [], requiredSkills: [], postedBy: new mongoose.Types.ObjectId(mentorId), postedByRole: 'mentor', createdAt: new Date(),
+      });
+      await unlockFor(problemId.toString(), 'PARALE23');
+      judge0Load.peak = 0;
+      const response = await submitAs(problemId.toString(), '# PASS_ALL');
+      assert.equal(response.status, 201);
+      const body = await response.json();
+      assert.equal(body.passedCases, 8);
+      assert.ok(judge0Load.peak > 1, 'test cases should run in parallel (peak ' + judge0Load.peak + ')');
+      assert.ok(judge0Load.peak <= 4, 'parallelism must stay within the default limit (peak ' + judge0Load.peak + ')');
+      const stored = await storedSubmission(problemId.toString());
+      assert.deepEqual(stored.testResults.map((result) => result.input), Array.from({ length: 8 }, (_, index) => 'case-' + index));
     });
 
     await probe('login-heavy sequence stays below 429 unless login limiter is explicitly enforced', async () => {

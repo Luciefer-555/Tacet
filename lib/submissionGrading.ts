@@ -3,7 +3,8 @@ import mongoose from 'mongoose';
 import Problem, { ProblemDocument } from '@/models/problem';
 import Submission from '@/models/submission';
 import TestSession, { ITestSession } from '@/models/testSession';
-import { executeSnippet } from '@/lib/codeExecutor';
+import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
+import { mapWithConcurrency } from '@/lib/concurrency';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
@@ -53,7 +54,7 @@ export async function gradeAndCreateCodingSubmission({
   const problemId = problem._id.toString();
 
   // Run code against test cases
-  const testResults: Array<{
+  type GradedCase = {
     input: string;
     expectedOutput: string;
     actualOutput: string;
@@ -61,50 +62,44 @@ export async function gradeAndCreateCodingSubmission({
     hidden: boolean;
     time: number | null;
     memory: number | null;
-  }> = [];
+  };
 
   const isFunctionSignature = problem.gradingMode === 'function_signature';
+  const concurrency = judge0MaxConcurrency(process.env);
 
-  if (isFunctionSignature) {
-    for (const tc of problem.functionTestCases || []) {
-      const harnessCode = buildJavaHarness({
-        functionName: problem.functionName,
-        parameters: problem.parameters || [],
-        returnType: problem.returnType,
-        studentCode: submittedCode,
-        testCaseInputsJson: JSON.stringify(tc.inputs),
+  // Test cases run in parallel, bounded so one submission cannot flood Judge0; order is preserved.
+  const testResults: GradedCase[] = isFunctionSignature
+    ? await mapWithConcurrency(problem.functionTestCases || [], concurrency, async (tc: any) => {
+        const harnessCode = buildJavaHarness({
+          functionName: problem.functionName,
+          parameters: problem.parameters || [],
+          returnType: problem.returnType,
+          studentCode: submittedCode,
+          testCaseInputsJson: JSON.stringify(tc.inputs),
+        });
+        const execRes = await executeSnippet('java', harnessCode, '');
+        return {
+          input: JSON.stringify(tc.inputs),
+          expectedOutput: JSON.stringify(tc.expectedOutput),
+          actualOutput: execRes.output,
+          passed: compareFunctionOutput(problem.returnType, execRes.output, tc.expectedOutput),
+          hidden: tc.hidden ?? false,
+          time: execRes.time,
+          memory: execRes.memory,
+        };
+      })
+    : await mapWithConcurrency(problem.testCases || [], concurrency, async (tc: any) => {
+        const execRes = await executeSnippet(submittedLanguage, submittedCode, tc.input ?? '');
+        return {
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          actualOutput: execRes.output,
+          passed: execRes.output === (tc.expectedOutput ?? '').trimEnd(),
+          hidden: tc.hidden ?? false,
+          time: execRes.time,
+          memory: execRes.memory,
+        };
       });
-
-      const execRes = await executeSnippet('java', harnessCode, '');
-      const passed = compareFunctionOutput(problem.returnType, execRes.output, tc.expectedOutput);
-
-      testResults.push({
-        input: JSON.stringify(tc.inputs),
-        expectedOutput: JSON.stringify(tc.expectedOutput),
-        actualOutput: execRes.output,
-        passed,
-        hidden: tc.hidden ?? false,
-        time: execRes.time,
-        memory: execRes.memory,
-      });
-    }
-  } else {
-    for (const tc of problem.testCases || []) {
-      const execRes = await executeSnippet(submittedLanguage, submittedCode, tc.input ?? '');
-      const actualOutput = execRes.output;
-      const passed = actualOutput === (tc.expectedOutput ?? '').trimEnd();
-
-      testResults.push({
-        input: tc.input,
-        expectedOutput: tc.expectedOutput,
-        actualOutput,
-        passed,
-        hidden: tc.hidden ?? false,
-        time: execRes.time,
-        memory: execRes.memory,
-      });
-    }
-  }
 
   const totalCases = testResults.length;
   const passedCases = testResults.filter((r) => r.passed).length;

@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { executeSnippet } from '@/lib/codeExecutor';
+import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
+import { mapWithConcurrency } from '@/lib/concurrency';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
@@ -105,38 +106,38 @@ export async function POST(req: Request) {
       harnessSource?: string;
     }> = [];
 
-    for (const tc of visibleCases) {
-      let harnessCode: string;
-      try {
-        harnessCode = buildJavaHarness({
-          functionName: (problem as any).functionName,
-          parameters: (problem as any).parameters || [],
-          returnType: (problem as any).returnType,
-          studentCode: code,
-          testCaseInputsJson: JSON.stringify(tc.inputs),
-        });
-      } catch (err: any) {
-        return NextResponse.json(
-          { success: false, error: `Harness generation failed: ${err.message}` },
-          { status: 400 }
-        );
-      }
+    let harnesses: string[];
+    try {
+      harnesses = visibleCases.map((tc: any) => buildJavaHarness({
+        functionName: (problem as any).functionName,
+        parameters: (problem as any).parameters || [],
+        returnType: (problem as any).returnType,
+        studentCode: code,
+        testCaseInputsJson: JSON.stringify(tc.inputs),
+      }));
+    } catch (err: any) {
+      return NextResponse.json(
+        { success: false, error: `Harness generation failed: ${err.message}` },
+        { status: 400 }
+      );
+    }
 
+    results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any, index) => {
+      const harnessCode = harnesses[index];
       try {
         const execRes = await executeSnippet('java', harnessCode, '');
-        const passed = compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput);
-        results.push({
+        return {
           inputs: tc.inputs,
           expectedOutput: tc.expectedOutput,
           actualOutput: execRes.output,
           stderr: execRes.stderr,
-          passed,
+          passed: compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput),
           time: execRes.time,
           memory: execRes.memory,
           harnessSource: harnessCode, // Included for inspection / verification
-        });
+        };
       } catch (err: any) {
-        results.push({
+        return {
           inputs: tc.inputs,
           expectedOutput: tc.expectedOutput,
           actualOutput: `Execution error: ${err.message}`,
@@ -145,9 +146,9 @@ export async function POST(req: Request) {
           time: null,
           memory: null,
           harnessSource: harnessCode,
-        });
+        };
       }
-    }
+    }));
 
     // Do NOT write anything to MongoDB! Computed live only.
     const passedCases = results.filter((r) => r.passed).length;
@@ -173,21 +174,20 @@ export async function POST(req: Request) {
       memory: number | null;
     }> = [];
 
-    for (const tc of visibleCases) {
+    results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any) => {
       try {
         const execRes = await executeSnippet(language, code, tc.input ?? '');
-        const passed = execRes.output === (tc.expectedOutput ?? '').trimEnd();
-        results.push({
+        return {
           input: tc.input,
           expectedOutput: tc.expectedOutput,
           actualOutput: execRes.output,
           stderr: execRes.stderr,
-          passed,
+          passed: execRes.output === (tc.expectedOutput ?? '').trimEnd(),
           time: execRes.time,
           memory: execRes.memory,
-        });
+        };
       } catch (err: any) {
-        results.push({
+        return {
           input: tc.input,
           expectedOutput: tc.expectedOutput,
           actualOutput: `Execution error: ${err.message}`,
@@ -195,9 +195,9 @@ export async function POST(req: Request) {
           passed: false,
           time: null,
           memory: null,
-        });
+        };
       }
-    }
+    }));
 
     // Do NOT write anything to MongoDB!
     const passedCases = results.filter((r) => r.passed).length;
