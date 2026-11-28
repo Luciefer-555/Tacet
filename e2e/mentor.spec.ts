@@ -482,6 +482,18 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('E2E student B', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'coding-submission-visible');
 
+      await page.getByRole('button', { name: 'Details', exact: true }).click();
+      await expect(page.getByRole('button', { name: /^Attempt 1 · \d+% · best$/ })).toBeVisible();
+      await expect(page.getByRole('table', { name: 'Test results for attempt 1' }).getByText(/^(Passed|Failed)$/).first()).toBeVisible();
+      await expect(page.getByLabel('Code for attempt 1')).toContainText('print(sum(map(int, input().split())))');
+      await testConnection!.collection('submissions').updateOne(
+        { problemId: new mongoose.Types.ObjectId(codingProblemId) },
+        { $set: { rankStale: true } },
+      );
+      await action(page, 'assignment-list-refreshed-after-stale', () => page.getByRole('button', { name: 'Refresh', exact: true }).click());
+      await expect(page.getByText(/^Re-rank needed: 1 student/)).toBeVisible();
+      await shot(page, 'mentor', 'coding-submission-details-and-rerank');
+
       const codingProblemCard = page.getByTestId('mentor-problem-card').filter({
         has: page.getByRole('heading', { level: 3, name: codingTitle, exact: true }),
       });

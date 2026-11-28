@@ -48,6 +48,7 @@ import { python } from "@codemirror/lang-python"
 import { java } from "@codemirror/lang-java"
 import { MentorClassesSection } from "@/components/classes-hub"
 import { TimedTestController } from "@/components/timed-test-controller"
+import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
 
@@ -79,8 +80,11 @@ type Submission = {
   correctnessGatePassed?: boolean
   testResults?: TestResult[]
   submittedAt: string
-  rank?: number
+  rank?: number | null
   flags?: string[]
+  aiFlags?: string[]
+  rankStale?: boolean
+  attempts?: ReviewAttempt[]
   studentId?: { username?: string; email?: string; collegeName?: string } | string
   autoPromoted?: boolean
   autoPromotionReason?: string
@@ -2581,6 +2585,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [ranking, setRanking] = useState(false)
   const [rankStatus, setRankStatus] = useState<{ kind: "error" | "success" | "info"; message: string } | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
 
   useEffect(() => {
     loadSubmissions()
@@ -2597,10 +2602,8 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
         throw new Error(json.error ?? "Failed to load submissions.")
       }
       const json = await res.json()
-      const sorted = [...(json.submissions ?? [])].sort(
-        (a: Submission, b: Submission) => (b.aiScore ?? -1) - (a.aiScore ?? -1)
-      )
-      setSubmissions(sorted)
+      // The server returns ranked order: pass rate, then AI score, then earliest.
+      setSubmissions(json.submissions ?? [])
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : "Unknown error")
     } finally {
@@ -2649,6 +2652,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   return (
     <div className="pt-3 space-y-4">
       {rankStatus && <StatusBanner kind={rankStatus.kind}>{rankStatus.message}</StatusBanner>}
+      {submissions.some((sub) => sub.rankStale) && (
+        <StatusBanner kind="warning">Re-rank needed: {submissions.filter((sub) => sub.rankStale).length} student(s) improved after ranking. Click Rank submissions to update AI scores.</StatusBanner>
+      )}
 
       <div className="flex items-center justify-between">
         <p className="text-xs text-[#78716C] font-sans">{submissions.length} submission(s)</p>
@@ -2670,19 +2676,20 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
         </div>
       ) : (
         <div className="space-y-2">
-          {submissions.map((sub, idx) => {
+          {submissions.map((sub) => {
             const studentName =
               typeof sub.studentId === "object" && sub.studentId?.username
                 ? sub.studentId.username
                 : "Student"
-            const gateFailed = sub.correctnessGatePassed === false
+            const unranked = sub.language != null && (sub.correctnessScore ?? 0) === 0
+            const flags = sub.aiFlags?.length ? sub.aiFlags : sub.flags
             return (
-              <div key={sub._id} className={`rounded-xl border px-4 py-3 shadow-xs ${gateFailed ? "border-red-200 bg-red-50/30 opacity-80" : "border-[#E8E2D9] bg-white"}`}>
+              <div key={sub._id} className={`rounded-xl border px-4 py-3 shadow-xs ${unranked ? "border-red-200 bg-red-50/30" : "border-[#E8E2D9] bg-white"}`}>
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      {sub.status === "scored" && (
-                        <span className="text-xs text-[#78716C] font-sans font-bold">#{idx + 1}</span>
+                      {sub.rank != null && (
+                        <span className="text-xs text-[#78716C] font-sans font-bold">#{sub.rank}</span>
                       )}
                       <p className="text-sm font-medium text-[#1A1A1A] font-sans truncate">{studentName}</p>
                       {sub.fileType && (
@@ -2719,18 +2726,34 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                 {sub.aiRationale && (
                   <p className="mt-2 text-xs text-[#78716C] font-sans line-clamp-2">{sub.aiRationale}</p>
                 )}
-                {gateFailed && (
-                  <p className="mt-1 text-xs text-red-600 font-sans">Did not pass correctness gate — excluded from ranking</p>
+                {unranked && (
+                  <p className="mt-1 text-xs text-red-600 font-sans">No tests passed — not ranked</p>
                 )}
-                {sub.flags && sub.flags.length > 0 && (
+                {sub.rankStale && (
+                  <p className="mt-1 text-xs text-amber-700 font-sans">Improved after ranking — re-rank needed</p>
+                )}
+                {flags && flags.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {sub.flags.map((flag) => (
+                    {flags.map((flag) => (
                       <Badge key={flag} className="text-xs border border-amber-200 bg-amber-50 text-amber-800">
                         {flag}
                       </Badge>
                     ))}
                   </div>
                 )}
+                {sub.language != null && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-expanded={expandedId === sub._id}
+                    onClick={() => setExpandedId(expandedId === sub._id ? null : sub._id)}
+                    className="mt-2 text-xs"
+                  >
+                    {expandedId === sub._id ? "Hide details" : "Details"}
+                  </Button>
+                )}
+                {expandedId === sub._id && <SubmissionReview submission={sub} />}
               </div>
             )
           })}
