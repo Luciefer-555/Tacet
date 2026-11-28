@@ -3,7 +3,8 @@ import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
+import { canUseDbProblem, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
+import { checkClassMembership } from '@/lib/accessUtils';
 
 export const runtime = 'nodejs';
 
@@ -17,7 +18,7 @@ export async function GET(
   const { problemId } = await params;
   if (!Types.ObjectId.isValid(problemId)) return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
   await connectToDatabase();
-  const problem = await DbProblem.findById(problemId).select('dbType schemaDefinition').lean() as { _id: Types.ObjectId; dbType: 'sql' | 'mongodb'; schemaDefinition: string } | null;
+  const problem = await DbProblem.findById(problemId).select(`dbType schemaDefinition ${DB_PROBLEM_ACCESS_FIELDS}`).lean() as any;
   if (!problem) return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
 
   // Access check
@@ -30,22 +31,7 @@ export async function GET(
     emailVerificationLegacy: session.emailVerificationLegacy,
   };
 
-  const accessProblem: AccessProblem = {
-    _id: problem._id.toString(),
-    problemType: 'company',
-    visibility: 'restricted',
-    companyId: undefined,
-    collegeId: undefined,
-    collegeIds: undefined,
-    postedBy: undefined,
-    postedByRole: undefined,
-    classId: undefined,
-    shareCode: undefined,
-    shareRevokedAt: undefined,
-    shareExpiresAt: undefined,
-  };
-
-  const accessResult = canViewProblem(user, accessProblem);
+  const accessResult = await canUseDbProblem(user, toAccessProblem(problem), checkClassMembership);
   if (!accessResult.allowed) {
     const status = accessResult.status ?? 404;
     const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };

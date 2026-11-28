@@ -279,3 +279,42 @@ export function canViewLeaderboard(user: AccessUser, problem: AccessProblem): Ac
   // Same rules as viewing the problem
   return canViewProblem(user, problem);
 }
+/** Build the access view of a stored problem (Problem or DbProblem document) from its real fields. */
+export function toAccessProblem(doc: Record<string, any>): AccessProblem {
+  return {
+    _id: String(doc._id),
+    problemType: doc.problemType,
+    visibility: doc.visibility,
+    companyId: doc.companyId,
+    collegeId: doc.collegeId?.toString(),
+    collegeIds: doc.collegeIds,
+    postedBy: doc.postedBy?.toString(),
+    postedByRole: doc.postedByRole,
+    classId: doc.classId?.toString(),
+    shareCode: doc.shareCode,
+    shareRevokedAt: doc.shareRevokedAt,
+    shareExpiresAt: doc.shareExpiresAt,
+  };
+}
+
+/** Database problem fields every DB access check needs (pass to .select()). */
+export const DB_PROBLEM_ACCESS_FIELDS = 'problemType visibility companyId collegeId collegeIds postedBy postedByRole classId status';
+
+/**
+ * Database (SQL/Mongo) problems have no share codes: students may use one when the
+ * view rule allows it (college targeting, see canViewProblem) and, for a class
+ * problem, they are an approved member of that class. Denials are a generic 404.
+ */
+export async function canUseDbProblem(
+  user: AccessUser,
+  problem: AccessProblem,
+  checkClassMembership: (classId: Types.ObjectId | string, studentId: string) => Promise<boolean>,
+): Promise<AccessResult> {
+  const view = canViewProblem(user, problem);
+  if (!view.allowed) return view;
+  if (user.role === 'student' && problem.classId &&
+      !await checkClassMembership(problem.classId, user.userId.toString())) {
+    return { allowed: false, status: 404, reason: 'not_class_member' };
+  }
+  return { allowed: true };
+}

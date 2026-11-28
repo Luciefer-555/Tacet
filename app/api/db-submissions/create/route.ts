@@ -7,8 +7,8 @@ import DbProblem from '@/models/dbProblem';
 import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { gradeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
-import { canSubmitToProblem, AccessUser, AccessProblem } from '@/lib/access';
-import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { canUseDbProblem, toAccessProblem, type AccessUser } from '@/lib/access';
+import { checkClassMembership } from '@/lib/accessUtils';
 
 export const runtime = 'nodejs';
 
@@ -54,11 +54,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
   }
 
-  if (problem.status !== 'open') {
-    return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
-  }
-
-  // Access check using canSubmitToProblem
+  // Access first, so an inaccessible problem's status is never revealed.
   const user: AccessUser = {
     userId: session.userId,
     role: session.role,
@@ -67,27 +63,13 @@ export async function POST(req: Request) {
     emailVerified: session.emailVerified,
     emailVerificationLegacy: session.emailVerificationLegacy,
   };
+  const access = await canUseDbProblem(user, toAccessProblem(problem), checkClassMembership);
+  if (!access.allowed) {
+    return NextResponse.json(access.body ?? { success: false, error: 'Database problem not found.' }, { status: access.status ?? 404 });
+  }
 
-  const accessProblem: AccessProblem = {
-    _id: problem._id.toString(),
-    problemType: problem.problemType,
-    visibility: problem.visibility,
-    companyId: problem.companyId,
-    collegeId: problem.collegeId?.toString(),
-    collegeIds: problem.collegeIds,
-    postedBy: problem.postedBy?.toString(),
-    postedByRole: problem.postedByRole,
-    classId: problem.classId?.toString(),
-    shareCode: problem.shareCode,
-    shareRevokedAt: problem.shareRevokedAt,
-    shareExpiresAt: problem.shareExpiresAt,
-  };
-
-  const submitResult = await canSubmitToProblem(user, accessProblem, checkClassMembership, checkShareUnlock);
-  if (!submitResult.allowed) {
-    const status = submitResult.status ?? 404;
-    const body = submitResult.body ?? { success: false, error: 'Database problem not found.' };
-    return NextResponse.json(body, { status });
+  if (problem.status !== 'open') {
+    return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
   }
 
   // Prevent duplicate submissions by the same student
