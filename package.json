@@ -58,7 +58,7 @@
     "@react-three/rapier": "^2.2.0",
     "@tailwindcss/postcss": "^4.1.17",
     "@tiptap/extension-character-count": "^3.32.0",
-    "@tiptap/extension-highlight": "^3.32.0",
+    "@tiptap/extension-highlight": "^3.35.0",
     "@tiptap/react": "^3.32.0",
     "@tiptap/starter-kit": "^3.32.0",
     "@types/cheerio": "^0.22.35",
