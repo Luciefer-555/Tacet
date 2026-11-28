@@ -114,3 +114,19 @@ test('revoked links block new and existing share access while expiry blocks only
   assert.equal(canAccessProblem({ unlocked: true, shareCode: 'NEWA2345', unlockedShareCode: 'OLDA2345' }), false);
   assert.equal(canAccessProblem({ classMember: true, revoked: true }), true);
 });
+
+test('rank writes apply only to the attempt that was sent and never overwrite a scored submission', async () => {
+  const { buildRankWrites, rankingEligibility } = await import('../lib/rankingResultPolicy.ts');
+  const sentAt = new Date('2026-11-01T00:00:00Z');
+  const writes = buildRankWrites('650000000000000000000001', [
+    { submissionId: '650000000000000000000002', finalScore: 80, rationale: 'r', flags: ['f'] },
+    { submissionId: '650000000000000000000003', finalScore: 70, rationale: 'r', flags: [] },
+  ], [{ submissionId: '650000000000000000000002', submittedAt: sentAt }]);
+  assert.equal(writes.length, 1, 'results for submissions outside the snapshot are ignored');
+  const { filter, update } = writes[0].updateOne;
+  assert.deepEqual(filter.status, { $ne: 'scored' });
+  assert.equal(filter.submittedAt.getTime(), sentAt.getTime());
+  assert.deepEqual(update.$set, { aiScore: 80, aiRationale: 'r', aiFlags: ['f'], rankStale: false, status: 'scored' });
+  assert.deepEqual(rankingEligibility(true), { correctnessScore: { $gt: 0 }, status: { $in: ['submitted', 'failed_gate'] } });
+  assert.deepEqual(rankingEligibility(false), { status: 'submitted' });
+});

@@ -494,6 +494,20 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText(/^Re-rank needed: 1 student/)).toBeVisible();
       await shot(page, 'mentor', 'coding-submission-details-and-rerank');
 
+      // Make the fixture rankable (it fails the UI-authored test case), then rank in the background.
+      await testConnection!.collection('submissions').updateOne(
+        { problemId: new mongoose.Types.ObjectId(codingProblemId) },
+        { $set: { correctnessScore: 0.5, status: 'submitted' } },
+      );
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+      const rankStart = page.waitForResponse((response) => response.url().endsWith(`/api/submissions/rank/${codingProblemId}`) && response.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Rank submissions', exact: true }).click();
+      expect((await rankStart).status()).toBe(202);
+      await expect(page.getByRole('button', { name: 'Ranking in background…', exact: true })).toBeVisible();
+      await expect(page.getByText('Ranked 1 submission(s). Scores updated.', { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText('#1', { exact: true })).toBeVisible();
+      await shot(page, 'mentor', 'coding-submission-ranked-in-background');
+
       const codingProblemCard = page.getByTestId('mentor-problem-card').filter({
         has: page.getByRole('heading', { level: 3, name: codingTitle, exact: true }),
       });

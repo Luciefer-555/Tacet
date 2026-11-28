@@ -166,7 +166,8 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | POST | `/api/submissions/create` | yes | ClassMembership, Problem, Submission, TestSession |
 | GET | `/api/submissions/for-problem/[problemId]` | yes | Problem, Submission, User |
 | GET | `/api/submissions/mine` | yes | Submission |
-| POST | `/api/submissions/rank/[problemId]` | yes | Problem, Submission |
+| POST | `/api/submissions/rank/[problemId]` | yes | Problem, RankJob, Submission (starts or joins a background ranking job; 202) |
+| GET | `/api/submissions/rank/[problemId]?jobId=` | yes | Problem, RankJob, Submission (job status; polling applies finished results) |
 | POST | `/api/submissions/run` | yes | Problem |
 | POST | `/api/test-sessions/auto-promote` | yes | TestSession |
 | PATCH | `/api/test-sessions/draft` | yes | TestSession |
@@ -203,7 +204,8 @@ The authenticated shell is a client-side page switcher in `app/page.tsx`. Studen
 | Endpoint | Purpose |
 |---|---|
 | `/extract-document` | Sand Flea: PDF/PPTX/DOCX/image → text |
-| ranking endpoint | Seashell scoring. Path `UNVERIFIED` |
+| `/rank` | Seashell scoring, synchronous (kept for compatibility) |
+| `/rank-jobs` (POST), `/rank-jobs/{id}` (GET) | Same Seashell scoring as a background job. Jobs live in process memory; after a restart the app marks an unknown job failed and the reviewer ranks again |
 | variant-generation endpoint | Shellfish. Path `UNVERIFIED` |
 
 ## 7. Grading pipelines
@@ -302,7 +304,7 @@ Test account used in scripts: `syncin@TESTSTUDENT1` (password lives in scripts; 
 ## 12. What to revisit as it grows
 
 1. Self-hosted Judge0 and queueing for grading bursts.
-2. Background jobs (ranking, auto-promotion, email) instead of request-time work.
+2. Background jobs (auto-promotion, email) instead of request-time work. Ranking already runs as a background job; a durable queue would survive ranking-service restarts.
 3. Isolating query-grading databases.
 4. Multi-tenant boundaries per college once more than one college is onboarded.
 5. Observability: structured logs, error tracking, per-agent latency and cost.

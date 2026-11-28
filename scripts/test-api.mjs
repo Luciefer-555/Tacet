@@ -42,6 +42,7 @@ let defaultLoginIpSequence = 0;
 let fakeJudge0;
 const judge0Requests = [];
 const rankingRequests = [];
+const fakeRankJobs = new Map();
 const judge0Load = { inFlight: 0, peak: 0 };
 const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
 
@@ -54,16 +55,20 @@ async function startFakeJudge0() {
     const chunks = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
-    if (request.url === '/rank') {
-      const authorized = request.headers['x-ranking-service-secret'] === 'test-only-ranking-secret';
-      rankingRequests.push(body);
-      response.writeHead(authorized ? 200 : 401, { 'content-type': 'application/json' });
-      response.end(JSON.stringify(authorized ? {
-        results: (body.submissions ?? []).map((submission, index) => ({
+    if (request.url.startsWith('/rank-jobs')) {
+      const send = (status, payload) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(payload)); };
+      if (request.headers['x-ranking-service-secret'] !== 'test-only-ranking-secret') return send(401, { error: 'Invalid ranking service secret.' });
+      if (request.method === 'POST') {
+        rankingRequests.push(body);
+        const jobId = `fake-job-${fakeRankJobs.size + 1}`;
+        fakeRankJobs.set(jobId, (body.submissions ?? []).map((submission, index) => ({
           submissionId: submission.id, finalScore: 80 - index, rationale: 'Fake ranking rationale.', flags: ['fake-flag'],
-        })),
-      } : { error: 'Invalid ranking service secret.' }));
-      return;
+        })));
+        return send(202, { jobId, status: 'running' });
+      }
+      const jobId = decodeURIComponent(request.url.slice('/rank-jobs/'.length));
+      if (!fakeRankJobs.has(jobId)) return send(404, { detail: 'Unknown ranking job.' });
+      return send(200, { jobId, status: 'done', results: fakeRankJobs.get(jobId) });
     }
     judge0Requests.push(body);
     judge0Load.inFlight += 1;
@@ -1076,7 +1081,11 @@ async function run() {
       assert.equal((await submitAs(problemId, '# PASS_VISIBLE')).status, 201);
       rankingRequests.length = 0;
       const rank = await fetch(apiOrigin + '/api/submissions/rank/' + problemId, { method: 'POST', headers: { Cookie: mentorCookie } });
-      assert.equal(rank.status, 200, 'rank returned HTTP ' + rank.status);
+      assert.equal(rank.status, 202, 'rank returned HTTP ' + rank.status);
+      const { job } = await rank.json();
+      assert.equal(job.status, 'running');
+      const polled = await fetch(apiOrigin + '/api/submissions/rank/' + problemId + '?jobId=' + job.jobId, { headers: { Cookie: mentorCookie } });
+      assert.equal((await polled.json()).job.status, 'done');
       assert.equal(rankingRequests[0]?.submissions?.length, 1, 'only the partial pass is sent for ranking');
       let stored = await storedSubmission(problemId);
       assert.equal(stored.status, 'scored');
@@ -1090,6 +1099,34 @@ async function run() {
       const listed = (await view.json()).submissions;
       assert.deepEqual(listed.map((submission) => submission.rank), [1, null]);
       assert.equal(listed[0].attempts.length, 2);
+    });
+
+    await probe('ranking runs as one background job per problem, survives a service restart as failed, and stays owner-only', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RANKJQB2' });
+      await unlockFor(problemId, 'RANKJQB2');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const rankUrl = apiOrigin + '/api/submissions/rank/' + problemId;
+      const first = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      const second = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(first.status, 202);
+      assert.equal(second.status, 202);
+      const firstJob = (await first.json()).job;
+      assert.equal((await second.json()).job.jobId, firstJob.jobId, 'a second Rank click joins the running job');
+      assert.equal(await seedConnection.db.collection('rankjobs').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 1);
+      const peer = await fetch(rankUrl + '?jobId=' + firstJob.jobId, { headers: { Cookie: otherMentorCookie } });
+      assert.equal(peer.status, 404, 'another mentor cannot read the job');
+      fakeRankJobs.clear(); // the ranking service restarted and lost the job
+      const interrupted = await (await fetch(rankUrl, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(interrupted.job.status, 'failed');
+      assert.equal(interrupted.job.error, 'Ranking was interrupted. Run it again.');
+      const retry = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(retry.status, 202);
+      const retryJob = (await retry.json()).job;
+      assert.notEqual(retryJob.jobId, firstJob.jobId);
+      const done = await (await fetch(rankUrl + '?jobId=' + retryJob.jobId, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(done.job.status, 'done');
+      assert.equal(done.job.rankedCount, 1);
+      assert.equal((await storedSubmission(problemId)).status, 'scored');
     });
 
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {

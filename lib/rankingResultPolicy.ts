@@ -1,3 +1,5 @@
+import { Types } from 'mongoose';
+
 export interface TrustedRankingResult {
   submissionId: string;
   finalScore: number;
@@ -23,4 +25,58 @@ export function filterRankingResults(results: unknown, eligibleIds: Iterable<str
         : [],
     }))
     .sort((a, b) => b.finalScore - a.finalScore);
+}
+
+/** Coding: best attempt passes at least one test and is unscored (or stale). Open-ended: unscored. */
+export function rankingEligibility(isCoding: boolean) {
+  return isCoding
+    ? { correctnessScore: { $gt: 0 }, status: { $in: ['submitted', 'failed_gate'] } }
+    : { status: 'submitted' };
+}
+
+export type RankSnapshotEntry = { submissionId: string | Types.ObjectId; submittedAt: Date | string };
+
+/**
+ * One guarded update per ranked submission. A result applies only if the
+ * submission still holds the best attempt that was sent for ranking and is not
+ * already scored, so a better resubmit during ranking keeps its unscored state.
+ */
+export function buildRankWrites(problemId: string, results: TrustedRankingResult[], snapshot: RankSnapshotEntry[]) {
+  const sentAt = new Map(snapshot.map((entry) => [String(entry.submissionId), new Date(entry.submittedAt)]));
+  return results
+    .filter((result) => sentAt.has(result.submissionId))
+    .map((result) => ({
+      updateOne: {
+        filter: {
+          _id: new Types.ObjectId(result.submissionId),
+          problemId: new Types.ObjectId(problemId),
+          status: { $ne: 'scored' },
+          submittedAt: sentAt.get(result.submissionId),
+        },
+        update: {
+          $set: {
+            aiScore: result.finalScore,
+            aiRationale: result.rationale,
+            aiFlags: result.flags,
+            rankStale: false,
+            status: 'scored',
+          },
+        },
+      },
+    }));
+}
+
+export function publicRankJob(job: {
+  _id: unknown; status: string; rankedCount?: number | null; error?: string | null;
+  createdAt?: Date | string; finishedAt?: Date | string | null; snapshot?: unknown[];
+}) {
+  return {
+    jobId: String(job._id),
+    status: job.status,
+    submissionCount: job.snapshot?.length ?? 0,
+    rankedCount: job.rankedCount ?? 0,
+    error: job.error ?? null,
+    createdAt: job.createdAt,
+    finishedAt: job.finishedAt ?? null,
+  };
 }

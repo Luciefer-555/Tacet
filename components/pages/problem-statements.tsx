@@ -2586,9 +2586,16 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [ranking, setRanking] = useState(false)
   const [rankStatus, setRankStatus] = useState<{ kind: "error" | "success" | "info"; message: string } | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const pollRef = useRef<{ cancelled: boolean } | null>(null)
 
   useEffect(() => {
     loadSubmissions()
+    // Resume polling if a ranking job is still running for this problem.
+    void fetch(`/api/submissions/rank/${problemId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => { if (json?.job?.status === "running") void pollRankJob(json.job.jobId) })
+      .catch(() => {})
+    return () => { if (pollRef.current) pollRef.current.cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [problemId])
 
@@ -2611,28 +2618,53 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     }
   }
 
+  // Ranking runs in the background on the server; poll its status until it finishes.
+  async function pollRankJob(jobId: string) {
+    if (pollRef.current) pollRef.current.cancelled = true
+    const token = { cancelled: false }
+    pollRef.current = token
+    setRanking(true)
+    try {
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+        if (token.cancelled) return
+        const res = await fetch(`/api/submissions/rank/${problemId}?jobId=${encodeURIComponent(jobId)}`)
+        const json = await res.json().catch(() => ({}))
+        if (token.cancelled) return
+        if (!res.ok) throw new Error(json.error ?? "Could not read ranking status.")
+        const job = json.job
+        if (job?.status === "running") {
+          setRankStatus({ kind: "info", message: `Ranking ${job.submissionCount} submission(s) in the background. You can leave this page; results appear when it finishes.` })
+          continue
+        }
+        if (job?.status === "failed") throw new Error(job.error ?? "Ranking failed. Please try again.")
+        setRankStatus({ kind: "success", message: `Ranked ${job?.rankedCount ?? 0} submission(s). Scores updated.` })
+        await loadSubmissions()
+        return
+      }
+    } catch (err) {
+      setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Ranking failed. Please try again." })
+    } finally {
+      if (!token.cancelled) setRanking(false)
+    }
+  }
+
   async function handleRank() {
     setRankStatus(null)
     setRanking(true)
     try {
       const res = await fetch(`/api/submissions/rank/${problemId}`, { method: "POST" })
       const json = await res.json().catch(() => ({}))
-
-      if (!res.ok) {
-        throw new Error(json.error ?? "Ranking failed.")
+      if (!res.ok) throw new Error(json.error ?? "Ranking failed.")
+      if (!json.job) {
+        setRankStatus({ kind: "info", message: json.message ?? "No unscored submissions to rank." })
+        setRanking(false)
+        return
       }
-      if (json.ranked?.length === 0) {
-        setRankStatus({ kind: "info", message: "No unscored submissions to rank." })
-      } else {
-        setRankStatus({ kind: "success", message: `Ranked ${json.ranked.length} submission(s). Scores updated!` })
-        await loadSubmissions()
-      }
+      setRankStatus({ kind: "info", message: `Ranking ${json.job.submissionCount} submission(s) in the background. You can leave this page; results appear when it finishes.` })
+      void pollRankJob(json.job.jobId)
     } catch (err) {
-      setRankStatus({
-        kind: "error",
-        message: err instanceof Error ? err.message : "Ranking failed. Please try again.",
-      })
-    } finally {
+      setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Ranking failed. Please try again." })
       setRanking(false)
     }
   }
@@ -2665,7 +2697,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
           className="rounded-full bg-black text-white hover:bg-zinc-800 disabled:opacity-60 text-xs px-4"
         >
           <Trophy className="h-3.5 w-3.5 mr-1.5" />
-          {ranking ? "Ranking… this may take a moment" : "Rank submissions"}
+          {ranking ? "Ranking in background…" : "Rank submissions"}
         </Button>
       </div>
 

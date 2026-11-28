@@ -9,7 +9,10 @@ import json
 import sqlite3
 import hmac
 import os
-from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
+import threading
+import time
+import uuid
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import List, Optional, Any
 from agents import score_submission, generate_variants, generate_and_verify_test_cases
@@ -57,8 +60,7 @@ class RankRequest(BaseModel):
     submissions: List[Submission]
 
 
-@app.post("/rank")
-def rank(req: RankRequest):
+def _score_batch(req: RankRequest) -> list:
     results = []
     all_submissions = [s.dict() for s in req.submissions]
 
@@ -72,7 +74,65 @@ def rank(req: RankRequest):
             "flags": score_result.get("flags", []),
         })
 
-    return {"results": results}
+    return results
+
+
+@app.post("/rank")
+def rank(req: RankRequest):
+    return {"results": _score_batch(req)}
+
+
+# Background ranking jobs. A batch can take minutes (one agent conversation per
+# submission), longer than an app request may stay open, so the app starts a job
+# and polls it. Jobs live in process memory: after a restart an unknown job id
+# returns 404 and the app asks the reviewer to rank again.
+RANK_JOBS: dict = {}
+_RANK_JOBS_LOCK = threading.Lock()
+RANK_JOB_TTL_SECONDS = 6 * 60 * 60
+
+
+def _prune_rank_jobs(now: float) -> None:
+    expired = [job_id for job_id, job in RANK_JOBS.items() if now - job["createdAt"] > RANK_JOB_TTL_SECONDS]
+    for job_id in expired:
+        RANK_JOBS.pop(job_id, None)
+
+
+def _run_rank_job(job_id: str, req: RankRequest) -> None:
+    try:
+        results = _score_batch(req)
+        update = {"status": "done", "results": results}
+    except Exception as error:  # report a generic failure; details stay in the service log
+        print(f"[rank-job] {job_id} failed: {type(error).__name__}", flush=True)
+        update = {"status": "failed", "error": "Ranking failed."}
+    with _RANK_JOBS_LOCK:
+        if job_id in RANK_JOBS:
+            RANK_JOBS[job_id].update(update)
+
+
+@app.post("/rank-jobs", status_code=202)
+def create_rank_job(req: RankRequest, background_tasks: BackgroundTasks):
+    job_id = uuid.uuid4().hex
+    now = time.time()
+    with _RANK_JOBS_LOCK:
+        _prune_rank_jobs(now)
+        RANK_JOBS[job_id] = {"status": "running", "createdAt": now}
+    background_tasks.add_task(_run_rank_job, job_id, req)
+    return {"jobId": job_id, "status": "running"}
+
+
+@app.get("/rank-jobs/{job_id}")
+def get_rank_job(job_id: str):
+    with _RANK_JOBS_LOCK:
+        job = RANK_JOBS.get(job_id)
+        snapshot = dict(job) if job else None
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Unknown ranking job.")
+    body = {"jobId": job_id, "status": snapshot["status"]}
+    if snapshot["status"] == "done":
+        body["results"] = snapshot.get("results", [])
+    if snapshot["status"] == "failed":
+        body["error"] = snapshot.get("error", "Ranking failed.")
+    return body
 
 
 class VariantRequest(BaseModel):

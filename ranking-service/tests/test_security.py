@@ -29,7 +29,7 @@ async def client():
 
 def test_every_service_route_has_the_auth_dependency():
     routes = [route for route in main.app.routes if hasattr(route, "dependant")]
-    assert len(routes) == 7
+    assert len(routes) == 9
     assert all(any(dep.call is main.require_ranking_service_secret for dep in route.dependant.dependencies) for route in routes)
 
 

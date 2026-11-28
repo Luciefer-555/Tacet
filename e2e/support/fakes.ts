@@ -38,6 +38,8 @@ function json(response: ServerResponse, status: number, body: unknown): void {
 }
 
 export function startFakeRankingService(secret: string): Promise<LocalService> {
+  // Background ranking jobs finish immediately; the app sees them on its next poll.
+  const rankJobs = new Map<string, unknown[]>();
   return listen(async (request, response) => {
     if (request.headers['x-ranking-service-secret'] !== secret) {
       json(response, 401, { error: 'Invalid ranking service secret.' });
@@ -45,6 +47,13 @@ export function startFakeRankingService(secret: string): Promise<LocalService> {
     }
 
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (request.method === 'GET' && url.pathname.startsWith('/rank-jobs/')) {
+      const jobId = decodeURIComponent(url.pathname.slice('/rank-jobs/'.length));
+      const results = rankJobs.get(jobId);
+      if (!results) json(response, 404, { detail: 'Unknown ranking job.' });
+      else json(response, 200, { jobId, status: 'done', results });
+      return;
+    }
     if (request.method !== 'POST') {
       json(response, 405, { error: 'Method not allowed.' });
       return;
@@ -78,6 +87,18 @@ export function startFakeRankingService(secret: string): Promise<LocalService> {
           referenceSolution: 'Read two integers and print their sum.',
         } : {}),
       });
+      return;
+    }
+
+    if (url.pathname === '/rank-jobs') {
+      const jobId = `e2e-job-${rankJobs.size + 1}`;
+      rankJobs.set(jobId, (body.submissions ?? []).map((submission: { id: string }, index: number) => ({
+        submissionId: submission.id,
+        finalScore: 90 - index,
+        rationale: 'Strong alignment with the stated criteria and a complete response.',
+        flags: [],
+      })));
+      json(response, 202, { jobId, status: 'running' });
       return;
     }
 
