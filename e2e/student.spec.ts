@@ -252,6 +252,27 @@ test.describe('student journeys', () => {
     await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
   });
 
+  test('mobile language picker sends the selected language to Run', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
+    await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python', 'java'] } });
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.studentB, false);
+      await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+      await page.getByRole('navigation', { name: 'Challenge sections', exact: true }).getByRole('button', { name: 'Editor', exact: true }).click();
+      const picker = page.getByLabel('Language');
+      await picker.selectOption({ label: 'JAVA' });
+      await expect(picker).toHaveValue('java');
+      const runRequest = page.waitForRequest((request) => request.url().endsWith('/api/submissions/run') && request.method() === 'POST');
+      await page.getByRole('button', { name: 'Run', exact: true }).click();
+      expect((await runRequest).postDataJSON().language).toBe('java');
+    } finally {
+      await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python'] } });
+    }
+  });
+
   // Notes link removed from navbar in commit 5a725d0 "docs: prepare security guidance for pilot"
 // Notes feature is parked for pilot; re-enable when Notes returns
 test.skip('student creates and types a plain-text note', async ({ page }) => {
