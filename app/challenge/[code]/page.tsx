@@ -14,7 +14,7 @@ import { verdictLabel } from "@/lib/judgeVerdict"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 
 type Problem = {
-  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number
+  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
 }
@@ -54,6 +54,8 @@ export default function ChallengePage() {
   const [problem, setProblem] = useState<Problem | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [loading, setLoading] = useState(true)
+  // Bumped when a timed test starts, to load the problem the server was withholding.
+  const [reloadKey, setReloadKey] = useState(0)
   const [message, setMessage] = useState("")
   const [language, setLanguage] = useState("python")
   const [source, setSource] = useState("")
@@ -112,7 +114,7 @@ export default function ChallengePage() {
     if (isShareCodeFormat(code)) void load()
     else { setMessage(CHALLENGE_UNAVAILABLE_MESSAGE); setLoading(false) }
     return () => { active = false }
-  }, [code, router])
+  }, [code, router, reloadKey])
 
   useEffect(() => {
     if (!problem || preview) return
@@ -166,6 +168,17 @@ export default function ChallengePage() {
   ], [extensions])
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
   if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || CHALLENGE_UNAVAILABLE_MESSAGE}</p></main>
+  if (problem.locked && problem.timeLimit) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200">
+    <h1 className="text-2xl font-bold">{problem.title}</h1>
+    <p className="mt-2 text-sm text-zinc-400">
+      {problem.opensAt && new Date(problem.opensAt) > new Date()
+        ? `This timed test opens at ${new Date(problem.opensAt).toLocaleString()}.`
+        : `Timed test: ${problem.timeLimit} minutes. The problem appears when your timer starts.`}
+    </p>
+    <div className="mt-6 max-w-xl">
+      <TimedTestController problemId={problem._id} timeLimitMinutes={problem.timeLimit} onAutoSubmit={autoSubmit} currentCode="" language={language} onStarted={() => setReloadKey((key) => key + 1)} />
+    </div>
+  </main>
 
   return <main className="flex h-screen min-h-[600px] flex-col overflow-hidden bg-zinc-950 text-zinc-100">
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-800 px-5">

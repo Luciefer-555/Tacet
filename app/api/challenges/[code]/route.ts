@@ -3,6 +3,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
 import Problem from '@/models/problem';
 import ProblemUnlock from '@/models/problemUnlock';
+import TestSession from '@/models/testSession';
 import { allowChallengeLookup, challengeUnavailableResponse, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 import { canOpenShareCode, challengeViewerMode } from '@/lib/challengeAccessDecision';
 import { Types } from 'mongoose';
@@ -59,20 +60,26 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     }
   }
   const enabledLanguages = enabledLanguagesFor(problem);
+  const timeLimit = typeof problem.timeLimit === 'number' && problem.timeLimit > 0 ? problem.timeLimit : null;
+  // A timed challenge's content (statement, samples, starter code) is withheld from
+  // students until they start the clock, so nobody can read and solve it first.
+  const locked = viewerMode === 'student' && timeLimit !== null &&
+    !(await TestSession.exists({ problemId: problem._id, studentId: session.userId }));
   const detail = {
-    _id: String(problem._id), title: problem.title, description: problem.description,
+    _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description,
+    locked, opensAt: problem.opensAt ?? null,
     difficulty: problem.difficulty, problemFormat: 'coding', gradingMode: problem.gradingMode ?? 'stdin_stdout',
     visibility: problem.visibility ?? 'restricted',
     sourceUrl: problem.sourceUrl ?? null,
     sourceLicence: problem.sourceLicence ?? null,
     hintsEnabled: Boolean(problem.hintsEnabled),
     maxAttempts: maxAttemptsFor(problem),
-    timeLimit: typeof problem.timeLimit === 'number' && problem.timeLimit > 0 ? problem.timeLimit : null,
+    timeLimit,
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
-    starterCode: problem.starterCode ?? {},
-    testCases: (problem.testCases ?? []).filter((tc: any) => !tc.hidden).map(({ input, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { input, hidden } : ({ input, expectedOutput, hidden })),
-    functionTestCases: (problem.functionTestCases ?? []).filter((tc: any) => !tc.hidden).map(({ inputs, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { inputs, hidden } : ({ inputs, hidden })),
+    starterCode: locked ? {} : problem.starterCode ?? {},
+    testCases: locked ? [] : (problem.testCases ?? []).filter((tc: any) => !tc.hidden).map(({ input, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { input, hidden } : ({ input, expectedOutput, hidden })),
+    functionTestCases: locked ? [] : (problem.functionTestCases ?? []).filter((tc: any) => !tc.hidden).map(({ inputs, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { inputs, hidden } : ({ inputs, hidden })),
   };
   return NextResponse.json({ success: true, problem: detail, ...(viewerMode === 'owner-preview' ? {
     preview: { mode: 'owner', revoked, expired },

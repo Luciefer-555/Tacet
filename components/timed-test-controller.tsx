@@ -10,12 +10,15 @@ export function TimedTestController({
   onAutoSubmit,
   currentCode,
   language,
+  onStarted,
 }: {
   problemId: string
   timeLimitMinutes: number
   onAutoSubmit: () => void
   currentCode: string
   language?: string
+  /** Called once the server has a running session (the challenge page then loads the problem). */
+  onStarted?: () => void
 }) {
   const [sessionState, setSessionState] = useState<{
     started: boolean
@@ -28,6 +31,9 @@ export function TimedTestController({
   })
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
+  const onStartedRef = useRef(onStarted)
+  onStartedRef.current = onStarted
+  useEffect(() => { if (sessionState.started) onStartedRef.current?.() }, [sessionState.started])
   const [autoPromotedMessage, setAutoPromotedMessage] = useState<string | null>(null)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
   const autoSaveRef = useRef<NodeJS.Timeout | null>(null)

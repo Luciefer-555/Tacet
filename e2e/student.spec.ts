@@ -329,6 +329,9 @@ test.describe('student journeys', () => {
       await loginThroughForm(page, e2eProfiles.studentB, false);
       await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
       await expect(page.getByText('Time Remaining:', { exact: true })).toBeVisible();
+      // The statement is withheld until the clock runs, then the workspace loads it.
+      await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true }).first()).toBeVisible();
+      await expect(page.getByLabel('Sample input')).toHaveText('1 2');
       await expect.poll(() => testConnection!.collection('testsessions').countDocuments({ problemId })).toBe(1);
     } finally {
       await testConnection.collection('problems').updateOne({ _id: problemId }, { $unset: { timeLimit: '' } });

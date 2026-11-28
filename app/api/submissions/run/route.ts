@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
+import TestSession from '@/models/testSession';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
@@ -79,6 +80,15 @@ export async function POST(req: Request) {
 
   if (!await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+  }
+
+  // Timed tests: Run only while the student's clock is running.
+  if ((problem as any).timeLimit &&
+      !await TestSession.exists({ problemId: (problem as any)._id, studentId: session.userId, status: 'active' })) {
+    return NextResponse.json(
+      { success: false, code: 'TIMED_TEST_NOT_STARTED', error: 'Start the timed test before running code.' },
+      { status: 403 }
+    );
   }
 
   // Check college restrictions for class assignments
