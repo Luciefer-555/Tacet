@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
+import { INVALID_PROBLEM_ID, saveDraftSchema } from '@/lib/testSessionInput';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
@@ -20,11 +21,15 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await readJson(request); if (body instanceof Response) return body;
-    const { problemId, draftCode, language } = body;
-
-    if (!problemId) {
-      return NextResponse.json({ success: false, error: 'problemId is required.' }, { status: 400 });
+    const parsed = saveDraftSchema.safeParse(body);
+    if (!parsed.success) {
+      const problemIdInvalid = parsed.error.issues.some((issue) => issue.path[0] === 'problemId');
+      return NextResponse.json(
+        { success: false, error: problemIdInvalid ? INVALID_PROBLEM_ID : 'Draft must be at most 64 KB in a supported language.' },
+        { status: 400 }
+      );
     }
+    const { problemId, draftCode, language } = parsed.data;
 
     await connectToDatabase();
 
@@ -56,6 +61,6 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ success: true, savedAt: testSession.lastDraftSavedAt });
   } catch (err: any) {
     console.error('Failed to save test draft:', err);
-    return NextResponse.json({ success: false, error: err.message || 'Internal server error.' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Internal server error.' }, { status: 500 });
   }
 }

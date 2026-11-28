@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
+import { INVALID_PROBLEM_ID, startSessionSchema } from '@/lib/testSessionInput';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
@@ -22,11 +23,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await readJson(request); if (body instanceof Response) return body;
-    const { problemId } = body;
-
-    if (!problemId) {
-      return NextResponse.json({ success: false, error: 'problemId is required.' }, { status: 400 });
+    const parsed = startSessionSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: INVALID_PROBLEM_ID }, { status: 400 });
     }
+    const { problemId } = parsed.data;
 
     await connectToDatabase();
 
@@ -161,6 +162,6 @@ export async function POST(request: Request) {
     );
   } catch (err: any) {
     console.error('Failed to start test session:', err);
-    return NextResponse.json({ success: false, error: err.message || 'Internal server error.' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Internal server error.' }, { status: 500 });
   }
 }
