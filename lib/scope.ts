@@ -218,3 +218,19 @@ export function dbSubmissionsVisibleTo(user: AccessUser): ScopeFilter {
 
   return { filter: { _id: { $exists: false } }, reason: 'default_deny' };
 }
+/**
+ * Problems a reviewer owns, for reading submissions and ranking them.
+ * Mentors: problems they posted in their own college. Hiring managers: their company's
+ * problems. Anyone else, or a reviewer missing that scope, owns nothing (null).
+ */
+export function ownedProblemFilter(user: Pick<AccessUser, 'userId' | 'role' | 'collegeId' | 'companyId'>): Record<string, unknown> | null {
+  if (user.role === 'hiring_manager') {
+    return user.companyId ? { companyId: user.companyId } : null;
+  }
+  if (user.role === 'mentor') {
+    return user.collegeId
+      ? { postedBy: new Types.ObjectId(user.userId.toString()), postedByRole: 'mentor', collegeId: user.collegeId }
+      : null;
+  }
+  return null;
+}

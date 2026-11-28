@@ -6,6 +6,8 @@
  */
 
 import { Types } from 'mongoose';
+import { canAccessProblem } from './challengeAccessDecision';
+import { isOpenProblemAccessible } from './openProblemAccess';
 
 /** Minimal user shape for access decisions */
 export interface AccessUser {
@@ -180,8 +182,16 @@ function checkStudentRestrictedAccess(user: AccessUser, problem: AccessProblem):
 }
 
 /**
- * Check if a student can SUBMIT to a problem.
- * Stricter than view - must have active access (share code, class membership, or ownership).
+ * Check if a student can use a problem: open it from a share link, Run, Submit,
+ * and start or save a timed test. This is the single student rule those routes use.
+ *
+ * - Open problems: verified email only.
+ * - Company problems with college targets: the student's college must be targeted.
+ * - Mentor and class problems: the student's college must match.
+ * - Restricted problems then need approved class membership OR a share-code unlock
+ *   that is not revoked and was granted by the current code (canAccessProblem).
+ *
+ * Every denial is a generic 404 with no body, so unauthorized and unknown look the same.
  */
 export async function canSubmitToProblem(
   user: AccessUser,
@@ -189,36 +199,38 @@ export async function canSubmitToProblem(
   checkClassMembership: (classId: Types.ObjectId | string, studentId: string) => Promise<boolean>,
   checkShareUnlock: (userId: string, problemId: Types.ObjectId | string) => Promise<{ unlocked: boolean; shareCode?: string; revoked?: boolean }>
 ): Promise<AccessResult> {
-  const viewResult = canViewProblem(user, problem);
-  if (!viewResult.allowed) return viewResult;
-
   if (user.role !== 'student') {
     return { allowed: false, status: 403, reason: 'only_students_can_submit' };
   }
+  const studentId = user.userId.toString();
 
-  // Open problems: already verified by view check
   if (problem.visibility === 'open') {
-    return { allowed: true };
+    return isOpenProblemAccessible(user.emailVerified)
+      ? { allowed: true }
+      : { allowed: false, status: 404, reason: 'unverified_student_open_problem' };
   }
 
-  // Class assignment: must be approved class member
-  if (problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') {
-    if (problem.classId) {
-      const isMember = await checkClassMembership(new Types.ObjectId(problem.classId), user.userId);
-      if (!isMember) {
-        return { allowed: false, status: 403, body: { success: false, error: 'You must be an approved member of the class to submit.' }, reason: 'not_class_member' };
-      }
-    }
-    return { allowed: true };
+  if (problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length > 0 &&
+      (!user.collegeId || !problem.collegeIds.includes(user.collegeId))) {
+    return { allowed: false, status: 404, reason: 'college_scope_mismatch' };
+  }
+  if ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') &&
+      problem.collegeId && problem.collegeId.toString() !== user.collegeId) {
+    return { allowed: false, status: 404, reason: 'student_college_mismatch' };
   }
 
-  // Company problem: check share code unlock
-  const unlock = await checkShareUnlock(user.userId, problem._id);
-  if (!unlock.unlocked || unlock.revoked) {
-    return { allowed: false, status: 404, reason: 'no_valid_unlock' };
-  }
-
-  return { allowed: true };
+  const [classMember, unlock] = await Promise.all([
+    problem.classId ? checkClassMembership(problem.classId, studentId) : Promise.resolve(false),
+    checkShareUnlock(studentId, problem._id),
+  ]);
+  const allowed = canAccessProblem({
+    classMember,
+    unlocked: unlock.unlocked,
+    unlockedShareCode: unlock.shareCode,
+    shareCode: problem.shareCode,
+    revoked: Boolean(problem.shareRevokedAt) || Boolean(unlock.revoked),
+  });
+  return allowed ? { allowed: true } : { allowed: false, status: 404, reason: 'no_class_membership_or_valid_unlock' };
 }
 
 /**

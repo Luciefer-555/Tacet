@@ -3,28 +3,27 @@ import ClassMembership from '@/models/classMembership';
 import ProblemUnlock from '@/models/problemUnlock';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
 import { generateShareCode } from '@/lib/shareCode';
-import { canAccessProblem } from '@/lib/challengeAccessDecision';
+import { canSubmitToProblem } from '@/lib/access';
 import { enabledLanguagesFor } from '@/lib/challengeLanguages';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
-import { isOpenProblemAccessible } from '@/lib/openProblemAccess';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
 export { enabledLanguagesFor } from '@/lib/challengeLanguages';
 
+/**
+ * Student access for share-link, Run, Submit and timed-test routes. The rule lives in
+ * lib/access.ts canSubmitToProblem; this supplies the database lookups.
+ */
 export async function studentCanAccessProblem(problem: any, userId: string, collegeId?: string, emailVerified?: boolean): Promise<boolean> {
-  // Fail closed: open problems require verified email. Missing/undefined → not verified.
-  if (problem.visibility === 'open') return isOpenProblemAccessible(emailVerified);
-  if (problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length &&
-      (!collegeId || !problem.collegeIds.includes(collegeId))) return false;
-  if ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') &&
-      problem.collegeId && problem.collegeId !== collegeId) return false;
-  const [membership, unlock] = await Promise.all([
-    problem.classId ? ClassMembership.exists({ classId: problem.classId, studentId: userId, status: 'approved' }) : null,
-    ProblemUnlock.findOne({ userId, problemId: problem._id }).select('shareCode').lean(),
-  ]);
-  return canAccessProblem({
-    classMember: Boolean(membership), unlocked: Boolean(unlock), unlockedShareCode: (unlock as any)?.shareCode,
-    shareCode: problem.shareCode, revoked: Boolean(problem.shareRevokedAt),
-  });
+  const result = await canSubmitToProblem(
+    { userId, role: 'student', collegeId, emailVerified },
+    problem,
+    async (classId, studentId) => Boolean(await ClassMembership.exists({ classId, studentId, status: 'approved' })),
+    async (studentId, problemId) => {
+      const unlock = await ProblemUnlock.findOne({ userId: studentId, problemId }).select('shareCode').lean() as { shareCode?: string } | null;
+      return { unlocked: Boolean(unlock), shareCode: unlock?.shareCode };
+    },
+  );
+  return result.allowed;
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');

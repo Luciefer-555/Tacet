@@ -7,6 +7,7 @@ import Problem from '@/models/problem';
 import '@/models/user';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { assignRanks, RANKED_LIST_SORT } from '@/lib/submissionAttempts';
+import { ownedProblemFilter } from '@/lib/scope';
 
 export async function GET(
   _req: Request,
@@ -29,14 +30,10 @@ export async function GET(
   try {
     await connectToDatabase();
 
-    if ((session.role === 'hiring_manager' && !session.companyId) ||
-        (session.role === 'mentor' && !session.collegeId)) {
+    const ownerScope = ownedProblemFilter(session);
+    if (!ownerScope) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
-
-    const ownerScope = session.role === 'hiring_manager'
-      ? { companyId: session.companyId }
-      : { postedBy: new Types.ObjectId(session.userId), postedByRole: 'mentor', collegeId: session.collegeId };
     const problem = await Problem.findOne({ _id: problemId, ...ownerScope }).lean();
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });

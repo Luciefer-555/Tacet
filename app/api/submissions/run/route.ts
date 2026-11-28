@@ -61,7 +61,9 @@ export async function POST(req: Request) {
   await connectToDatabase();
 
   const problem = await Problem.findById(problemId).lean();
-  if (!problem) {
+  // Run executes code, so it exists only for coding problems. Other formats get the
+  // same generic 404 as an unknown id, so Run cannot be used to probe problem ids.
+  if (!problem || (problem as any).problemFormat !== 'coding') {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
   }
 
@@ -73,7 +75,7 @@ export async function POST(req: Request) {
     }
   }
 
-  if ((problem as any).problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
+  if (!await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
   }
 

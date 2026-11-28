@@ -1141,6 +1141,36 @@ async function run() {
       assert.equal(listed.submissionCount, 1);
     });
 
+    await probe('same-college student without the share code is denied run, submit, timed start and draft on a classless mentor challenge', async () => {
+      const outsider = await registerAndLogin({ role: 'student', email: 'outsider-' + runId + '@student.example.edu', phone: randomPhone(16) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'NQCQDE23', timeLimit: 30 });
+      const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: outsider.cookie });
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: outsider.cookie });
+      const start = await jsonRequest('/api/test-sessions/start', { problemId }, { cookie: outsider.cookie });
+      const draft = await fetch(apiOrigin + '/api/test-sessions/draft', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', Cookie: outsider.cookie },
+        body: JSON.stringify({ problemId, draftCode: '# x', language: 'python' }),
+      });
+      // Denials are a generic 404, identical to an unknown problem, so codes and ids cannot be probed.
+      assert.deepEqual(
+        { run: run.status, submit: submit.status, start: start.status, draft: draft.status },
+        { run: 404, submit: 404, start: 404, draft: 404 },
+      );
+      const bodies = await Promise.all([run, submit, start, draft].map((response) => response.json()));
+      for (const body of bodies) assert.deepEqual(body, { success: false, error: 'Problem not found.' });
+      assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 0);
+      assert.equal(await seedConnection.db.collection('testsessions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 0);
+    });
+
+    await probe('Run is rejected on non-coding problems with the generic not-found response', async () => {
+      const openEndedId = await insertProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      judge0Requests.length = 0;
+      const response = await jsonRequest('/api/submissions/run', { problemId: openEndedId, code: 'print(1)', language: 'python', customInput: 'x' }, { cookie: attemptsStudent.cookie });
+      assert.equal(response.status, 404, 'run returned HTTP ' + response.status);
+      assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
+      assert.equal(judge0Requests.length, 0, 'no code may execute for a non-coding problem');
+    });
+
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
       const problemId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').insertOne({

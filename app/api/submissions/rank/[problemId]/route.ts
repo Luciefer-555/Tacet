@@ -6,19 +6,14 @@ import Problem from '@/models/problem';
 import RankJob from '@/models/rankJob';
 import { requireAuth, AuthError, type SessionPayload } from '@/lib/auth';
 import { publicRankJob, refreshRankJob, startRankJob } from '@/lib/rankingJobs';
+import { ownedProblemFilter } from '@/lib/scope';
 
 const notFound = () => NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
 
 /** Only the owning hiring manager's company, or the mentor who posted it in their college. */
 async function findOwnedProblem(session: SessionPayload, problemId: string) {
-  if ((session.role === 'hiring_manager' && !session.companyId) ||
-      (session.role === 'mentor' && !session.collegeId)) {
-    return null;
-  }
-  const ownerScope = session.role === 'hiring_manager'
-    ? { companyId: session.companyId }
-    : { postedBy: new Types.ObjectId(session.userId), postedByRole: 'mentor', collegeId: session.collegeId };
-  return Problem.findOne({ _id: problemId, ...ownerScope }).lean();
+  const ownerScope = ownedProblemFilter(session);
+  return ownerScope ? Problem.findOne({ _id: problemId, ...ownerScope }).lean() : null;
 }
 
 /** POST: start ranking in the background (or join the running job). Returns 202 with the job. */
