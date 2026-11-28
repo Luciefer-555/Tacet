@@ -39,6 +39,30 @@ let appReady = false;
 let startupOutput = '';
 let defaultLoginIpSequence = 0;
 
+let fakeJudge0;
+const judge0Requests = [];
+const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
+
+// Local, offline stand-in for Judge0. Source containing PASS_ALL prints the
+// expected output for every fixture input; PASS_VISIBLE passes only the visible case.
+async function startFakeJudge0() {
+  const { createServer } = await import('node:http');
+  const instance = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    judge0Requests.push(body);
+    const source = String(body.source_code ?? '');
+    const stdin = String(body.stdin ?? '');
+    const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? stdin)
+      : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ stdout: `${stdout}\n`, stderr: null, compile_output: null, message: null, time: '0.01', memory: 1024, status: { id: 3, description: 'Accepted' } }));
+  });
+  await new Promise((resolve) => instance.listen(0, '127.0.0.1', resolve));
+  return instance;
+}
+
 function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = []) {
   const env = {};
   for (const key of [
@@ -68,6 +92,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     NVIDIA_API_KEY: 'test-only-dummy-key',
     RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
     RANKING_SERVICE_URL: 'http://127.0.0.1:1',
+    JUDGE0_URL: `http://127.0.0.1:${fakeJudge0.address().port}/submissions?wait=true`,
     APP_BASE_URL: apiOrigin,
   });
   return env;
@@ -275,12 +300,12 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId, enabledLanguages = ['python'] }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id, title: 'Share link coding challenge', description: 'Input a value and output it.', difficulty: 'Easy',
     status: 'open', problemType: postedByRole === 'mentor' ? 'class_assignment' : 'company', problemFormat: 'coding',
-    gradingMode: 'stdin_stdout', language: 'python', enabledLanguages: ['python'], starterCode: { python: '# solution' },
+    gradingMode: 'stdin_stdout', language: enabledLanguages[0], enabledLanguages, starterCode: { python: '# solution' },
     testCases: [
       { input: 'visible input', expectedOutput: 'visible output', hidden: false },
       { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
@@ -329,6 +354,7 @@ async function run() {
     assertTestDatabase(SANDBOX_MONGODB_URI);
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
+    fakeJudge0 = await startFakeJudge0();
     const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'notes-transcription']);
     server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
       cwd: root,
@@ -914,6 +940,16 @@ async function run() {
       }
     });
 
+    await probe('submit accepts every enabled language, not only the first one', async () => {
+      const multiId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'MXJAVA23', enabledLanguages: ['python', 'java'] });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(student.me.userId), problemId: new mongoose.Types.ObjectId(multiId), unlockedAt: new Date(), shareCode: 'MXJAVA23' });
+      const submit = await jsonRequest('/api/submissions/create', { problemId: multiId, code: 'public class Main { /* PASS_ALL */ }', language: 'java' }, { cookie: student.cookie });
+      assert.equal(submit.status, 201, `second enabled language submit returned HTTP ${submit.status}`);
+      const body = await submit.json();
+      assert.equal(body.submission.language, 'java');
+      assert.equal(body.passedCases, 2);
+    });
+
     await probe('login-heavy sequence stays below 429 unless login limiter is explicitly enforced', async () => {
       for (let i = 0; i < 12; i++) {
         const response = await jsonRequest('/api/user/login', {
@@ -1314,6 +1350,8 @@ async function doCleanup() {
   cleanupDone = true;
 
   await stopServer();
+  await new Promise((resolve) => fakeJudge0 ? fakeJudge0.close(() => resolve()) : resolve());
+  fakeJudge0?.closeAllConnections?.();
   await seedConnection?.close().catch(() => {});
   const dbPath = mongo?.instanceInfo?.dbPath;
   await mongo?.stop().catch(() => {});

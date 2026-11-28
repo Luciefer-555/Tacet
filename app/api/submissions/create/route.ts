@@ -300,13 +300,6 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
       }
 
-      if ((problem as any).language && submittedLanguage !== (problem as any).language) {
-        return NextResponse.json(
-          { success: false, error: `This problem requires submissions in ${(problem as any).language}.` },
-          { status: 400 }
-        );
-      }
-
       let gradedResult;
       try {
         gradedResult = await gradeAndCreateCodingSubmission({
