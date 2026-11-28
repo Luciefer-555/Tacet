@@ -122,7 +122,6 @@ export async function POST(req: Request) {
         verdict: string;
         time: number | null;
         memory: number | null;
-        harnessSource?: string;
       }> = [];
 
       let harnesses: string[];
@@ -155,7 +154,6 @@ export async function POST(req: Request) {
             verdict,
             time: execRes.time,
             memory: execRes.memory,
-            harnessSource: harnessCode, // Included for inspection / verification
           };
         } catch (err: any) {
           return {
@@ -167,7 +165,6 @@ export async function POST(req: Request) {
             verdict: 'execution_error' as const,
             time: null,
             memory: null,
-            harnessSource: harnessCode,
           };
         }
       }));

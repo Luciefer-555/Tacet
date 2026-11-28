@@ -227,7 +227,7 @@ export async function POST(req: Request) {
     }
 
     // Timed test deadline enforcement — server is source of truth
-    // ponytail: 60s grace window is hardcoded; upgrade path: configurable per-problem grace
+    // Submissions up to 60 s after the deadline are accepted (network and clock slack).
     const GRACE_PERIOD_MS = 60_000;
     let timedSessionId: unknown = null;
     if ((problem as any).timeLimit) {
