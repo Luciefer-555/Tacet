@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from agents import score_submission, generate_variants, generate_and_verify_test_cases
 from sand_flea import extract_document
@@ -47,10 +47,13 @@ class Problem(BaseModel):
     language: Optional[str] = None
 
 
+MAX_SUBMISSION_CHARS = 64 * 1024
+
+
 class Submission(BaseModel):
-    id: str
-    content: Optional[str] = ""
-    code: Optional[str] = None
+    id: str = Field(max_length=64)
+    content: Optional[str] = Field(default="", max_length=MAX_SUBMISSION_CHARS)
+    code: Optional[str] = Field(default=None, max_length=MAX_SUBMISSION_CHARS)
     language: Optional[str] = None
     testResults: Optional[list] = []
 
@@ -89,6 +92,7 @@ def rank(req: RankRequest):
 RANK_JOBS: dict = {}
 _RANK_JOBS_LOCK = threading.Lock()
 RANK_JOB_TTL_SECONDS = 6 * 60 * 60
+RANK_JOB_DEADLINE_SECONDS = 10 * 60
 
 
 def _prune_rank_jobs(now: float) -> None:
@@ -124,6 +128,9 @@ def create_rank_job(req: RankRequest, background_tasks: BackgroundTasks):
 def get_rank_job(job_id: str):
     with _RANK_JOBS_LOCK:
         job = RANK_JOBS.get(job_id)
+        if job and job["status"] == "running" and time.time() - job["createdAt"] > RANK_JOB_DEADLINE_SECONDS:
+            # The scoring thread may still be working; the job no longer counts.
+            job.update({"status": "failed", "error": "Ranking took longer than 10 minutes."})
         snapshot = dict(job) if job else None
     if snapshot is None:
         raise HTTPException(status_code=404, detail="Unknown ranking job.")

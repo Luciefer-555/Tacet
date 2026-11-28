@@ -8,12 +8,21 @@ import { syncSubmission } from '@/lib/graphSync';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
 const SERVICE_TIMEOUT_MS = 15_000;
+/** A job still running after this is failed so the reviewer can rank again. */
+const RANK_JOB_DEADLINE_MS = 10 * 60 * 1000;
+/** Most code sent to the ranking service per submission (the service rejects more). */
+const MAX_RANKED_CODE_CHARS = 64 * 1024;
 
 export const RANK_JOB_MESSAGES = Object.freeze({
   unavailable: 'Ranking service is unavailable. Try again shortly.',
   interrupted: 'Ranking was interrupted. Run it again.',
   failed: 'Ranking failed. Try again shortly.',
+  timedOut: 'Ranking took longer than 10 minutes. Run it again.',
 });
+
+function isPastDeadline(job: { createdAt: Date | string }) {
+  return Date.now() - new Date(job.createdAt).getTime() > RANK_JOB_DEADLINE_MS;
+}
 
 async function failJob(jobId: unknown, error: string) {
   return RankJob.findOneAndUpdate(
@@ -29,7 +38,11 @@ async function failJob(jobId: unknown, error: string) {
  */
 export async function startRankJob(problem: any, requestedBy: string) {
   const existing = await RankJob.findOne({ problemId: problem._id, status: 'running' }).lean();
-  if (existing) return existing;
+  if (existing) {
+    // Join a live job; a job past its deadline is failed first and a new one starts.
+    if (!isPastDeadline(existing)) return existing;
+    await failJob(existing._id, RANK_JOB_MESSAGES.timedOut);
+  }
 
   const isCoding = problem.problemFormat === 'coding';
   const eligible = await Submission.find({ problemId: problem._id, ...rankingEligibility(isCoding) })
@@ -64,8 +77,8 @@ export async function startRankJob(problem: any, requestedBy: string) {
         },
         submissions: eligible.map((submission: any) => ({
           id: submission._id.toString(),
-          content: isCoding ? (submission.code ?? '') : (submission.content ?? ''),
-          code: submission.code ?? null,
+          content: (isCoding ? (submission.code ?? '') : (submission.content ?? '')).slice(0, MAX_RANKED_CODE_CHARS),
+          code: submission.code == null ? null : String(submission.code).slice(0, MAX_RANKED_CODE_CHARS),
           language: submission.language ?? null,
           // The ranking model needs correctness context, never the hidden
           // cases, expected output, or the student's raw execution output.
@@ -87,6 +100,7 @@ export async function startRankJob(problem: any, requestedBy: string) {
 /** Advance a running job by asking the ranking service; applies results when the batch is done. */
 export async function refreshRankJob(job: any) {
   if (job.status !== 'running') return job;
+  if (isPastDeadline(job)) return failJob(job._id, RANK_JOB_MESSAGES.timedOut);
   if (!job.serviceJobId) return failJob(job._id, RANK_JOB_MESSAGES.unavailable);
 
   let response: Response;
