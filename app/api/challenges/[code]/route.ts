@@ -49,8 +49,11 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
       return challengeUnavailableResponse();
     }
     try {
+      // Bind the grant to the code just opened. After a regenerate, a student who
+      // opens the new link moves their existing grant to it; the old code alone
+      // no longer works (see canAccessProblem).
       await ProblemUnlock.updateOne({ userId: session.userId, problemId: problem._id },
-        { $setOnInsert: { userId: session.userId, problemId: problem._id, unlockedAt: now, shareCode: problem.shareCode } }, { upsert: true });
+        { $setOnInsert: { userId: session.userId, problemId: problem._id, unlockedAt: now }, $set: { shareCode: problem.shareCode } }, { upsert: true });
     } catch (err: any) {
       if (err?.code !== 11000) throw err;
     }
