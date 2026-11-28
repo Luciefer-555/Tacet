@@ -6,8 +6,10 @@ import CodeMirror from "@uiw/react-codemirror"
 import { EditorView } from "@codemirror/view"
 import { java } from "@codemirror/lang-java"
 import { python } from "@codemirror/lang-python"
+import { cpp } from "@codemirror/lang-cpp"
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
 import { TimedTestController } from "@/components/timed-test-controller"
+import { ChallengeTestPanel } from "@/components/challenge-test-panel"
 import { verdictLabel } from "@/lib/judgeVerdict"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 
@@ -59,6 +61,7 @@ export default function ChallengePage() {
   const [resultTab, setResultTab] = useState<"tests" | "result">("tests")
   const [results, setResults] = useState<Result[]>([])
   const [customInput, setCustomInput] = useState("")
+  const [useCustom, setUseCustom] = useState(false)
   const [busy, setBusy] = useState(false)
   const [submissions, setSubmissions] = useState<any[]>([])
   const [mobileView, setMobileView] = useState<"problem" | "editor">("problem")
@@ -129,7 +132,7 @@ export default function ChallengePage() {
     if (!problem || preview) return
     setBusy(true); setMessage(""); setResultTab("result")
     try {
-      const response = await fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source, ...(customInput ? { customInput } : {}) }) })
+      const response = await fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source, ...(useCustom ? { customInput } : {}) }) })
       const data = await response.json()
       if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Run failed.")
       setResults(data.results ?? [])
@@ -149,12 +152,14 @@ export default function ChallengePage() {
     finally { setBusy(false) }
   }
 
+  const sampleCases = useMemo(() => problem?.gradingMode === "function_signature" ? (problem?.functionTestCases ?? []) : (problem?.testCases ?? []), [problem])
+
   // The timer's interval depends on this callback, so keep its identity stable.
   const submitRef = useRef(submit)
   submitRef.current = submit
   const autoSubmit = useCallback(() => { void submitRef.current() }, [])
 
-  const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : [], [language])
+  const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : language === "c" || language === "cpp" ? [cpp()] : [], [language])
   const editorExtensions = useMemo(() => [
     ...extensions,
     EditorView.contentAttributes.of({ "aria-label": "Challenge code editor" }),
@@ -204,8 +209,8 @@ export default function ChallengePage() {
           <div className="flex h-14 items-center justify-between border-t border-zinc-800 px-4"><span className="truncate text-sm text-amber-300" aria-live="polite">{message}</span><div className="flex items-center gap-2">{preview && <span className="text-xs text-zinc-400">Preview is read-only; Run and submit require student access.</span>}<button disabled={busy || Boolean(preview)} onClick={() => void run()} className="rounded-md border border-zinc-700 px-4 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button>{!preview && <button disabled={busy} onClick={() => void submit()} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">Submit</button>}</div></div>
         </section>
         <section className="h-[34%] min-h-40 border-t border-zinc-800">
-          <div className="flex h-10 items-center gap-2 border-b border-zinc-800 px-3"><button onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button><button onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button></div>
-          {resultTab === "tests" ? <div className="p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
+          <div role="tablist" aria-label="Editor output" className="flex h-10 items-center gap-3 border-b border-zinc-800 px-3"><button type="button" role="tab" id="desktop-test-case-tab" aria-selected={resultTab === "tests"} onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button><button type="button" role="tab" id="desktop-result-tab" aria-selected={resultTab === "result"} onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button></div>
+          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="desktop-test-case-tab" className="h-[calc(100%-40px)] overflow-auto"><ChallengeTestPanel cases={sampleCases} useCustom={useCustom} onUseCustomChange={setUseCustom} customInput={customInput} onCustomInputChange={setCustomInput} idPrefix="desktop" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
         </section>
       </Panel>
     </PanelGroup> : <div className="flex min-h-0 flex-1 flex-col">
@@ -221,7 +226,7 @@ export default function ChallengePage() {
             <button type="button" role="tab" aria-selected={resultTab === "tests"} id="mobile-test-case-tab" onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button>
             <button type="button" role="tab" aria-selected={resultTab === "result"} id="mobile-result-tab" onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button>
           </div>
-          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="mobile-test-case-tab" className="overflow-auto p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div role="tabpanel" aria-labelledby="mobile-result-tab" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">{message && <p className="text-amber-300" aria-live="polite">{message}</p>}{results.length === 0 ? <p className="text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
+          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="mobile-test-case-tab" className="overflow-auto"><ChallengeTestPanel cases={sampleCases} useCustom={useCustom} onUseCustomChange={setUseCustom} customInput={customInput} onCustomInputChange={setCustomInput} idPrefix="mobile" /></div> : <div role="tabpanel" aria-labelledby="mobile-result-tab" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">{message && <p className="text-amber-300" aria-live="polite">{message}</p>}{results.length === 0 ? <p className="text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
         </section>
       </section>}
     </div>}

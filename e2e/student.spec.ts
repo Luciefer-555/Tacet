@@ -273,9 +273,40 @@ test.describe('student journeys', () => {
     }
   });
 
+  test('test-case panel lists sample cases, custom input is opt-in, and C++ is highlighted', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
+    await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python', 'cpp'] } });
+    try {
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.student, false); // studentB is near the e2e challenge-lookup limit
+      await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+      const panel = page.getByRole('region', { name: 'Test cases' });
+      await expect(panel.getByRole('button', { name: 'Case 1', exact: true })).toBeVisible();
+      await expect(panel.getByLabel('Sample input')).toHaveText('1 2');
+      await expect(panel.getByLabel('Expected output')).toHaveText('3');
+
+      const sampleRun = page.waitForRequest((request) => request.url().endsWith('/api/submissions/run') && request.method() === 'POST');
+      await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+      expect((await sampleRun).postDataJSON().customInput).toBeUndefined();
+
+      await page.getByRole('tab', { name: 'Test Case', exact: true }).click();
+      await page.getByLabel('Use custom input').check();
+      await page.getByLabel('Custom input', { exact: true }).fill('7 8');
+      const customRun = page.waitForRequest((request) => request.url().endsWith('/api/submissions/run') && request.method() === 'POST');
+      await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+      expect((await customRun).postDataJSON().customInput).toBe('7 8');
+
+      await page.getByLabel('Language').selectOption({ label: 'CPP' });
+      await expect(page.locator('.cm-content').first()).toHaveAttribute('data-language', 'cpp');
+    } finally {
+      await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python'] } });
+    }
+  });
+
   test('run results show the Judge0 verdict with time in seconds and memory in KB', async ({ page }) => {
     await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
-    await loginThroughForm(page, e2eProfiles.studentB, false);
+    await loginThroughForm(page, e2eProfiles.student, false); // studentB is near the e2e challenge-lookup limit
     await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
     // The e2e code runner always succeeds, so this replays a Judge0 time-out from the run API.
     await page.route('**/api/submissions/run', (route) => route.fulfill({

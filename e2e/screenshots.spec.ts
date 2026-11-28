@@ -240,7 +240,7 @@ test('challenge workspace screenshots: load, run, submit, fullscreen, and mobile
   await capture(page, 'challenge-running');
   releaseRun();
   expect((await runResponse).status()).toBe(200);
-  await expect(page.getByRole('button', { name: 'Result', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Result', exact: true })).toBeVisible();
   await expect(page.getByText('Passed', { exact: true })).toBeVisible();
   await capture(page, 'challenge-run-result');
   await page.unroute('**/api/submissions/run');
@@ -281,7 +281,11 @@ test('challenge workspace screenshots: load, run, submit, fullscreen, and mobile
   const mobileResultTab = page.getByRole('tab', { name: 'Result', exact: true });
   await mobileTestCaseTab.click();
   await expect(mobileTestCaseTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByLabel('Custom input')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Case 1', exact: true })).toBeVisible();
+  await page.getByLabel('Use custom input').check();
+  await expect(page.getByLabel('Custom input', { exact: true })).toBeVisible();
+  await capture(page, 'challenge-mobile-test-cases-390x844');
+  await page.getByLabel('Use custom input').uncheck();
   await mobileResultTab.click();
   await expect(mobileResultTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('Passed', { exact: true })).toBeVisible();

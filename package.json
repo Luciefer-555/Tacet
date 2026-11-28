@@ -20,6 +20,7 @@
     "seed:open": "node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/seed-open-problems/index.mjs"
   },
   "dependencies": {
+    "@codemirror/lang-cpp": "^6.0.3",
     "@codemirror/lang-java": "^6.0.2",
     "@codemirror/lang-python": "^6.2.1",
     "@hookform/resolvers": "^3.10.0",
