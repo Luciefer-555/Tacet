@@ -1192,7 +1192,7 @@ async function run() {
       const problemId = await insertProblem({
         postedBy: new mongoose.Types.ObjectId().toString(),
         postedByRole: 'mentor',
-        collegeId: mentor.me.collegeId,
+        collegeId: 'COLLEGE_TEST',
       });
       const view = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: mentorCookie } });
       assert.equal(view.status, 404, `view returned HTTP ${view.status}`);
