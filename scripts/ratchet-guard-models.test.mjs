@@ -32,7 +32,6 @@ const GRANDFATHERED = [
   'stats/mentor/route.ts',
   'stats/student/route.ts',
   'submissions/create/route.ts',
-  'submissions/for-problem/[problemId]/route.ts',
   'submissions/mine/route.ts',
   'submissions/rank/[problemId]/route.ts',
   'submissions/run/route.ts',

@@ -164,7 +164,8 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/stats/mentor` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/student` | yes | DbProblem, DbSubmission, Problem, Submission, User |
 | POST | `/api/submissions/create` | yes | ClassMembership, Problem, Submission, TestSession |
-| GET | `/api/submissions/for-problem/[problemId]` | yes | Problem, Submission, User |
+| GET | `/api/submissions/for-problem/[problemId]?page=&pageSize=` | yes | Problem, Submission, User (owner only; ranked page of row fields, pageSize ≤ 100) |
+| GET | `/api/submissions/for-problem/[problemId]/[submissionId]` | yes | Problem, Submission, User (owner only; code, per-test results, attempts) |
 | GET | `/api/submissions/mine` | yes | Submission |
 | POST | `/api/submissions/rank/[problemId]` | yes | Problem, RankJob, Submission (starts or joins a background ranking job; 202) |
 | GET | `/api/submissions/rank/[problemId]?jobId=` | yes | Problem, RankJob, Submission (job status; polling applies finished results) |

@@ -1107,7 +1107,42 @@ async function run() {
       const view = await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId, { headers: { Cookie: mentorCookie } });
       const listed = (await view.json()).submissions;
       assert.deepEqual(listed.map((submission) => submission.rank), [1, null]);
-      assert.equal(listed[0].attempts.length, 2);
+      const detail = await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId + '/' + listed[0]._id, { headers: { Cookie: mentorCookie } });
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).submission.attempts.length, 2);
+    });
+
+    await probe('reviewer list is paginated, trims heavy fields, and details are owner-only', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'PAGEDQK2' });
+      const problemObjectId = new mongoose.Types.ObjectId(problemId);
+      await seedConnection.db.collection('submissions').insertMany([0.9, 0.6, 0.3, 0].map((score, index) => ({
+        problemId: problemObjectId, studentId: new mongoose.Types.ObjectId(), code: 'secret code ' + index, language: 'python',
+        testResults: [{ input: 'hidden input', expectedOutput: 'hidden output', actualOutput: 'x', passed: score > 0, hidden: true }],
+        attempts: [{ attemptNo: 1, code: 'secret code ' + index, language: 'python', passRate: score, testResults: [], createdAt: new Date() }],
+        correctnessScore: score, status: score > 0 ? 'submitted' : 'failed_gate', submittedAt: new Date(Date.now() - index * 1000),
+      })));
+      const listUrl = apiOrigin + '/api/submissions/for-problem/' + problemId;
+      const firstPage = await (await fetch(listUrl + '?page=1&pageSize=2', { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(firstPage.total, 4);
+      assert.equal(firstPage.hasMore, true);
+      assert.deepEqual(firstPage.submissions.map((row) => row.rank), [1, 2]);
+      for (const row of firstPage.submissions) {
+        for (const heavy of ['code', 'testResults', 'attempts', 'content']) assert.equal(row[heavy], undefined, heavy + ' must not be in list rows');
+      }
+      const secondPage = await (await fetch(listUrl + '?page=2&pageSize=2', { headers: { Cookie: mentorCookie } })).json();
+      assert.deepEqual(secondPage.submissions.map((row) => row.rank), [3, null], 'ranks continue across pages');
+      assert.equal(secondPage.hasMore, false);
+      assert.equal((await fetch(listUrl + '?pageSize=500', { headers: { Cookie: mentorCookie } })).status, 400);
+      const detailUrl = listUrl + '/' + firstPage.submissions[0]._id;
+      const detail = await fetch(detailUrl, { headers: { Cookie: mentorCookie } });
+      assert.equal(detail.status, 200);
+      const detailBody = await detail.json();
+      assert.equal(detailBody.submission.code, 'secret code 0');
+      assert.equal(detailBody.submission.attempts.length, 1);
+      assert.equal((await fetch(detailUrl, { headers: { Cookie: otherMentorCookie } })).status, 404, 'another mentor cannot read it');
+      assert.equal((await fetch(detailUrl, { headers: { Cookie: attemptsStudent.cookie } })).status, 403, 'students cannot read reviewer detail');
+      const wrongProblem = await fetch(apiOrigin + '/api/submissions/for-problem/' + sharedChallengeId + '/' + firstPage.submissions[0]._id, { headers: { Cookie: mentorCookie } });
+      assert.equal(wrongProblem.status, 404, 'a submission is only readable under its own problem');
     });
 
     await probe('ranking runs as one background job per problem, survives a service restart as failed, and stays owner-only', async () => {

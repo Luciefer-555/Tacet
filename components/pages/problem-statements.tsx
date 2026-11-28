@@ -2586,6 +2586,8 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [ranking, setRanking] = useState(false)
   const [rankStatus, setRankStatus] = useState<{ kind: "error" | "success" | "info"; message: string } | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
+  const [details, setDetails] = useState<Record<string, { status: "loading" | "error" | "ready"; submission?: Submission }>>({})
   const pollRef = useRef<{ cancelled: boolean } | null>(null)
 
   useEffect(() => {
@@ -2599,22 +2601,54 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [problemId])
 
+  // The server returns one page of the ranked list (pass rate, then AI score, then earliest)
+  // with row fields only; code, test results and attempts load when Details opens.
+  async function fetchPage(page: number) {
+    const res = await fetch(`/api/submissions/for-problem/${problemId}?page=${page}&pageSize=50`)
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(json.error ?? "Failed to load submissions.")
+    return json as { submissions: Submission[]; page: number; total: number; hasMore: boolean }
+  }
+
   async function loadSubmissions() {
     setLoading(true)
     setFetchError(null)
+    setDetails({})
     try {
-      const res = await fetch(`/api/submissions/for-problem/${problemId}`)
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}))
-        throw new Error(json.error ?? "Failed to load submissions.")
-      }
-      const json = await res.json()
-      // The server returns ranked order: pass rate, then AI score, then earliest.
+      const json = await fetchPage(1)
       setSubmissions(json.submissions ?? [])
+      setPaging({ page: 1, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : "Unknown error")
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function loadMore() {
+    setPaging((current) => ({ ...current, loadingMore: true }))
+    try {
+      const json = await fetchPage(paging.page + 1)
+      setSubmissions((current) => [...current, ...(json.submissions ?? [])])
+      setPaging({ page: json.page, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : "Unknown error")
+      setPaging((current) => ({ ...current, loadingMore: false }))
+    }
+  }
+
+  async function toggleDetails(submissionId: string) {
+    if (expandedId === submissionId) { setExpandedId(null); return }
+    setExpandedId(submissionId)
+    if (details[submissionId]?.status === "ready") return
+    setDetails((current) => ({ ...current, [submissionId]: { status: "loading" } }))
+    try {
+      const res = await fetch(`/api/submissions/for-problem/${problemId}/${submissionId}`)
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? "Failed to load the submission.")
+      setDetails((current) => ({ ...current, [submissionId]: { status: "ready", submission: json.submission } }))
+    } catch {
+      setDetails((current) => ({ ...current, [submissionId]: { status: "error" } }))
     }
   }
 
@@ -2689,7 +2723,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
       )}
 
       <div className="flex items-center justify-between">
-        <p className="text-xs text-[#78716C] font-sans">{submissions.length} submission(s)</p>
+        <p className="text-xs text-[#78716C] font-sans">{paging.total} submission(s)</p>
         <Button
           size="sm"
           disabled={ranking || submissions.length === 0}
@@ -2779,16 +2813,27 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                     size="sm"
                     variant="outline"
                     aria-expanded={expandedId === sub._id}
-                    onClick={() => setExpandedId(expandedId === sub._id ? null : sub._id)}
+                    onClick={() => void toggleDetails(sub._id)}
                     className="mt-2 text-xs"
                   >
                     {expandedId === sub._id ? "Hide details" : "Details"}
                   </Button>
                 )}
-                {expandedId === sub._id && <SubmissionReview submission={sub} />}
+                {expandedId === sub._id && (
+                  details[sub._id]?.status === "ready" && details[sub._id].submission
+                    ? <SubmissionReview submission={details[sub._id].submission!} />
+                    : details[sub._id]?.status === "error"
+                      ? <p role="alert" className="mt-2 text-xs text-red-600 font-sans">Could not load this submission. Try again.</p>
+                      : <p className="mt-2 text-xs text-[#78716C] font-sans">Loading submission…</p>
+                )}
               </div>
             )
           })}
+          {paging.hasMore && (
+            <Button type="button" variant="outline" size="sm" disabled={paging.loadingMore} onClick={() => void loadMore()} className="w-full text-xs">
+              {paging.loadingMore ? "Loading…" : `Load more (${submissions.length} of ${paging.total})`}
+            </Button>
+          )}
         </div>
       )}
     </div>

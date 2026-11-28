@@ -63,3 +63,17 @@ test('ranked list numbers only rankable submissions in server order', () => {
   const openEnded = assignRanks([{ status: 'scored' }, { status: 'submitted' }], false);
   assert.deepEqual(openEnded.map((s) => s.rank), [1, null]);
 });
+
+test('ranks continue across pages and page parameters are validated', async () => {
+  const { parseReviewPage, REVIEW_ROW_FIELDS } = await import('../lib/reviewPaging.ts');
+  const page2 = assignRanks([{ correctnessScore: 0.5 }, { correctnessScore: 0 }], true, 50);
+  assert.deepEqual(page2.map((s) => s.rank), [51, null]);
+  assert.deepEqual(parseReviewPage(new URLSearchParams()), { page: 1, pageSize: 50 });
+  assert.deepEqual(parseReviewPage(new URLSearchParams('page=3&pageSize=20')), { page: 3, pageSize: 20 });
+  assert.equal(parseReviewPage(new URLSearchParams('pageSize=101')), null);
+  assert.equal(parseReviewPage(new URLSearchParams('page=0')), null);
+  assert.equal(parseReviewPage(new URLSearchParams('page=abc')), null);
+  for (const heavy of ['code', 'testResults', 'attempts', 'content']) {
+    assert.ok(!REVIEW_ROW_FIELDS.split(' ').includes(heavy), `${heavy} must load on demand`);
+  }
+});

@@ -140,13 +140,15 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
 export const RANKED_LIST_SORT = { correctnessScore: -1, aiScore: -1, submittedAt: 1 } as const;
 
 /**
- * Number the already-sorted list. Coding submissions rank once they pass at least
+ * Number the already-sorted list (or one page of it, starting after `offset` rows). Coding submissions rank once they pass at least
  * one test; open-ended ones once the agents scored them. Others get rank null.
  */
 export function assignRanks<T extends { correctnessScore?: number | null; status?: string | null }>(
-  sortedSubmissions: T[], isCoding: boolean,
+  sortedSubmissions: T[], isCoding: boolean, offset = 0,
 ): Array<T & { rank: number | null }> {
-  let next = 1;
+  // Rankable rows sort before unranked ones, so on a later page numbering
+  // continues from the number of rows skipped.
+  let next = offset + 1;
   return sortedSubmissions.map((submission) => {
     const rankable = isCoding ? (submission.correctnessScore ?? 0) > 0 : submission.status === 'scored';
     return { ...submission, rank: rankable ? next++ : null };
