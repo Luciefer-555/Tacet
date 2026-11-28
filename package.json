@@ -11,7 +11,7 @@
     "test:challenge-unit": "node --experimental-strip-types --test scripts/challenge-workspace-unit.test.mjs",
     "test:email": "node --experimental-strip-types --test scripts/email-unit.test.mjs",
     "test:env": "node --experimental-strip-types --test scripts/env-unit.test.mjs scripts/seed-guard.test.mjs scripts/mongo-safety.test.mjs",
-    "test:unit": "node --import ./scripts/register-loader.mjs --experimental-strip-types --test scripts/**/*.test.mjs",
+    "test:unit": "node --import ./scripts/register-loader.mjs --experimental-strip-types --test \"scripts/**/*.test.mjs\"",
     "test:e2e": "playwright test",
     "check": "node scripts/gate.mjs",
     "check:full": "node scripts/gate.mjs --full",
