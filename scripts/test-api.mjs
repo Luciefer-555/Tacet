@@ -1129,6 +1129,18 @@ async function run() {
       assert.equal((await storedSubmission(problemId)).status, 'scored');
     });
 
+    await probe('mentor problem list counts submissions per problem', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'CQUNTS23' });
+      await unlockFor(problemId, 'CQUNTS23');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const response = await fetch(apiOrigin + '/api/problems', { headers: { Cookie: mentorCookie } });
+      assert.equal(response.status, 200, 'problem list returned HTTP ' + response.status);
+      const body = await response.json();
+      const listed = (body.problems ?? body.items ?? []).find((problem) => problem.id === problemId);
+      assert.ok(listed, 'the mentor should see their problem');
+      assert.equal(listed.submissionCount, 1);
+    });
+
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
       const problemId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').insertOne({

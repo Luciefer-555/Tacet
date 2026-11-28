@@ -83,8 +83,9 @@ export async function GET() {
     DbProblem.find(filter).sort({ createdAt: -1 }).lean(),
   ])) as [any[], any[]];
 
-  const stdIds = stdProblems.map((p) => p._id.toString());
-  const dbIds = dbProblems.map((p) => p._id.toString());
+  // Aggregation pipelines do not cast types: match on the stored ObjectIds, not strings.
+  const stdIds = stdProblems.map((p) => p._id);
+  const dbIds = dbProblems.map((p) => p._id);
 
   // Aggregate submission counts cheaply in two grouped queries
   const [stdCounts, dbCounts] = await Promise.all([
