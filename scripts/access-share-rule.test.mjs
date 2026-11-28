@@ -71,12 +71,12 @@ test('owner scope: mentors see only problems they posted in their college; hirin
 });
 
 test('database problems: college targeting and class membership, no share code needed', async () => {
-  const { canUseDbProblem, toAccessProblem } = await import('../lib/access.ts');
+  const { canUseWithoutShareCode, toAccessProblem } = await import('../lib/access.ts');
   const company = toAccessProblem({ _id: '507f1f77bcf86cd799439014', problemType: 'company', companyId: 'COMP', collegeIds: ['COLLEGE_A'], postedBy: mentorId, postedByRole: 'hiring_manager' });
-  assert.equal((await canUseDbProblem(student, company, noMembership)).allowed, true, 'targeted college, no unlock needed');
+  assert.equal((await canUseWithoutShareCode(student, company, noMembership)).allowed, true, 'targeted college, no unlock needed');
   const otherCollege = toAccessProblem({ _id: '507f1f77bcf86cd799439015', problemType: 'company', companyId: 'COMP', collegeIds: ['COLLEGE_B'] });
-  assert.equal((await canUseDbProblem(student, otherCollege, noMembership)).status, 404);
+  assert.equal((await canUseWithoutShareCode(student, otherCollege, noMembership)).status, 404);
   const classProblem = toAccessProblem({ _id: '507f1f77bcf86cd799439016', problemType: 'class_assignment', collegeId: 'COLLEGE_A', classId: '507f1f77bcf86cd799439017', postedBy: mentorId, postedByRole: 'mentor' });
-  assert.equal((await canUseDbProblem(student, classProblem, noMembership)).allowed, false, 'class problems need approved membership');
-  assert.equal((await canUseDbProblem(student, classProblem, member)).allowed, true);
+  assert.equal((await canUseWithoutShareCode(student, classProblem, noMembership)).allowed, false, 'class problems need approved membership');
+  assert.equal((await canUseWithoutShareCode(student, classProblem, member)).allowed, true);
 });

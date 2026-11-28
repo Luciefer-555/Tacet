@@ -1820,6 +1820,8 @@ async function run() {
 
     await probe('duplicate submission returns 409', async () => {
       const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      // Company problems reach students only in targeted colleges (lib/access canViewProblem).
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { collegeIds: ['COLLEGE_TEST'] } });
       const first = await jsonRequest('/api/submissions/create', { problemId, content: 'first test submission' }, { cookie: student.cookie });
       const second = await jsonRequest('/api/submissions/create', { problemId, content: 'duplicate test submission' }, { cookie: student.cookie });
       assert.equal(first.status, 201, `first submission returned HTTP ${first.status}`);

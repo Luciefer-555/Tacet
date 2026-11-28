@@ -301,11 +301,12 @@ export function toAccessProblem(doc: Record<string, any>): AccessProblem {
 export const DB_PROBLEM_ACCESS_FIELDS = 'problemType visibility companyId collegeId collegeIds postedBy postedByRole classId status';
 
 /**
- * Database (SQL/Mongo) problems have no share codes: students may use one when the
- * view rule allows it (college targeting, see canViewProblem) and, for a class
- * problem, they are an approved member of that class. Denials are a generic 404.
+ * Problems without share codes (database and open-ended problems): students may
+ * use one when the view rule allows it (college targeting, see canViewProblem)
+ * and, for a class problem, they are an approved member of that class. Coding
+ * challenges use canSubmitToProblem instead. Denials are a generic 404.
  */
-export async function canUseDbProblem(
+export async function canUseWithoutShareCode(
   user: AccessUser,
   problem: AccessProblem,
   checkClassMembership: (classId: Types.ObjectId | string, studentId: string) => Promise<boolean>,

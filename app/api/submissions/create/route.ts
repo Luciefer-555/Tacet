@@ -10,7 +10,6 @@ import { connectToDatabase } from '@/lib/mongodb';
 import Submission from '@/models/submission';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
-import ClassMembership from '@/models/classMembership';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { syncSubmission } from '@/lib/graphSync';
 import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES, hasValidUploadSignature } from '@/lib/uploadSecurity';
@@ -34,6 +33,8 @@ import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
+import { checkClassMembership } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 
@@ -198,11 +199,7 @@ export async function POST(req: Request) {
     if (!await allowSubmissionAttempt(session.userId, req)) {
       return NextResponse.json({ success: false, error: 'Too many submissions. Try again shortly.' }, { status: 429 });
     }
-    if ((problem as any).status !== 'open') {
-      return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
-    }
-
-    // Unverified students cannot submit to open (public practice) problems
+    // Open (public practice) problems tell unverified students to verify first.
     if ((problem as any).visibility === 'open') {
       const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
       if (!gate.allowed) {
@@ -210,34 +207,23 @@ export async function POST(req: Request) {
       }
     }
 
+    // Access first for every format, so an inaccessible problem's status (open,
+    // closed) is never revealed. Coding challenges use the share-code rule; other
+    // formats use college targeting and class membership.
     const isCodingProblem = (problem as any).problemFormat === 'coding';
-    if (isCodingProblem && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
+    const allowed = isCodingProblem
+      ? await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)
+      : (await canUseWithoutShareCode(
+          { userId: session.userId, role: 'student', collegeId: session.collegeId, emailVerified: session.emailVerified },
+          toAccessProblem(problem as any),
+          checkClassMembership,
+        )).allowed;
+    if (!allowed) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
-    // Option A: Class assignments are restricted to students belonging to the mentor's college
-    if ((problem as any).problemType === 'class_assignment' || (problem as any).postedByRole === 'mentor') {
-      if ((problem as any).collegeId && session.collegeId !== (problem as any).collegeId) {
-        return NextResponse.json(
-          { success: false, error: 'This class assignment is restricted to students of the hosting college.' },
-          { status: 403 }
-        );
-      }
-    }
-
-    // Class-scoped membership enforcement
-    if ((problem as any).classId && (problem as any).problemFormat !== 'coding') {
-      const membership = await ClassMembership.findOne({
-        classId: (problem as any).classId,
-        studentId: session.userId,
-        status: 'approved',
-      });
-      if (!membership) {
-        return NextResponse.json(
-          { success: false, error: 'You must be an approved member of the class to submit.' },
-          { status: 403 }
-        );
-      }
+    if ((problem as any).status !== 'open') {
+      return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
     }
 
     // Timed test deadline enforcement — server is source of truth
