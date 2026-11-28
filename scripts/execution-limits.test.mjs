@@ -26,3 +26,18 @@ test('Run has its own limiter, separate from Submit', () => {
   assert.deepEqual(runRateLimitConfig({}), { windowMs: 60_000, userMax: 20, ipMax: 120 });
   assert.deepEqual(runRateLimitConfig({ RUN_RATE_LIMIT_USER_MAX: '5', RUN_RATE_LIMIT_IP_MAX: '50', RUN_RATE_LIMIT_WINDOW_MS: '30000' }), { windowMs: 30_000, userMax: 5, ipMax: 50 });
 });
+
+test('login limits: 10 failures per account+IP and 500 attempts per IP per 15 minutes, configurable', async () => {
+  const { loginRateLimitConfig } = await import('../lib/recoveryRateLimit.ts');
+  assert.deepEqual(loginRateLimitConfig({}), { failureMax: 10, failureWindowMs: 900_000, ipMax: 500, ipWindowMs: 900_000 });
+  assert.deepEqual(
+    loginRateLimitConfig({ LOGIN_FAILURE_MAX: '5', LOGIN_FAILURE_WINDOW_MS: '60000', LOGIN_IP_MAX: '1000', LOGIN_IP_WINDOW_MS: '120000' }),
+    { failureMax: 5, failureWindowMs: 60_000, ipMax: 1000, ipWindowMs: 120_000 },
+  );
+});
+
+test('challenge lookups: 30 per user and 600 per IP per 15 minutes, configurable', async () => {
+  const { challengeRateLimitConfig } = await import('../lib/challengeRateLimitConfig.ts');
+  assert.deepEqual(challengeRateLimitConfig({}), { windowMs: 900_000, userMax: 30, ipMax: 600 });
+  assert.deepEqual(challengeRateLimitConfig({ CHALLENGE_RATE_LIMIT_USER_MAX: '10', CHALLENGE_RATE_LIMIT_IP_MAX: '100', CHALLENGE_RATE_LIMIT_WINDOW_MS: '60000' }), { windowMs: 60_000, userMax: 10, ipMax: 100 });
+});

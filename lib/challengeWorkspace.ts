@@ -6,6 +6,7 @@ import { generateShareCode } from '@/lib/shareCode';
 import { canSubmitToProblem } from '@/lib/access';
 import { enabledLanguagesFor } from '@/lib/challengeLanguages';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
+import { challengeRateLimitConfig } from '@/lib/challengeRateLimitConfig';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
 export { enabledLanguagesFor } from '@/lib/challengeLanguages';
 
@@ -45,9 +46,7 @@ async function consumeLimit(key: string, max: number, windowMs: number): Promise
 
 export async function allowChallengeLookup(userId: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('challenge')) return true;
-  const windowMs = positiveEnv('CHALLENGE_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000);
-  const perUser = positiveEnv('CHALLENGE_RATE_LIMIT_USER_MAX', 30);
-  const perIp = positiveEnv('CHALLENGE_RATE_LIMIT_IP_MAX', 60);
+  const { windowMs, userMax: perUser, ipMax: perIp } = challengeRateLimitConfig(process.env);
   const ip = requestIp(request);
   const [userAllowed, ipAllowed] = await Promise.all([
     consumeLimit(`challenge:user:${digest(userId)}`, perUser, windowMs),
@@ -56,10 +55,6 @@ export async function allowChallengeLookup(userId: string, request: Request): Pr
   return userAllowed && ipAllowed;
 }
 
-function positiveEnv(name: string, fallback: number): number {
-  const n = Number(process.env[name]);
-  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
-}
 
 export function challengeUnavailableResponse() {
   return Response.json({ success: false, error: 'Challenge not found.' }, { status: 404 });

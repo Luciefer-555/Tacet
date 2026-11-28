@@ -9,8 +9,6 @@ const REQUEST_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LIMIT = 6;
 const VERIFY_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LOCKOUT_MS = 15 * 60 * 1000;
-const LOGIN_LIMIT = 10;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const SUBMISSION_WINDOW_MS = 60 * 1000;
 
 function configuredLimit(name: string, fallback: number): number {
@@ -85,15 +83,51 @@ export async function allowNotesTranscription(userId: string, request: Request):
   return userAllowed && ipAllowed;
 }
 
+/**
+ * Login limits (LOGIN_*). Only failed logins count toward the per-account+IP
+ * limit, so a lab of students signing in from one college NAT is never blocked
+ * by successful logins; a separate, high per-IP ceiling counts every attempt.
+ */
+export function loginRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    failureMax: positive(env, 'LOGIN_FAILURE_MAX', 10),
+    failureWindowMs: positive(env, 'LOGIN_FAILURE_WINDOW_MS', 15 * 60 * 1000),
+    ipMax: positive(env, 'LOGIN_IP_MAX', 500),
+    ipWindowMs: positive(env, 'LOGIN_IP_WINDOW_MS', 15 * 60 * 1000),
+  };
+}
+
+function loginFailureKey(identifier: string, request: Request): string {
+  return `login:failed:${digest(`${identifier.trim().toLowerCase()}|${requestIp(request)}`)}`;
+}
+
+/** Before checking credentials: false when the IP ceiling or this account+IP's failure limit is reached. */
 export async function allowLoginAttempt(identifier: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('login')) return true;
-  const idKey = `login:account:${digest(identifier.trim().toLowerCase())}`;
-  const ipKey = `login:ip:${digest(requestIp(request))}`;
-  const [accountAllowed, ipAllowed] = await Promise.all([
-    consume(idKey, LOGIN_LIMIT, LOGIN_WINDOW_MS, LOGIN_WINDOW_MS),
-    consume(ipKey, LOGIN_LIMIT, LOGIN_WINDOW_MS, LOGIN_WINDOW_MS),
-  ]);
-  return accountAllowed && ipAllowed;
+  const { failureMax, failureWindowMs, ipMax, ipWindowMs } = loginRateLimitConfig(process.env);
+  const ipAllowed = await consume(`login:ip:${digest(requestIp(request))}`, ipMax, ipWindowMs, ipWindowMs);
+  if (!ipAllowed) return false;
+  const failures = await RecoveryRateLimit.findOne({ _id: loginFailureKey(identifier, request) })
+    .select('attempts windowStartedAt blockedUntil')
+    .lean();
+  if (!failures) return true;
+  const now = Date.now();
+  if (failures.blockedUntil && failures.blockedUntil.getTime() > now) return false;
+  const windowOpen = failures.windowStartedAt && failures.windowStartedAt.getTime() > now - failureWindowMs;
+  return !(windowOpen && failures.attempts >= failureMax);
+}
+
+/** After a failed login (unknown profile or wrong password). */
+export async function recordLoginFailure(identifier: string, request: Request): Promise<void> {
+  if (shouldBypassRateLimits('login')) return;
+  const { failureMax, failureWindowMs } = loginRateLimitConfig(process.env);
+  await consume(loginFailureKey(identifier, request), failureMax, failureWindowMs, failureWindowMs);
+}
+
+/** After a successful login: earlier failures from this account+IP no longer count. */
+export async function clearLoginFailures(identifier: string, request: Request): Promise<void> {
+  if (shouldBypassRateLimits('login')) return;
+  await RecoveryRateLimit.deleteOne({ _id: loginFailureKey(identifier, request) });
 }
 
 export async function allowSubmissionAttempt(userId: string, request: Request): Promise<boolean> {

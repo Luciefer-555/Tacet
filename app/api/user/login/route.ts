@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { createSession, setSessionCookie } from '@/lib/auth';
-import { allowLoginAttempt } from '@/lib/recoveryRateLimit';
+import { allowLoginAttempt, clearLoginFailures, recordLoginFailure } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
 
@@ -49,6 +49,7 @@ export async function POST(request: Request) {
 
     const user = await User.findOne(query);
     if (!user) {
+      await recordLoginFailure(loginKey, request);
       return NextResponse.json(
         { success: false, error: 'We could not find a matching profile for those credentials.' },
         { status: 404 },
@@ -64,6 +65,7 @@ export async function POST(request: Request) {
 
     const isValidPassword = await bcrypt.compare(password, user.passwordHash);
     if (!isValidPassword) {
+      await recordLoginFailure(loginKey, request);
       return NextResponse.json(
         { success: false, error: 'Incorrect password. Please try again or reset your password.' },
         { status: 401 },
@@ -81,6 +83,7 @@ export async function POST(request: Request) {
       collegeId: user.collegeId ?? undefined,
     });
     await setSessionCookie(sessionToken);
+    await clearLoginFailures(loginKey, request);
 
     return NextResponse.json({
       success: true,
