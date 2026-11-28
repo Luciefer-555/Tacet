@@ -63,6 +63,10 @@ git status --short ; git diff --stat      # before every commit
 - Neo4j Desktop must be running at `bolt://127.0.0.1:7687`.
 - ranking-service start command: `UNVERIFIED`. Add it here.
 
+- `npm run test:api` runs a local fake Judge0 and fake ranking service (`JUDGE0_URL`, `RANKING_SERVICE_URL`); it never calls public Judge0. Fixture code containing `PASS_ALL` passes every case, `PASS_VISIBLE` only the sample case.
+- `next dev` (used by `test:api`) appends `.next/dev/dev/types/**/*.ts` to `tsconfig.json`; revert it before committing. After deleting a route, clear `.next/types`, `.next/dev/types` and `.next-e2e/types` or `tsc` fails on stale validators.
+- Ranking-service tests need a venv; this worktree has none, so run pytest with the main checkout's `ranking-service/venv` interpreter and the env vars from `scripts/test-ranking.mjs`.
+
 ## Key identifiers
 - Cookie: `tacet_session`. localStorage: `tacet_user`. Both from `lib/constants/auth.ts`.
 - Judge0 IDs: Python 71, Java 62, C 50, C++ 54. Fetch real IDs from `/languages` before adding any more.
@@ -75,6 +79,9 @@ git status --short ; git diff --stat      # before every commit
 - Design: cream `#FAF7F2`, text `#1A1A1A`, accent `#3F3FF3`. Landing is dark on purpose.
 
 ## Known bugs / risks
+- Submissions: one document per student per problem; `attempts[]` holds every try and top-level fields mirror the best attempt (unique `{problemId, studentId}` index kept). Legacy documents without `attempts` count as attempt 1.
+- Ranking runs as a background job (`RankJob`, ranking-service `/rank-jobs`); jobs live in the Python process's memory, so a restart marks them failed and the reviewer re-ranks.
+- `lib/access.ts` `canSubmitToProblem` is weaker than the share-code rule in `lib/challengeWorkspace.ts` (a mentor problem without a class passes for any same-college student). Do not move routes onto it until the two agree.
 - `lib/email.ts` sends nothing (stub).
 - Community POST route may still trust a body `authorProfileId` (T-21).
 - Hiring managers' company name once lived in `collegeName`; partial cleanup only (T-22).
