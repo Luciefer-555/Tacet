@@ -4,17 +4,28 @@ import { Types } from 'mongoose';
 import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
+import TestSession from '@/models/testSession';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { executeSnippet } from '@/lib/codeExecutor';
+import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
+import { mapWithConcurrency } from '@/lib/concurrency';
+import { verdictFor } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
+import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { allowRunAttempt } from '@/lib/recoveryRateLimit';
+import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 export const runtime = 'nodejs';
 
 const runSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
-  code: z.string().min(1, 'Code cannot be empty'),
+  code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
+  language: z.enum(['python', 'java', 'c', 'cpp']).optional(),
+  customInput: z.string().max(32 * 1024, 'Custom input exceeds the 32 KB limit.').optional(),
 });
+
+const MAX_RUN_BODY_BYTES = 128 * 1024;
 
 export async function POST(req: Request) {
   let session;
@@ -27,7 +38,7 @@ export async function POST(req: Request) {
 
   let payload: any;
   try {
-    payload = await readJson(req); if (payload instanceof Response) return payload;
+    payload = await readJson(req, MAX_RUN_BODY_BYTES); if (payload instanceof Response) return payload;
   } catch {
     return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
   }
@@ -40,7 +51,11 @@ export async function POST(req: Request) {
     );
   }
 
-  const { problemId, code } = parseResult.data;
+  if (!await allowRunAttempt(session.userId, req)) {
+    return NextResponse.json({ success: false, error: 'Too many code executions. Try again shortly.' }, { status: 429 });
+  }
+
+  const { problemId, code, language: requestedLanguage, customInput } = parseResult.data;
 
   if (!Types.ObjectId.isValid(problemId)) {
     return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
@@ -49,8 +64,31 @@ export async function POST(req: Request) {
   await connectToDatabase();
 
   const problem = await Problem.findById(problemId).lean();
-  if (!problem) {
+  // Run executes code, so it exists only for coding problems. Other formats get the
+  // same generic 404 as an unknown id, so Run cannot be used to probe problem ids.
+  if (!problem || (problem as any).problemFormat !== 'coding') {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+  }
+
+  // Unverified students cannot run code on open (public practice) problems
+  if ((problem as any).visibility === 'open') {
+    const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
+    if (!gate.allowed) {
+      return NextResponse.json(gate.body, { status: gate.status });
+    }
+  }
+
+  if (!await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
+    return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+  }
+
+  // Timed tests: Run only while the student's clock is running.
+  if ((problem as any).timeLimit &&
+      !await TestSession.exists({ problemId: (problem as any)._id, studentId: session.userId, status: 'active' })) {
+    return NextResponse.json(
+      { success: false, code: 'TIMED_TEST_NOT_STARTED', error: 'Start the timed test before running code.' },
+      { status: 403 }
+    );
   }
 
   // Check college restrictions for class assignments
@@ -64,29 +102,37 @@ export async function POST(req: Request) {
   }
 
   const isFunctionSignature = (problem as any).gradingMode === 'function_signature';
+  const language = requestedLanguage || (problem as any).language || enabledLanguagesFor(problem)[0] || 'python';
+  if ((problem as any).problemFormat === 'coding' && !enabledLanguagesFor(problem).includes(language)) {
+    return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
+  }
 
-  if (isFunctionSignature) {
-    const visibleCases = ((problem as any).functionTestCases || []).filter((tc: any) => !tc.hidden);
-    const results: Array<{
-      inputs: Record<string, any>;
-      expectedOutput: any;
-      actualOutput: string;
-      passed: boolean;
-      time: number | null;
-      memory: number | null;
-      harnessSource?: string;
-    }> = [];
+  // One shared Judge0 slot per request caps load from a whole class at once.
+  const releaseSlot = await acquireJudge0Slot();
+  if (!releaseSlot) return executionBusyResponse();
+  try {
+    if (isFunctionSignature) {
+      const visibleCases = ((problem as any).functionTestCases || []).filter((tc: any) => !tc.hidden);
+      const results: Array<{
+        inputs: Record<string, any>;
+        expectedOutput: any;
+        actualOutput: string;
+        stderr: string;
+        passed: boolean;
+        verdict: string;
+        time: number | null;
+        memory: number | null;
+      }> = [];
 
-    for (const tc of visibleCases) {
-      let harnessCode: string;
+      let harnesses: string[];
       try {
-        harnessCode = buildJavaHarness({
+        harnesses = visibleCases.map((tc: any) => buildJavaHarness({
           functionName: (problem as any).functionName,
           parameters: (problem as any).parameters || [],
           returnType: (problem as any).returnType,
           studentCode: code,
           testCaseInputsJson: JSON.stringify(tc.inputs),
-        });
+        }));
       } catch (err: any) {
         return NextResponse.json(
           { success: false, error: `Harness generation failed: ${err.message}` },
@@ -94,86 +140,100 @@ export async function POST(req: Request) {
         );
       }
 
-      try {
-        const execRes = await executeSnippet('java', harnessCode, '');
-        const passed = compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput);
-        results.push({
-          inputs: tc.inputs,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: execRes.output,
-          passed,
-          time: execRes.time,
-          memory: execRes.memory,
-          harnessSource: harnessCode, // Included for inspection / verification
-        });
-      } catch (err: any) {
-        results.push({
-          inputs: tc.inputs,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: `Execution error: ${err.message}`,
-          passed: false,
-          time: null,
-          memory: null,
-          harnessSource: harnessCode,
-        });
-      }
+      results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any, index) => {
+        const harnessCode = harnesses[index];
+        try {
+          const execRes = await executeSnippet('java', harnessCode, '');
+          const verdict = verdictFor(execRes.statusId, compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput));
+          return {
+            inputs: tc.inputs,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: execRes.output,
+            stderr: execRes.stderr,
+            passed: verdict === 'passed',
+            verdict,
+            time: execRes.time,
+            memory: execRes.memory,
+          };
+        } catch (err: any) {
+          return {
+            inputs: tc.inputs,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: `Execution error: ${err.message}`,
+            stderr: '',
+            passed: false,
+            verdict: 'execution_error' as const,
+            time: null,
+            memory: null,
+          };
+        }
+      }));
+
+      // Do NOT write anything to MongoDB! Computed live only.
+      const passedCases = results.filter((r) => r.passed).length;
+      return NextResponse.json({
+        success: true,
+        testResults: results,
+        results,
+        passedCases,
+        totalCases: results.length,
+      });
+    } else {
+      // Standard stdin/stdout coding problem
+      const visibleCases = customInput !== undefined
+        ? [{ input: customInput, expectedOutput: '' }]
+        : ((problem as any).testCases || []).filter((tc: any) => !tc.hidden);
+      const results: Array<{
+        input: string;
+        expectedOutput: string;
+        actualOutput: string;
+        stderr: string;
+        passed: boolean;
+        verdict: string;
+        time: number | null;
+        memory: number | null;
+      }> = [];
+
+      results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any) => {
+        try {
+          const execRes = await executeSnippet(language, code, tc.input ?? '');
+          // Custom input has no expected output, so only the execution verdict matters.
+          const verdict = verdictFor(execRes.statusId, customInput !== undefined || execRes.output === (tc.expectedOutput ?? '').trimEnd());
+          return {
+            input: tc.input,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: execRes.output,
+            stderr: execRes.stderr,
+            passed: customInput === undefined && verdict === 'passed',
+            verdict,
+            time: execRes.time,
+            memory: execRes.memory,
+          };
+        } catch (err: any) {
+          return {
+            input: tc.input,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: `Execution error: ${err.message}`,
+            stderr: '',
+            passed: false,
+            verdict: 'execution_error' as const,
+            time: null,
+            memory: null,
+          };
+        }
+      }));
+
+      // Do NOT write anything to MongoDB!
+      const passedCases = results.filter((r) => r.passed).length;
+      return NextResponse.json({
+        success: true,
+        testResults: results,
+        results,
+        passedCases,
+        totalCases: results.length,
+      });
     }
-
-    // Do NOT write anything to MongoDB! Computed live only.
-    const passedCases = results.filter((r) => r.passed).length;
-    return NextResponse.json({
-      success: true,
-      testResults: results,
-      results,
-      passedCases,
-      totalCases: results.length,
-    });
-  } else {
-    // Standard stdin/stdout coding problem
-    const visibleCases = ((problem as any).testCases || []).filter((tc: any) => !tc.hidden);
-    const results: Array<{
-      input: string;
-      expectedOutput: string;
-      actualOutput: string;
-      passed: boolean;
-      time: number | null;
-      memory: number | null;
-    }> = [];
-
-    const language = (problem as any).language || 'python';
-
-    for (const tc of visibleCases) {
-      try {
-        const execRes = await executeSnippet(language, code, tc.input ?? '');
-        const passed = execRes.output === (tc.expectedOutput ?? '').trimEnd();
-        results.push({
-          input: tc.input,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: execRes.output,
-          passed,
-          time: execRes.time,
-          memory: execRes.memory,
-        });
-      } catch (err: any) {
-        results.push({
-          input: tc.input,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: `Execution error: ${err.message}`,
-          passed: false,
-          time: null,
-          memory: null,
-        });
-      }
-    }
-
-    // Do NOT write anything to MongoDB!
-    const passedCases = results.filter((r) => r.passed).length;
-    return NextResponse.json({
-      success: true,
-      testResults: results,
-      results,
-      passedCases,
-      totalCases: results.length,
-    });
+  } finally {
+    await releaseSlot();
   }
 }

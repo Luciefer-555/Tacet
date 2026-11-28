@@ -3,12 +3,10 @@ import { cookies } from 'next/headers';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { AUTH_COOKIE_NAME } from '@/lib/constants/auth';
+import { getRequiredEnv } from '@/lib/env';
 
 function getJwtSecret(): Uint8Array {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error('JWT_SECRET environment variable is missing.');
-  }
+  const secret = getRequiredEnv('JWT_SECRET');
   return new TextEncoder().encode(secret);
 }
 export const COOKIE_NAME = AUTH_COOKIE_NAME;
@@ -21,6 +19,7 @@ export interface SessionPayload {
   role: 'student' | 'hiring_manager' | 'mentor' | 'admin';
   mentorApprovalStatus?: 'pending' | 'approved' | 'rejected';
   emailVerified?: boolean;
+  emailVerificationLegacy?: boolean;
   companyId?: string;
   collegeId?: string;
   iat?: number;
@@ -52,9 +51,12 @@ export async function verifyVerificationToken(token: string): Promise<Verificati
 }
 
 export async function createSession(payload: SessionPayload): Promise<string> {
+  // Keep subsecond precision so a session created just after logout in the
+  // same second is distinguishable from the previous session's whole-second iat.
+  const issuedAt = Date.now() / 1000;
   const token = await new SignJWT({ ...payload })
     .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
+    .setIssuedAt(issuedAt)
     .setExpirationTime(SESSION_DURATION)
     .sign(getJwtSecret());
   return token;
@@ -80,14 +82,23 @@ export async function getSession(): Promise<SessionPayload | null> {
     const session = payload as unknown as SessionPayload;
     if (!session.userId) return null;
     await connectToDatabase();
-    const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus').lean() as any;
+    const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus emailVerified').lean() as any;
     if (!user) return null;
-    if (user.loggedOutAt && session.iat) {
+    if (user.loggedOutAt && session.iat !== undefined) {
       const loggedOutTime = new Date(user.loggedOutAt).getTime();
       const tokenIssuedTime = session.iat * 1000;
       if (tokenIssuedTime < loggedOutTime) return null;
     }
     session.role = user.role as SessionPayload['role'];
+    if (session.role === 'student') {
+      session.emailVerified = Boolean(user.emailVerified);
+      // Older student records predate verification and have no field. Keep
+      // this server-derived marker for recovery routes only; the account
+      // remains unverified for posting and other verified-student actions.
+      session.emailVerificationLegacy = user.emailVerified === undefined;
+    } else {
+      delete session.emailVerificationLegacy;
+    }
     if (session.role === 'mentor') {
       // Legacy mentor records without an approval status remain usable.
       session.mentorApprovalStatus = user.mentorApprovalStatus ?? 'approved';

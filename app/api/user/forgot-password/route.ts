@@ -8,6 +8,8 @@ import User from "@/models/user";
 import { deliverEmailOrRespond, getAppBaseUrl, sendPasswordResetEmail } from "@/lib/email";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 import { hashResetToken } from "@/lib/emailSecurity";
+import { getSession } from "@/lib/auth";
+import { studentEmailVerificationGate } from "@/lib/emailVerificationGate";
 
 export const runtime = "nodejs";
 
@@ -20,6 +22,11 @@ const genericResponse = { success: true, message: "If an account exists, passwor
 export async function POST(request: Request) {
   try {
     const payload = await readJson(request); if (payload instanceof Response) return payload;
+
+    const session = await getSession();
+    const gate = studentEmailVerificationGate(session?.role, session?.emailVerified, session?.emailVerificationLegacy);
+    if (!gate.allowed) return NextResponse.json(gate.body, { status: gate.status });
+
     const parseResult = requestSchema.safeParse(payload);
 
     if (!parseResult.success) {
@@ -49,6 +56,8 @@ export async function POST(request: Request) {
       // Do not reveal which emails exist
       return NextResponse.json(genericResponse);
     }
+
+    if (user.role === 'student' && user.emailVerified === false) return NextResponse.json(genericResponse);
 
     let resetBaseUrl: string;
     try {

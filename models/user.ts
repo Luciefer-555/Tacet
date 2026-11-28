@@ -65,7 +65,6 @@ const UserSchema = new Schema<UserDocument>(
     credentialRecoveryExpires: { type: Date, default: null },
     emailVerified: {
       type: Boolean,
-      default: false,
     },
     mentorApprovalStatus: { type: String, enum: ['pending', 'approved', 'rejected'] },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },

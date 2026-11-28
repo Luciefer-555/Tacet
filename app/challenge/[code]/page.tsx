@@ -1,0 +1,247 @@
+"use client"
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useParams, useRouter } from "next/navigation"
+import CodeMirror from "@uiw/react-codemirror"
+import { EditorView } from "@codemirror/view"
+import { java } from "@codemirror/lang-java"
+import { python } from "@codemirror/lang-python"
+import { cpp } from "@codemirror/lang-cpp"
+import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
+import { TimedTestController } from "@/components/timed-test-controller"
+import { ChallengeTestPanel } from "@/components/challenge-test-panel"
+import { verdictLabel } from "@/lib/judgeVerdict"
+import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
+
+type Problem = {
+  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null
+  language: string; enabledLanguages: string[]; starterCode: Record<string, string>
+  testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
+}
+type Preview = { mode: "owner"; revoked: boolean; expired: boolean }
+type Result = { input?: string; expectedOutput?: string; actualOutput: string; stderr?: string; passed: boolean; verdict?: string; time?: number | null; memory?: number | null }
+
+// A custom-input run has no expected output: "Ran" instead of a pass/fail verdict.
+function resultLabel(item: Result) {
+  if (item.expectedOutput === "" && item.verdict === "passed") return "Ran"
+  return verdictLabel(item.verdict, item.passed)
+}
+
+function MarkdownDescription({ text }: { text: string }) {
+  const inline = (value: string) => value.split(/(`[^`]+`)/g).map((part, index) => part.startsWith("`") && part.endsWith("`")
+    ? <code key={index} className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-indigo-200">{part.slice(1, -1)}</code>
+    : part)
+  return <div className="space-y-3 text-sm leading-6 text-zinc-300">{text.split(/\n{2,}/).map((block, index) => {
+    const heading = block.match(/^(#{1,4})\s+(.+)$/)
+    if (heading) return <h2 key={index} className="text-base font-semibold text-white">{inline(heading[2])}</h2>
+    const lines = block.split("\n")
+    if (lines.every((line) => /^\s*[-*]\s+/.test(line))) return <ul key={index} className="list-disc space-y-1 pl-5">{lines.map((line, i) => <li key={i}>{inline(line.replace(/^\s*[-*]\s+/, ""))}</li>)}</ul>
+    return <p key={index}>{inline(block)}</p>
+  })}</div>
+}
+
+const fallbackStarter: Record<string, string> = {
+  python: "import sys\n\n# Write your solution here\n",
+  java: "public class Main {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}\n",
+  c: "#include <stdio.h>\n\nint main(void) {\n    // Write your solution here\n    return 0;\n}\n",
+  cpp: "#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
+}
+
+export default function ChallengePage() {
+  const { code: rawCode } = useParams<{ code: string }>()
+  const code = String(rawCode ?? "").trim().toUpperCase()
+  const router = useRouter()
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const [loading, setLoading] = useState(true)
+  // Bumped when a timed test starts, to load the problem the server was withholding.
+  const [reloadKey, setReloadKey] = useState(0)
+  const [message, setMessage] = useState("")
+  const [language, setLanguage] = useState("python")
+  const [source, setSource] = useState("")
+  const [tab, setTab] = useState<"problem" | "submissions">("problem")
+  const [resultTab, setResultTab] = useState<"tests" | "result">("tests")
+  const [results, setResults] = useState<Result[]>([])
+  const [customInput, setCustomInput] = useState("")
+  const [useCustom, setUseCustom] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [submissions, setSubmissions] = useState<any[]>([])
+  const [mobileView, setMobileView] = useState<"problem" | "editor">("problem")
+  const [fullscreen, setFullscreen] = useState(false)
+  const [isDesktopLayout, setIsDesktopLayout] = useState(false)
+  const fullscreenShellRef = useRef<HTMLDivElement>(null)
+  const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const active = document.fullscreenElement === fullscreenShellRef.current
+      setFullscreen(active)
+      if (!active) window.requestAnimationFrame(() => fullscreenButtonRef.current?.focus())
+    }
+    document.addEventListener("fullscreenchange", syncFullscreen)
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen)
+  }, [])
+
+  useEffect(() => {
+    const breakpoint = window.matchMedia("(min-width: 768px)")
+    const updateLayout = () => setIsDesktopLayout(breakpoint.matches)
+    updateLayout()
+    breakpoint.addEventListener("change", updateLayout)
+    return () => breakpoint.removeEventListener("change", updateLayout)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      try {
+        const response = await fetch(`/api/challenges/${encodeURIComponent(code)}`)
+        if (response.status === 401) {
+          router.replace(`/login?returnTo=${encodeURIComponent(`/challenge/${code}`)}`)
+          return
+        }
+        const data = await response.json()
+        if (!response.ok || !data.success) throw new Error(response.status === 429 ? "Too many attempts. Try again shortly." : CHALLENGE_UNAVAILABLE_MESSAGE)
+        if (!active) return
+        setProblem(data.problem)
+        setPreview(data.preview?.mode === "owner" ? data.preview : null)
+        const initialLanguage = data.problem.enabledLanguages?.[0] ?? data.problem.language ?? "python"
+        setLanguage(initialLanguage)
+        const saved = data.preview?.mode === "owner" ? null : localStorage.getItem(`tacet:draft:${data.problem._id}:${initialLanguage}`)
+        setSource(saved ?? data.problem.starterCode?.[initialLanguage] ?? fallbackStarter[initialLanguage] ?? "")
+      } catch (error) { if (active) setMessage(error instanceof Error ? error.message : "Unable to load challenge.") }
+      finally { if (active) setLoading(false) }
+    }
+    if (isShareCodeFormat(code)) void load()
+    else { setMessage(CHALLENGE_UNAVAILABLE_MESSAGE); setLoading(false) }
+    return () => { active = false }
+  }, [code, router, reloadKey])
+
+  useEffect(() => {
+    if (!problem || preview) return
+    const timer = window.setTimeout(() => localStorage.setItem(`tacet:draft:${problem._id}:${language}`, source), 350)
+    return () => window.clearTimeout(timer)
+  }, [problem, language, source, preview])
+
+  const loadSubmissions = useCallback(async () => {
+    if (!problem) return
+    const response = await fetch("/api/submissions/mine")
+    if (!response.ok) return
+    const data = await response.json()
+    setSubmissions((data.submissions ?? []).filter((submission: any) => String(submission.problemId?._id ?? submission.problemId) === problem._id))
+  }, [problem])
+
+  async function run() {
+    if (!problem || preview) return
+    setBusy(true); setMessage(""); setResultTab("result")
+    try {
+      const response = await fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source, ...(useCustom ? { customInput } : {}) }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Run failed.")
+      setResults(data.results ?? [])
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Run failed.") }
+    finally { setBusy(false) }
+  }
+
+  async function submit() {
+    if (!problem || preview) return
+    setBusy(true); setMessage("")
+    try {
+      const response = await fetch("/api/submissions/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Submission failed.")
+      setResults(data.testResults ?? []); setResultTab("result"); setMessage(data.maxAttempts > 1 ? `Submission received. Attempt ${data.attemptNo} of ${data.maxAttempts}; your best attempt counts.` : "Submission received."); await loadSubmissions()
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Submission failed.") }
+    finally { setBusy(false) }
+  }
+
+  const sampleCases = useMemo(() => problem?.gradingMode === "function_signature" ? (problem?.functionTestCases ?? []) : (problem?.testCases ?? []), [problem])
+
+  // The timer's interval depends on this callback, so keep its identity stable.
+  const submitRef = useRef(submit)
+  submitRef.current = submit
+  const autoSubmit = useCallback(() => { void submitRef.current() }, [])
+
+  const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : language === "c" || language === "cpp" ? [cpp()] : [], [language])
+  const editorExtensions = useMemo(() => [
+    ...extensions,
+    EditorView.contentAttributes.of({ "aria-label": "Challenge code editor" }),
+  ], [extensions])
+  if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
+  if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || CHALLENGE_UNAVAILABLE_MESSAGE}</p></main>
+  if (problem.locked && problem.timeLimit) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200">
+    <h1 className="text-2xl font-bold">{problem.title}</h1>
+    <p className="mt-2 text-sm text-zinc-400">
+      {problem.opensAt && new Date(problem.opensAt) > new Date()
+        ? `This timed test opens at ${new Date(problem.opensAt).toLocaleString()}.`
+        : `Timed test: ${problem.timeLimit} minutes. The problem appears when your timer starts.`}
+    </p>
+    <div className="mt-6 max-w-xl">
+      <TimedTestController problemId={problem._id} timeLimitMinutes={problem.timeLimit} onAutoSubmit={autoSubmit} currentCode="" language={language} onStarted={() => setReloadKey((key) => key + 1)} />
+    </div>
+  </main>
+
+  return <main className="flex h-screen min-h-[600px] flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-800 px-5">
+      <a className="font-bold tracking-wide text-indigo-400" href="/problem-statements">TACET / CHALLENGE</a>
+      <div className="truncate px-3 text-sm font-medium">{problem.title}</div>
+      <div className="text-xs text-zinc-400">{problem.difficulty}</div>
+    </header>
+    {preview && <aside role="status" aria-label="Student challenge preview" className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-indigo-500/40 bg-indigo-950/70 px-5 py-2 text-sm text-indigo-100">
+      <span className="font-semibold">Preview as student</span>
+      <span>{preview.revoked ? "This link is revoked for students." : preview.expired ? "This link is expired for students." : "Read-only preview; students see this challenge after opening the link."}</span>
+      <a className="ml-auto underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300" href={`/problem-statements#problem-${problem._id}`}>Back to problem</a>
+    </aside>}
+    {problem.timeLimit && !preview ? <div className="shrink-0 px-5 pt-3">
+      <TimedTestController problemId={problem._id} timeLimitMinutes={problem.timeLimit} onAutoSubmit={autoSubmit} currentCode={source} language={language} />
+    </div> : null}
+    {isDesktopLayout ? <PanelGroup direction="horizontal" className="min-h-0 flex-1">
+      <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
+        <div className="mb-4 flex gap-2"><button type="button" onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button>{!preview && <button type="button" onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button>}</div>
+        {tab === "problem" ? <><h1 className="mb-3 text-2xl font-bold">{problem.title}</h1><div className="mb-5"><MarkdownDescription text={problem.description} /></div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Examples</h2>{(problem.testCases ?? []).map((test, i) => <pre key={i} className="mb-3 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">{`TC ${String(i + 1).padStart(2, "0")}\nInput:\n${test.input}${test.expectedOutput ? `\nOutput:\n${test.expectedOutput}` : ""}`}</pre>)}</> : <div className="space-y-3">{submissions.map((sub) => <article key={sub._id} className="rounded-lg border border-zinc-800 p-3 text-sm"><strong>{sub.status}</strong><p className="text-zinc-400">{sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ""}</p>{(sub.attempts ?? []).length > 0 && <><p className="mt-2 text-xs text-zinc-400">Attempts used: {sub.attempts.length} of {problem.maxAttempts ?? sub.attempts.length}</p><ol className="mt-1 space-y-1 text-xs">{sub.attempts.map((attempt: any) => <li key={attempt.attemptNo} className="flex justify-between gap-3 text-zinc-300"><span>Attempt {attempt.attemptNo} · {String(attempt.language ?? "").toUpperCase()}</span><span>{Math.round((attempt.passRate ?? 0) * 100)}% tests</span></li>)}</ol></>}</article>)}{submissions.length === 0 && <p className="text-sm text-zinc-400">No submissions yet.</p>}</div>}
+      </Panel>
+      <PanelResizeHandle className="w-1 bg-zinc-800 hover:bg-indigo-500" />
+      <Panel defaultSize={65} minSize={35} className="flex min-w-0 flex-col">
+        <section className="flex min-h-0 flex-1 flex-col">
+          <div
+            ref={fullscreenShellRef}
+            className="challenge-editor-shell flex min-h-0 flex-1 flex-col"
+            onKeyDownCapture={(event) => {
+              if (event.key !== "Escape" || document.fullscreenElement !== fullscreenShellRef.current) return
+              event.preventDefault()
+              event.stopPropagation()
+              void document.exitFullscreen()
+            }}
+          >
+          <div className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800 px-3">
+            <label className="sr-only" htmlFor="challenge-language">Language</label><select id="challenge-language" value={language} onChange={(event) => { const next = event.target.value; setLanguage(next); setSource(preview ? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "" : localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm">{problem.enabledLanguages.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}</select>
+            {!preview && <button ref={fullscreenButtonRef} type="button" className="ml-auto text-xs text-zinc-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" onClick={() => { if (!fullscreenShellRef.current) return; if (!document.fullscreenElement) void fullscreenShellRef.current.requestFullscreen(); else void document.exitFullscreen() }} aria-label={fullscreen ? "Exit fullscreen editor" : "Fullscreen editor"}>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</button>}
+            {!preview && <button type="button" className="text-xs text-zinc-400 hover:text-white" onClick={() => { if (window.confirm("Reset this language draft to the starter code?")) setSource(problem.starterCode?.[language] ?? fallbackStarter[language] ?? "") }}>Reset starter</button>}
+          </div>
+          <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} height="100%" theme="dark" basicSetup={{ lineNumbers: true, foldGutter: true }} readOnly={Boolean(preview)} aria-label="Challenge code editor" /></div>
+          </div>
+          <div className="flex h-14 items-center justify-between border-t border-zinc-800 px-4"><span className="truncate text-sm text-amber-300" aria-live="polite">{message}</span><div className="flex items-center gap-2">{preview && <span className="text-xs text-zinc-400">Preview is read-only; Run and submit require student access.</span>}<button disabled={busy || Boolean(preview)} onClick={() => void run()} className="rounded-md border border-zinc-700 px-4 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button>{!preview && <button disabled={busy} onClick={() => void submit()} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">Submit</button>}</div></div>
+        </section>
+        <section className="h-[34%] min-h-40 border-t border-zinc-800">
+          <div role="tablist" aria-label="Editor output" className="flex h-10 items-center gap-3 border-b border-zinc-800 px-3"><button type="button" role="tab" id="desktop-test-case-tab" aria-selected={resultTab === "tests"} onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button><button type="button" role="tab" id="desktop-result-tab" aria-selected={resultTab === "result"} onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button></div>
+          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="desktop-test-case-tab" className="h-[calc(100%-40px)] overflow-auto"><ChallengeTestPanel cases={sampleCases} useCustom={useCustom} onUseCustomChange={setUseCustom} customInput={customInput} onCustomInputChange={setCustomInput} idPrefix="desktop" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
+        </section>
+      </Panel>
+    </PanelGroup> : <div className="flex min-h-0 flex-1 flex-col">
+      <nav aria-label="Challenge sections" className="flex gap-2 border-b border-zinc-800 p-2">
+        <button type="button" aria-current={mobileView === "problem" ? "page" : undefined} onClick={() => setMobileView("problem")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Problem</button>
+        <button type="button" aria-current={mobileView === "editor" ? "page" : undefined} onClick={() => setMobileView("editor")} className="rounded bg-zinc-800 px-3 py-2 text-sm">Editor</button>
+      </nav>
+      {mobileView === "problem" ? <div className="flex-1 overflow-auto p-4"><h1 className="text-xl font-bold">{problem.title}</h1><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{problem.description}</p></div> : <section className="flex min-h-0 flex-1 flex-col" aria-label="Mobile challenge editor">
+        <div className="flex items-center gap-2 border-b border-zinc-800 p-2"><label className="sr-only" htmlFor="mobile-challenge-language">Language</label><select id="mobile-challenge-language" aria-label="Language" value={language} onChange={(e) => { const next = e.target.value; setLanguage(next); setSource(preview ? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "" : localStorage.getItem(`tacet:draft:${problem._id}:${next}`) ?? problem.starterCode?.[next] ?? fallbackStarter[next] ?? "") }} className="rounded bg-zinc-900 p-2">{problem.enabledLanguages.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}</select><button disabled={busy || Boolean(preview)} onClick={() => void run()} className="ml-auto rounded border border-zinc-700 px-3 py-2 text-sm disabled:opacity-50">{busy ? "Working…" : "Run"}</button>{!preview && <button disabled={busy} onClick={() => void submit()} className="rounded bg-indigo-600 px-3 py-2 text-sm disabled:opacity-50">Submit</button>}</div>
+        <div className="challenge-editor min-h-0 flex-1 overflow-auto"><CodeMirror value={source} onChange={setSource} extensions={editorExtensions} theme="dark" basicSetup={{ lineNumbers: true }} readOnly={Boolean(preview)} aria-label="Challenge code editor" /></div>
+        <section className="flex h-[34%] min-h-40 flex-col border-t border-zinc-800" aria-label="Mobile editor output">
+          <div role="tablist" aria-label="Editor output" className="flex h-10 shrink-0 items-center gap-3 border-b border-zinc-800 px-3">
+            <button type="button" role="tab" aria-selected={resultTab === "tests"} id="mobile-test-case-tab" onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button>
+            <button type="button" role="tab" aria-selected={resultTab === "result"} id="mobile-result-tab" onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button>
+          </div>
+          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="mobile-test-case-tab" className="overflow-auto"><ChallengeTestPanel cases={sampleCases} useCustom={useCustom} onUseCustomChange={setUseCustom} customInput={customInput} onCustomInputChange={setCustomInput} idPrefix="mobile" /></div> : <div role="tabpanel" aria-labelledby="mobile-result-tab" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">{message && <p className="text-amber-300" aria-live="polite">{message}</p>}{results.length === 0 ? <p className="text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
+        </section>
+      </section>}
+    </div>}
+  </main>
+}

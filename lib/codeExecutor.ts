@@ -1,5 +1,65 @@
-const PISTON_URL = process.env.PISTON_URL;
-const JUDGE0_URL = process.env.JUDGE0_URL ?? 'https://ce.judge0.com/submissions?wait=true';
+const MAX_JUDGE0_RESPONSE_BYTES = 256 * 1024;
+
+export function judge0UrlForEnv(env: NodeJS.ProcessEnv): string | null {
+  if (env.NODE_ENV === 'production' && !env.JUDGE0_URL) return null;
+  return env.JUDGE0_URL || 'https://ce.judge0.com/submissions?wait=true';
+}
+
+const DEFAULT_JUDGE0_AUTH_HEADER = 'X-Auth-Token'; // Judge0's AUTHN_HEADER default
+const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * Headers for Judge0 calls. When JUDGE0_AUTH_TOKEN is set it is sent in
+ * JUDGE0_AUTH_HEADER (default X-Auth-Token), matching Judge0's AUTHN_TOKEN /
+ * AUTHN_HEADER. Production requires the token: returns null, and callers refuse
+ * to execute, rather than calling an unauthenticated sandbox.
+ */
+export function judge0RequestHeaders(env: Record<string, string | undefined>): Record<string, string> | null {
+  const token = env.JUDGE0_AUTH_TOKEN?.trim();
+  if (!token) return env.NODE_ENV === 'production' ? null : { 'Content-Type': 'application/json' };
+  const header = env.JUDGE0_AUTH_HEADER?.trim() || DEFAULT_JUDGE0_AUTH_HEADER;
+  if (!HEADER_NAME.test(header)) return null;
+  return { 'Content-Type': 'application/json', [header]: token };
+}
+
+const DEFAULT_JUDGE0_CONCURRENCY = 4;
+const MAX_JUDGE0_CONCURRENCY = 16;
+
+/** Test cases one Run/Submit may send to Judge0 at once (JUDGE0_MAX_CONCURRENCY, 1-16, default 4). */
+export function judge0MaxConcurrency(env: Record<string, string | undefined>): number {
+  const configured = Number(env.JUDGE0_MAX_CONCURRENCY);
+  return Number.isInteger(configured) && configured >= 1 && configured <= MAX_JUDGE0_CONCURRENCY
+    ? configured
+    : DEFAULT_JUDGE0_CONCURRENCY;
+}
+
+export const CODE_EXECUTION_LIMITS = Object.freeze({
+  cpu_time_limit: 2,
+  cpu_extra_time: 0.5,
+  wall_time_limit: 5,
+  memory_limit: 128000,
+  stack_limit: 64000,
+  max_processes_and_or_threads: 32,
+  max_file_size: 1024,
+  enable_network: false,
+});
+export const MAX_EXECUTION_OUTPUT_CHARS = 64 * 1024;
+
+export function judge0SubmissionPayload(language: string, code: string, stdin = '') {
+  return {
+    source_code: code,
+    language_id: JUDGE0_LANGUAGE_IDS[language] ?? JUDGE0_LANGUAGE_IDS.python,
+    stdin,
+    ...CODE_EXECUTION_LIMITS,
+  };
+}
+
+function boundedOutput(value: unknown): string {
+  const output = typeof value === 'string' ? value.trimEnd() : '';
+  return output.length > MAX_EXECUTION_OUTPUT_CHARS
+    ? `${output.slice(0, MAX_EXECUTION_OUTPUT_CHARS)}\n[output truncated]`
+    : output;
+}
 
 export const JUDGE0_LANGUAGE_IDS: Record<string, number> = {
   python: 71,
@@ -12,56 +72,54 @@ export async function executeSnippet(
   language: string,
   code: string,
   stdin: string = ''
-): Promise<{ output: string; time: number | null; memory: number | null }> {
-  // 1. Try Piston only if a custom/self-hosted instance is configured (public emkc.org is whitelist-only)
-  if (PISTON_URL && !PISTON_URL.includes('emkc.org')) {
-    try {
-      const pistonLangMap: Record<string, string> = { python: 'python', java: 'java', c: 'c', cpp: 'cpp' };
-      const pistonLang = pistonLangMap[language] || 'python';
-      const pistonRes = await fetch(PISTON_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: pistonLang,
-          version: '*',
-          files: [{ content: code }],
-          stdin: stdin ?? '',
-        }),
-      });
-
-      if (pistonRes.ok) {
-        const pistonResult = await pistonRes.json();
-        return {
-          output: (pistonResult.run?.stdout ?? pistonResult.run?.stderr ?? '').trimEnd(),
-          time: null,
-          memory: null,
-        };
-      }
-    } catch {
-      // fallback to Judge0
-    }
+): Promise<{ output: string; stderr: string; time: number | null; memory: number | null; statusId: number | null }> {
+  const judge0Url = judge0UrlForEnv(process.env);
+  const headers = judge0RequestHeaders(process.env);
+  if (!judge0Url || !headers) {
+    throw new Error('Code execution is not configured.');
   }
-
-  // 2. Fallback to Judge0 CE API (standard online judge execution)
-  const languageId = JUDGE0_LANGUAGE_IDS[language] ?? 71;
-  const judgeRes = await fetch(JUDGE0_URL, {
+  // All untrusted code runs through Judge0 with explicit per-submission limits.
+  const judgeRes = await fetch(judge0Url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      source_code: code,
-      language_id: languageId,
-      stdin: stdin ?? '',
-    }),
+    headers,
+    signal: AbortSignal.timeout(20_000),
+    body: JSON.stringify(judge0SubmissionPayload(language, code, stdin ?? '')),
   });
 
   if (!judgeRes.ok) {
     throw new Error(`Code execution service returned ${judgeRes.status}`);
   }
 
-  const judgeResult = await judgeRes.json();
-  const output = (judgeResult.stdout ?? judgeResult.stderr ?? judgeResult.compile_output ?? judgeResult.message ?? '').trimEnd();
+  const contentLength = Number(judgeRes.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_JUDGE0_RESPONSE_BYTES) {
+    throw new Error('Code execution response exceeded the size limit.');
+  }
+  const reader = judgeRes.body?.getReader();
+  if (!reader) throw new Error('Code execution returned an empty response.');
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_JUDGE0_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new Error('Code execution response exceeded the size limit.');
+    }
+    chunks.push(value);
+  }
+  const responseBytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    responseBytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const judgeResult = JSON.parse(new TextDecoder().decode(responseBytes));
+  const output = boundedOutput(judgeResult.stdout ?? judgeResult.compile_output ?? judgeResult.message);
+  const stderr = boundedOutput(judgeResult.stderr);
   const time = judgeResult.time != null ? parseFloat(judgeResult.time) : null;
   const memory = judgeResult.memory != null ? Number(judgeResult.memory) : null;
+  const statusId = Number.isInteger(judgeResult.status?.id) ? Number(judgeResult.status.id) : null;
 
-  return { output, time, memory };
+  return { output, stderr, time, memory, statusId };
 }

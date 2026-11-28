@@ -24,9 +24,9 @@ export async function GET() {
   await connectToDatabase();
 
   if (session.role === 'student') {
-    const scope = await getStudentProblemScope(session.userId, session.collegeId);
+    const scope = await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified);
     const [standardProblems, dbProblems] = await Promise.all([
-      Problem.find(scope).select('title problemFormat companyId classId createdAt').sort({ createdAt: -1 }).lean(),
+      Problem.find(scope).select('title problemFormat companyId classId createdAt visibility sourceUrl sourceLicence').sort({ createdAt: -1 }).lean(),
       DbProblem.find(scope).select('title dbType companyId classId createdAt').sort({ createdAt: -1 }).lean(),
     ]);
     const companyIds = [...standardProblems, ...dbProblems].map((problem) => problem.companyId).filter(Boolean);
@@ -38,13 +38,16 @@ export async function GET() {
     const companyNames = new Map(companies.map((company) => [company.companyId, company.name]));
     const classNames = new Map(classes.map((classDoc) => [classDoc._id.toString(), classDoc.name]));
     const problems = [
-      ...standardProblems.map((problem) => ({
+      ...standardProblems.map((problem: any) => ({
         id: String(problem._id),
         title: problem.title,
         format: problem.problemFormat || 'open_ended',
         companyName: problem.companyId ? companyNames.get(problem.companyId) ?? null : null,
         className: problem.classId ? classNames.get(problem.classId.toString()) ?? null : null,
         postedAt: problem.createdAt,
+        visibility: problem.visibility || 'restricted',
+        sourceUrl: problem.sourceUrl ?? null,
+        sourceLicence: problem.sourceLicence ?? null,
       })),
       ...dbProblems.map((problem) => ({
         id: String(problem._id),
@@ -53,6 +56,9 @@ export async function GET() {
         companyName: problem.companyId ? companyNames.get(problem.companyId) ?? null : null,
         className: problem.classId ? classNames.get(problem.classId.toString()) ?? null : null,
         postedAt: problem.createdAt,
+        visibility: 'restricted',
+        sourceUrl: null,
+        sourceLicence: null,
       })),
     ].sort((a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime());
     return NextResponse.json({ success: true, problems });
@@ -77,8 +83,9 @@ export async function GET() {
     DbProblem.find(filter).sort({ createdAt: -1 }).lean(),
   ])) as [any[], any[]];
 
-  const stdIds = stdProblems.map((p) => p._id.toString());
-  const dbIds = dbProblems.map((p) => p._id.toString());
+  // Aggregation pipelines do not cast types: match on the stored ObjectIds, not strings.
+  const stdIds = stdProblems.map((p) => p._id);
+  const dbIds = dbProblems.map((p) => p._id);
 
   // Aggregate submission counts cheaply in two grouped queries
   const [stdCounts, dbCounts] = await Promise.all([
@@ -114,6 +121,9 @@ export async function GET() {
       language: p.language || null,
       difficulty: p.difficulty || 'Medium',
       status: p.status || 'open',
+      visibility: p.visibility || 'restricted',
+      sourceUrl: p.sourceUrl || null,
+      sourceLicence: p.sourceLicence || null,
       submissionCount: countMap[p._id.toString()] || 0,
       isDbProblem: false,
       createdAt: p.createdAt,
@@ -127,6 +137,9 @@ export async function GET() {
       language: p.dbType,
       difficulty: p.difficulty || 'Medium',
       status: p.status || 'open',
+      visibility: p.visibility || 'restricted',
+      sourceUrl: p.sourceUrl || null,
+      sourceLicence: p.sourceLicence || null,
       submissionCount: countMap[p._id.toString()] || 0,
       isDbProblem: true,
       createdAt: p.createdAt,

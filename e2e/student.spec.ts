@@ -1,18 +1,3 @@
-/*
- * Email-verification finding from the current app source:
- * - Student signup has no verify-email state: after successful registration it shows
- *   an account-created status and routes to `/` (app/signup/page.tsx:230-231).
- * - Registration only issues verification email for hiring_manager and mentor
- *   (app/api/user/register/route.ts:98-104).
- * - requireAuth checks authentication, role, and mentor approval, but not
- *   emailVerified (lib/auth.ts:126-145). Login copies emailVerified into the session
- *   (app/api/user/login/route.ts:74), and the only enforcement found is on three
- *   problem-creation routes restricted to hiring_manager/mentor
- *   (app/api/problems/create/route.ts:23, app/api/problems/create-with-variants/route.ts:25,
- *   app/api/db-problems/create/route.ts:22). Student email verification is therefore
- *   not enforced by the current auth or student route code. Student email verification
- *   is not enforced; decision pending.
- */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
@@ -93,7 +78,10 @@ test.describe('student journeys', () => {
     await page.getByRole('button', { name: 'skip', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
     await shot(page, 'student', 'signup-result-dashboard');
-    await expect(page.getByRole('heading', { name: /verify.*email/i })).toHaveCount(0);
+    const verificationBanner = page.getByRole('region', { name: 'Email verification' });
+    await expect(verificationBanner.getByText('Verify your email', { exact: true })).toBeVisible();
+    await expect(verificationBanner.getByRole('button', { name: 'Resend verification email', exact: true })).toBeVisible();
+    await shot(page, 'student', 'signup-dashboard-email-verification-banner');
 
     const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
     if (meResponse.status() !== 200) {
@@ -107,7 +95,33 @@ test.describe('student journeys', () => {
     expect(meResponse.status()).toBe(200);
     const meBody = await meResponse.json();
     expect(meBody.user.role).toBe('student');
+    expect(meBody.user.emailVerified).toBe(false);
     console.info(`[student signup] GET /api/user/me -> HTTP ${meResponse.status()}, role=${meBody.user.role}`);
+
+    const gatedRecovery = await page.context().request.post(`${appOrigin}/api/user/forgot-password`, {
+      data: { email: `student-journey-${suffix}@university.edu` },
+    });
+    expect(gatedRecovery.status()).toBe(403);
+    expect((await gatedRecovery.json()).code).toBe('EMAIL_VERIFICATION_REQUIRED');
+  });
+
+  test('verified student no longer sees the email verification banner', async ({ page }) => {
+    const users = testConnection!.collection('users');
+    const userFilter = { _id: new mongoose.Types.ObjectId(seededStudentId) };
+    await users.updateOne(userFilter, { $set: { emailVerified: false } });
+    try {
+      await loginThroughForm(page);
+      const banner = page.getByRole('region', { name: 'Email verification' });
+      await expect(banner).toBeVisible();
+      await users.updateOne(userFilter, { $set: { emailVerified: true } });
+      await page.reload();
+      await expect(banner).toHaveCount(0);
+      const me = await page.context().request.get(`${appOrigin}/api/user/me`);
+      expect(me.status()).toBe(200);
+      expect((await me.json()).user.emailVerified).toBe(true);
+    } finally {
+      await users.updateOne(userFilter, { $set: { emailVerified: true } });
+    }
   });
 
   test('seeded student logs in, joins Campus Classes, and sees mentor approval', async ({ page }) => {
@@ -156,7 +170,7 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'class-request-approved');
   });
 
-  test('student opens the mentor problem by ID, runs and submits a solution', async ({ page }) => {
+  test('@smoke student opens the mentor problem by ID, runs and submits a solution', async ({ page }) => {
     await loginThroughForm(page);
     await ensureStudentHasApprovedClass(page);
 
@@ -195,7 +209,7 @@ test.describe('student journeys', () => {
     expect(submissionResponse.status()).toBe(201);
     const submissionBody = await submissionResponse.json();
     expect(submissionBody.correctnessGatePassed).toBe(true);
-    const successMessage = `All ${submissionBody.totalCases} test cases passed! Your submission is eligible for ranking. 🎉`;
+    const successMessage = `All ${submissionBody.totalCases} test cases passed! Attempt ${submissionBody.attemptNo} of ${submissionBody.maxAttempts}; your best attempt counts.`;
     await expect(page.locator('form p.rounded-xl.border').filter({ hasText: successMessage })).toHaveText(successMessage);
     await shot(page, 'student', 'submission-response-rendered');
     const inlineStatusText = await page.locator('form p.rounded-xl.border').allTextContents();
@@ -211,7 +225,123 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'seeded-public-database-problem-open');
   });
 
-  test('student creates and types a plain-text note', async ({ page }) => {
+  test('student opens a shared coding challenge, sees enabled language, runs and submits', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+    await expect(page).toHaveURL(/\/login\?returnTo=%2Fchallenge%2FE2ESHARE/i);
+    await loginThroughForm(page, e2eProfiles.studentB, false);
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Language')).toHaveValue('python');
+    await expect(page.getByLabel('Language').locator('option')).toHaveCount(1);
+    const codeEditor = page.locator('.cm-content[contenteditable="true"]').first();
+    await codeEditor.fill('a, b = map(int, input().split())\nprint(a + b)');
+    const runResponsePromise = page.waitForResponse((response) => response.url().endsWith('/api/submissions/run') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+    const runResponse = await runResponsePromise;
+    expect(runResponse.status()).toBe(200);
+    await expect(page.getByText('Passed', { exact: true }).first()).toBeVisible();
+    const submitResponsePromise = page.waitForResponse((response) => response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Submit', exact: true }).first().click();
+    expect((await submitResponsePromise).status()).toBe(201);
+    await expect(page.getByText(/^Submission received./)).toBeVisible();
+    await shot(page, 'student', 'share-code-challenge-submitted');
+    await page.goto('/problem-statements');
+    await page.locator('#open-challenge-code').fill(e2eIds.mentorProblemShareCode.toLowerCase());
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
+  });
+
+  test('mobile language picker sends the selected language to Run', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
+    await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python', 'java'] } });
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.studentB, false);
+      await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+      await page.getByRole('navigation', { name: 'Challenge sections', exact: true }).getByRole('button', { name: 'Editor', exact: true }).click();
+      const picker = page.getByLabel('Language');
+      await picker.selectOption({ label: 'JAVA' });
+      await expect(picker).toHaveValue('java');
+      const runRequest = page.waitForRequest((request) => request.url().endsWith('/api/submissions/run') && request.method() === 'POST');
+      await page.getByRole('button', { name: 'Run', exact: true }).click();
+      expect((await runRequest).postDataJSON().language).toBe('java');
+    } finally {
+      await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python'] } });
+    }
+  });
+
+  test('test-case panel lists sample cases, custom input is opt-in, and C++ is highlighted', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
+    await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python', 'cpp'] } });
+    try {
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.student, false); // studentB is near the e2e challenge-lookup limit
+      await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+      const panel = page.getByRole('region', { name: 'Test cases' });
+      await expect(panel.getByRole('button', { name: 'Case 1', exact: true })).toBeVisible();
+      await expect(panel.getByLabel('Sample input')).toHaveText('1 2');
+      await expect(panel.getByLabel('Expected output')).toHaveText('3');
+
+      const sampleRun = page.waitForRequest((request) => request.url().endsWith('/api/submissions/run') && request.method() === 'POST');
+      await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+      expect((await sampleRun).postDataJSON().customInput).toBeUndefined();
+
+      await page.getByRole('tab', { name: 'Test Case', exact: true }).click();
+      await page.getByLabel('Use custom input').check();
+      await page.getByLabel('Custom input', { exact: true }).fill('7 8');
+      const customRun = page.waitForRequest((request) => request.url().endsWith('/api/submissions/run') && request.method() === 'POST');
+      await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+      expect((await customRun).postDataJSON().customInput).toBe('7 8');
+
+      await page.getByLabel('Language').selectOption({ label: 'CPP' });
+      await expect(page.locator('.cm-content').first()).toHaveAttribute('data-language', 'cpp');
+    } finally {
+      await testConnection.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python'] } });
+    }
+  });
+
+  test('run results show the Judge0 verdict with time in seconds and memory in KB', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+    await loginThroughForm(page, e2eProfiles.student, false); // studentB is near the e2e challenge-lookup limit
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+    // The e2e code runner always succeeds, so this replays a Judge0 time-out from the run API.
+    await page.route('**/api/submissions/run', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, results: [{ input: '1 2', expectedOutput: '3', actualOutput: '', stderr: '', passed: false, verdict: 'time_limit_exceeded', time: 2.1, memory: 1024 }] }),
+    }));
+    await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+    await expect(page.getByText('Time limit exceeded', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Time: 2.1 s · Memory: 1024 KB').first()).toBeVisible();
+    await page.unroute('**/api/submissions/run');
+  });
+
+  test('timed shared challenge shows the server-backed countdown', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);
+    await testConnection.collection('problems').updateOne({ _id: problemId }, { $set: { timeLimit: 30 } });
+    try {
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.studentB, false);
+      await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+      await expect(page.getByText('Time Remaining:', { exact: true })).toBeVisible();
+      // The statement is withheld until the clock runs, then the workspace loads it.
+      await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true }).first()).toBeVisible();
+      await expect(page.getByLabel('Sample input')).toHaveText('1 2');
+      await expect.poll(() => testConnection!.collection('testsessions').countDocuments({ problemId })).toBe(1);
+    } finally {
+      await testConnection.collection('problems').updateOne({ _id: problemId }, { $unset: { timeLimit: '' } });
+      await testConnection.collection('testsessions').deleteMany({ problemId });
+    }
+  });
+
+  // Notes link removed from navbar in commit 5a725d0 "docs: prepare security guidance for pilot"
+// Notes feature is parked for pilot; re-enable when Notes returns
+test.skip('student creates and types a plain-text note', async ({ page }) => {
     await loginThroughForm(page);
     await page.getByRole('link', { name: 'Notes', exact: true }).click();
     await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();
@@ -291,11 +421,11 @@ test.describe('student journeys', () => {
   });
 });
 
-async function loginThroughForm(page: Page): Promise<void> {
-  await page.goto('/login');
+async function loginThroughForm(page: Page, profileId: string = e2eProfiles.student, navigate = true): Promise<void> {
+  if (navigate) await page.goto('/login');
   await expect(page.getByRole('heading', { name: 'Welcome Back', exact: true })).toBeVisible();
   await shot(page, 'student', 'login-page-arrival');
-  await page.locator('#profileId').fill(e2eProfiles.student);
+  await page.locator('#profileId').fill(profileId);
   await page.locator('#password').fill(e2ePassword);
   await shot(page, 'student', 'login-form-before-submit');
 
@@ -308,11 +438,22 @@ async function loginThroughForm(page: Page): Promise<void> {
   const meResponse = await page.context().request.get(`${appOrigin}/api/user/me`);
   expect(meResponse.status()).toBe(200);
 
-  await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
-  await shot(page, 'student', 'dashboard-splash-arrival');
-  await page.getByRole('button', { name: 'skip', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
-  await shot(page, 'student', 'dashboard-arrival');
+  const splash = page.getByRole('button', { name: 'skip', exact: true });
+  const dashboard = page.getByRole('button', { name: 'Dashboard', exact: true });
+  const challengeHeading = page.locator('main h1').first();
+  await expect.poll(async () => {
+    if (await splash.isVisible().catch(() => false)) return 'splash';
+    if (await dashboard.isVisible().catch(() => false)) return 'dashboard';
+    if (/\/challenge\/[A-Z0-9]{8}$/i.test(new URL(page.url()).pathname) && await challengeHeading.isVisible().catch(() => false)) return 'challenge';
+    return 'pending';
+  }).not.toBe('pending');
+
+  if (await splash.isVisible().catch(() => false)) {
+    await shot(page, 'student', 'dashboard-splash-arrival');
+    await splash.click();
+    await expect(dashboard).toBeVisible();
+  }
+  if (await dashboard.isVisible().catch(() => false)) await shot(page, 'student', 'dashboard-arrival');
 }
 
 async function ensureStudentHasApprovedClass(page: Page): Promise<void> {

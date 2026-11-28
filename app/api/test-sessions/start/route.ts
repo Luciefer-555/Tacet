@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
+import { INVALID_PROBLEM_ID, startSessionSchema } from '@/lib/testSessionInput';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
 import ClassMembership from '@/models/classMembership';
 import { autoPromoteTestSession, AUTO_PROMOTION_MESSAGE } from '@/lib/submissionGrading';
+import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 
 export const runtime = 'nodejs';
 
@@ -21,11 +23,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await readJson(request); if (body instanceof Response) return body;
-    const { problemId } = body;
-
-    if (!problemId) {
-      return NextResponse.json({ success: false, error: 'problemId is required.' }, { status: 400 });
+    const parsed = startSessionSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: INVALID_PROBLEM_ID }, { status: 400 });
     }
+    const { problemId } = parsed.data;
 
     await connectToDatabase();
 
@@ -34,8 +36,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
+    if (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+
     if (!problem.timeLimit) {
       return NextResponse.json({ success: false, error: 'This problem is not a timed test.' }, { status: 400 });
+    }
+
+    if (problem.problemFormat === 'coding' && !enabledLanguagesFor(problem).length) {
+      return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED' }, { status: 400 });
     }
 
     // If problem has opensAt, check if it's past the gate
@@ -46,8 +56,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // If class-scoped, verify student membership
-    if (problem.classId) {
+    // Coding problems were already checked by studentCanAccessProblem, which accepts
+    // either approved class membership or a valid share-code unlock. Other class-scoped
+    // formats still require approved membership.
+    if (problem.classId && problem.problemFormat !== 'coding') {
       const membership = await ClassMembership.findOne({
         classId: problem.classId,
         studentId: session.userId,
@@ -150,6 +162,6 @@ export async function POST(request: Request) {
     );
   } catch (err: any) {
     console.error('Failed to start test session:', err);
-    return NextResponse.json({ success: false, error: err.message || 'Internal server error.' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Internal server error.' }, { status: 500 });
   }
 }

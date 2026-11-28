@@ -29,6 +29,7 @@ export interface ProblemDocument extends Document {
   collegeId?: string;
   classId?: Types.ObjectId;
   timeLimit?: number;
+  maxAttempts?: number;
   opensAt?: Date;
   problemType: 'company' | 'class_assignment';
   problemFormat: 'open_ended' | 'coding';
@@ -42,6 +43,18 @@ export interface ProblemDocument extends Document {
     hidden: boolean;
   }[];
   language?: string;
+  visibility?: 'open' | 'restricted';
+  sourceUrl?: string | null;
+  sourceLicence?: string | null;
+  sourceFetchedAt?: Date | null;
+  sourceCompany?: string | null;
+  hintsEnabled?: boolean;
+  hintTierWaitSeconds?: number[];
+  shareCode?: string;
+  shareExpiresAt?: Date | null;
+  shareRevokedAt?: Date | null;
+  enabledLanguages?: string[];
+  starterCode?: Record<string, string>;
   testCases: TestCase[];
   referenceSolution?: string;
   postedBy: Types.ObjectId;
@@ -81,6 +94,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
     collegeId: { type: String, trim: true, index: true },
     classId: { type: Schema.Types.ObjectId, ref: 'Class', default: null, index: true },
     timeLimit: { type: Number, default: null },
+    // Coding challenges only; timed tests and other formats always allow one attempt.
+    maxAttempts: { type: Number, min: 1, max: 10, default: 3 },
     opensAt: { type: Date, default: null },
     problemType: {
       type: String,
@@ -116,6 +131,23 @@ const ProblemSchema = new Schema<ProblemDocument>(
       enum: ['python', 'java', 'c', 'cpp'],
       default: null,
     },
+    visibility: {
+      type: String,
+      enum: ['open', 'restricted'],
+      default: 'restricted',
+      index: true,
+    },
+    sourceUrl: { type: String, trim: true, default: null },
+    sourceLicence: { type: String, trim: true, default: null },
+    sourceFetchedAt: { type: Date, default: null },
+    sourceCompany: { type: String, trim: true, default: null },
+    hintsEnabled: { type: Boolean, default: false },
+    hintTierWaitSeconds: { type: [Number], default: [30, 120, 300] },
+    shareCode: { type: String, trim: true, uppercase: true },
+    shareExpiresAt: { type: Date, default: null },
+    shareRevokedAt: { type: Date, default: null },
+    enabledLanguages: { type: [String], enum: ['python', 'java', 'c', 'cpp'], default: undefined },
+    starterCode: { type: Schema.Types.Mixed, default: {} },
     testCases: {
       type: [
         new Schema<{ input: string; expectedOutput: string; hidden: boolean }>(
@@ -168,6 +200,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
 
 ProblemSchema.index({ postedBy: 1 });
 ProblemSchema.index({ status: 1, difficulty: 1 });
+ProblemSchema.index({ shareCode: 1 }, { unique: true, sparse: true });
 
 export const Problem: Model<ProblemDocument> =
   mongoose.models.Problem || mongoose.model<ProblemDocument>('Problem', ProblemSchema);

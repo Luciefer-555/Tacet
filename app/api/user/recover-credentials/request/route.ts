@@ -8,6 +8,8 @@ import User from "@/models/user";
 import { deliverEmailOrRespond, sendCredentialRecoveryEmail } from "@/lib/email";
 import { allowRecoveryAttempt } from "@/lib/recoveryRateLimit";
 import { hashRecoveryCode } from "@/lib/emailSecurity";
+import { getSession } from "@/lib/auth";
+import { studentEmailVerificationGate } from "@/lib/emailVerificationGate";
 
 export const runtime = "nodejs";
 
@@ -22,6 +24,11 @@ const genericResponse = {
 export async function POST(request: Request) {
   try {
     const payload = await readJson(request); if (payload instanceof Response) return payload;
+
+    const session = await getSession();
+    const gate = studentEmailVerificationGate(session?.role, session?.emailVerified, session?.emailVerificationLegacy);
+    if (!gate.allowed) return NextResponse.json(gate.body, { status: gate.status });
+
     const parseResult = requestSchema.safeParse(payload);
 
     if (!parseResult.success) {
@@ -46,6 +53,8 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json(genericResponse);
     }
+
+    if (user.role === 'student' && user.emailVerified === false) return NextResponse.json(genericResponse);
 
     try {
       const recoveryCode = randomInt(100000, 999999).toString();

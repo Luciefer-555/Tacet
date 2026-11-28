@@ -45,13 +45,7 @@ export async function sendEmail({ to, subject, body }: SendEmailParams): Promise
   }
 
   if (selectEmailTransport(env) === 'dev') {
-    if (env.NODE_ENV === 'development') {
-      console.log('\n========== EMAIL (DEVELOPMENT ONLY) ==========');
-      console.log(`To: ${to}`);
-      console.log(`Subject: ${subject}`);
-      console.log(`Body:\n${body}`);
-      console.log('==============================================\n');
-    }
+    if (env.NODE_ENV === 'development') console.info('Development email suppressed; message content was not logged.');
     return;
   }
 
@@ -91,7 +85,7 @@ export async function sendCredentialRecoveryEmail(email: string, code: string): 
 }
 
 export async function sendVerificationEmail(email: string, verificationLink: string, role?: string): Promise<void> {
-  const roleLabel = role === 'mentor' ? 'mentor account' : 'hiring manager account';
+  const roleLabel = role === 'mentor' ? 'mentor account' : role === 'student' ? 'student account' : 'hiring manager account';
   await sendEmail({
     to: email,
     subject: `Verify your Tacet ${roleLabel}`,

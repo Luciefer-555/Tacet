@@ -2,6 +2,7 @@
 
 import { useAuth } from "./providers"
 import Navbar from "@/components/navbar"
+import EmailVerificationBanner from "@/components/email-verification-banner"
 import HomePage from "@/components/home-page"
 import ProblemStatements from "@/components/pages/problem-statements"
 import ClassesPage from "@/components/pages/classes"
@@ -12,7 +13,9 @@ import { HeroSplash } from "@/components/hero-splash"
 import { useState } from "react"
 
 export default function Page() {
-  const { isLoggedIn, user } = useAuth()
+  const { isLoggedIn, user, pilotMode } = useAuth()
+  // In PILOT_MODE mentors only create, share, and rank: their home is Problem Statements.
+  const pilotMentor = pilotMode && user?.role === "mentor"
   const [currentPage, setCurrentPage] = useState("dashboard")
   const [heroDone, setHeroDone] = useState(false)
 
@@ -44,7 +47,7 @@ export default function Page() {
     switch (currentPage) {
       case "dashboard":
       case "wrapped":
-        return <WrappedDashboard />
+        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
       case "problem-statements":
         return <ProblemStatements />
       case "classes":
@@ -54,7 +57,7 @@ export default function Page() {
       case "about":
         return <AboutTacet />
       default:
-        return <WrappedDashboard />
+        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
     }
   }
 
@@ -62,6 +65,7 @@ export default function Page() {
     <div className={`min-h-screen ${isLoggedIn ? "bg-[#FAF7F2] text-[#1A1A1A]" : "bg-background"}`}>
       {isLoggedIn && <Navbar currentPage={currentPage} onNavigate={setCurrentPage} />}
       <main className={isLoggedIn ? "pt-16 min-h-screen bg-[#FAF7F2] text-[#1A1A1A]" : ""}>
+        {isLoggedIn && <EmailVerificationBanner />}
         {renderPage()}
       </main>
     </div>

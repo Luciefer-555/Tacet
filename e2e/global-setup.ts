@@ -5,7 +5,7 @@ import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { appOrigin, e2eHost, e2ePort } from './env';
-import { startFakeCodeRunner, startFakeRankingService, type LocalService } from './support/fakes';
+import { E2E_JUDGE0_TOKEN, startFakeCodeRunner, startFakeRankingService, type LocalService } from './support/fakes';
 import { resetAndSeedE2eDatabase } from './support/seed';
 
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -25,7 +25,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nodeEnv = 'production'): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -36,10 +36,14 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
 
   Object.assign(env, {
     NODE_ENV: nodeEnv,
+    TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge',
+    CHALLENGE_RATE_LIMIT_WINDOW_MS: '900000',
+    CHALLENGE_RATE_LIMIT_USER_MAX: '5',
+    CHALLENGE_RATE_LIMIT_IP_MAX: '1000',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
-    JWT_SECRET: 'e2e-only-jwt-secret',
+    JWT_SECRET: 'e2e-only-test-secret-that-is-at-least-32-characters',
     NEO4J_URI: `bolt://${e2eHost}:1`,
     NEO4J_USER: 'e2e-only',
     NEO4J_PASSWORD: 'e2e-only',
@@ -47,6 +51,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     RANKING_SERVICE_SECRET: 'e2e-only-ranking-secret',
     RANKING_SERVICE_URL: rankingUrl,
     JUDGE0_URL: judge0Url,
+    JUDGE0_AUTH_TOKEN: E2E_JUDGE0_TOKEN,
     APP_BASE_URL: appOrigin,
   });
   return env;
@@ -155,7 +160,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     }
 
     await seedConnection?.close().catch(() => {});
+    const dbPath = mongo?.instanceInfo?.dbPath;
     await mongo?.stop().catch(() => {});
+    if (dbPath) {
+      const fs = await import('node:fs/promises');
+      await fs.rm(dbPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    }
     await fakeCodeRunner?.close().catch(() => {});
     await fakeRankingService?.close().catch(() => {});
     if (ownsTestUri) delete process.env[setupMongoUriEnv];

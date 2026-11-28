@@ -25,6 +25,9 @@ const nextConfig = {
   images: {
     domains: ['images.unsplash.com', 'source.unsplash.com'],
   },
+  experimental: {
+    agentUpgrade: 'security',
+  },
   // Add any other Next.js config options here
 };
 

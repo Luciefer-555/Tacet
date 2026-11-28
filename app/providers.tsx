@@ -26,6 +26,8 @@ interface AuthContextType {
   isLoggedIn: boolean
   isLoading: boolean
   user: PublicUser | null
+  /** Server PILOT_MODE: trims the mentor UI to create, share, and ranked list. */
+  pilotMode: boolean
   login: (user: PublicUser) => void
   logout: () => void
 }
@@ -37,6 +39,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<PublicUser | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [pilotMode, setPilotMode] = useState(false)
 
   useEffect(() => {
     let isMounted = true
@@ -61,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               collegeId: data.profile.collegeId,
               collegeName: data.profile.collegeName,
               companyId: data.profile.companyId,
+              emailVerified: data.profile.emailVerified,
               branch: data.profile.branch,
               year: data.profile.year,
               skills: data.profile.skills,
@@ -71,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
 
             setUser(serverProfile)
+            setPilotMode(data.pilotMode === true)
             window.localStorage.setItem(STORAGE_KEY, JSON.stringify(serverProfile))
             setIsLoading(false)
             return
@@ -100,6 +105,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = (nextUser: PublicUser) => {
     setUser(nextUser)
+    // The login response has no flags; read PILOT_MODE from the profile once signed in.
+    void fetch("/api/user/profile", { credentials: "include", headers: { "Cache-Control": "no-cache" } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setPilotMode(data?.pilotMode === true))
+      .catch(() => setPilotMode(false))
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextUser))
     } catch (error) {
@@ -114,6 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Even if network fails, client state is cleared below
     }
     setUser(null)
+    setPilotMode(false)
     try {
       window.localStorage.removeItem(STORAGE_KEY)
     } catch (error) {
@@ -130,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ isLoggedIn: Boolean(user), isLoading, user, login, logout }}>
+    <AuthContext.Provider value={{ isLoggedIn: Boolean(user), isLoading, user, pilotMode, login, logout }}>
       {children}
     </AuthContext.Provider>
   )

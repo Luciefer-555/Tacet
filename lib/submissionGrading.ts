@@ -3,10 +3,15 @@ import mongoose from 'mongoose';
 import Problem, { ProblemDocument } from '@/models/problem';
 import Submission from '@/models/submission';
 import TestSession, { ITestSession } from '@/models/testSession';
-import { executeSnippet } from '@/lib/codeExecutor';
+import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
+import { mapWithConcurrency } from '@/lib/concurrency';
+import { acquireJudge0Slot } from '@/lib/executionSlots';
+import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
+import { verdictFor, type Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
+import { buildAttemptPushUpdate, maxAttemptsFor, statusForPassRate, type NewAttempt } from '@/lib/submissionAttempts';
 
 export const AUTO_PROMOTION_MESSAGE =
   'Your test was auto-submitted from your last saved draft after your connection was lost';
@@ -21,6 +26,13 @@ export function getVariantIdForStudent(
   const hash = crypto.createHash('sha256').update(`${studentId}:${problemId}`).digest('hex');
   const index = parseInt(hash.slice(0, 8), 16) % validVariants.length;
   return validVariants[index].variantId;
+}
+
+/** The student has used every attempt this problem allows. */
+export class AttemptLimitError extends Error {
+  constructor(readonly maxAttempts: number) {
+    super(maxAttempts === 1 ? 'You have already submitted to this problem.' : `You have used all ${maxAttempts} attempts for this problem.`);
+  }
 }
 
 export interface GradeSubmissionParams {
@@ -45,7 +57,7 @@ export async function gradeAndCreateCodingSubmission({
   const problemId = problem._id.toString();
 
   // Run code against test cases
-  const testResults: Array<{
+  type GradedCase = {
     input: string;
     expectedOutput: string;
     actualOutput: string;
@@ -53,83 +65,118 @@ export async function gradeAndCreateCodingSubmission({
     hidden: boolean;
     time: number | null;
     memory: number | null;
-  }> = [];
+    verdict: Verdict;
+  };
 
   const isFunctionSignature = problem.gradingMode === 'function_signature';
+  const concurrency = judge0MaxConcurrency(process.env);
 
-  if (isFunctionSignature) {
-    for (const tc of problem.functionTestCases || []) {
-      const harnessCode = buildJavaHarness({
-        functionName: problem.functionName,
-        parameters: problem.parameters || [],
-        returnType: problem.returnType,
-        studentCode: submittedCode,
-        testCaseInputsJson: JSON.stringify(tc.inputs),
+  // Test cases run in parallel, bounded so one submission cannot flood Judge0; order is preserved.
+  const testResults: GradedCase[] = isFunctionSignature
+    ? await mapWithConcurrency(problem.functionTestCases || [], concurrency, async (tc: any) => {
+        const harnessCode = buildJavaHarness({
+          functionName: problem.functionName,
+          parameters: problem.parameters || [],
+          returnType: problem.returnType,
+          studentCode: submittedCode,
+          testCaseInputsJson: JSON.stringify(tc.inputs),
+        });
+        const execRes = await executeSnippet('java', harnessCode, '');
+        const verdict = verdictFor(execRes.statusId, compareFunctionOutput(problem.returnType, execRes.output, tc.expectedOutput));
+        return {
+          input: JSON.stringify(tc.inputs),
+          expectedOutput: JSON.stringify(tc.expectedOutput),
+          actualOutput: execRes.output,
+          passed: verdict === 'passed',
+          hidden: tc.hidden ?? false,
+          time: execRes.time,
+          memory: execRes.memory,
+          verdict,
+        };
+      })
+    : await mapWithConcurrency(problem.testCases || [], concurrency, async (tc: any) => {
+        const execRes = await executeSnippet(submittedLanguage, submittedCode, tc.input ?? '');
+        const verdict = verdictFor(execRes.statusId, execRes.output === (tc.expectedOutput ?? '').trimEnd());
+        return {
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          actualOutput: execRes.output,
+          passed: verdict === 'passed',
+          hidden: tc.hidden ?? false,
+          time: execRes.time,
+          memory: execRes.memory,
+          verdict,
+        };
       });
-
-      const execRes = await executeSnippet('java', harnessCode, '');
-      const passed = compareFunctionOutput(problem.returnType, execRes.output, tc.expectedOutput);
-
-      testResults.push({
-        input: JSON.stringify(tc.inputs),
-        expectedOutput: JSON.stringify(tc.expectedOutput),
-        actualOutput: execRes.output,
-        passed,
-        hidden: tc.hidden ?? false,
-        time: execRes.time,
-        memory: execRes.memory,
-      });
-    }
-  } else {
-    for (const tc of problem.testCases || []) {
-      const execRes = await executeSnippet(submittedLanguage, submittedCode, tc.input ?? '');
-      const actualOutput = execRes.output;
-      const passed = actualOutput === (tc.expectedOutput ?? '').trimEnd();
-
-      testResults.push({
-        input: tc.input,
-        expectedOutput: tc.expectedOutput,
-        actualOutput,
-        passed,
-        hidden: tc.hidden ?? false,
-        time: execRes.time,
-        memory: execRes.memory,
-      });
-    }
-  }
 
   const totalCases = testResults.length;
   const passedCases = testResults.filter((r) => r.passed).length;
   const correctnessScore = totalCases > 0 ? passedCases / totalCases : 0;
   const correctnessGatePassed = correctnessScore === 1;
 
-  const problemVariantId = getVariantIdForStudent(studentId, problemId, problem.variants);
-
-  const submission = await Submission.create({
-    problemId: new mongoose.Types.ObjectId(problemId),
-    studentId: new mongoose.Types.ObjectId(studentId),
+  const cap = maxAttemptsFor(problem);
+  const now = new Date();
+  const attempt: NewAttempt = {
     code: submittedCode,
     language: submittedLanguage,
     testResults,
-    correctnessScore,
-    correctnessGatePassed,
-    status: correctnessGatePassed ? 'submitted' : 'failed_gate',
-    problemVariantId,
-    autoPromoted,
-    autoPromotionReason: autoPromoted ? (autoPromotionReason || AUTO_PROMOTION_MESSAGE) : null,
-  });
+    passRate: correctnessScore,
+    createdAt: now,
+  };
+  const match = {
+    problemId: new mongoose.Types.ObjectId(problemId),
+    studentId: new mongoose.Types.ObjectId(studentId),
+  };
 
-  // Async Neo4j graph sync (best effort)
-  syncSubmission({
-    id: String(submission._id),
-    studentId,
-    problemId,
-    aiScore: null,
-    rank: null,
-    submittedAt: submission.submittedAt,
-  }).catch((err: unknown) => {
-    console.error('Neo4j graph sync failed for submission:', err);
-  });
+  let submission: any = null;
+  let attemptNo = 1;
+  let improved = true;
+
+  if (!await Submission.exists(match)) {
+    try {
+      const created = await Submission.create({
+        ...match,
+        code: submittedCode,
+        language: submittedLanguage,
+        testResults,
+        correctnessScore,
+        correctnessGatePassed,
+        status: statusForPassRate(correctnessScore),
+        attempts: [{ ...attempt, attemptNo: 1 }],
+        submittedAt: now,
+        problemVariantId: getVariantIdForStudent(studentId, problemId, problem.variants),
+        autoPromoted,
+        autoPromotionReason: autoPromoted ? (autoPromotionReason || AUTO_PROMOTION_MESSAGE) : null,
+      });
+      submission = created.toObject();
+    } catch (err: any) {
+      // A concurrent first attempt won the insert; record this one as a resubmit below.
+      if (err?.code !== 11000) throw err;
+    }
+  }
+
+  if (!submission) {
+    const { filter, pipeline } = buildAttemptPushUpdate(match, attempt, cap);
+    const updated = await (Submission.collection as any).findOneAndUpdate(filter, pipeline, { returnDocument: 'after' });
+    if (!updated) throw new AttemptLimitError(cap);
+    submission = updated;
+    attemptNo = Array.isArray(updated.attempts) ? updated.attempts.length : 1;
+    improved = new Date(updated.submittedAt).getTime() === now.getTime();
+  }
+
+  if (improved) {
+    // Async Neo4j graph sync (best effort)
+    syncSubmission({
+      id: String(submission._id),
+      studentId,
+      problemId,
+      aiScore: null,
+      rank: null,
+      submittedAt: submission.submittedAt,
+    }).catch((err: unknown) => {
+      console.error('Neo4j graph sync failed for submission:', err);
+    });
+  }
 
   return {
     submission,
@@ -138,6 +185,9 @@ export async function gradeAndCreateCodingSubmission({
     correctnessGatePassed,
     passedCases,
     totalCases,
+    attemptNo,
+    maxAttempts: cap,
+    improved,
   };
 }
 
@@ -182,35 +232,75 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
   });
 
   if (existingSub) {
-    testSession.status = 'submitted';
-    testSession.submissionId = existingSub._id as any;
-    await testSession.save();
+    await closeTestSession(testSession._id, existingSub._id);
     return { promoted: false, status: 'submitted', submission: existingSub };
   }
 
-  // Grade and create submission using the identical pipeline
-  const { submission } = await gradeAndCreateCodingSubmission({
-    problem,
-    studentId: testSession.studentId.toString(),
-    code: testSession.draftCode,
-    language: problem.language || 'python',
-    autoPromoted: true,
-    autoPromotionReason: AUTO_PROMOTION_MESSAGE,
-  });
+  // One request promotes at a time: claim the session atomically. A claim older
+  // than the Judge0 slot lease is treated as abandoned (the claimer crashed).
+  const claimedAt = new Date();
+  const claimed = await TestSession.findOneAndUpdate(
+    {
+      _id: testSession._id,
+      status: 'active',
+      $or: [{ promotionClaimedAt: null }, { promotionClaimedAt: { $lt: new Date(claimedAt.getTime() - SLOT_LEASE_MS) } }],
+    },
+    { $set: { promotionClaimedAt: claimedAt } },
+    { new: true },
+  );
+  if (!claimed) return { promoted: false, status: 'active', reason: 'Another request is submitting this test' };
 
-  testSession.status = 'submitted';
-  testSession.autoPromoted = true;
-  testSession.autoPromotedAt = new Date();
-  testSession.submissionId = submission._id as any;
-  testSession.submittedAt = new Date();
-  await testSession.save();
+  // Grading uses a shared Judge0 slot like Run and Submit; when none is free the
+  // session stays active and the next request retries.
+  const releaseSlot = await acquireJudge0Slot();
+  if (!releaseSlot) {
+    await TestSession.updateOne({ _id: testSession._id, promotionClaimedAt: claimedAt }, { $set: { promotionClaimedAt: null } });
+    return { promoted: false, status: 'active', reason: 'Code runner busy; will retry' };
+  }
+
+  let submission;
+  try {
+    ({ submission } = await gradeAndCreateCodingSubmission({
+      problem,
+      studentId: testSession.studentId.toString(),
+      code: testSession.draftCode,
+      language: testSession.draftLanguage || problem.language || 'python',
+      autoPromoted: true,
+      autoPromotionReason: AUTO_PROMOTION_MESSAGE,
+    }));
+  } catch (err) {
+    await TestSession.updateOne({ _id: testSession._id, promotionClaimedAt: claimedAt }, { $set: { promotionClaimedAt: null } });
+    if (err instanceof AttemptLimitError) {
+      // A submission landed concurrently; the session belongs to it.
+      const landed = await Submission.findOne({ problemId: testSession.problemId, studentId: testSession.studentId }).select('_id').lean();
+      if (landed) await closeTestSession(testSession._id, (landed as any)._id);
+      return { promoted: false, status: 'submitted' };
+    }
+    throw err;
+  } finally {
+    await releaseSlot();
+  }
+
+  const closed = await closeTestSession(testSession._id, submission._id, { autoPromoted: true, autoPromotedAt: new Date() });
 
   return {
     promoted: true,
     status: 'submitted',
     submission,
-    testSession,
+    testSession: closed ?? testSession,
   };
+}
+
+/**
+ * Mark an active timed session submitted for a graded submission. Atomic, so a
+ * session is closed once, and only after a submission exists.
+ */
+export async function closeTestSession(sessionId: unknown, submissionId: unknown, extra: Record<string, unknown> = {}) {
+  return TestSession.findOneAndUpdate(
+    { _id: sessionId, status: 'active' },
+    { $set: { status: 'submitted', submittedAt: new Date(), submissionId, ...extra } },
+    { new: true },
+  );
 }
 
 /**

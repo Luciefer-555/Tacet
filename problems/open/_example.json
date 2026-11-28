@@ -1,0 +1,16 @@
+{
+  "title": "Example: Reverse a String",
+  "statement": "Write a function that reverses a string.",
+  "difficulty": "Easy",
+  "problemFormat": "coding",
+  "testCases": [
+    { "input": "hello", "expectedOutput": "olleh", "hidden": false },
+    { "input": "world", "expectedOutput": "dlrow", "hidden": true }
+  ],
+  "starterCode": { "python": "def solve(s):\n    return s[::-1]\n" },
+  "sourceCompany": "Example Corp",
+  "sourceUrl": "https://example.com/problems/reverse-string",
+  "sourceLicence": "MIT",
+  "sourceFetchedAt": "2026-01-15T00:00:00Z",
+  "example": true
+}

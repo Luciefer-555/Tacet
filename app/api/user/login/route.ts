@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { createSession, setSessionCookie } from '@/lib/auth';
+import { allowLoginAttempt, clearLoginFailures, recordLoginFailure } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
 
@@ -28,6 +29,12 @@ export async function POST(request: Request) {
 
     const { email, profileId, collegeId, password } = parseResult.data;
 
+    await connectToDatabase();
+    const loginKey = email?.toLowerCase() || profileId.toLowerCase();
+    if (!(await allowLoginAttempt(loginKey, request))) {
+      return NextResponse.json({ success: false, error: 'Too many login attempts. Try again later.' }, { status: 429 });
+    }
+
     if (email) {
       const normalizedEmail = email.toLowerCase();
       const isCollegeEmail = /@(.*\.)?(edu|ac)(\.\w+)?$/i.test(normalizedEmail);
@@ -36,14 +43,13 @@ export async function POST(request: Request) {
       }
     }
 
-    await connectToDatabase();
-
     const query: Record<string, any> = { profileId };
     if (email) query.email = email.toLowerCase();
     if (collegeId) query.collegeId = collegeId;
 
     const user = await User.findOne(query);
     if (!user) {
+      await recordLoginFailure(loginKey, request);
       return NextResponse.json(
         { success: false, error: 'We could not find a matching profile for those credentials.' },
         { status: 404 },
@@ -59,6 +65,7 @@ export async function POST(request: Request) {
 
     const isValidPassword = await bcrypt.compare(password, user.passwordHash);
     if (!isValidPassword) {
+      await recordLoginFailure(loginKey, request);
       return NextResponse.json(
         { success: false, error: 'Incorrect password. Please try again or reset your password.' },
         { status: 401 },
@@ -76,17 +83,19 @@ export async function POST(request: Request) {
       collegeId: user.collegeId ?? undefined,
     });
     await setSessionCookie(sessionToken);
+    await clearLoginFailures(loginKey, request);
 
     return NextResponse.json({
       success: true,
       user: {
         username: user.username,
         role: user.role,
+        ...(user.role === 'student' ? { emailVerified: Boolean(user.emailVerified) } : {}),
         ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus ?? 'approved' } : {}),
       },
     });
-  } catch (error) {
-    console.error('Error during user login:', error);
+  } catch {
+    console.error('Error during user login.');
     return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
 }

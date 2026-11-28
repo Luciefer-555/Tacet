@@ -6,8 +6,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import mongoose from 'mongoose';
-import { SignJWT } from 'jose';
+import bcrypt from 'bcryptjs';
+import { decodeJwt, jwtVerify, SignJWT } from 'jose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { hashRecoveryCode, hashResetToken } from '../lib/emailSecurity.ts';
+import { assertTestMode } from './assert-test-mode.mjs';
+
+process.env.NODE_ENV = 'test';
+assertTestMode();
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const apiOrigin = 'http://127.0.0.1:3100';
@@ -31,8 +37,68 @@ let server;
 let seedConnection;
 let appReady = false;
 let startupOutput = '';
+let defaultLoginIpSequence = 0;
 
-function testEnvironment(testMongoUri, sandboxMongoUri) {
+let fakeJudge0;
+const judge0Requests = [];
+const rankingRequests = [];
+const fakeRankJobs = new Map();
+const judge0Load = { inFlight: 0, peak: 0 };
+const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
+
+// Local, offline stand-in for Judge0 (POST /submissions) and the ranking service
+// (POST /rank). Source containing PASS_ALL prints the expected output for every
+// fixture input; PASS_VISIBLE passes only the visible case.
+async function startFakeJudge0() {
+  const { createServer } = await import('node:http');
+  const instance = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    if (request.url.startsWith('/rank-jobs')) {
+      const send = (status, payload) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(payload)); };
+      if (request.headers['x-ranking-service-secret'] !== 'test-only-ranking-secret') return send(401, { error: 'Invalid ranking service secret.' });
+      if (request.method === 'POST') {
+        rankingRequests.push(body);
+        const jobId = `fake-job-${fakeRankJobs.size + 1}`;
+        fakeRankJobs.set(jobId, (body.submissions ?? []).map((submission, index) => ({
+          submissionId: submission.id, finalScore: 80 - index, rationale: 'Fake ranking rationale.', flags: ['fake-flag'],
+        })));
+        return send(202, { jobId, status: 'running' });
+      }
+      const jobId = decodeURIComponent(request.url.slice('/rank-jobs/'.length));
+      if (!fakeRankJobs.has(jobId)) return send(404, { detail: 'Unknown ranking job.' });
+      if (fakeRankJobs.get(jobId) === 'RUNNING') return send(200, { jobId, status: 'running' });
+      return send(200, { jobId, status: 'done', results: fakeRankJobs.get(jobId) });
+    }
+    if (request.headers['x-auth-token'] !== 'test-only-judge0-token') {
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: 'Authentication failed.' }));
+      return;
+    }
+    judge0Requests.push(body);
+    judge0Load.inFlight += 1;
+    judge0Load.peak = Math.max(judge0Load.peak, judge0Load.inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    judge0Load.inFlight -= 1;
+    const source = String(body.source_code ?? '');
+    const stdin = String(body.stdin ?? '');
+    const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? stdin)
+      : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
+    // VERDICT_* markers make the fake answer like Judge0 does for those outcomes.
+    const status = source.includes('VERDICT_TLE') ? { id: 5, description: 'Time Limit Exceeded' }
+      : source.includes('VERDICT_COMPILE') ? { id: 6, description: 'Compilation Error' }
+      : source.includes('VERDICT_CRASH') ? { id: 11, description: 'Runtime Error (NZEC)' }
+      : { id: 3, description: 'Accepted' };
+    const compileFailed = status.id === 6;
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ stdout: compileFailed ? null : `${stdout}\n`, stderr: null, compile_output: compileFailed ? 'main: syntax error' : null, message: null, time: '0.01', memory: 1024, status }));
+  });
+  await new Promise((resolve) => instance.listen(0, '127.0.0.1', resolve));
+  return instance;
+}
+
+function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = []) {
   const env = {};
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -42,7 +108,18 @@ function testEnvironment(testMongoUri, sandboxMongoUri) {
   }
 
   Object.assign(env, {
-    NODE_ENV: 'development',
+    NODE_ENV: 'test',
+    TACET_TEST_ENFORCE_RATE_LIMITS: enforcedRateLimiters.join(','),
+    CHALLENGE_RATE_LIMIT_WINDOW_MS: '900000',
+    CHALLENGE_RATE_LIMIT_USER_MAX: '10',
+    CHALLENGE_RATE_LIMIT_IP_MAX: '100',
+    RUN_RATE_LIMIT_WINDOW_MS: '60000',
+    RUN_RATE_LIMIT_USER_MAX: '5',
+    RUN_RATE_LIMIT_IP_MAX: '1000',
+    NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS: '900000',
+    NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX: '2',
+    NOTES_TRANSCRIPTION_RATE_LIMIT_IP_MAX: '100',
+    GNANI_API_KEY: 'api-test-only-dummy-key',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
@@ -52,7 +129,10 @@ function testEnvironment(testMongoUri, sandboxMongoUri) {
     NEO4J_PASSWORD: 'test-only',
     NVIDIA_API_KEY: 'test-only-dummy-key',
     RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
-    RANKING_SERVICE_URL: 'http://127.0.0.1:1',
+    RANKING_SERVICE_URL: `http://127.0.0.1:${fakeJudge0.address().port}`,
+    JUDGE0_URL: `http://127.0.0.1:${fakeJudge0.address().port}/submissions?wait=true`,
+    JUDGE0_AUTH_TOKEN: 'test-only-judge0-token',
+    PILOT_MODE: 'true',
     APP_BASE_URL: apiOrigin,
   });
   return env;
@@ -120,16 +200,28 @@ async function probe(name, fn) {
 }
 
 async function jsonRequest(route, body, options = {}) {
-  return fetch(`${apiOrigin}${route}`, {
+  const requestIp = options.ip ?? (route === '/api/user/login'
+    ? `192.0.2.${(defaultLoginIpSequence++ % 254) + 1}`
+    : undefined);
+  const response = await fetch(`${apiOrigin}${route}`, {
     method: options.method ?? 'POST',
     headers: {
       ...(options.cookie ? { Cookie: options.cookie } : {}),
-      ...(options.ip ? { 'X-Forwarded-For': options.ip } : {}),
+      ...(requestIp ? { 'X-Forwarded-For': requestIp } : {}),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
     signal: AbortSignal.timeout(30_000),
   });
+  if (route === '/api/user/login' && response.status === 429) {
+    const responseBody = await response.clone().json().catch(() => null);
+    console.error('[test-api] Unexpected login 429 diagnostics:', {
+      body: responseBody,
+      retryAfter: response.headers.get('retry-after'),
+      ip: requestIp ?? 'none',
+    });
+  }
+  return response;
 }
 
 async function walk(directory) {
@@ -163,10 +255,10 @@ function routeSpecs(file, source) {
   });
 }
 
-async function signedSessionCookie(session) {
+async function signedSessionCookie(session, issuedAt = Math.floor(Date.now() / 1000)) {
   const token = await new SignJWT(session)
     .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
+    .setIssuedAt(issuedAt)
     .setExpirationTime('1h')
     .sign(new TextEncoder().encode(testSecret));
   return `tacet_session=${token}`;
@@ -248,7 +340,24 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 'hiring_manager' }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId, enabledLanguages = ['python'], timeLimit, maxAttempts }) {
+  const _id = new mongoose.Types.ObjectId();
+  await seedConnection.db.collection('problems').insertOne({
+    _id, title: 'Share link coding challenge', description: 'Input a value and output it.', difficulty: 'Easy',
+    status: 'open', problemType: postedByRole === 'mentor' ? 'class_assignment' : 'company', problemFormat: 'coding',
+    gradingMode: 'stdin_stdout', language: enabledLanguages[0], enabledLanguages, starterCode: { python: '# solution' },
+    testCases: [
+      { input: 'visible input', expectedOutput: 'visible output', hidden: false },
+      { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
+    ], variants: [], requiredSkills: [], collegeId, companyId, classId,
+    ...(shareCode ? { shareCode } : {}), ...(timeLimit ? { timeLimit } : {}), ...(maxAttempts ? { maxAttempts } : {}),
+    postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
+  });
+  return _id.toString();
+}
+
+// Company problems are visible to students only in targeted colleges (lib/access canViewProblem).
+async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 'hiring_manager', collegeIds = ['COLLEGE_TEST'] }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('dbproblems').insertOne({
     _id,
@@ -266,6 +375,7 @@ async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 
     problemType: 'company',
     companyId,
     collegeId,
+    collegeIds,
     createdAt: new Date(),
     updatedAt: new Date(),
   });
@@ -287,7 +397,8 @@ async function run() {
     assertTestDatabase(SANDBOX_MONGODB_URI);
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI);
+    fakeJudge0 = await startFakeJudge0();
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'notes-transcription', 'run', 'login']);
     server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
       cwd: root,
       env,
@@ -349,6 +460,165 @@ async function run() {
     const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
+    const challengeLimitStudent = await registerAndLogin({ role: 'student', email: `challenge-limit-${runId}@student.example.edu`, phone: randomPhone(5) });
+    const transcriptionLimitStudent = await registerAndLogin({ role: 'student', email: `transcription-limit-${runId}@student.example.edu`, phone: randomPhone(6) });
+    const verifiedStudent = await registerAndLogin({ role: 'student', email: `verified-student-${runId}@student.example.edu`, phone: randomPhone(12) });
+    const sessionLifecycleUser = await registerAndLogin({ role: 'student', email: `session-lifecycle-${runId}@student.example.edu`, phone: randomPhone(9) });
+    const revokedStudent = await registerAndLogin({ role: 'student', email: `revoked-student-${runId}@student.example.edu`, phone: randomPhone(8) });
+    await probe('unverified student recovery is gated with a stable reason code', async () => {
+      assert.equal(student.me.emailVerified, false);
+      const response = await jsonRequest('/api/user/forgot-password', { email: student.email }, {
+        cookie: student.cookie,
+        ip: '198.51.100.44',
+      });
+      assert.equal(response.status, 403);
+      const body = await response.json();
+      assert.equal(body.code, 'EMAIL_VERIFICATION_REQUIRED');
+      assert.match(body.error, /dashboard banner/);
+      const credentialRecovery = await jsonRequest('/api/user/recover-credentials/request', { email: student.email }, {
+        cookie: student.cookie,
+        ip: '198.51.100.45',
+      });
+      assert.equal(credentialRecovery.status, 403);
+      assert.equal((await credentialRecovery.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+      const verify = await jsonRequest('/api/user/recover-credentials/verify', {
+        email: student.email,
+        code: '123456',
+      }, { cookie: student.cookie, ip: '198.51.100.44' });
+      assert.equal(verify.status, 400);
+      assert.match((await verify.json()).error, /Invalid or expired recovery code/);
+    });
+    const legacyStudentId = new mongoose.Types.ObjectId();
+    const legacyStudent = {
+      _id: legacyStudentId,
+      username: 'Legacy student',
+      profileId: `tacet@LEGACY${runId.slice(0, 6).toUpperCase()}`,
+      collegeId: 'COLLEGE_TEST',
+      collegeName: 'Test College',
+      email: `legacy-student-${runId}@student.example.edu`,
+      phone: randomPhone(11),
+      skills: [],
+      role: 'student',
+      joinedAt: new Date(),
+      passwordHash: await bcrypt.hash('test-password-123', 12),
+      loggedOutAt: null,
+    };
+    await seedConnection.db.collection('users').insertOne(legacyStudent);
+    await probe('legacy student retains missing emailVerified through profile, logout, login, and both recovery flows', async () => {
+      const assertLegacyFieldAbsent = async () => {
+        const raw = await seedConnection.db.collection('users').findOne({ _id: legacyStudentId });
+        assert.equal(Object.hasOwn(raw, 'emailVerified'), false, 'legacy field was persisted by a write');
+      };
+      await assertLegacyFieldAbsent();
+
+      const firstLogin = await jsonRequest('/api/user/login', { profileId: legacyStudent.profileId, password: 'test-password-123' });
+      assert.equal(firstLogin.status, 200);
+      let sessionCookie = firstLogin.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(sessionCookie);
+      await assertLegacyFieldAbsent();
+
+      const profile = await jsonRequest('/api/user/profile', { username: 'Legacy student edited' }, { method: 'PATCH', cookie: sessionCookie });
+      assert.equal(profile.status, 200);
+      await assertLegacyFieldAbsent();
+
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: sessionCookie });
+      assert.equal(logout.status, 200);
+      await assertLegacyFieldAbsent();
+      const secondLogin = await jsonRequest('/api/user/login', { profileId: legacyStudent.profileId, password: 'test-password-123' });
+      assert.equal(secondLogin.status, 200);
+      sessionCookie = secondLogin.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(sessionCookie);
+      await assertLegacyFieldAbsent();
+
+      const resend = await jsonRequest('/api/user/resend-verification', undefined, { method: 'POST', cookie: sessionCookie, ip: '198.51.100.45' });
+      assert.equal(resend.status, 200);
+      await assertLegacyFieldAbsent();
+
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: legacyStudent.email }, { cookie: sessionCookie, ip: '198.51.100.46' });
+      assert.equal(passwordReset.status, 200);
+      const resetState = await seedConnection.db.collection('users').findOne({ _id: legacyStudentId }, { projection: { passwordResetToken: 1 } });
+      assert.equal(typeof resetState.passwordResetToken, 'string', 'legacy forgot-password must create a reset token');
+      await assertLegacyFieldAbsent();
+      const knownResetToken = 'legacy-reset-token-for-write-check';
+      await seedConnection.db.collection('users').updateOne(
+        { _id: legacyStudentId },
+        { $set: { passwordResetToken: hashResetToken(knownResetToken), passwordResetExpires: new Date(Date.now() + 60_000) } },
+      );
+      const resetPassword = await jsonRequest('/api/user/reset-password', { token: knownResetToken, password: 'test-password-reset-456' });
+      assert.equal(resetPassword.status, 200);
+      await assertLegacyFieldAbsent();
+
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: legacyStudent.email }, { cookie: sessionCookie, ip: '198.51.100.47' });
+      assert.equal(credentialRequest.status, 200);
+      await assertLegacyFieldAbsent();
+      await seedConnection.db.collection('users').updateOne(
+        { _id: legacyStudentId },
+        { $set: { credentialRecoveryCode: hashRecoveryCode('654321', testSecret), credentialRecoveryExpires: new Date(Date.now() + 60_000) } },
+      );
+      const credentialVerify = await jsonRequest('/api/user/recover-credentials/verify', { email: legacyStudent.email, code: '654321' }, { ip: '198.51.100.48' });
+      assert.equal(credentialVerify.status, 200, 'legacy recovery code must verify');
+      assert.equal((await credentialVerify.json()).credentials.profileId, legacyStudent.profileId);
+      await assertLegacyFieldAbsent();
+    });
+
+    await seedConnection.db.collection('users').updateOne(
+      { _id: new mongoose.Types.ObjectId(verifiedStudent.me.userId) },
+      { $set: { emailVerified: true } },
+    );
+    const verifiedStudentCookie = await signedSessionCookie({
+      userId: verifiedStudent.me.userId,
+      profileId: verifiedStudent.me.profileId,
+      username: verifiedStudent.me.username,
+      role: 'student',
+      emailVerified: true,
+    });
+    await probe('verified student can request both recovery flows', async () => {
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: verifiedStudent.email }, { cookie: verifiedStudentCookie, ip: '198.51.100.50' });
+      assert.equal(passwordReset.status, 200);
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: verifiedStudent.email }, { cookie: verifiedStudentCookie, ip: '198.51.100.51' });
+      assert.equal(credentialRequest.status, 200);
+    });
+
+    const unverifiedLifecycleStudent = await registerAndLogin({
+      role: 'student',
+      email: `unverified-lifecycle-${runId}@student.example.edu`,
+      phone: randomPhone(13),
+    });
+    await probe('new unverified student stays gated after profile edit, logout, and login', async () => {
+      const userId = new mongoose.Types.ObjectId(unverifiedLifecycleStudent.me.userId);
+      const assertStillUnverified = async () => {
+        const raw = await seedConnection.db.collection('users').findOne({ _id: userId });
+        assert.equal(raw.emailVerified, false, 'explicit unverified state was changed');
+      };
+      const profile = await jsonRequest('/api/user/profile', { username: 'Unverified student edited' }, { method: 'PATCH', cookie: unverifiedLifecycleStudent.cookie });
+      assert.equal(profile.status, 200, await profile.clone().text());
+      await assertStillUnverified();
+
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: unverifiedLifecycleStudent.cookie });
+      assert.equal(logout.status, 200, await logout.clone().text());
+      await assertStillUnverified();
+      const login = await jsonRequest('/api/user/login', { profileId: unverifiedLifecycleStudent.profileId, password: unverifiedLifecycleStudent.password });
+      assert.equal(login.status, 200, await login.clone().text());
+      const cookie = login.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(cookie);
+      await assertStillUnverified();
+
+      await seedConnection.db.collection('users').updateOne(
+        { _id: userId },
+        { $unset: { emailVerificationTokenIssuedAt: '' } },
+      );
+      const resend = await jsonRequest('/api/user/resend-verification', undefined, { method: 'POST', cookie, ip: '198.51.100.48' });
+      assert.equal(resend.status, 200, await resend.clone().text());
+      await assertStillUnverified();
+
+      const passwordReset = await jsonRequest('/api/user/forgot-password', { email: unverifiedLifecycleStudent.email }, { cookie, ip: '198.51.100.49' });
+      assert.equal(passwordReset.status, 403, await passwordReset.clone().text());
+      assert.equal((await passwordReset.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+      const credentialRequest = await jsonRequest('/api/user/recover-credentials/request', { email: unverifiedLifecycleStudent.email }, { cookie, ip: '198.51.100.52' });
+      assert.equal(credentialRequest.status, 403, await credentialRequest.clone().text());
+      assert.equal((await credentialRequest.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+    });
+
     const verifiedHmCookie = await signedSessionCookie({ userId: hmOne.me.userId, profileId: hmOne.me.profileId, username: hmOne.me.username, role: 'hiring_manager', emailVerified: true, companyId: hmOne.me.companyId });
     const mentorId = new mongoose.Types.ObjectId().toString();
     await seedConnection.db.collection('users').insertOne({
@@ -366,6 +636,15 @@ async function run() {
       loggedOutAt: null,
     });
     const mentorCookie = await signedSessionCookie({ userId: mentorId, profileId: 'TEST-MENTOR', username: 'Test Mentor', role: 'mentor', emailVerified: true, collegeId: 'COLLEGE_TEST' });
+    const otherMentorId = new mongoose.Types.ObjectId().toString();
+    await seedConnection.db.collection('users').insertOne({
+      _id: new mongoose.Types.ObjectId(otherMentorId), username: 'Other approved mentor', profileId: 'tacet@OTHERMENTOR',
+      collegeId: 'COLLEGE_TEST', collegeName: 'Test College', email: `other-mentor-${runId}@example.test`, phone: randomPhone(10),
+      skills: [], role: 'mentor', mentorApprovalStatus: 'approved', joinedAt: new Date(), emailVerified: true, loggedOutAt: null,
+    });
+    const otherMentorCookie = await signedSessionCookie({ userId: otherMentorId, profileId: 'tacet@OTHERMENTOR', username: 'Other approved mentor', role: 'mentor', collegeId: 'COLLEGE_TEST' });
+    const challengeCode = 'TACET234';
+    const sharedChallengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: challengeCode });
     const adminId = new mongoose.Types.ObjectId().toString();
     await seedConnection.db.collection('users').insertOne({
       _id: new mongoose.Types.ObjectId(adminId),
@@ -390,6 +669,91 @@ async function run() {
       assert.equal(student.me.companyId, undefined);
     });
 
+    await probe('logout followed by same-second login accepts the new fractional-iat session', async () => {
+      let currentCookie = sessionLifecycleUser.cookie;
+      let previousCookie = currentCookie;
+      let sameSecondSession = null;
+
+      // Retry around a wall-clock second boundary, without sleeping, so this
+      // specifically exercises logout and login within the same second.
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        previousCookie = currentCookie;
+        const logout = await jsonRequest('/api/user/logout', {}, { cookie: currentCookie });
+        assert.equal(logout.status, 200, `logout returned HTTP ${logout.status}`);
+        const userAfterLogout = await seedConnection.db.collection('users').findOne(
+          { _id: new mongoose.Types.ObjectId(sessionLifecycleUser.me.userId) },
+          { projection: { loggedOutAt: 1 } },
+        );
+        assert.ok(userAfterLogout?.loggedOutAt, 'logout should record loggedOutAt');
+
+        const login = await jsonRequest('/api/user/login', {
+          profileId: sessionLifecycleUser.profileId,
+          password: sessionLifecycleUser.password,
+        });
+        assert.equal(login.status, 200, `re-login returned HTTP ${login.status}`);
+        currentCookie = login.headers.get('set-cookie')?.split(';')[0];
+        assert.ok(currentCookie, 're-login should set a session cookie');
+        const token = currentCookie.split('=')[1];
+        const verifiedToken = await jwtVerify(token, new TextEncoder().encode(testSecret));
+        assert.equal(typeof verifiedToken.payload.iat, 'number');
+
+        if (Math.floor(verifiedToken.payload.iat) === Math.floor(userAfterLogout.loggedOutAt.getTime() / 1000)) {
+          assert.notEqual(verifiedToken.payload.iat % 1, 0, 'same-second login should preserve subsecond iat precision');
+          assert.equal(decodeJwt(token).iat, verifiedToken.payload.iat);
+          sameSecondSession = currentCookie;
+          break;
+        }
+      }
+
+      assert.ok(sameSecondSession, 'could not produce a same-second logout and re-login session');
+      const accepted = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: sameSecondSession } });
+      assert.equal(accepted.status, 200, `new same-second session returned HTTP ${accepted.status}`);
+      assert.equal((await accepted.json()).user.userId, sessionLifecycleUser.me.userId);
+
+      // Keep the immediately preceding pre-logout cookie for the next case.
+      sessionLifecycleUser.preLogoutCookie = previousCookie;
+      sessionLifecycleUser.currentCookie = sameSecondSession;
+    });
+
+    await probe('token issued before logout remains rejected after logout', async () => {
+      const logout = await jsonRequest('/api/user/logout', {}, { cookie: sessionLifecycleUser.currentCookie });
+      assert.equal(logout.status, 200);
+      const oldSession = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: sessionLifecycleUser.preLogoutCookie } });
+      assert.equal(oldSession.status, 401, `pre-logout session returned HTTP ${oldSession.status}`);
+    });
+
+    await probe('legacy integer-iat session issued after logout remains accepted', async () => {
+      const issuedAt = Math.floor(Date.now() / 1000) - 2;
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(sessionLifecycleUser.me.userId) },
+        { $set: { loggedOutAt: new Date(issuedAt * 1000 - 1) } },
+      );
+      const cookie = await signedSessionCookie({
+        userId: sessionLifecycleUser.me.userId,
+        profileId: sessionLifecycleUser.profileId,
+        username: sessionLifecycleUser.me.username,
+        role: 'student',
+      }, issuedAt);
+      const accepted = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
+      assert.equal(accepted.status, 200, `post-logout integer-iat session returned HTTP ${accepted.status}`);
+    });
+
+    await probe('legacy integer-iat session issued before logout remains rejected', async () => {
+      const issuedAt = Math.floor(Date.now() / 1000) - 2;
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(sessionLifecycleUser.me.userId) },
+        { $set: { loggedOutAt: new Date(issuedAt * 1000 + 1) } },
+      );
+      const cookie = await signedSessionCookie({
+        userId: sessionLifecycleUser.me.userId,
+        profileId: sessionLifecycleUser.profileId,
+        username: sessionLifecycleUser.me.username,
+        role: 'student',
+      }, issuedAt);
+      const rejected = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
+      assert.equal(rejected.status, 401, `pre-logout integer-iat session returned HTTP ${rejected.status}`);
+    });
+
     await probe('mentor problem list contains only own same-college coding and database problems', async () => {
       const sameCollegePeerId = new mongoose.Types.ObjectId().toString();
       const otherCollegeId = new mongoose.Types.ObjectId().toString();
@@ -408,6 +772,785 @@ async function run() {
       for (const excludedId of [peerCoding, otherCollegeCoding, peerDatabase, otherCollegeDatabase]) {
         assert.equal(ids.has(excludedId), false, `unexpected problem listed: ${excludedId}`);
       }
+    });
+
+    await probe('coding challenge raw ID is hidden until code unlock; valid code unlocks student', async () => {
+      const blocked = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: student.cookie } });
+      assert.equal(blocked.status, 404);
+      const opened = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
+      assert.equal(opened.status, 200);
+      const secondUnlock = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: revokedStudent.cookie } });
+      assert.equal(secondUnlock.status, 200);
+      const body = await opened.json();
+      assert.equal(body.problem._id, sharedChallengeId);
+      assert.equal(JSON.stringify(body).includes('hidden input'), false);
+      assert.equal(JSON.stringify(body).includes('hidden output'), false);
+      const nowAllowed = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: student.cookie } });
+      assert.equal(nowAllowed.status, 200);
+      const safeDetail = JSON.stringify(await nowAllowed.json());
+      assert.equal(safeDetail.includes('hidden input'), false);
+      assert.equal(safeDetail.includes('hidden output'), false);
+    });
+
+    await probe('challenge owner preview is redacted and does not create a student unlock', async () => {
+      const existingUnlocks = await seedConnection.db.collection('problemunlocks').countDocuments({
+        userId: new mongoose.Types.ObjectId(mentorId), problemId: new mongoose.Types.ObjectId(sharedChallengeId),
+      });
+      assert.equal(existingUnlocks, 0);
+      const preview = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(preview.status, 200, `owner preview returned HTTP ${preview.status}`);
+      const body = await preview.json();
+      assert.deepEqual(body.preview, { mode: 'owner', revoked: false, expired: false });
+      assert.equal(body.problem._id, sharedChallengeId);
+      assert.equal(body.problem.title, 'Share link coding challenge');
+      assert.equal(body.problem.difficulty, 'Easy');
+      assert.deepEqual(body.problem.enabledLanguages, ['python']);
+      assert.equal(body.problem.starterCode.python, '# solution');
+      assert.deepEqual(body.problem.testCases, [{ input: 'visible input', hidden: false }]);
+      assert.equal('expectedOutput' in body.problem.testCases[0], false);
+      assert.equal(JSON.stringify(body).includes('hidden input'), false);
+      assert.equal(JSON.stringify(body).includes('hidden output'), false);
+      assert.equal(JSON.stringify(body).includes('visible output'), false);
+      assert.equal(JSON.stringify(body).includes('referenceSolution'), false);
+      const resultingUnlocks = await seedConnection.db.collection('problemunlocks').countDocuments({
+        userId: new mongoose.Types.ObjectId(mentorId), problemId: new mongoose.Types.ObjectId(sharedChallengeId),
+      });
+      assert.equal(resultingUnlocks, 0);
+    });
+
+    await probe('non-owner mentor receives the same generic challenge 404', async () => {
+      const response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: otherMentorCookie } });
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), { success: false, error: 'Challenge not found.' });
+    });
+
+    await probe('owner preview remains available for revoked and expired links', async () => {
+      const problemId = new mongoose.Types.ObjectId(sharedChallengeId);
+      await seedConnection.db.collection('problems').updateOne({ _id: problemId }, { $set: { shareRevokedAt: new Date() } });
+      const revoked = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(revoked.status, 200);
+      assert.deepEqual((await revoked.json()).preview, { mode: 'owner', revoked: true, expired: false });
+      await seedConnection.db.collection('problems').updateOne({ _id: problemId }, { $set: { shareRevokedAt: null, shareExpiresAt: new Date(Date.now() - 1000) } });
+      const expired = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(expired.status, 200);
+      assert.deepEqual((await expired.json()).preview, { mode: 'owner', revoked: false, expired: true });
+      await seedConnection.db.collection('problems').updateOne({ _id: problemId }, { $set: { shareExpiresAt: null } });
+    });
+
+    await probe('non-owner challenge roles still receive generic 404', async () => {
+      const response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), { success: false, error: 'Challenge not found.' });
+    });
+
+    await probe('an existing share unlock continues to work after expiry', async () => {
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: new Date(Date.now() - 1000) } });
+      const detail = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: revokedStudent.cookie } });
+      assert.equal(detail.status, 200);
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
+    });
+
+    await probe('revoking a code cuts off prior unlock access while class membership remains valid', async () => {
+      const classId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { classId } });
+      await seedConnection.db.collection('classmemberships').insertOne({
+        classId, studentId: new mongoose.Types.ObjectId(student.me.userId), status: 'approved', requestedAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
+      });
+      await seedConnection.db.collection('testsessions').insertOne({
+        problemId: new mongoose.Types.ObjectId(sharedChallengeId), studentId: new mongoose.Types.ObjectId(revokedStudent.me.userId),
+        startedAt: new Date(), timeLimitMinutes: 30, draftCode: '', status: 'active', createdAt: new Date(), updatedAt: new Date(),
+      });
+      const revoke = await jsonRequest(`/api/problems/${sharedChallengeId}/share`, { action: 'revoke' }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(revoke.status, 200);
+      const headers = { Cookie: revokedStudent.cookie };
+      const generic404 = async (response) => {
+        assert.equal(response.status, 404);
+        assert.equal((await response.json()).error, 'Problem not found.');
+      };
+      await generic404(await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers }));
+      await generic404(await jsonRequest('/api/submissions/run', { problemId: sharedChallengeId, code: 'print(1)', language: 'python' }, { cookie: revokedStudent.cookie }));
+      await generic404(await jsonRequest('/api/submissions/create', { problemId: sharedChallengeId, content: 'print(1)', code: 'print(1)', language: 'python' }, { cookie: revokedStudent.cookie }));
+      await generic404(await jsonRequest('/api/test-sessions/draft', { problemId: sharedChallengeId, draftCode: 'print(1)', language: 'python' }, { method: 'PATCH', cookie: revokedStudent.cookie }));
+      const classMember = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: student.cookie } });
+      assert.equal(classMember.status, 200);
+    });
+
+    await probe('owner lazily receives stable share code; non-owner cannot view it', async () => {
+      const lazyChallengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      const ownerFirst = await fetch(`${apiOrigin}/api/problems/${lazyChallengeId}/share`, { headers: { Cookie: mentorCookie } });
+      const ownerSecond = await fetch(`${apiOrigin}/api/problems/${lazyChallengeId}/share`, { headers: { Cookie: mentorCookie } });
+      assert.equal(ownerFirst.status, 200);
+      assert.equal(ownerSecond.status, 200);
+      const firstInfo = await ownerFirst.json();
+      const secondInfo = await ownerSecond.json();
+      assert.match(firstInfo.shareCode, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      assert.equal(secondInfo.shareCode, firstInfo.shareCode, 'lazy generation should be idempotent');
+      const response = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}/share`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(response.status, 404);
+      assert.equal((await response.json()).code, 'PROBLEM_NOT_FOUND');
+    });
+
+    await probe('hiring-manager owner can manage and preview its coding challenge share code', async () => {
+      const hmChallengeId = await insertCodingChallenge({
+        postedBy: hmOne.me.userId,
+        postedByRole: 'hiring_manager',
+        companyId: hmOne.me.companyId,
+        shareCode: 'HMWNZ234',
+      });
+      const sharePath = `/api/problems/${hmChallengeId}/share`;
+      const ownerView = await fetch(`${apiOrigin}${sharePath}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(ownerView.status, 200);
+      assert.equal((await ownerView.json()).shareCode, 'HMWNZ234');
+
+      const expiryAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      const expiry = await jsonRequest(sharePath, { action: 'expiry', expiresAt: expiryAt }, { method: 'PATCH', cookie: verifiedHmCookie });
+      assert.equal(expiry.status, 200);
+      assert.equal((await expiry.json()).expiresAt, expiryAt);
+
+      const regenerated = await jsonRequest(sharePath, { action: 'regenerate' }, { method: 'PATCH', cookie: verifiedHmCookie });
+      assert.equal(regenerated.status, 200);
+      const regeneratedBody = await regenerated.json();
+      assert.match(regeneratedBody.shareCode, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      assert.notEqual(regeneratedBody.shareCode, 'HMWNZ234');
+
+      const preview = await fetch(`${apiOrigin}/api/challenges/${regeneratedBody.shareCode}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(preview.status, 200);
+      const previewBody = await preview.json();
+      assert.deepEqual(previewBody.preview, { mode: 'owner', revoked: false, expired: false });
+      assert.equal(previewBody.problem._id, hmChallengeId);
+      assert.deepEqual(previewBody.problem.testCases, [{ input: 'visible input', hidden: false }]);
+      assert.equal(JSON.stringify(previewBody).includes('hidden input'), false);
+      assert.equal(JSON.stringify(previewBody).includes('hidden output'), false);
+
+      const revoke = await jsonRequest(sharePath, { action: 'revoke' }, { method: 'PATCH', cookie: verifiedHmCookie });
+      assert.equal(revoke.status, 200);
+      assert.ok((await revoke.json()).revokedAt);
+      const revokedPreview = await fetch(`${apiOrigin}/api/challenges/${regeneratedBody.shareCode}`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(revokedPreview.status, 200);
+      assert.deepEqual((await revokedPreview.json()).preview, { mode: 'owner', revoked: true, expired: false });
+
+      for (const [roleName, cookie] of [['other hiring manager', hmTwo.cookie], ['mentor', mentorCookie]]) {
+        const getShare = await fetch(`${apiOrigin}${sharePath}`, { headers: { Cookie: cookie } });
+        assert.equal(getShare.status, 404, `${roleName} share GET returned HTTP ${getShare.status}`);
+        assert.equal((await getShare.json()).code, 'PROBLEM_NOT_FOUND');
+
+        for (const body of [
+          { action: 'regenerate' },
+          { action: 'revoke' },
+          { action: 'expiry', expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() },
+        ]) {
+          const denied = await jsonRequest(sharePath, body, { method: 'PATCH', cookie });
+          assert.equal(denied.status, 404, `${roleName} ${body.action} returned HTTP ${denied.status}`);
+          assert.equal((await denied.json()).code, 'PROBLEM_NOT_FOUND');
+        }
+
+        const deniedPreview = await fetch(`${apiOrigin}/api/challenges/${regeneratedBody.shareCode}`, { headers: { Cookie: cookie } });
+        assert.equal(deniedPreview.status, 404, `${roleName} preview returned HTTP ${deniedPreview.status}`);
+        assert.deepEqual(await deniedPreview.json(), { success: false, error: 'Challenge not found.' });
+      }
+    });
+
+    await probe('revoked and expired share codes return the same not-found response', async () => {
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareRevokedAt: new Date() } });
+      const revoked = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareRevokedAt: null, shareExpiresAt: new Date(Date.now() - 1000) } });
+      const expired = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
+      assert.equal(revoked.status, 404);
+      assert.equal(expired.status, 404);
+      assert.deepEqual(await revoked.json(), await expired.json());
+    });
+
+    await probe('disabled languages are rejected by run and submit', async () => {
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
+      const run = await jsonRequest('/api/submissions/run', { problemId: sharedChallengeId, code: 'print(1)', language: 'java' }, { cookie: student.cookie });
+      assert.equal(run.status, 400);
+      assert.equal((await run.json()).code, 'LANGUAGE_NOT_ENABLED');
+      const submit = await jsonRequest('/api/submissions/create', { problemId: sharedChallengeId, code: 'class Main {}', language: 'java' }, { cookie: student.cookie });
+      assert.equal(submit.status, 400);
+      assert.equal((await submit.json()).code, 'LANGUAGE_NOT_ENABLED');
+    });
+
+    await probe('legacy coding problem without enabledLanguages remains runnable and submittable in its stored language', async () => {
+      const problemFilter = { _id: new mongoose.Types.ObjectId(sharedChallengeId) };
+      await seedConnection.db.collection('problems').updateOne(problemFilter, { $unset: { enabledLanguages: '' } });
+      try {
+        const run = await jsonRequest('/api/submissions/run', { problemId: sharedChallengeId, code: 'print(1)', language: 'python' }, { cookie: student.cookie });
+        assert.equal(run.status, 200, `legacy run returned HTTP ${run.status}`);
+        const submit = await jsonRequest('/api/submissions/create', { problemId: sharedChallengeId, code: 'print(1)', language: 'python' }, { cookie: student.cookie });
+        assert.equal(submit.status, 201, `legacy submit returned HTTP ${submit.status}`);
+      } finally {
+        await seedConnection.db.collection('problems').updateOne(problemFilter, { $set: { enabledLanguages: ['python'] } });
+      }
+    });
+
+    await probe('submit accepts every enabled language, not only the first one', async () => {
+      const multiId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'MXJAVA23', enabledLanguages: ['python', 'java'] });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(student.me.userId), problemId: new mongoose.Types.ObjectId(multiId), unlockedAt: new Date(), shareCode: 'MXJAVA23' });
+      const submit = await jsonRequest('/api/submissions/create', { problemId: multiId, code: 'public class Main { /* PASS_ALL */ }', language: 'java' }, { cookie: student.cookie });
+      assert.equal(submit.status, 201, `second enabled language submit returned HTTP ${submit.status}`);
+      const body = await submit.json();
+      assert.equal(body.submission.language, 'java');
+      assert.equal(body.passedCases, 2);
+    });
+
+    await probe('share-link student can start, draft, and auto-submit a timed class challenge in the drafted language', async () => {
+      const timedStudent = await registerAndLogin({ role: 'student', email: `timed-${runId}@student.example.edu`, phone: randomPhone(14) });
+      const timedId = await insertCodingChallenge({
+        postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'TMDJAVA2',
+        classId: new mongoose.Types.ObjectId(), enabledLanguages: ['python', 'java'], timeLimit: 30,
+      });
+      const detail = await fetch(`${apiOrigin}/api/challenges/TMDJAVA2`, { headers: { Cookie: timedStudent.cookie } });
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).problem.timeLimit, 30);
+      const start = await jsonRequest('/api/test-sessions/start', { problemId: timedId }, { cookie: timedStudent.cookie });
+      assert.equal(start.status, 201, `unlocked student start returned HTTP ${start.status}`);
+      const draft = await fetch(`${apiOrigin}/api/test-sessions/draft`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', Cookie: timedStudent.cookie },
+        body: JSON.stringify({ problemId: timedId, draftCode: 'public class Main { /* PASS_ALL */ }', language: 'java' }),
+      });
+      assert.equal(draft.status, 200);
+      await seedConnection.db.collection('testsessions').updateOne(
+        { problemId: new mongoose.Types.ObjectId(timedId) },
+        { $set: { startedAt: new Date(Date.now() - 40 * 60 * 1000) } },
+      );
+      const promoted = await jsonRequest('/api/test-sessions/start', { problemId: timedId }, { cookie: timedStudent.cookie });
+      assert.equal(promoted.status, 200);
+      assert.equal((await promoted.json()).autoPromoted, true);
+      const stored = await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(timedId) });
+      assert.equal(stored?.language, 'java');
+      assert.equal(stored?.correctnessScore, 1);
+    });
+
+    const attemptsStudent = await registerAndLogin({ role: 'student', email: `attempts-${runId}@student.example.edu`, phone: randomPhone(15) });
+    const unlockFor = (problemId, shareCode) => seedConnection.db.collection('problemunlocks').insertOne({
+      userId: new mongoose.Types.ObjectId(attemptsStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode,
+    });
+    const submitAs = (problemId, code) => jsonRequest('/api/submissions/create', { problemId, code, language: 'python' }, { cookie: attemptsStudent.cookie });
+    const storedSubmission = (problemId) => seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(attemptsStudent.me.userId) });
+
+    await probe('resubmits keep one document, mirror the best attempt, and stop at the cap', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ATTEMPT3' });
+      await unlockFor(problemId, 'ATTEMPT3');
+      const first = await submitAs(problemId, '# PASS_VISIBLE');
+      assert.equal(first.status, 201);
+      assert.equal((await first.json()).attemptNo, 1);
+      const second = await submitAs(problemId, '# wrong');
+      assert.equal(second.status, 201);
+      const secondBody = await second.json();
+      assert.equal(secondBody.attemptNo, 2);
+      assert.equal(secondBody.improved, false);
+      assert.equal(secondBody.submission.correctnessScore, 0.5, 'a worse attempt must not replace the best one');
+      const third = await submitAs(problemId, '# PASS_ALL');
+      assert.equal(third.status, 201);
+      assert.equal((await third.json()).improved, true);
+      const fourth = await submitAs(problemId, '# PASS_ALL again');
+      assert.equal(fourth.status, 409);
+      assert.equal((await fourth.json()).code, 'NO_ATTEMPTS_LEFT');
+      assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 1);
+      const stored = await storedSubmission(problemId);
+      assert.deepEqual(stored.attempts.map((attempt) => attempt.attemptNo), [1, 2, 3]);
+      assert.equal(stored.code, '# PASS_ALL');
+      assert.equal(stored.correctnessScore, 1);
+      assert.equal(stored.status, 'submitted');
+    });
+
+    await probe('an equal pass rate keeps the earliest best attempt', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ATTMPTTE', maxAttempts: 2 });
+      await unlockFor(problemId, 'ATTMPTTE');
+      assert.equal((await submitAs(problemId, '# PASS_VISIBLE first')).status, 201);
+      assert.equal((await submitAs(problemId, '# PASS_VISIBLE second')).status, 201);
+      assert.equal((await storedSubmission(problemId)).code, '# PASS_VISIBLE first');
+    });
+
+    await probe('legacy submission without attempts counts as attempt 1 and code is stored literally', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'BEGACY23', maxAttempts: 2 });
+      await unlockFor(problemId, 'BEGACY23');
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(attemptsStudent.me.userId),
+        code: 'old code', language: 'python', testResults: [], correctnessScore: 0.5, correctnessGatePassed: false,
+        status: 'submitted', submittedAt: new Date(Date.now() - 60_000),
+      });
+      const resubmit = await submitAs(problemId, '$code /* PASS_ALL */');
+      assert.equal(resubmit.status, 201);
+      assert.equal((await resubmit.json()).attemptNo, 2);
+      const stored = await storedSubmission(problemId);
+      assert.equal(stored.attempts.length, 2);
+      assert.equal(stored.attempts[0].code, 'old code');
+      assert.equal(stored.code, '$code /* PASS_ALL */');
+      const capped = await submitAs(problemId, '# PASS_ALL');
+      assert.equal(capped.status, 409);
+    });
+
+    await probe('student submission list hides hidden cases inside every attempt', async () => {
+      const response = await fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(response.status, 200);
+      const text = await response.text();
+      assert.ok(text.includes('"attempts"'), 'attempt history should be returned');
+      assert.ok(!text.includes('hidden output') && !text.includes('hidden input'), 'hidden case details leaked');
+      assert.ok(!text.includes('aiFlags'), 'agent flags must not reach students');
+    });
+
+    await probe('ranking includes partial passes, skips 0%, persists flags, and marks better resubmits stale', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RANKSTAT', maxAttempts: 2 });
+      await unlockFor(problemId, 'RANKSTAT');
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(), code: 'x', language: 'python',
+        testResults: [], correctnessScore: 0, status: 'failed_gate', submittedAt: new Date(),
+      });
+      assert.equal((await submitAs(problemId, '# PASS_VISIBLE')).status, 201);
+      rankingRequests.length = 0;
+      const rank = await fetch(apiOrigin + '/api/submissions/rank/' + problemId, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(rank.status, 202, 'rank returned HTTP ' + rank.status);
+      const { job } = await rank.json();
+      assert.equal(job.status, 'running');
+      const polled = await fetch(apiOrigin + '/api/submissions/rank/' + problemId + '?jobId=' + job.jobId, { headers: { Cookie: mentorCookie } });
+      assert.equal((await polled.json()).job.status, 'done');
+      assert.equal(rankingRequests[0]?.submissions?.length, 1, 'only the partial pass is sent for ranking');
+      let stored = await storedSubmission(problemId);
+      assert.equal(stored.status, 'scored');
+      assert.deepEqual(stored.aiFlags, ['fake-flag']);
+      assert.equal(stored.rankStale, false);
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      stored = await storedSubmission(problemId);
+      assert.equal(stored.rankStale, true);
+      assert.equal(stored.status, 'submitted');
+      const view = await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId, { headers: { Cookie: mentorCookie } });
+      const listed = (await view.json()).submissions;
+      assert.deepEqual(listed.map((submission) => submission.rank), [1, null]);
+      const detail = await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId + '/' + listed[0]._id, { headers: { Cookie: mentorCookie } });
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).submission.attempts.length, 2);
+    });
+
+    await probe('reviewer list is paginated, trims heavy fields, and details are owner-only', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'PAGEDQK2' });
+      const problemObjectId = new mongoose.Types.ObjectId(problemId);
+      await seedConnection.db.collection('submissions').insertMany([0.9, 0.6, 0.3, 0].map((score, index) => ({
+        problemId: problemObjectId, studentId: new mongoose.Types.ObjectId(), code: 'secret code ' + index, language: 'python',
+        testResults: [{ input: 'hidden input', expectedOutput: 'hidden output', actualOutput: 'x', passed: score > 0, hidden: true }],
+        attempts: [{ attemptNo: 1, code: 'secret code ' + index, language: 'python', passRate: score, testResults: [], createdAt: new Date() }],
+        correctnessScore: score, status: score > 0 ? 'submitted' : 'failed_gate', submittedAt: new Date(Date.now() - index * 1000),
+      })));
+      const listUrl = apiOrigin + '/api/submissions/for-problem/' + problemId;
+      const firstPage = await (await fetch(listUrl + '?page=1&pageSize=2', { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(firstPage.total, 4);
+      assert.equal(firstPage.hasMore, true);
+      assert.deepEqual(firstPage.submissions.map((row) => row.rank), [1, 2]);
+      for (const row of firstPage.submissions) {
+        for (const heavy of ['code', 'testResults', 'attempts', 'content']) assert.equal(row[heavy], undefined, heavy + ' must not be in list rows');
+      }
+      const secondPage = await (await fetch(listUrl + '?page=2&pageSize=2', { headers: { Cookie: mentorCookie } })).json();
+      assert.deepEqual(secondPage.submissions.map((row) => row.rank), [3, null], 'ranks continue across pages');
+      assert.equal(secondPage.hasMore, false);
+      assert.equal((await fetch(listUrl + '?pageSize=500', { headers: { Cookie: mentorCookie } })).status, 400);
+      const detailUrl = listUrl + '/' + firstPage.submissions[0]._id;
+      const detail = await fetch(detailUrl, { headers: { Cookie: mentorCookie } });
+      assert.equal(detail.status, 200);
+      const detailBody = await detail.json();
+      assert.equal(detailBody.submission.code, 'secret code 0');
+      assert.equal(detailBody.submission.attempts.length, 1);
+      assert.equal((await fetch(detailUrl, { headers: { Cookie: otherMentorCookie } })).status, 404, 'another mentor cannot read it');
+      assert.equal((await fetch(detailUrl, { headers: { Cookie: attemptsStudent.cookie } })).status, 403, 'students cannot read reviewer detail');
+      const wrongProblem = await fetch(apiOrigin + '/api/submissions/for-problem/' + sharedChallengeId + '/' + firstPage.submissions[0]._id, { headers: { Cookie: mentorCookie } });
+      assert.equal(wrongProblem.status, 404, 'a submission is only readable under its own problem');
+    });
+
+    await probe('ranking runs as one background job per problem, survives a service restart as failed, and stays owner-only', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RANKJQB2' });
+      await unlockFor(problemId, 'RANKJQB2');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const rankUrl = apiOrigin + '/api/submissions/rank/' + problemId;
+      const first = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      const second = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(first.status, 202);
+      assert.equal(second.status, 202);
+      const firstJob = (await first.json()).job;
+      assert.equal((await second.json()).job.jobId, firstJob.jobId, 'a second Rank click joins the running job');
+      assert.equal(await seedConnection.db.collection('rankjobs').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 1);
+      const peer = await fetch(rankUrl + '?jobId=' + firstJob.jobId, { headers: { Cookie: otherMentorCookie } });
+      assert.equal(peer.status, 404, 'another mentor cannot read the job');
+      fakeRankJobs.clear(); // the ranking service restarted and lost the job
+      const interrupted = await (await fetch(rankUrl, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(interrupted.job.status, 'failed');
+      assert.equal(interrupted.job.error, 'Ranking was interrupted. Run it again.');
+      const retry = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(retry.status, 202);
+      const retryJob = (await retry.json()).job;
+      assert.notEqual(retryJob.jobId, firstJob.jobId);
+      const done = await (await fetch(rankUrl + '?jobId=' + retryJob.jobId, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(done.job.status, 'done');
+      assert.equal(done.job.rankedCount, 1);
+      assert.equal((await storedSubmission(problemId)).status, 'scored');
+    });
+
+    await probe('mentor problem list counts submissions per problem', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'CQUNTS23' });
+      await unlockFor(problemId, 'CQUNTS23');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const response = await fetch(apiOrigin + '/api/problems', { headers: { Cookie: mentorCookie } });
+      assert.equal(response.status, 200, 'problem list returned HTTP ' + response.status);
+      const body = await response.json();
+      const listed = (body.problems ?? body.items ?? []).find((problem) => problem.id === problemId);
+      assert.ok(listed, 'the mentor should see their problem');
+      assert.equal(listed.submissionCount, 1);
+    });
+
+    await probe('same-college student without the share code is denied run, submit, timed start and draft on a classless mentor challenge', async () => {
+      const outsider = await registerAndLogin({ role: 'student', email: 'outsider-' + runId + '@student.example.edu', phone: randomPhone(16) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'NQCQDE23', timeLimit: 30 });
+      const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: outsider.cookie });
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: outsider.cookie });
+      const start = await jsonRequest('/api/test-sessions/start', { problemId }, { cookie: outsider.cookie });
+      const draft = await fetch(apiOrigin + '/api/test-sessions/draft', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', Cookie: outsider.cookie },
+        body: JSON.stringify({ problemId, draftCode: '# x', language: 'python' }),
+      });
+      // Denials are a generic 404, identical to an unknown problem, so codes and ids cannot be probed.
+      assert.deepEqual(
+        { run: run.status, submit: submit.status, start: start.status, draft: draft.status },
+        { run: 404, submit: 404, start: 404, draft: 404 },
+      );
+      const bodies = await Promise.all([run, submit, start, draft].map((response) => response.json()));
+      for (const body of bodies) assert.deepEqual(body, { success: false, error: 'Problem not found.' });
+      assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 0);
+      assert.equal(await seedConnection.db.collection('testsessions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 0);
+    });
+
+    await probe('Run is rejected on non-coding problems with the generic not-found response', async () => {
+      const openEndedId = await insertProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      judge0Requests.length = 0;
+      const response = await jsonRequest('/api/submissions/run', { problemId: openEndedId, code: 'print(1)', language: 'python', customInput: 'x' }, { cookie: attemptsStudent.cookie });
+      assert.equal(response.status, 404, 'run returned HTTP ' + response.status);
+      assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
+      assert.equal(judge0Requests.length, 0, 'no code may execute for a non-coding problem');
+    });
+
+    await probe('Run has its own per-user limit and does not use up Submit', async () => {
+      const runner = await registerAndLogin({ role: 'student', email: 'runner-' + runId + '@student.example.edu', phone: randomPhone(17) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RUNQUTA2' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(runner.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'RUNQUTA2' });
+      for (let i = 0; i < 5; i++) {
+        const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: runner.cookie });
+        assert.equal(run.status, 200, 'run ' + (i + 1) + ' returned HTTP ' + run.status);
+      }
+      const limited = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: runner.cookie });
+      assert.equal(limited.status, 429, 'sixth run returned HTTP ' + limited.status);
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: runner.cookie });
+      assert.equal(submit.status, 201, 'submit after the run limit returned HTTP ' + submit.status);
+    });
+
+    await probe('Run and Submit return 503 EXECUTION_BUSY while every shared Judge0 slot is taken', async () => {
+      const busyStudent = await registerAndLogin({ role: 'student', email: 'busy-' + runId + '@student.example.edu', phone: randomPhone(18) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'BUSYSQT2' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(busyStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'BUSYSQT2' });
+      const slots = seedConnection.db.collection('executionslots');
+      const leases = (expiresAt) => Array.from({ length: 8 }, (_, index) => ({ id: 'held-' + index, expiresAt }));
+      await slots.updateOne({ _id: 'judge0' }, { $set: { leases: leases(new Date(Date.now() + 60_000)) } }, { upsert: true });
+      try {
+        judge0Requests.length = 0;
+        const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
+        assert.equal(run.status, 503);
+        assert.equal((await run.json()).code, 'EXECUTION_BUSY');
+        assert.equal(run.headers.get('retry-after'), '5');
+        const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
+        assert.equal(submit.status, 503);
+        assert.equal(judge0Requests.length, 0, 'no code may reach Judge0 while the pool is full');
+        await slots.updateOne({ _id: 'judge0' }, { $set: { leases: leases(new Date(Date.now() - 1000)) } });
+        const afterExpiry = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
+        assert.equal(afterExpiry.status, 200, 'expired leases must not block runs');
+        const pool = await slots.findOne({ _id: 'judge0' });
+        assert.equal(pool.leases.length, 0, 'the request releases its slot when it finishes');
+      } finally {
+        await slots.deleteOne({ _id: 'judge0' });
+      }
+    });
+
+    await probe('Judge0 calls carry the configured auth token', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUTHTQK2' });
+      await unlockFor(problemId, 'AUTHTQK2');
+      judge0Requests.length = 0;
+      const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
+      assert.equal(run.status, 200, 'run returned HTTP ' + run.status);
+      const body = await run.json();
+      // The fake Judge0 answers 401 without the token, which the app reports as an execution error.
+      assert.equal(judge0Requests.length, 1, 'the request must reach Judge0 authenticated');
+      assert.equal(body.results[0].passed, true);
+    });
+
+    await probe('Run and Submit report Judge0 verdicts; a time-out never passes', async () => {
+      const verdictStudent = await registerAndLogin({ role: 'student', email: 'verdict-' + runId + '@student.example.edu', phone: randomPhone(19) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'VERDCTS2' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(verdictStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'VERDCTS2' });
+      const runVerdict = async (code) => {
+        const response = await jsonRequest('/api/submissions/run', { problemId, code, language: 'python' }, { cookie: verdictStudent.cookie });
+        assert.equal(response.status, 200);
+        const [result] = (await response.json()).results;
+        return { verdict: result.verdict, passed: result.passed };
+      };
+      assert.deepEqual(await runVerdict('# PASS_ALL'), { verdict: 'passed', passed: true });
+      assert.deepEqual(await runVerdict('# wrong'), { verdict: 'wrong_answer', passed: false });
+      assert.deepEqual(await runVerdict('# PASS_ALL VERDICT_TLE'), { verdict: 'time_limit_exceeded', passed: false });
+      assert.deepEqual(await runVerdict('# VERDICT_COMPILE'), { verdict: 'compilation_error', passed: false });
+      assert.deepEqual(await runVerdict('# VERDICT_CRASH'), { verdict: 'runtime_error', passed: false });
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL VERDICT_TLE', language: 'python' }, { cookie: verdictStudent.cookie });
+      assert.equal(submit.status, 201);
+      const body = await submit.json();
+      assert.equal(body.passedCases, 0);
+      const hidden = body.testResults.find((result) => result.hidden);
+      assert.deepEqual(hidden, { passed: false, hidden: true, verdict: 'time_limit_exceeded' }, 'hidden cases show only the verdict');
+      const stored = await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId) });
+      assert.deepEqual(stored.testResults.map((result) => result.verdict), ['time_limit_exceeded', 'time_limit_exceeded']);
+    });
+
+    await probe('profile reports PILOT_MODE so the client can trim the mentor UI', async () => {
+      const response = await fetch(apiOrigin + '/api/user/profile', { headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).pilotMode, true);
+    });
+
+    const freshStudent = (tag, phone) => registerAndLogin({ role: 'student', email: tag + '-' + runId + '@student.example.edu', phone: randomPhone(phone) });
+    const unlockStudent = (studentUser, problemId, shareCode) => seedConnection.db.collection('problemunlocks').insertOne({
+      userId: new mongoose.Types.ObjectId(studentUser.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode,
+    });
+    const slots = seedConnection.db.collection('executionslots');
+    const fillSlots = () => slots.updateOne({ _id: 'judge0' }, { $set: { leases: Array.from({ length: 8 }, (_, index) => ({ id: 'held-' + index, expiresAt: new Date(Date.now() + 60_000) })) } }, { upsert: true });
+    const clearSlots = () => slots.deleteOne({ _id: 'judge0' });
+
+    await probe('H1: a failed timed submit (busy Judge0, bad language) can be retried; the session closes only with a graded submission', async () => {
+      const timed = await freshStudent('timed-retry', 20);
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'TIMEDRT2', timeLimit: 30 });
+      await unlockStudent(timed, problemId, 'TIMEDRT2');
+      assert.equal((await jsonRequest('/api/test-sessions/start', { problemId }, { cookie: timed.cookie })).status, 201);
+      assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: 'x', language: 'java' }, { cookie: timed.cookie })).status, 400);
+      await fillSlots();
+      try {
+        assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: timed.cookie })).status, 503);
+      } finally {
+        await clearSlots();
+      }
+      const retry = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: timed.cookie });
+      assert.equal(retry.status, 201, 'the retry after a failed submit must be graded, got HTTP ' + retry.status);
+      const session = await seedConnection.db.collection('testsessions').findOne({ problemId: new mongoose.Types.ObjectId(problemId) });
+      assert.equal(session.status, 'submitted');
+      assert.ok(session.submissionId, 'the session records its submission');
+      assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: timed.cookie })).status, 409);
+    });
+
+    await probe('L4: auto-submit grades through a Judge0 slot and only once under concurrent requests', async () => {
+      const timed = await freshStudent('auto-submit', 21);
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUTQSUB2', timeLimit: 30 });
+      await unlockStudent(timed, problemId, 'AUTQSUB2');
+      assert.equal((await jsonRequest('/api/test-sessions/start', { problemId }, { cookie: timed.cookie })).status, 201);
+      const draft = await fetch(apiOrigin + '/api/test-sessions/draft', { method: 'PATCH', headers: { 'Content-Type': 'application/json', Cookie: timed.cookie }, body: JSON.stringify({ problemId, draftCode: '# PASS_ALL', language: 'python' }) });
+      assert.equal(draft.status, 200);
+      const problemObjectId = new mongoose.Types.ObjectId(problemId);
+      await seedConnection.db.collection('testsessions').updateOne({ problemId: problemObjectId }, { $set: { startedAt: new Date(Date.now() - 40 * 60 * 1000) } });
+      const mine = () => fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: timed.cookie } });
+      await fillSlots();
+      try {
+        assert.equal((await mine()).status, 200);
+        assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: problemObjectId }), 0, 'no grading without a Judge0 slot');
+        assert.equal((await seedConnection.db.collection('testsessions').findOne({ problemId: problemObjectId })).status, 'active', 'the session waits for a slot');
+      } finally {
+        await clearSlots();
+      }
+      const [first, second] = await Promise.all([mine(), mine()]);
+      assert.deepEqual([first.status, second.status], [200, 200]);
+      assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: problemObjectId }), 1);
+      assert.equal((await seedConnection.db.collection('testsessions').findOne({ problemId: problemObjectId })).status, 'submitted');
+    });
+
+    await probe('H2: after the mentor regenerates the code, students who opened the old link keep working through the new one', async () => {
+      const regen = await freshStudent('regen', 22);
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'REGENQK2' });
+      assert.equal((await fetch(apiOrigin + '/api/challenges/REGENQK2', { headers: { Cookie: regen.cookie } })).status, 200);
+      const run = () => jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: regen.cookie });
+      assert.equal((await run()).status, 200);
+      const regenerated = await jsonRequest('/api/problems/' + problemId + '/share', { action: 'regenerate' }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(regenerated.status, 200);
+      const newCode = (await regenerated.json()).shareCode;
+      assert.equal((await run()).status, 404, 'the old grant stops at regeneration');
+      assert.equal((await fetch(apiOrigin + '/api/challenges/' + newCode, { headers: { Cookie: regen.cookie } })).status, 200);
+      assert.equal((await run()).status, 200, 'opening the new link restores access');
+    });
+
+    await probe('H3: only failed logins count per account and IP; a lab logging in from one IP is not blocked', async () => {
+      const labStudent = await freshStudent('lab-login', 23);
+      const login = (password, ip) => jsonRequest('/api/user/login', { profileId: labStudent.profileId, password }, { ip });
+      for (let i = 0; i < 15; i++) {
+        const ok = await login(labStudent.password, '198.51.100.77');
+        assert.equal(ok.status, 200, 'successful login ' + (i + 1) + ' from one IP returned HTTP ' + ok.status);
+      }
+      for (let i = 0; i < 10; i++) assert.equal((await login('wrong-password-xyz', '198.51.100.78')).status, 401);
+      assert.equal((await login(labStudent.password, '198.51.100.78')).status, 429, 'ten failures lock that account on that IP');
+      assert.equal((await login(labStudent.password, '198.51.100.79')).status, 200, 'the same account still works from another IP');
+    });
+
+    await probe('M1: database problems use college targeting, not share codes', async () => {
+      const targeted = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_TEST'] });
+      const otherCollege = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_OTHER'] });
+      const seed = await fetch(apiOrigin + '/api/db-problems/' + targeted + '/seed', { headers: { Cookie: student.cookie } });
+      assert.equal(seed.status, 200, 'seed returned HTTP ' + seed.status);
+      const denied = await jsonRequest('/api/db-submissions/create', { problemId: otherCollege, query: JSON.stringify([{ $match: {} }]) }, { cookie: student.cookie });
+      assert.equal(denied.status, 404);
+    });
+
+    await probe('M2: a timed challenge stays locked until the student starts it, and Run needs an active session', async () => {
+      const locked = await freshStudent('locked', 24);
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'KQCKEDT2', timeLimit: 30 });
+      const detail = async () => (await (await fetch(apiOrigin + '/api/challenges/KQCKEDT2', { headers: { Cookie: locked.cookie } })).json()).problem;
+      const before = await detail();
+      assert.equal(before.locked, true);
+      assert.equal(before.description, '');
+      assert.deepEqual(before.testCases, []);
+      const earlyRun = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: locked.cookie });
+      assert.equal(earlyRun.status, 403);
+      assert.equal((await earlyRun.json()).code, 'TIMED_TEST_NOT_STARTED');
+      assert.equal((await jsonRequest('/api/test-sessions/start', { problemId }, { cookie: locked.cookie })).status, 201);
+      const after = await detail();
+      assert.equal(after.locked, false);
+      assert.ok(after.description.length > 0);
+      assert.equal((await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: locked.cookie })).status, 200);
+    });
+
+    await probe('M4: open-ended submissions get the access check before any status is revealed', async () => {
+      const otherCollegeOpen = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(otherCollegeOpen) }, { $set: { collegeIds: ['COLLEGE_OTHER'] } });
+      const denied = await jsonRequest('/api/submissions/create', { problemId: otherCollegeOpen, content: 'an answer' }, { cookie: student.cookie });
+      assert.equal(denied.status, 404, 'open-ended submit to another college returned HTTP ' + denied.status);
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(otherCollegeOpen) }, { $set: { status: 'closed' } });
+      const closed = await jsonRequest('/api/submissions/create', { problemId: otherCollegeOpen, content: 'an answer' }, { cookie: student.cookie });
+      assert.equal(closed.status, 404, 'an inaccessible closed problem must not reveal its status');
+    });
+
+    await probe('M5: students never receive the AI rationale', async () => {
+      await seedConnection.db.collection('submissions').updateMany({ studentId: new mongoose.Types.ObjectId(attemptsStudent.me.userId) }, { $set: { aiRationale: 'Compared with sibling code: secret-sibling-snippet' } });
+      const text = await (await fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: attemptsStudent.cookie } })).text();
+      assert.ok(!text.includes('secret-sibling-snippet') && !text.includes('aiRationale'));
+    });
+
+    await probe('M6: ranking sends at most 64 KB of code per submission and fails jobs older than 10 minutes', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'BIGCQDE2' });
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(), code: 'x'.repeat(70_000), language: 'python',
+        testResults: [], correctnessScore: 1, status: 'submitted', submittedAt: new Date(),
+      });
+      rankingRequests.length = 0;
+      assert.equal((await fetch(apiOrigin + '/api/submissions/rank/' + problemId, { method: 'POST', headers: { Cookie: mentorCookie } })).status, 202);
+      assert.ok(rankingRequests[0].submissions[0].code.length <= 65_536, 'code sent for ranking must be capped');
+      const staleProblem = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'STALEJB2' });
+      fakeRankJobs.set('stale-running-job', 'RUNNING');
+      await seedConnection.db.collection('rankjobs').insertOne({
+        problemId: new mongoose.Types.ObjectId(staleProblem), requestedBy: new mongoose.Types.ObjectId(mentorId), serviceJobId: 'stale-running-job',
+        status: 'running', snapshot: [], rankedCount: 0, error: null, createdAt: new Date(Date.now() - 11 * 60 * 1000), finishedAt: null,
+      });
+      const status = await (await fetch(apiOrigin + '/api/submissions/rank/' + staleProblem, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(status.job.status, 'failed');
+      assert.equal(status.job.error, 'Ranking took longer than 10 minutes. Run it again.');
+    });
+
+    await probe('M7: a coding problem accepts at most 50 test cases', async () => {
+      const response = await jsonRequest('/api/problems/create', {
+        title: 'Too many cases', description: 'Fifty-one cases.', difficulty: 'Easy', problemFormat: 'coding', gradingMode: 'stdin_stdout',
+        language: 'python', enabledLanguages: ['python'], testCases: Array.from({ length: 51 }, (_, index) => ({ input: String(index), expectedOutput: String(index), hidden: index > 0 })),
+      }, { cookie: mentorCookie });
+      assert.equal(response.status, 400, 'create returned HTTP ' + response.status);
+    });
+
+    await probe('L1: timed-test routes validate problemId and never echo internal errors', async () => {
+      // An operator object must be rejected as input, not used as a query (it would match an arbitrary problem).
+      const start = await jsonRequest('/api/test-sessions/start', { problemId: { $ne: null } }, { cookie: student.cookie });
+      assert.equal(start.status, 400);
+      assert.equal((await start.json()).error, 'A valid problemId is required.');
+      const draft = await fetch(apiOrigin + '/api/test-sessions/draft', { method: 'PATCH', headers: { 'Content-Type': 'application/json', Cookie: student.cookie }, body: JSON.stringify({ problemId: { $ne: null }, draftCode: 'x' }) });
+      assert.equal(draft.status, 400);
+      assert.equal((await draft.json()).error, 'A valid problemId is required.');
+    });
+
+    await probe('L3: a student without a college can list problems', async () => {
+      const noCollegeId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('users').insertOne({
+        _id: noCollegeId, username: 'No college student', profileId: 'tacet@NOCOLLEGE1', email: 'no-college-' + runId + '@example.test',
+        phone: randomPhone(25), skills: [], role: 'student', joinedAt: new Date(), emailVerified: true, loggedOutAt: null,
+      });
+      const cookie = await signedSessionCookie({ userId: noCollegeId.toString(), profileId: 'tacet@NOCOLLEGE1', username: 'No college student', role: 'student', emailVerified: true });
+      const list = await fetch(apiOrigin + '/api/problems', { headers: { Cookie: cookie } });
+      assert.equal(list.status, 200, 'problem list returned HTTP ' + list.status);
+    });
+
+    await probe('L8: Run does not return the generated grading harness', async () => {
+      const harnessStudent = await freshStudent('harness', 26);
+      const problemId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('problems').insertOne({
+        _id: problemId, title: 'Function challenge', description: 'Return a.', difficulty: 'Easy', status: 'open', problemType: 'class_assignment',
+        problemFormat: 'coding', gradingMode: 'function_signature', language: 'java', enabledLanguages: ['java'], collegeId: 'COLLEGE_TEST', shareCode: 'HARNESQ2',
+        functionName: 'identity', parameters: [{ name: 'a', type: 'int' }], returnType: 'int',
+        functionTestCases: [{ inputs: { a: 1 }, expectedOutput: 1, hidden: false }], testCases: [], variants: [], requiredSkills: [],
+        postedBy: new mongoose.Types.ObjectId(mentorId), postedByRole: 'mentor', createdAt: new Date(),
+      });
+      await unlockStudent(harnessStudent, problemId.toString(), 'HARNESQ2');
+      const run = await jsonRequest('/api/submissions/run', { problemId: problemId.toString(), code: 'class Solution { public int identity(int a) { return a; } }', language: 'java' }, { cookie: harnessStudent.cookie });
+      assert.equal(run.status, 200, 'run returned HTTP ' + run.status);
+      assert.ok(!(await run.text()).includes('harnessSource'));
+    });
+
+    await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
+      const problemId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('problems').insertOne({
+        _id: problemId, title: 'Parallel grading', description: 'Echo input.', difficulty: 'Easy', status: 'open',
+        problemType: 'class_assignment', problemFormat: 'coding', gradingMode: 'stdin_stdout', language: 'python',
+        enabledLanguages: ['python'], collegeId: 'COLLEGE_TEST', shareCode: 'PARALE23',
+        testCases: Array.from({ length: 8 }, (_, index) => ({ input: 'case-' + index, expectedOutput: 'case-' + index, hidden: index > 1 })),
+        variants: [], requiredSkills: [], postedBy: new mongoose.Types.ObjectId(mentorId), postedByRole: 'mentor', createdAt: new Date(),
+      });
+      await unlockFor(problemId.toString(), 'PARALE23');
+      judge0Load.peak = 0;
+      const response = await submitAs(problemId.toString(), '# PASS_ALL');
+      assert.equal(response.status, 201);
+      const body = await response.json();
+      assert.equal(body.passedCases, 8);
+      assert.ok(judge0Load.peak > 1, 'test cases should run in parallel (peak ' + judge0Load.peak + ')');
+      assert.ok(judge0Load.peak <= 4, 'parallelism must stay within the default limit (peak ' + judge0Load.peak + ')');
+      const stored = await storedSubmission(problemId.toString());
+      assert.deepEqual(stored.testResults.map((result) => result.input), Array.from({ length: 8 }, (_, index) => 'case-' + index));
+    });
+
+    await probe('students cannot see classmates on a per-problem leaderboard (route removed)', async () => {
+      const response = await fetch(apiOrigin + '/api/problems/' + sharedChallengeId + '/leaderboard', { headers: { Cookie: student.cookie } });
+      assert.equal(response.status, 404, 'leaderboard returned HTTP ' + response.status);
+    });
+
+    await probe('login-heavy sequence stays below 429 unless login limiter is explicitly enforced', async () => {
+      for (let i = 0; i < 12; i++) {
+        const response = await jsonRequest('/api/user/login', {
+          profileId: `tacet@LOGINHEAVY${i}`,
+          password: 'wrong-password-123',
+        }, { ip: '198.51.100.210' });
+        assert.notEqual(response.status, 429, `login attempt ${i + 1} was unexpectedly rate limited`);
+      }
+    });
+
+    await probe('challenge code lookup is rate limited per authenticated user', async () => {
+      let response;
+      for (let i = 0; i < 12; i++) {
+        response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: challengeLimitStudent.cookie, 'X-Forwarded-For': `198.51.100.${(i % 200) + 1}` } });
+        if (response.status === 429) break;
+      }
+      assert.equal(response?.status, 429);
+    });
+
+    await probe('notes transcription returns 429 when its limiter is enforced', async () => {
+      let lastResponse;
+      for (let i = 0; i < 3; i++) {
+        lastResponse = await fetch(`${apiOrigin}/api/notes/transcribe`, {
+          method: 'POST',
+          headers: { Cookie: transcriptionLimitStudent.cookie, 'X-Forwarded-For': '198.51.100.211' },
+          body: new FormData(),
+        });
+        if (lastResponse.status === 429) break;
+        assert.equal(lastResponse.status, 400, 'invalid empty audio should be rejected before any Gnani request');
+      }
+      assert.equal(lastResponse?.status, 429);
     });
 
     const pendingMentor = await registerAndLogin({
@@ -576,10 +1719,28 @@ async function run() {
       assert.equal(response.status, 400, `received HTTP ${response.status}`);
     });
 
-    await probe('cross-company submission access returns 403', async () => {
+    await probe('cross-company submission access returns generic 404', async () => {
       const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
       const response = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmTwo.cookie } });
-      assert.equal(response.status, 403, `received HTTP ${response.status}`);
+      assert.equal(response.status, 404, `received HTTP ${response.status}`);
+      assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
+      const rank = await fetch(`${apiOrigin}/api/submissions/rank/${problemId}`, { method: 'POST', headers: { Cookie: hmTwo.cookie } });
+      assert.equal(rank.status, 404, `rank returned HTTP ${rank.status}`);
+      assert.deepEqual(await rank.json(), { success: false, error: 'Problem not found.' });
+    });
+
+    await probe('mentor cannot view or rank a peer mentor problem in the same college', async () => {
+      const problemId = await insertProblem({
+        postedBy: new mongoose.Types.ObjectId().toString(),
+        postedByRole: 'mentor',
+        collegeId: 'COLLEGE_TEST',
+      });
+      const view = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(view.status, 404, `view returned HTTP ${view.status}`);
+      assert.deepEqual(await view.json(), { success: false, error: 'Problem not found.' });
+      const rank = await fetch(`${apiOrigin}/api/submissions/rank/${problemId}`, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(rank.status, 404, `rank returned HTTP ${rank.status}`);
+      assert.deepEqual(await rank.json(), { success: false, error: 'Problem not found.' });
     });
 
     await probe('mentor cannot read another college problem by ID', async () => {
@@ -659,6 +1820,8 @@ async function run() {
 
     await probe('duplicate submission returns 409', async () => {
       const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      // Company problems reach students only in targeted colleges (lib/access canViewProblem).
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { collegeIds: ['COLLEGE_TEST'] } });
       const first = await jsonRequest('/api/submissions/create', { problemId, content: 'first test submission' }, { cookie: student.cookie });
       const second = await jsonRequest('/api/submissions/create', { problemId, content: 'duplicate test submission' }, { cookie: student.cookie });
       assert.equal(first.status, 201, `first submission returned HTTP ${first.status}`);
@@ -743,13 +1906,43 @@ async function run() {
     failures.push('API harness setup');
     console.error(`FAIL API harness setup: ${error instanceof Error ? error.message : 'unexpected error'}`);
   } finally {
-    await stopServer();
-    await seedConnection?.close().catch(() => {});
-    await mongo?.stop().catch(() => {});
+    await doCleanup();
+    removeSignalHandlers();
   }
 
   console.log(`API test summary: ${Math.max(0, checksRun - failures.length)} passed; ${failures.length} failed.`);
   if (failures.length) process.exitCode = 1;
 }
 
+let cleanupDone = false;
+let interrupt;
+
+async function doCleanup() {
+  if (cleanupDone) return;
+  cleanupDone = true;
+
+  await stopServer();
+  await new Promise((resolve) => fakeJudge0 ? fakeJudge0.close(() => resolve()) : resolve());
+  fakeJudge0?.closeAllConnections?.();
+  await seedConnection?.close().catch(() => {});
+  const dbPath = mongo?.instanceInfo?.dbPath;
+  await mongo?.stop().catch(() => {});
+  if (dbPath) {
+    const { rm } = await import('node:fs/promises');
+    await rm(dbPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
+}
+
+function setupSignalHandlers() {
+  interrupt = () => { void doCleanup().finally(() => process.exit(1)); };
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+}
+
+function removeSignalHandlers() {
+  process.removeListener('SIGINT', interrupt);
+  process.removeListener('SIGTERM', interrupt);
+}
+
+setupSignalHandlers();
 await run();

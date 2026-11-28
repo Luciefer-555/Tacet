@@ -62,7 +62,7 @@ flowchart LR
 | Graph DB | Neo4j Desktop | Synced from Mongo (e.g. `syncSubmission()`, `lib/graphSync.ts`) |
 | AI service | Python FastAPI, AutoGen | `ranking-service/` |
 | LLM | NVIDIA NIM `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (Seashell, Shellfish), `meta/llama-3.2-11b-vision-instruct` (Sand Flea vision fallback) | Earlier local Ollama fallback tested and dropped |
-| Code sandbox | Judge0 CE (public) | Piston kept only as optional fallback for a self-hosted instance |
+| Code sandbox | Judge0-compatible endpoint | App sends fixed CPU, wall-time, memory, process, file-size and network-disabled settings; production must use a controlled instance whose server-side maximums enforce them |
 | OCR | Tesseract | Fallback before the vision model |
 | Editor | CodeMirror | Student coding UI |
 | Landing visuals | Three.js / R3F / Rapier (lanyard), WebGL dither, `DecryptedText` | Landing only |
@@ -136,6 +136,7 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 |---|---|---|---|
 | GET, POST | `/api/notes` | yes | Note |
 | GET, PATCH, DELETE | `/api/notes/[noteId]` | yes | Note |
+| POST | `/api/notes/transcribe` | yes (student) | Sends a short WAV recording to Gnani Prisma v3.0 using server-only `GNANI_API_KEY`; returns transcript text. |
 | POST | `/api/classes/[classId]/join` | yes | Class, ClassMembership |
 | POST | `/api/classes/[classId]/requests/[studentId]/approve` | yes | Class, ClassMembership |
 | POST | `/api/classes/[classId]/requests/[studentId]/reject` | yes | Class, ClassMembership |
@@ -163,9 +164,11 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/stats/mentor` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/student` | yes | DbProblem, DbSubmission, Problem, Submission, User |
 | POST | `/api/submissions/create` | yes | ClassMembership, Problem, Submission, TestSession |
-| GET | `/api/submissions/for-problem/[problemId]` | yes | Problem, Submission, User |
+| GET | `/api/submissions/for-problem/[problemId]?page=&pageSize=` | yes | Problem, Submission, User (owner only; ranked page of row fields, pageSize ≤ 100) |
+| GET | `/api/submissions/for-problem/[problemId]/[submissionId]` | yes | Problem, Submission, User (owner only; code, per-test results, attempts) |
 | GET | `/api/submissions/mine` | yes | Submission |
-| POST | `/api/submissions/rank/[problemId]` | yes | Problem, Submission |
+| POST | `/api/submissions/rank/[problemId]` | yes | Problem, RankJob, Submission (starts or joins a background ranking job; 202) |
+| GET | `/api/submissions/rank/[problemId]?jobId=` | yes | Problem, RankJob, Submission (job status; polling applies finished results) |
 | POST | `/api/submissions/run` | yes | Problem |
 | POST | `/api/test-sessions/auto-promote` | yes | TestSession |
 | PATCH | `/api/test-sessions/draft` | yes | TestSession |
@@ -202,7 +205,8 @@ The authenticated shell is a client-side page switcher in `app/page.tsx`. Studen
 | Endpoint | Purpose |
 |---|---|
 | `/extract-document` | Sand Flea: PDF/PPTX/DOCX/image → text |
-| ranking endpoint | Seashell scoring. Path `UNVERIFIED` |
+| `/rank` | Seashell scoring, synchronous (kept for compatibility) |
+| `/rank-jobs` (POST), `/rank-jobs/{id}` (GET) | Same Seashell scoring as a background job. Jobs live in process memory; after a restart the app marks an unknown job failed and the reviewer ranks again |
 | variant-generation endpoint | Shellfish. Path `UNVERIFIED` |
 
 ## 7. Grading pipelines
@@ -301,7 +305,7 @@ Test account used in scripts: `syncin@TESTSTUDENT1` (password lives in scripts; 
 ## 12. What to revisit as it grows
 
 1. Self-hosted Judge0 and queueing for grading bursts.
-2. Background jobs (ranking, auto-promotion, email) instead of request-time work.
+2. Background jobs (auto-promotion, email) instead of request-time work. Ranking already runs as a background job; a durable queue would survive ranking-service restarts.
 3. Isolating query-grading databases.
 4. Multi-tenant boundaries per college once more than one college is onboarded.
 5. Observability: structured logs, error tracking, per-agent latency and cost.

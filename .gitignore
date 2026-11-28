@@ -28,6 +28,7 @@ yarn-error.log*
 next-env.d.ts
 /uploads/
 /e2e-artifacts/
+/screenshots/
 /playwright-report/
 
 # local ranking runtime and cache
@@ -48,3 +49,7 @@ scripts/_*.ps1
 # fonts
 public/fonts/melodrame.*
 /public/fonts/
+
+# Open problem seed data - only _example.json is committed
+problems/open/*
+!problems/open/_example.json

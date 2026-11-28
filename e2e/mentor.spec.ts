@@ -82,7 +82,8 @@ function pendingStudentRow(panel: Locator, email: string): Locator {
 async function finishDashboardSplash(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
   await action(page, 'dashboard-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+  // Problem Statements is in the nav with or without PILOT_MODE (which hides Dashboard).
+  await expect(page.locator('header nav').getByRole('button', { name: 'Problem Statements', exact: true })).toBeVisible();
 }
 
 // Softly records an unexpected UI/API failure and continues into later journey steps.
@@ -108,16 +109,26 @@ async function loginThroughForm(page: Page, profileId: string): Promise<void> {
   await shot(page, 'mentor', 'login-page-arrival');
   await action(page, 'login-profile-id-filled', () => page.locator('#profileId').fill(profileId));
   await action(page, 'login-password-filled', () => page.locator('#password').fill(e2ePassword));
-  const [response] = await Promise.all([
-    page.waitForResponse((response) =>
-      response.url().endsWith('/api/user/login') && response.request().method() === 'POST',
-    ),
-    action(page, 'login-submit-clicked', () => page.getByRole('button', { name: 'Log In', exact: true }).click()),
+  const loginResponsePromise = page.waitForResponse((response) =>
+    response.url().endsWith('/api/user/login') && response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Log In', exact: true }).click();
+  const loginResponse = await loginResponsePromise;
+  expect(loginResponse.status()).toBe(200);
+  await shot(page, 'mentor', 'login-submit-clicked');
+
+  const meResponsePromise = page.waitForResponse((response) =>
+    response.url().endsWith('/api/user/me') && response.request().method() === 'GET',
+  );
+  const [meResponse, meBody] = await Promise.all([
+    meResponsePromise,
+    page.evaluate(async () => {
+      const response = await fetch('/api/user/me', { credentials: 'include', cache: 'no-store' });
+      return response.json();
+    }),
   ]);
-  expect(response.status()).toBe(200);
-  const me = await api(page.context().request, 'GET', '/api/user/me');
-  expect(me.status()).toBe(200);
-  expect((await me.json()).user.role).toBe('mentor');
+  expect(meResponse.status()).toBe(200);
+  expect(meBody.user.role).toBe('mentor');
   await finishDashboardSplash(page);
   await shot(page, 'mentor', 'dashboard-arrival');
 }
@@ -471,6 +482,84 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('1 submission(s)', { exact: true })).toBeVisible();
       await expect(page.getByText('E2E student B', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'coding-submission-visible');
+
+      await page.getByRole('button', { name: 'Details', exact: true }).click();
+      await expect(page.getByRole('button', { name: /^Attempt 1 · \d+% · best$/ })).toBeVisible();
+      await expect(page.getByRole('table', { name: 'Test results for attempt 1' }).getByText(/^(Passed|Wrong answer|Failed)$/).first()).toBeVisible();
+      await expect(page.getByLabel('Code for attempt 1')).toContainText('print(sum(map(int, input().split())))');
+      await testConnection!.collection('submissions').updateOne(
+        { problemId: new mongoose.Types.ObjectId(codingProblemId) },
+        { $set: { rankStale: true } },
+      );
+      await action(page, 'assignment-list-refreshed-after-stale', () => page.getByRole('button', { name: 'Refresh', exact: true }).click());
+      await expect(page.getByText(/^Re-rank needed: 1 student/)).toBeVisible();
+      await shot(page, 'mentor', 'coding-submission-details-and-rerank');
+
+      // Make the fixture rankable (it fails the UI-authored test case), then rank in the background.
+      await testConnection!.collection('submissions').updateOne(
+        { problemId: new mongoose.Types.ObjectId(codingProblemId) },
+        { $set: { correctnessScore: 0.5, status: 'submitted' } },
+      );
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+      const rankStart = page.waitForResponse((response) => response.url().endsWith(`/api/submissions/rank/${codingProblemId}`) && response.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Rank submissions', exact: true }).click();
+      expect((await rankStart).status()).toBe(202);
+      await expect(page.getByRole('button', { name: 'Ranking in background…', exact: true })).toBeVisible();
+      await expect(page.getByText('Ranked 1 submission(s). Scores updated.', { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText('#1', { exact: true })).toBeVisible();
+      await shot(page, 'mentor', 'coding-submission-ranked-in-background');
+
+      const codingProblemCard = page.getByTestId('mentor-problem-card').filter({
+        has: page.getByRole('heading', { level: 3, name: codingTitle, exact: true }),
+      });
+      await expect(codingProblemCard).toHaveCount(1);
+      const shareResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${codingProblemId}/share`) && response.request().method() === 'GET');
+      await codingProblemCard.getByRole('button', { name: 'Share Link', exact: true }).click();
+      const shareResponse = await shareResponsePromise;
+      expect(shareResponse.status()).toBe(200);
+      const shareBody = await shareResponse.json();
+      expect(shareBody.shareCode).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      await expect(page.getByText(shareBody.shareCode, { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Copy code', exact: true }).click();
+      const revokeResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${codingProblemId}/share`) && response.request().method() === 'PATCH');
+      await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+      const revokeDialog = page.getByRole('dialog');
+      await expect(revokeDialog).toBeVisible();
+      await expect(revokeDialog).toContainText('The code will stop working. Students who already opened the problem with this code will lose access.');
+      await revokeDialog.getByRole('button', { name: 'Revoke link', exact: true }).click();
+      const revokeResponse = await revokeResponsePromise;
+      expect(revokeResponse.status()).toBe(200);
+      await expect(revokeDialog).toBeHidden();
+      await codingProblemCard.getByRole('button', { name: 'Close Link', exact: true }).click();
+      await expect(codingProblemCard.getByRole('button', { name: 'Share Link', exact: true })).toBeVisible();
+      await expect(revokeDialog).toBeHidden();
+      const studentBForRevocation = await loginApi(e2eProfiles.studentB);
+      try {
+        const unavailable = await api(studentBForRevocation, 'GET', `/api/challenges/${shareBody.shareCode}`);
+        expect(unavailable.status()).toBe(404);
+        expect(await unavailable.json()).toEqual({ success: false, error: 'Challenge not found.' });
+      } finally { await studentBForRevocation.dispose(); }
+      const browser = page.context().browser();
+      if (!browser) throw new Error('The student revocation check requires an isolated browser context.');
+      const studentContext = await browser.newContext();
+      try {
+        const studentPage = await studentContext.newPage();
+        await studentPage.goto(new URL('/login', appOrigin).toString());
+        await studentPage.locator('#profileId').fill(e2eProfiles.studentB);
+        await studentPage.locator('#password').fill(e2ePassword);
+        const studentLogin = studentPage.waitForResponse((response) => response.url().endsWith('/api/user/login') && response.request().method() === 'POST');
+        await studentPage.getByRole('button', { name: 'Log In', exact: true }).click();
+        expect((await studentLogin).status()).toBe(200);
+        const studentMe = await studentContext.request.get(`${appOrigin}/api/user/me`);
+        expect(studentMe.status()).toBe(200);
+        await expect(studentPage.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
+        await studentPage.getByRole('button', { name: 'skip', exact: true }).click();
+        await studentPage.goto(new URL(`/challenge/${shareBody.shareCode}`, appOrigin).toString());
+        await expect(studentPage.getByRole('heading', { name: 'Challenge unavailable', exact: true })).toBeVisible();
+        await expect(studentPage.getByText('This code is invalid, expired, or not available to you. Ask your mentor for a new link.', { exact: true })).toBeVisible();
+      } finally {
+        await studentContext.close();
+      }
     });
 
     await keepGoing(page, 'mentor previews and posts a database problem', async () => {
@@ -535,5 +624,122 @@ test.describe('mentor journeys', () => {
       expect((await unfiltered.json()).error).toBe('A classId or problemId filter is required.');
       await shot(page, 'mentor', 'unfiltered-auto-promote-rejected');
     });
+  });
+
+  test('@smoke pilot flow: mentor shares a challenge, student solves it from the link, mentor ranks it', async ({ page }) => {
+    // 1. Mentor creates a restricted coding challenge with a sample and a hidden test.
+    await loginThroughForm(page, activeMentorProfileId);
+    await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
+    await page.getByRole('button', { name: /Add Assignment/ }).click();
+    const form = page.locator('form').last();
+    await form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ }).click();
+    const title = 'E2E Pilot Flow ' + randomUUID().slice(0, 6);
+    await form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(title);
+    await form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read two integers and print their sum.');
+    await selectRadixOption(page, form, 'Target Language', 'Python (3.10+)', 'pilot-language-picker');
+    // The e2e code runner prints 3 for every program, so both cases expect 3.
+    await form.locator('textarea[placeholder^="e.g. 5"]').first().fill('1 2');
+    await form.locator('textarea[placeholder="e.g. 6"]').first().fill('3');
+    await form.getByRole('button', { name: 'Add Case', exact: true }).click();
+    await form.locator('textarea[placeholder^="e.g. 5"]').nth(1).fill('2 1');
+    await form.locator('textarea[placeholder="e.g. 6"]').nth(1).fill('3');
+    await form.getByText('Case 2', { exact: true }).locator('xpath=../..').getByRole('checkbox').click();
+    const created = page.waitForResponse((response) => response.url().endsWith('/api/problems/create') && response.request().method() === 'POST');
+    await form.getByRole('button', { name: 'Publish Assignment', exact: true }).click();
+    const createdResponse = await created;
+    expect(createdResponse.status()).toBe(201);
+    const problemId = (await createdResponse.json()).problem._id as string;
+    await expect(page.getByText('Assignment Created & Published!', { exact: true })).toBeVisible();
+
+    // 2. Mentor gets the share link.
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    const card = page.getByTestId('mentor-problem-card').filter({ has: page.getByRole('heading', { level: 3, name: title, exact: true }) });
+    const shareResponse = page.waitForResponse((response) => response.url().endsWith('/api/problems/' + problemId + '/share') && response.request().method() === 'GET');
+    await card.getByRole('button', { name: 'Share Link', exact: true }).click();
+    const share = await (await shareResponse).json();
+    expect(share.url).toBe('/challenge/' + share.shareCode);
+    await shot(page, 'mentor', 'pilot-share-link');
+
+    // 3. A student opens the link in their own browser, runs the sample, and submits.
+    const browser = page.context().browser();
+    if (!browser) throw new Error('The pilot flow needs a separate student browser context.');
+    const studentContext = await browser.newContext();
+    try {
+      const studentPage = await studentContext.newPage();
+      await studentPage.goto(new URL(share.url, appOrigin).toString());
+      await expect(studentPage).toHaveURL(/\/login\?returnTo=/);
+      await studentPage.locator('#profileId').fill(e2eProfiles.student);
+      await studentPage.locator('#password').fill(e2ePassword);
+      await studentPage.getByRole('button', { name: 'Log In', exact: true }).click();
+      await expect(studentPage).toHaveURL(new RegExp('/challenge/' + share.shareCode));
+      await expect(studentPage.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      await expect(studentPage.getByText('2 1')).toHaveCount(0); // the hidden case never reaches the student
+      await studentPage.locator('.cm-content[contenteditable="true"]').first().fill('a, b = map(int, input().split())\nprint(a + b)');
+      const run = studentPage.waitForResponse((response) => response.url().endsWith('/api/submissions/run') && response.request().method() === 'POST');
+      await studentPage.getByRole('button', { name: 'Run', exact: true }).first().click();
+      const runBody = await (await run).json();
+      expect(runBody.results).toHaveLength(1); // Run uses the sample case only
+      await expect(studentPage.getByText('Passed', { exact: true }).first()).toBeVisible();
+      const submit = studentPage.waitForResponse((response) => response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST');
+      await studentPage.getByRole('button', { name: 'Submit', exact: true }).first().click();
+      const submitResponse = await submit;
+      expect(submitResponse.status()).toBe(201);
+      const submitBody = await submitResponse.json();
+      expect(submitBody.totalCases).toBe(2); // Submit grades the hidden case too
+      expect(JSON.stringify(submitBody)).not.toContain('2 1');
+      await expect(studentPage.getByText(/^Submission received\./)).toBeVisible();
+      await shot(studentPage, 'mentor', 'pilot-student-submitted');
+    } finally {
+      await studentContext.close();
+    }
+
+    // 4. Mentor ranks and sees the ranked list with the per-test breakdown.
+    await card.getByRole('button', { name: /Inspect Submissions/ }).click();
+    await expect(page.getByText('1 submission(s)', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Rank submissions', exact: true }).click();
+    await expect(page.getByText('Ranked 1 submission(s). Scores updated.', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('#1', { exact: true })).toBeVisible();
+    await expect(page.getByText('E2E student', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Details', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Attempt 1 · 100% · best', exact: true })).toBeVisible();
+    const results = page.getByRole('table', { name: 'Test results for attempt 1' });
+    await expect(results.getByText('Sample', { exact: true })).toBeVisible();
+    await expect(results.getByText('Hidden', { exact: true })).toBeVisible();
+    await expect(results.getByText('Passed', { exact: true })).toHaveCount(2);
+    await shot(page, 'mentor', 'pilot-ranked-list-with-breakdown');
+  });
+
+  test('PILOT_MODE leaves mentors only create, share, and the ranked list', async ({ page }) => {
+    // The e2e server runs with the flag off (other mentor tests need the extras),
+    // so this session reads pilotMode: true from the profile response.
+    await page.route('**/api/user/profile', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, pilotMode: true } });
+    });
+    await loginThroughForm(page, activeMentorProfileId);
+    const nav = page.locator('header nav');
+    await expect(nav.getByRole('button', { name: 'Problem Statements', exact: true })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Dashboard', exact: true })).toHaveCount(0);
+    // Mentors land on their challenges instead of the dashboard.
+    await expect(page.getByRole('button', { name: /Add Assignment/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Classes & Rosters', exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: /Add Assignment/ }).click();
+    const form = page.locator('form').last();
+    await expect(form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ })).toBeVisible();
+    for (const hidden of [/Open-Ended/, /SQL Query/, /MongoDB/]) {
+      await expect(form.getByRole('button', { name: hidden })).toHaveCount(0);
+    }
+    await expect(form.getByText('Assign to Class (Optional)', { exact: true })).toHaveCount(0);
+    await expect(form.getByLabel('Attempts per student')).toBeVisible();
+    await shot(page, 'mentor', 'pilot-mode-create-form');
+
+    await page.getByRole('button', { name: 'Hide Form', exact: true }).click();
+    await page.getByRole('button', { name: /Inspect Submissions/ }).first().click();
+    await expect(page.getByRole('button', { name: 'Rank submissions', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Database Submissions/ })).toHaveCount(0);
+    await shot(page, 'mentor', 'pilot-mode-ranked-list');
   });
 });

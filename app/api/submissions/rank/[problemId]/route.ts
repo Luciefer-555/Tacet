@@ -2,14 +2,21 @@ import { NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 
 import { connectToDatabase } from '@/lib/mongodb';
-import Submission from '@/models/submission';
 import Problem from '@/models/problem';
-import { requireAuth, AuthError } from '@/lib/auth';
-import { rankingServiceHeaders } from '@/lib/rankingService';
-import { syncSubmission } from '@/lib/graphSync';
+import RankJob from '@/models/rankJob';
+import { requireAuth, AuthError, type SessionPayload } from '@/lib/auth';
+import { publicRankJob, refreshRankJob, startRankJob } from '@/lib/rankingJobs';
+import { ownedProblemFilter } from '@/lib/scope';
 
-const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
+const notFound = () => NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
 
+/** Only the owning hiring manager's company, or the mentor who posted it in their college. */
+async function findOwnedProblem(session: SessionPayload, problemId: string) {
+  const ownerScope = ownedProblemFilter(session);
+  return ownerScope ? Problem.findOne({ _id: problemId, ...ownerScope }).lean() : null;
+}
+
+/** POST: start ranking in the background (or join the running job). Returns 202 with the job. */
 export async function POST(
   _req: Request,
   context: { params: Promise<{ problemId: string }> }
@@ -23,117 +30,65 @@ export async function POST(
   }
 
   const { problemId } = await context.params;
-
   if (!Types.ObjectId.isValid(problemId)) {
     return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
   }
 
   try {
     await connectToDatabase();
+    const problem = await findOwnedProblem(session, problemId);
+    if (!problem) return notFound();
 
-    const problem = await Problem.findById(problemId).lean();
-    if (!problem) {
-      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    const job = await startRankJob(problem, session.userId);
+    if (!job) {
+      return NextResponse.json({ success: true, message: 'No unscored submissions to rank.', job: null });
     }
-
-    // Ownership check:
-    // - Hiring managers may only rank submissions for their own company's problems.
-    // - Mentors may only rank submissions for class assignments they posted at their own college.
-    if (session.role === 'hiring_manager') {
-      if ((problem as any).companyId !== session.companyId) {
-        return NextResponse.json(
-          { success: false, error: 'You can only rank submissions for your own company\'s problems.' },
-          { status: 403 }
-        );
-      }
-    } else if (session.role === 'mentor') {
-      if (
-        (problem as any).postedBy?.toString() !== session.userId ||
-        (problem as any).collegeId !== session.collegeId
-      ) {
-        return NextResponse.json(
-          { success: false, error: 'You can only rank submissions for your own class assignments.' },
-          { status: 403 }
-        );
-      }
+    if (job.status === 'failed') {
+      return NextResponse.json({ success: false, error: job.error ?? 'Ranking failed.', job: publicRankJob(job) }, { status: 502 });
     }
-
-    // status: 'submitted' already excludes 'failed_gate' coding submissions
-    const unscored = await Submission.find({ problemId, status: 'submitted' }).lean();
-
-    if (unscored.length === 0) {
-      return NextResponse.json({ success: true, message: 'No unscored submissions to rank.', ranked: [] });
-    }
-
-    const isCoding = (problem as any).problemFormat === 'coding';
-
-    const rankingResponse = await fetch(`${RANKING_SERVICE_URL}/rank`, {
-      method: 'POST',
-      headers: rankingServiceHeaders('application/json'),
-      body: JSON.stringify({
-        problem: {
-          title: (problem as any).title,
-          description: (problem as any).description,
-          requiredSkills: (problem as any).requiredSkills ?? [],
-          problemFormat: (problem as any).problemFormat ?? 'open_ended',
-          language: (problem as any).language ?? null,
-        },
-        submissions: unscored.map((s: any) => ({
-          id: s._id.toString(),
-          content: isCoding ? (s.code ?? '') : (s.content ?? ''),
-          code: s.code ?? null,
-          language: s.language ?? null,
-          testResults: s.testResults ?? [],
-        })),
-      }),
-    });
-
-    if (!rankingResponse.ok) {
-      return NextResponse.json(
-        { success: false, error: 'Ranking service failed to respond.' },
-        { status: 502 }
-      );
-    }
-
-    const { results } = await rankingResponse.json();
-
-    // Sort by score descending to assign ranks
-    const sorted = [...results].sort((a: any, b: any) => (b.finalScore ?? 0) - (a.finalScore ?? 0));
-
-    const updated = [];
-    for (let i = 0; i < sorted.length; i++) {
-      const r = sorted[i];
-      const rank = i + 1;
-
-      const updatedDoc = await Submission.findByIdAndUpdate(
-        r.submissionId,
-        {
-          aiScore: r.finalScore,
-          aiRationale: r.rationale,
-          status: 'scored',
-        },
-        { new: true }
-      ).lean();
-
-      if (updatedDoc) {
-        updated.push({ ...updatedDoc, rank, flags: r.flags });
-
-        syncSubmission({
-          id: (updatedDoc as any)._id.toString(),
-          studentId: (updatedDoc as any).studentId.toString(),
-          problemId,
-          aiScore: r.finalScore,
-          rank,
-          submittedAt: (updatedDoc as any).submittedAt,
-        }).catch((err: unknown) => {
-          console.error('Neo4j sync failed for ranked submission:', err);
-        });
-      }
-    }
-
-    return NextResponse.json({ success: true, ranked: updated });
+    return NextResponse.json({ success: true, job: publicRankJob(job) }, { status: 202 });
   } catch (error) {
-    console.error('Error ranking submissions:', error);
-    return NextResponse.json({ success: false, error: 'Failed to rank submissions.' }, { status: 500 });
+    console.error('Error starting ranking job:', error);
+    return NextResponse.json({ success: false, error: 'Failed to start ranking.' }, { status: 500 });
+  }
+}
+
+/** GET ?jobId=: status of that job, or of the latest job for the problem. Polling advances it. */
+export async function GET(
+  req: Request,
+  context: { params: Promise<{ problemId: string }> }
+) {
+  let session;
+  try {
+    session = await requireAuth(['hiring_manager', 'mentor']);
+  } catch (err) {
+    if (err instanceof AuthError) return err;
+    throw err;
+  }
+
+  const { problemId } = await context.params;
+  const jobId = new URL(req.url).searchParams.get('jobId');
+  if (!Types.ObjectId.isValid(problemId) || (jobId !== null && !Types.ObjectId.isValid(jobId))) {
+    return NextResponse.json({ success: false, error: 'Invalid id format.' }, { status: 400 });
+  }
+
+  try {
+    await connectToDatabase();
+    const problem = await findOwnedProblem(session, problemId);
+    if (!problem) return notFound();
+
+    const job = jobId
+      ? await RankJob.findOne({ _id: jobId, problemId: (problem as any)._id }).lean()
+      : await RankJob.findOne({ problemId: (problem as any)._id }).sort({ createdAt: -1 }).lean();
+    if (!job) {
+      return jobId
+        ? NextResponse.json({ success: false, error: 'Ranking job not found.' }, { status: 404 })
+        : NextResponse.json({ success: true, job: null });
+    }
+    const current = await refreshRankJob(job);
+    return NextResponse.json({ success: true, job: current ? publicRankJob(current as any) : null });
+  } catch (error) {
+    console.error('Error reading ranking job:', error);
+    return NextResponse.json({ success: false, error: 'Failed to read ranking status.' }, { status: 500 });
   }
 }

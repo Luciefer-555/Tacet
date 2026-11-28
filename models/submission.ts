@@ -1,5 +1,32 @@
 import mongoose, { Schema, model, models } from 'mongoose';
 
+const TestResultSchema = new Schema(
+  {
+    input: { type: String },
+    expectedOutput: { type: String },
+    actualOutput: { type: String },
+    passed: { type: Boolean },
+    hidden: { type: Boolean, default: false },
+    time: { type: Number, default: null },
+    memory: { type: Number, default: null },
+    verdict: { type: String, default: null },
+  },
+  { _id: false }
+);
+
+// One entry per graded try. Top-level code/testResults/correctnessScore mirror the best one.
+const AttemptSchema = new Schema(
+  {
+    attemptNo: { type: Number, required: true },
+    code: { type: String, default: null },
+    language: { type: String, default: null },
+    testResults: { type: [TestResultSchema], default: [] },
+    passRate: { type: Number, default: 0 },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const SubmissionSchema = new Schema(
   {
     problemId: {
@@ -47,21 +74,12 @@ const SubmissionSchema = new Schema(
       default: false,
     },
     testResults: {
-      type: [
-        new Schema(
-          {
-            input: { type: String },
-            expectedOutput: { type: String },
-            actualOutput: { type: String },
-            passed: { type: Boolean },
-            hidden: { type: Boolean, default: false },
-            time: { type: Number, default: null },
-            memory: { type: Number, default: null },
-          },
-          { _id: false }
-        ),
-      ],
+      type: [TestResultSchema],
       default: [],
+    },
+    attempts: {
+      type: [AttemptSchema],
+      default: undefined,
     },
     correctnessScore: {
       type: Number,
@@ -79,6 +97,14 @@ const SubmissionSchema = new Schema(
     aiScore: {
       type: Number,
       default: null,
+    },
+    aiFlags: {
+      type: [String],
+      default: [],
+    },
+    rankStale: {
+      type: Boolean,
+      default: false,
     },
     aiRationale: {
       type: String,
@@ -109,5 +135,7 @@ const SubmissionSchema = new Schema(
 );
 
 SubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
+// Ranked list order: pass rate, then AI score, then earliest best attempt.
+SubmissionSchema.index({ problemId: 1, correctnessScore: -1, aiScore: -1, submittedAt: 1 });
 
 export default models.Submission || model('Submission', SubmissionSchema);

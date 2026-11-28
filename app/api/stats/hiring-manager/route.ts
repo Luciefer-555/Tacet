@@ -61,6 +61,7 @@ export async function GET() {
   // 2. Fetch submissions for these problems
   const [submissions, dbSubmissions] = await Promise.all([
     Submission.find({ problemId: { $in: problemIds } })
+      .select('-attempts')
       .populate('studentId', 'username profileId')
       .populate('problemId', 'title difficulty')
       .lean(),

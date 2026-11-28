@@ -1,0 +1,105 @@
+"use client"
+
+import { useState } from "react"
+import { verdictLabel } from "@/lib/judgeVerdict"
+
+export type ReviewTestResult = {
+  input?: string
+  expectedOutput?: string
+  actualOutput?: string
+  passed: boolean
+  hidden?: boolean
+  verdict?: string | null
+  time?: number | string | null
+  memory?: number | null
+}
+
+export type ReviewAttempt = {
+  attemptNo: number
+  code?: string | null
+  language?: string | null
+  passRate?: number
+  createdAt?: string
+  testResults?: ReviewTestResult[]
+}
+
+export type ReviewSubmission = {
+  code?: string | null
+  language?: string | null
+  testResults?: ReviewTestResult[]
+  correctnessScore?: number | null
+  submittedAt: string
+  attempts?: ReviewAttempt[]
+}
+
+const percent = (rate?: number | null) => `${Math.round((rate ?? 0) * 100)}%`
+
+/**
+ * Reviewer-only detail for one student's submission: per-test breakdown, code,
+ * and attempt history. The owner route already scopes who can load this data.
+ */
+export function SubmissionReview({ submission }: { submission: ReviewSubmission }) {
+  // Legacy submissions have no attempts array; show their single result as attempt 1.
+  const attempts: ReviewAttempt[] = submission.attempts?.length
+    ? submission.attempts
+    : [{
+        attemptNo: 1, code: submission.code, language: submission.language,
+        passRate: submission.correctnessScore ?? 0, createdAt: submission.submittedAt, testResults: submission.testResults,
+      }]
+  const bestAttemptNo = attempts.find((attempt) => attempt.createdAt === submission.submittedAt)?.attemptNo ?? attempts[0].attemptNo
+  const [selected, setSelected] = useState(bestAttemptNo)
+  const current = attempts.find((attempt) => attempt.attemptNo === selected) ?? attempts[0]
+  const results = current.testResults ?? []
+
+  return (
+    <div className="mt-3 space-y-3 border-t border-[#E8E2D9] pt-3">
+      <div>
+        <p className="mb-1 text-xs font-medium text-[#1A1A1A]">Attempts</p>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Attempt history">
+          {attempts.map((attempt) => (
+            <button
+              key={attempt.attemptNo}
+              type="button"
+              aria-pressed={attempt.attemptNo === current.attemptNo}
+              onClick={() => setSelected(attempt.attemptNo)}
+              className={`rounded-full border px-3 py-1 text-xs ${attempt.attemptNo === current.attemptNo ? "border-[#1A1A1A] bg-[#1A1A1A] text-white" : "border-[#E8E2D9] bg-white text-[#78716C]"}`}
+            >
+              Attempt {attempt.attemptNo} · {percent(attempt.passRate)}{attempt.attemptNo === bestAttemptNo ? " · best" : ""}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1 text-[11px] text-[#78716C]">
+          {String(current.language ?? "").toUpperCase()}{current.createdAt ? ` · ${new Date(current.createdAt).toLocaleString()}` : ""}
+        </p>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs" aria-label={`Test results for attempt ${current.attemptNo}`}>
+          <thead className="text-[#78716C]">
+            <tr><th className="py-1 pr-3 font-medium">Test</th><th className="py-1 pr-3 font-medium">Type</th><th className="py-1 pr-3 font-medium">Result</th><th className="py-1 pr-3 font-medium">Time</th><th className="py-1 font-medium">Memory</th></tr>
+          </thead>
+          <tbody>
+            {results.length === 0 ? (
+              <tr><td colSpan={5} className="py-2 text-[#78716C]">No test results recorded.</td></tr>
+            ) : results.map((result, index) => (
+              <tr key={index} className="border-t border-[#E8E2D9] align-top text-[#1A1A1A]">
+                <td className="py-1 pr-3">TC {String(index + 1).padStart(2, "0")}</td>
+                <td className="py-1 pr-3">{result.hidden ? "Hidden" : "Sample"}</td>
+                <td className={`py-1 pr-3 font-medium ${result.passed ? "text-emerald-700" : "text-red-700"}`}>{verdictLabel(result.verdict, result.passed)}</td>
+                <td className="py-1 pr-3">{result.time != null ? `${result.time}s` : "n/a"}</td>
+                <td className="py-1">{result.memory != null ? `${result.memory} KB` : "n/a"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <p className="mb-1 text-xs font-medium text-[#1A1A1A]">Code</p>
+        <pre className="max-h-72 overflow-auto rounded-lg border border-[#E8E2D9] bg-[#FAF7F2] p-3 font-mono text-xs text-[#1A1A1A]" aria-label={`Code for attempt ${current.attemptNo}`}>
+          {current.code || "(no code)"}
+        </pre>
+      </div>
+    </div>
+  )
+}

@@ -1,7 +1,7 @@
 # MEMORY — TACET
 
 **Purpose:** Dense, day-one facts for any new agent or session.
-**Last updated:** 2026-09-21
+**Last updated:** 2026-11-28
 **Read this when:** at the start of every session.
 
 > **Agents: append here whenever you learn something durable** (a gotcha, a working command, a decision that matters). Keep this file under 150 lines. Never write secrets here.
@@ -51,6 +51,7 @@ TACET (formerly SyncIn → SEBBY → Rhiley/TACET) is a Next.js + MongoDB + Neo4
 20. **Failed Shellfish variants** (`generationFailed: true`) must never be assigned to students.
 21. **Codex's sandbox has no outbound DNS for the Mongo SRV lookup.** It cannot verify MongoDB connectivity from this environment.
 22. **The old `uploads/` ignore pattern hid `app/uploads/` from search and commits.** The repository now uses `/uploads/` for the runtime upload root, while `app/uploads/[...path]/route.ts` remains tracked and must stay included.
+23. **Code runs now pass explicit Judge0 CPU, wall-time, memory, process, file-size and `enable_network: false` limits.** Verify production's Judge0 server-side max settings and network-isolation config before launch; request fields alone do not prove a hosted instance is configured safely.
 
 ## Commands that work
 ```
@@ -62,6 +63,10 @@ git status --short ; git diff --stat      # before every commit
 - Neo4j Desktop must be running at `bolt://127.0.0.1:7687`.
 - ranking-service start command: `UNVERIFIED`. Add it here.
 
+- `npm run test:api` runs a local fake Judge0 and fake ranking service (`JUDGE0_URL`, `RANKING_SERVICE_URL`); it never calls public Judge0. Fixture code containing `PASS_ALL` passes every case, `PASS_VISIBLE` only the sample case.
+- `next dev` (used by `test:api`) appends `.next/dev/dev/types/**/*.ts` to `tsconfig.json`; revert it before committing. After deleting a route, clear `.next/types`, `.next/dev/types` and `.next-e2e/types` or `tsc` fails on stale validators.
+- Ranking-service tests need a venv; this worktree has none, so run pytest with the main checkout's `ranking-service/venv` interpreter and the env vars from `scripts/test-ranking.mjs`.
+
 ## Key identifiers
 - Cookie: `tacet_session`. localStorage: `tacet_user`. Both from `lib/constants/auth.ts`.
 - Judge0 IDs: Python 71, Java 62, C 50, C++ 54. Fetch real IDs from `/languages` before adding any more.
@@ -70,9 +75,14 @@ git status --short ; git diff --stat      # before every commit
 - Brand casing: `TACET` in wordmarks, `Tacet` in prose.
 - SQL DbProblem Run is browser-local sql.js/WASM using the exact stored `schemaDefinition`; Mongo Run remains `mongo-preview` server-side. The SQL seed route must never select answer-key fields.
 - SQL DbProblem creation also uses in-process sql.js for reference-query verification; the old ranking-service `/execute-sql` fetch caused saves to fail when that service was unavailable.
+- `MONGODB_URI` is the only supported Mongo connection variable. Use `npm run seed:dev -- --allow` only against a database ending `_dev` or `_test`; generated passwords are intentionally not logged. For a chosen local-only password, pass `TACET_DEV_SEED_PASSWORD` in the shell and add `--set-password`. Test harnesses use `NODE_ENV=test` and local/in-memory Mongo, never Atlas. `TACET_TEST_HARNESS=1` is rejected at production startup.
 - Design: cream `#FAF7F2`, text `#1A1A1A`, accent `#3F3FF3`. Landing is dark on purpose.
 
 ## Known bugs / risks
+- Submissions: one document per student per problem; `attempts[]` holds every try and top-level fields mirror the best attempt (unique `{problemId, studentId}` index kept). Legacy documents without `attempts` count as attempt 1.
+- Ranking runs as a background job (`RankJob`, ranking-service `/rank-jobs`); jobs live in the Python process's memory, so a restart marks them failed and the reviewer re-ranks.
+- Student access for share link, Run, Submit, timed start and draft is one rule: `lib/access.ts` `canSubmitToProblem` (class membership OR unrevoked unlock from the current code). `studentCanAccessProblem` wraps it with DB lookups. Denials are a generic 404 (decision 2026-11-28: keep 404, never 403, so ids and codes cannot be probed). `canViewProblem` (lists/detail) still hides company problems with empty `collegeIds`; the submit rule allows HM share links there.
+- Reviewer ownership is `lib/scope.ts` `ownedProblemFilter` (for-problem, rank).
 - `lib/email.ts` sends nothing (stub).
 - Community POST route may still trust a body `authorProfileId` (T-21).
 - Hiring managers' company name once lived in `collegeName`; partial cleanup only (T-22).
@@ -86,3 +96,25 @@ PRD.md (what/why) · ARCHITECTURE.md (how) · RULES.md (do/don't) · DESIGN.md (
 - Pricing unit for colleges? What does the HOD need to see on day one?
 - Will Melodrame's commercial license cover web embedding?
 - Custom domain choice?
+
+## SVCE pilot handoff (updated 2026-11-28, branch `feat/challenge-workspace`, pushed)
+Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted challenge, shares a link/code, sees a ranked list. Keep it simple: no Notes tab, no new AI agents. One gap per commit, push after every commit, typecheck + unit + API + relevant e2e, prove each fix with a test that fails without it.
+
+**All planned gaps are done (oldest first):** 63f3ab4 lockfile · be27c22 G1 submit any enabled language · 5903ebb G2 mobile picker · 6e1a3e3 G3 timed tests from link · 16fa0ec probe fix · eb6794d G6 resubmits + best-attempt ranking · fec931f G5 per-test breakdown · ab8f7a5 G7a bounded concurrent grading · 01c610d G7b background ranking · 0ffb009 G10 leaderboard deleted · 8b3fbfd card submission count · f78c17d G11 one access rule · cb6d61b G12 Run limit + shared Judge0 slots · e00c1ba G13 Judge0 auth token + production checklists · 1cb1413 G14 paginated reviewer list + detail route · 8ad5621 G15 e2e pilot flow (@smoke) · df5bf8a G4 verdicts, s/KB units, denied-access copy · 513d96c G8 sample-case panel + C/C++ highlighting · 4659f66 G9 PILOT_MODE.
+
+**Decisions:** `maxAttempts` per coding challenge (default 3, 1-10); timed and non-coding = 1 attempt. One submission doc per student with `attempts[]`; best = highest pass rate, tie earliest; unique {problemId, studentId} kept. Rank: pass % then AI score then earliest; 0% visible, unranked; flags saved; better attempt after ranking sets `rankStale`. Hiring managers do not see mentor challenges. Students never see classmates. Denied = generic 404 in the API; the UI says "This code is invalid, expired, or not available to you. Ask your mentor for a new link." A case passes only when Judge0 accepts it and the output matches (TLE never passes). Run and Submit have separate limits; at most `JUDGE0_MAX_ACTIVE_REQUESTS` (default 8) Run/Submit requests use Judge0 at once, else 503 EXECUTION_BUSY. Production refuses to execute without `JUDGE0_AUTH_TOKEN`. `PILOT_MODE` is runtime (via /api/user/profile) and only hides UI.
+
+**Before the pilot (operations, not code):** work through the Judge0 and ranking-service checklists in `docs/deployment-secrets.md`; set `PILOT_MODE=true`; confirm the Vercel function timeout covers Submit for your largest test set; record the ranking-service start command and Python version here (still UNVERIFIED).
+
+**Pre-merge review (2026-11-28, fresh reviewer, whole branch vs main):** fixed H1+L4 a8233ae (timed session closes only after a graded submission; auto-submit claims the session and grades through a Judge0 slot), H2 6d1cc17 (regenerate keeps students who open the new link), H3 8ba69bf (login counts only failures per account+IP, LOGIN_IP_MAX 500; challenge lookups 30/user, 600/IP), M1 a44b5de (DB problems: college targeting, no share code; fixed the 6 Mongo sandbox probes), M2 ad354d8 (timed challenge locked until the clock starts; Run needs an active session), M4 f25b468 (access before status for every format), M5 3a21f7f (no AI rationale for students), M6 95da754 (64 KB code cap app+service, 10-minute job deadline, prompt fences), M7 c1387da (≤50 test cases, 32 KB each), L1 0a24df3 (Zod on timed-test routes, generic 500s), L8 c9a3a24 (no harnessSource), plus follow-redirects 4706dc1 and axios removed 41b0aa5. Probes: 3458702. L3 (student without a college → 500) did not reproduce: the probe returns 200 and stays as a regression check.
+
+**Deferred, with reasons:**
+- **M3** hidden test cases are not `select: false` (AGENTS rule 4). Every student route filters them today (checked in review), but one missed filter would leak them. Fix needs a data-shape change and migration: do it **after the pilot and before any company problems go live**.
+- **M6 (rest)** ranking batches are not chunked; one job sends every eligible submission and the service scores them sequentially (O(n²) prompt size with siblings). Fine for one department; chunk before larger cohorts.
+- **L2** legacy students with `emailVerified` unset can open open problems but not Run/Submit; the email-gate message mentions "account recovery". Open problems are not part of the pilot.
+- **L5** `notes/transcribe` reads form data without a size limit when Content-Length is absent; `problems/open` and `db-submissions/for-problem` are not paginated. Notes and DB problems are hidden in PILOT_MODE.
+- **L6** `problems/create` has no full Zod schema (bad timeLimit/classId → 500); test cases and maxAttempts are validated. Mentor-only route.
+- **L7** outside production, Judge0 falls back to the public ce.judge0.com with no token; set JUDGE0_URL on dev/staging hosts that hold real problems.
+- **npm audit** 7 moderate, all one dev-only ReDoS in minimatch via typescript-eslint; needs a lint-toolchain upgrade.
+
+**Open items:** (1) Ranking jobs live in ranking-service memory: it must not sleep, scale to zero, or run more than one process. (2) Option B (move the grandfathered routes onto lib/access + lib/scope) is after the pilot. (3) PILOT_MODE hides UI only. (4) e2e challenge lookups are limited to 5 per student per 15 min: spread new challenge tests across seeded students. (5) `npm run build` needs MONGODB_URI etc.; the e2e suite builds with its own test env. (6) Python tests importing ranking-service/agents.py create an AutoGen `.cache/` in the repo root; delete it, never commit it.

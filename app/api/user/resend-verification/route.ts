@@ -21,7 +21,7 @@ export async function POST(req: Request) {
 
     if (!(await allowVerificationResend(req))) {
       return NextResponse.json(
-        { success: false, error: 'Too many verification requests. Please try again later.' },
+        { success: false, error: 'Too many verification requests. Please try again later.', code: 'EMAIL_RESEND_RATE_LIMITED' },
         { status: 429 }
       );
     }
@@ -40,7 +40,12 @@ export async function POST(req: Request) {
       Date.now() - new Date(user.emailVerificationTokenIssuedAt).getTime() < RESEND_COOLDOWN_MS
     ) {
       return NextResponse.json(
-        { success: false, error: 'Please wait a couple minutes before requesting another verification email.' },
+        {
+          success: false,
+          error: 'Please wait a couple minutes before requesting another verification email.',
+          code: 'EMAIL_RESEND_COOLDOWN',
+          retryAfterSeconds: Math.max(1, Math.ceil((RESEND_COOLDOWN_MS - (Date.now() - new Date(user.emailVerificationTokenIssuedAt).getTime())) / 1000)),
+        },
         { status: 429 }
       );
     }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
+import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
 
 type LimitKind = 'request' | 'verify';
 
@@ -8,6 +9,7 @@ const REQUEST_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LIMIT = 6;
 const VERIFY_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_LOCKOUT_MS = 15 * 60 * 1000;
+const SUBMISSION_WINDOW_MS = 60 * 1000;
 
 function configuredLimit(name: string, fallback: number): number {
   const value = Number(process.env[name]);
@@ -49,6 +51,7 @@ async function consume(key: string, limit: number, windowMs: number, lockoutMs: 
 }
 
 export async function allowRecoveryAttempt(email: string, request: Request, kind: LimitKind): Promise<boolean> {
+  if (shouldBypassRateLimits('recovery')) return true;
   const forwardedFor = request.headers.get('x-forwarded-for');
   const ip = forwardedFor?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
   const accountKey = `recovery:${kind}:account:${digest(email.toLowerCase())}`;
@@ -66,8 +69,105 @@ export async function allowRecoveryAttempt(email: string, request: Request, kind
   return accountAllowed && ipAllowed;
 }
 
+export async function allowNotesTranscription(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('notes-transcription')) return true;
+
+  const windowMs = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000);
+  const userLimit = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX', 10);
+  const ipLimit = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_IP_MAX', 60);
+  const ip = requestIp(request);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`notes-transcription:user:${digest(userId)}`, userLimit, windowMs, windowMs),
+    consume(`notes-transcription:ip:${digest(ip)}`, ipLimit, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
+/**
+ * Login limits (LOGIN_*). Only failed logins count toward the per-account+IP
+ * limit, so a lab of students signing in from one college NAT is never blocked
+ * by successful logins; a separate, high per-IP ceiling counts every attempt.
+ */
+export function loginRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    failureMax: positive(env, 'LOGIN_FAILURE_MAX', 10),
+    failureWindowMs: positive(env, 'LOGIN_FAILURE_WINDOW_MS', 15 * 60 * 1000),
+    ipMax: positive(env, 'LOGIN_IP_MAX', 500),
+    ipWindowMs: positive(env, 'LOGIN_IP_WINDOW_MS', 15 * 60 * 1000),
+  };
+}
+
+function loginFailureKey(identifier: string, request: Request): string {
+  return `login:failed:${digest(`${identifier.trim().toLowerCase()}|${requestIp(request)}`)}`;
+}
+
+/** Before checking credentials: false when the IP ceiling or this account+IP's failure limit is reached. */
+export async function allowLoginAttempt(identifier: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('login')) return true;
+  const { failureMax, failureWindowMs, ipMax, ipWindowMs } = loginRateLimitConfig(process.env);
+  const ipAllowed = await consume(`login:ip:${digest(requestIp(request))}`, ipMax, ipWindowMs, ipWindowMs);
+  if (!ipAllowed) return false;
+  const failures = await RecoveryRateLimit.findOne({ _id: loginFailureKey(identifier, request) })
+    .select('attempts windowStartedAt blockedUntil')
+    .lean();
+  if (!failures) return true;
+  const now = Date.now();
+  if (failures.blockedUntil && failures.blockedUntil.getTime() > now) return false;
+  const windowOpen = failures.windowStartedAt && failures.windowStartedAt.getTime() > now - failureWindowMs;
+  return !(windowOpen && failures.attempts >= failureMax);
+}
+
+/** After a failed login (unknown profile or wrong password). */
+export async function recordLoginFailure(identifier: string, request: Request): Promise<void> {
+  if (shouldBypassRateLimits('login')) return;
+  const { failureMax, failureWindowMs } = loginRateLimitConfig(process.env);
+  await consume(loginFailureKey(identifier, request), failureMax, failureWindowMs, failureWindowMs);
+}
+
+/** After a successful login: earlier failures from this account+IP no longer count. */
+export async function clearLoginFailures(identifier: string, request: Request): Promise<void> {
+  if (shouldBypassRateLimits('login')) return;
+  await RecoveryRateLimit.deleteOne({ _id: loginFailureKey(identifier, request) });
+}
+
+export async function allowSubmissionAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('submission')) return true;
+  const windowMs = configuredLimit('SUBMISSION_RATE_LIMIT_WINDOW_MS', SUBMISSION_WINDOW_MS);
+  const userLimit = configuredLimit('SUBMISSION_RATE_LIMIT_USER_MAX', 10);
+  const ipLimit = configuredLimit('SUBMISSION_RATE_LIMIT_IP_MAX', 60);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`submission:user:${digest(userId)}`, userLimit, windowMs, windowMs),
+    consume(`submission:ip:${digest(requestIp(request))}`, ipLimit, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
+function positive(env: Record<string, string | undefined>, name: string, fallback: number): number {
+  const value = Number(env[name]);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
+/** Run limits (RUN_RATE_LIMIT_*), kept apart from Submit so practice runs never use up submits. */
+export function runRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    windowMs: positive(env, 'RUN_RATE_LIMIT_WINDOW_MS', 60 * 1000),
+    userMax: positive(env, 'RUN_RATE_LIMIT_USER_MAX', 20),
+    ipMax: positive(env, 'RUN_RATE_LIMIT_IP_MAX', 120),
+  };
+}
+
+export async function allowRunAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('run')) return true;
+  const { windowMs, userMax, ipMax } = runRateLimitConfig(process.env);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`run:user:${digest(userId)}`, userMax, windowMs, windowMs),
+    consume(`run:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test') return true;
+  if (shouldBypassRateLimits('recovery')) return true;
 
   const ip = requestIp(request);
   const windowMs = configuredLimit('REGISTER_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
@@ -81,7 +181,7 @@ export async function allowRegistrationAttempt(email: string, request: Request):
 }
 
 export async function allowVerificationResend(request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test') return true;
+  if (shouldBypassRateLimits('recovery')) return true;
 
   const windowMs = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
   const limit = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_IP_MAX', 20);

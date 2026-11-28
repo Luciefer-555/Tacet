@@ -7,6 +7,7 @@ import { syncProblemNode } from '@/lib/graphSync';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { rankingServiceHeaders } from '@/lib/rankingService';
+import { validateProblemCreateInput } from '@/lib/problemValidation';
 
 export const runtime = 'nodejs';
 
@@ -59,6 +60,12 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ success: false, error: 'Invalid JSON.' }, { status: 400 });
   }
+
+    // Validate problem creation input: reject visibility:open and open-problem-only fields from clients
+    const validation = validateProblemCreateInput({ ...body, role: session.role, difficulty: body.difficulty as 'Easy' | 'Medium' | 'Hard', collegeIds: body.collegeIds as string[] | undefined });
+    if (!validation.valid) {
+      return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
+    }
 
   let collegeIds: string[] | undefined;
   if (session.role === 'hiring_manager') {
@@ -129,27 +136,34 @@ export async function POST(req: Request) {
 
   const isCoding = body.problemFormat === 'coding';
 
-  const problem = await Problem.create({
-    title: canonical.title,
-    description: canonical.description,
-    difficulty: body.difficulty,
-    status: 'open',
-    companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
-    collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
-    collegeId: session.role === 'mentor' ? session.collegeId : undefined,
-    problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
-    problemFormat: isCoding ? 'coding' : 'open_ended',
-    language: isCoding ? (body.language ?? 'python') : undefined,
-    testCases: isCoding ? (aiResult.testCases ?? []) : [],
-    referenceSolution: isCoding ? aiResult.referenceSolution : undefined,
-    postedBy: session.userId,
-    postedByRole: session.role,
-    requiredSkills,
-    rubric: aiResult.rubric,
-    datasetSummary: aiResult.datasetSummary,
-    variants: aiResult.variants,
-    createdAt: new Date(),
-  });
+  // Use sanitized input from validation (forces visibility='restricted', strips open-problem fields)
+    const sanitized = validation.sanitizedInput!;
+    const problem = await Problem.create({
+      title: canonical.title,
+      description: canonical.description,
+      difficulty: body.difficulty,
+      status: sanitized.status ?? 'open',
+      visibility: sanitized.visibility, // always 'restricted' from validation
+      sourceUrl: null,
+      sourceLicence: null,
+      sourceFetchedAt: null,
+      hintsEnabled: false,
+      companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
+      collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
+      collegeId: session.role === 'mentor' ? session.collegeId : undefined,
+      problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
+      problemFormat: isCoding ? 'coding' : 'open_ended',
+      language: isCoding ? (body.language ?? 'python') : undefined,
+      testCases: isCoding ? (aiResult.testCases ?? []) : [],
+      referenceSolution: isCoding ? aiResult.referenceSolution : undefined,
+      postedBy: session.userId,
+      postedByRole: session.role,
+      requiredSkills,
+      rubric: aiResult.rubric,
+      datasetSummary: aiResult.datasetSummary,
+      variants: aiResult.variants,
+      createdAt: new Date(),
+    });
 
   syncProblemNode({
     id: String((problem as any)._id),

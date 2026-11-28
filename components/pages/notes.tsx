@@ -4,9 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/app/providers"
 import Navbar from "@/components/navbar"
+import EmailVerificationBanner from "@/components/email-verification-banner"
+import { NotesRichEditor, plainTextToNoteHtml } from "@/components/notes-rich-editor"
 
 type NoteSummary = { id: string; title: string; createdAt: string; updatedAt: string }
-type NoteDetail = NoteSummary & { content: string }
+type NoteDetail = NoteSummary & { content: string; contentFormat?: "text" | "html" }
 type Draft = { id: string; title: string; content: string }
 type PanelSize = { width: number; height: number }
 type SaveState = "saved" | "saving" | "error"
@@ -41,18 +43,20 @@ async function responseNote(response: Response, fallback: string): Promise<NoteD
 
 export function NotesRoute() {
   const router = useRouter()
-  const { isLoggedIn, isLoading } = useAuth()
+  const { isLoggedIn, isLoading, user } = useAuth()
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) router.replace('/login')
-  }, [isLoading, isLoggedIn, router])
+    else if (!isLoading && isLoggedIn && user?.role !== "student") router.replace('/')
+  }, [isLoading, isLoggedIn, user?.role, router])
 
-  if (isLoading || !isLoggedIn) return null
+  if (isLoading || !isLoggedIn || user?.role !== "student") return null
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#1A1A1A]">
       <Navbar currentPage="notes" onNavigate={() => router.push("/")} />
       <main className="min-h-screen pt-16">
+        <EmailVerificationBanner />
         <NotesWorkspace />
       </main>
     </div>
@@ -64,6 +68,7 @@ function NotesWorkspace() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [title, setTitle] = useState("")
   const [content, setContent] = useState("")
+  const [characterCount, setCharacterCount] = useState(0)
   const [saveState, setSaveState] = useState<SaveState>("saved")
   const [error, setError] = useState("")
   const [retryCreate, setRetryCreate] = useState(false)
@@ -101,7 +106,7 @@ function NotesWorkspace() {
             method: "PATCH",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: nextDraft.title, content: nextDraft.content }),
+            body: JSON.stringify({ title: nextDraft.title, content: nextDraft.content, contentFormat: "html" }),
           })
           const saved = await responseNote(response, "Could not save this note. Please retry.")
           savedDraftRef.current = { id: saved.id, title: saved.title, content: saved.content }
@@ -224,7 +229,7 @@ function NotesWorkspace() {
         credentials: "include",
         keepalive: true,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: draft.title, content: draft.content }),
+        body: JSON.stringify({ title: draft.title, content: draft.content, contentFormat: "html" }),
       }).then(async (response) => {
         const note = await responseNote(response, "Could not save this note.")
         savedDraftRef.current = { id: note.id, title: note.title, content: note.content }
@@ -247,10 +252,12 @@ function NotesWorkspace() {
         await fetch(`/api/notes/${id}`, { credentials: "include" }),
         "Could not open note. Please retry."
       )
-      const draft = { id: note.id, title: note.title, content: note.content }
+      const richContent = note.contentFormat === "html" ? note.content : plainTextToNoteHtml(note.content)
+      const draft = { id: note.id, title: note.title, content: richContent }
       setSelectedId(note.id)
       setTitle(note.title)
-      setContent(note.content)
+      setContent(richContent)
+      setCharacterCount(note.contentFormat === "html" ? note.content.replace(/<[^>]*>/g, "").replace(/&(?:amp|lt|gt|quot|#39);/g, "x").length : note.content.length)
       latestDraftRef.current = draft
       savedDraftRef.current = draft
       setSaveState("saved")
@@ -268,7 +275,7 @@ function NotesWorkspace() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Untitled note", content: "" }),
+        body: JSON.stringify({ title: "Untitled note", content: "", contentFormat: "html" }),
       })
       const note = await responseNote(response, "Could not create note. Please retry.")
       const draft = { id: note.id, title: note.title, content: note.content }
@@ -279,6 +286,7 @@ function NotesWorkspace() {
       setSelectedId(note.id)
       setTitle(note.title)
       setContent(note.content)
+      setCharacterCount(0)
       latestDraftRef.current = draft
       savedDraftRef.current = draft
       setSaveState("saved")
@@ -325,6 +333,7 @@ function NotesWorkspace() {
         setSelectedId(null)
         setTitle("")
         setContent("")
+        setCharacterCount(0)
         latestDraftRef.current = null
         savedDraftRef.current = null
       }
@@ -397,18 +406,16 @@ function NotesWorkspace() {
                   void flushSave()
                 }} className="text-xs font-medium text-[#3F3FF3]">Retry</button>}
               </div>
-              <textarea
-                aria-label="Note content"
-                value={content}
-                maxLength={50_000}
-                onChange={(event) => setContent(event.target.value)}
-                onBlur={() => void flushSave()}
-                placeholder="Start writing…"
-                spellCheck
-                className="relative z-10 min-h-0 flex-1 resize-none bg-transparent px-6 py-5 font-sans text-[15px] leading-7 text-[#292524] outline-none placeholder:text-[#A8A29E]"
+              <NotesRichEditor
+                key={selectedId}
+                content={content}
+                onChange={(nextContent, nextCount) => {
+                  setContent(nextContent)
+                  setCharacterCount(nextCount)
+                }}
               />
               <div className="relative z-10 flex justify-end border-t border-[#EEEAE4] bg-white/90 px-5 py-2 text-[11px] text-[#78716C]">
-                {content.length.toLocaleString()} / 50,000 characters
+                {characterCount.toLocaleString()} / 50,000 characters
               </div>
             </>
           ) : (

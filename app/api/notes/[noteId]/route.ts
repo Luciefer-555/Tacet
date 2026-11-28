@@ -11,6 +11,7 @@ const MAX_BODY_BYTES = 100 * 1024;
 const updateNoteSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
   content: z.string().max(50_000).optional(),
+  contentFormat: z.enum(['text', 'html']).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, { error: 'Provide a title or content to update.' });
 
 function rejectOversizeBody(request: Request): NextResponse | null {
@@ -23,7 +24,7 @@ function rejectOversizeBody(request: Request): NextResponse | null {
 
 async function getSession() {
   try {
-    return await requireAuth();
+    return await requireAuth(['student']);
   } catch (error) {
     if (error instanceof AuthError) return error;
     throw error;
@@ -51,7 +52,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ not
     if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
 
     return NextResponse.json({ success: true, note: {
-      id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
+      id: note._id.toString(), title: note.title, content: note.content, contentFormat: note.contentFormat ?? 'text', createdAt: note.createdAt, updatedAt: note.updatedAt,
     } });
   } catch (error) {
     console.error('Notes API GET by ID failed:', error);
@@ -84,7 +85,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ no
     if (!note) return NextResponse.json({ success: false, error: 'Note not found.' }, { status: 404 });
 
     return NextResponse.json({ success: true, note: {
-      id: note._id.toString(), title: note.title, content: note.content, createdAt: note.createdAt, updatedAt: note.updatedAt,
+      id: note._id.toString(), title: note.title, content: note.content, contentFormat: note.contentFormat ?? 'text', createdAt: note.createdAt, updatedAt: note.updatedAt,
     } });
   } catch (error) {
     console.error('Notes API PATCH failed:', error);

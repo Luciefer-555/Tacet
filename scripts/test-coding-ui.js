@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 const path = require('path');
 const { MongoClient } = require('mongodb');
 
-const MONGO_URI = process.env.MONGODB_URI;
+const MONGODB_URI = process.env.MONGODB_URI;
 const OUT_DIR = 'C:\\Users\\saipr\\.gemini\\antigravity\\brain\\a94f9ad5-4c4a-44f3-b5b3-3433415a70a8';
 const BASE_URL = 'http://localhost:3000';
 const TS = Date.now();
@@ -13,7 +13,7 @@ const STUDENT_EMAIL = `ui_student_${TS}@test.edu`;
 const TEST_PASSWORD = process.env.TEST_ACCOUNT_PASSWORD_2;
 
 async function setupAccounts() {
-  const client = await MongoClient.connect(MONGO_URI);
+  const client = await MongoClient.connect(MONGODB_URI);
   const db = client.db('seeby');
 
   // Register HM

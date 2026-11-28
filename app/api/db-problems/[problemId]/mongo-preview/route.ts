@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
+import { canUseWithoutShareCode, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
+import { checkClassMembership } from '@/lib/accessUtils';
 import { gradeMongoQuery } from '@/lib/dbSandbox';
 
 export const runtime = 'nodejs';
@@ -22,8 +23,26 @@ export async function POST(req: Request, { params }: { params: Promise<{ problem
   const parsed = previewSchema.safeParse(payload);
   if (!parsed.success) return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid preview query.' }, { status: 400 });
   await connectToDatabase();
-  const problem = await DbProblem.findOne({ _id: problemId, dbType: 'mongodb', ...(await getStudentProblemScope(session.userId, session.collegeId)) }).select('schemaDefinition').lean() as { schemaDefinition: string } | null;
+  const problem = await DbProblem.findById(problemId).select(`schemaDefinition ${DB_PROBLEM_ACCESS_FIELDS}`).lean() as any;
   if (!problem) return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
+
+  // Access check
+  const user: AccessUser = {
+    userId: session.userId,
+    role: session.role,
+    collegeId: session.collegeId,
+    companyId: session.companyId,
+    emailVerified: session.emailVerified,
+    emailVerificationLegacy: session.emailVerificationLegacy,
+  };
+
+  const accessResult = await canUseWithoutShareCode(user, toAccessProblem(problem), checkClassMembership);
+  if (!accessResult.allowed) {
+    const status = accessResult.status ?? 404;
+    const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };
+    return NextResponse.json(body, { status });
+  }
+
   try {
     const result = await gradeMongoQuery({ schemaDefinition: problem.schemaDefinition, studentQuery: parsed.data.query });
     return NextResponse.json({ success: !result.error, results: result.actualResult ?? [], error: result.error ?? null }, { status: result.error ? 400 : 200 });

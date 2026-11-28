@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
+import { INVALID_PROBLEM_ID, saveDraftSchema } from '@/lib/testSessionInput';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
+import Problem from '@/models/problem';
+import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 
 export const runtime = 'nodejs';
 
@@ -18,13 +21,26 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await readJson(request); if (body instanceof Response) return body;
-    const { problemId, draftCode } = body;
-
-    if (!problemId) {
-      return NextResponse.json({ success: false, error: 'problemId is required.' }, { status: 400 });
+    const parsed = saveDraftSchema.safeParse(body);
+    if (!parsed.success) {
+      const problemIdInvalid = parsed.error.issues.some((issue) => issue.path[0] === 'problemId');
+      return NextResponse.json(
+        { success: false, error: problemIdInvalid ? INVALID_PROBLEM_ID : 'Draft must be at most 64 KB in a supported language.' },
+        { status: 400 }
+      );
     }
+    const { problemId, draftCode, language } = parsed.data;
 
     await connectToDatabase();
+
+    const problem = await Problem.findById(problemId).lean() as any;
+    if (!problem || (problem.classId && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) ||
+      (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified))) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+    if (problem.problemFormat === 'coding' && (!language || !enabledLanguagesFor(problem).includes(language))) {
+      return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
+    }
 
     const testSession = await TestSession.findOne({
       problemId,
@@ -38,12 +54,13 @@ export async function PATCH(request: Request) {
 
     // Allow draft saves even slightly past deadline — the submission endpoint enforces the real cutoff
     testSession.draftCode = typeof draftCode === 'string' ? draftCode : '';
+    if (problem.problemFormat === 'coding') testSession.draftLanguage = language;
     testSession.lastDraftSavedAt = new Date();
     await testSession.save();
 
     return NextResponse.json({ success: true, savedAt: testSession.lastDraftSavedAt });
   } catch (err: any) {
     console.error('Failed to save test draft:', err);
-    return NextResponse.json({ success: false, error: err.message || 'Internal server error.' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Internal server error.' }, { status: 500 });
   }
 }

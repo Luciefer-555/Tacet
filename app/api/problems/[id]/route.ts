@@ -5,6 +5,8 @@ import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
+import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 export async function GET(
   _req: Request,
@@ -35,16 +37,24 @@ export async function GET(
     }
 
     const scope = session.role === 'student'
-      ? await getStudentProblemScope(session.userId, session.collegeId)
+      ? await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified)
       : session.role === 'mentor'
         ? { postedBy: new Types.ObjectId(session.userId), postedByRole: 'mentor', collegeId: session.collegeId }
         : { companyId: session.companyId };
     const problem = await Problem.findOne({ _id: id, ...scope }).lean();
-    if (!problem) {
+    const unlockedProblem = session.role === 'student' ? await Problem.findById(id).lean() : null;
+    const p = (problem ?? (unlockedProblem && (unlockedProblem.visibility === 'open' || await studentCanAccessProblem(unlockedProblem, session.userId, session.collegeId, session.emailVerified)) ? unlockedProblem : null)) as any;
+    if (!p || (session.role === 'student' && p.problemFormat === 'coding' && p.visibility !== 'open' && !await studentCanAccessProblem(p, session.userId, session.collegeId, session.emailVerified))) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
-    const p = problem as any;
+    // Unverified students cannot access open (public practice) problems
+    if (session.role === 'student' && p.visibility === 'open') {
+      const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
+      if (!gate.allowed) {
+        return NextResponse.json(gate.body, { status: gate.status });
+      }
+    }
 
     // Students only see non-hidden test cases
     const testCases = session.role === 'student'
@@ -59,8 +69,19 @@ export async function GET(
         description: p.description,
         difficulty: p.difficulty,
         status: p.status,
+        visibility: p.visibility ?? 'restricted',
+        sourceUrl: p.sourceUrl ?? null,
+        sourceLicence: p.sourceLicence ?? null,
+        sourceCompany: p.sourceCompany ?? null,
+        hintsEnabled: Boolean(p.hintsEnabled),
         problemFormat: p.problemFormat ?? 'open_ended',
         language: p.language ?? null,
+        enabledLanguages: p.problemFormat === 'coding' ? enabledLanguagesFor(p) : undefined,
+        starterCode: p.problemFormat === 'coding' ? p.starterCode ?? {} : undefined,
+        gradingMode: p.gradingMode,
+        functionName: p.functionName,
+        parameters: p.parameters,
+        returnType: p.returnType,
         testCases,
         requiredSkills: p.requiredSkills ?? [],
       },

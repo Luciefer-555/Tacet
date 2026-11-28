@@ -3,7 +3,7 @@ import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
+import { canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
 
 export const runtime = 'nodejs';
 
@@ -27,45 +27,48 @@ export async function GET(
 
   await connectToDatabase();
 
-  const problem = session.role === 'student'
-    ? await DbProblem.findOne({ _id: problemId, ...(await getStudentProblemScope(session.userId, session.collegeId)) }).lean()
-    : await DbProblem.findById(problemId).select('+expectedResult +referenceQuery').lean() as any;
+  const problem = await DbProblem.findById(problemId).select('+expectedResult +referenceQuery').lean() as any;
 
   if (!problem) {
     return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
   }
 
-  const isPoster = (problem as any).postedBy?.toString() === session.userId;
+  // Build AccessUser and AccessProblem for the access check
+  const user: AccessUser = {
+    userId: session.userId,
+    role: session.role,
+    collegeId: session.collegeId,
+    companyId: session.companyId,
+    emailVerified: session.emailVerified,
+    emailVerificationLegacy: session.emailVerificationLegacy,
+  };
 
-  // Role scoping & ownership checks:
-  if (session.role === 'hiring_manager') {
-    const isSameCompany = (problem as any).companyId && (problem as any).companyId === session.companyId;
-    if (!isPoster && !isSameCompany) {
-      return NextResponse.json(
-        { success: false, error: 'You do not have permission to view this problem.' },
-        { status: 403 }
-      );
-    }
-  } else if (session.role === 'mentor') {
-    const isSameCollege = (problem as any).collegeId && (problem as any).collegeId.toString() === session.collegeId;
-    if (!isPoster || !isSameCollege) {
-      return NextResponse.json(
-        { success: false, error: 'You do not have permission to view this problem.' },
-        { status: 403 }
-      );
-    }
-  } else if (session.role === 'student') {
-    // If it is a mentor's class assignment, restrict to students of that college
-    if ((problem as any).problemType === 'class_assignment' || (problem as any).postedByRole === 'mentor') {
-      if ((problem as any).collegeId && session.collegeId !== (problem as any).collegeId.toString()) {
-        return NextResponse.json(
-          { success: false, error: 'This class assignment is restricted to students of the hosting college.' },
-          { status: 403 }
-        );
-      }
-    }
+  const accessProblem: AccessProblem = {
+    _id: problem._id.toString(),
+    problemType: problem.problemType,
+    visibility: problem.visibility,
+    companyId: problem.companyId,
+    collegeId: problem.collegeId?.toString(),
+    collegeIds: problem.collegeIds,
+    postedBy: problem.postedBy?.toString(),
+    postedByRole: problem.postedByRole,
+    classId: problem.classId?.toString(),
+    shareCode: problem.shareCode,
+    shareRevokedAt: problem.shareRevokedAt,
+    shareExpiresAt: problem.shareExpiresAt,
+  };
 
-    // Student: problem statement only — NEVER expectedResult or referenceQuery
+  const accessResult = canViewProblem(user, accessProblem);
+  if (!accessResult.allowed) {
+    const status = accessResult.status ?? 404;
+    const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };
+    return NextResponse.json(body, { status });
+  }
+
+  const isPoster = problem.postedBy?.toString() === session.userId;
+
+  // Student: problem statement only — NEVER expectedResult or referenceQuery
+  if (session.role === 'student') {
     return NextResponse.json({
       success: true,
       problem: {

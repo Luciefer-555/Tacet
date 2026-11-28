@@ -50,6 +50,7 @@ export function watchPage(page: Page, role: string): void {
 }
 
 export async function shot(page: Page, role: string, name: string): Promise<string> {
+  if (process.env.E2E_SCREENSHOTS === '0') return '';
   const testSlug = test.info().title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'test';
   const countKey = `${role}:${testSlug}`;
   const number = (screenshotCounts.get(countKey) ?? 0) + 1;

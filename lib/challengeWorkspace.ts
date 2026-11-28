@@ -1,0 +1,61 @@
+import { createHash } from 'node:crypto';
+import ClassMembership from '@/models/classMembership';
+import ProblemUnlock from '@/models/problemUnlock';
+import RecoveryRateLimit from '@/models/recoveryRateLimit';
+import { generateShareCode } from '@/lib/shareCode';
+import { canSubmitToProblem } from '@/lib/access';
+import { enabledLanguagesFor } from '@/lib/challengeLanguages';
+import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
+import { challengeRateLimitConfig } from '@/lib/challengeRateLimitConfig';
+export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
+export { enabledLanguagesFor } from '@/lib/challengeLanguages';
+
+/**
+ * Student access for share-link, Run, Submit and timed-test routes. The rule lives in
+ * lib/access.ts canSubmitToProblem; this supplies the database lookups.
+ */
+export async function studentCanAccessProblem(problem: any, userId: string, collegeId?: string, emailVerified?: boolean): Promise<boolean> {
+  const result = await canSubmitToProblem(
+    { userId, role: 'student', collegeId, emailVerified },
+    problem,
+    async (classId, studentId) => Boolean(await ClassMembership.exists({ classId, studentId, status: 'approved' })),
+    async (studentId, problemId) => {
+      const unlock = await ProblemUnlock.findOne({ userId: studentId, problemId }).select('shareCode').lean() as { shareCode?: string } | null;
+      return { unlocked: Boolean(unlock), shareCode: unlock?.shareCode };
+    },
+  );
+  return result.allowed;
+}
+
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+function requestIp(request: Request): string {
+  return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
+}
+
+async function consumeLimit(key: string, max: number, windowMs: number): Promise<boolean> {
+  const now = new Date();
+  const reset = { $lte: [{ $ifNull: ['$windowStartedAt', new Date(0)] }, new Date(now.getTime() - windowMs)] };
+  const next = { $cond: [reset, 1, { $add: [{ $ifNull: ['$attempts', 0] }, 1] }] };
+  const entry = await RecoveryRateLimit.findOneAndUpdate({ _id: key }, [{ $set: {
+    windowStartedAt: { $cond: [reset, now, '$windowStartedAt'] }, attempts: next,
+    blockedUntil: { $cond: [{ $gt: [next, max] }, new Date(now.getTime() + windowMs), null] },
+    expiresAt: new Date(now.getTime() + windowMs + 3600000),
+  } }], { new: true, upsert: true });
+  return Boolean(entry && entry.attempts <= max);
+}
+
+export async function allowChallengeLookup(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('challenge')) return true;
+  const { windowMs, userMax: perUser, ipMax: perIp } = challengeRateLimitConfig(process.env);
+  const ip = requestIp(request);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consumeLimit(`challenge:user:${digest(userId)}`, perUser, windowMs),
+    consumeLimit(`challenge:ip:${digest(ip)}`, perIp, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
+
+export function challengeUnavailableResponse() {
+  return Response.json({ success: false, error: 'Challenge not found.' }, { status: 404 });
+}

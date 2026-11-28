@@ -43,7 +43,7 @@
 | Styling | Tailwind classes using tokens from `@theme`. No new hardcoded hex values. Use the four font classes only |
 | Secrets/config | `process.env.X` accessed in one place per service (`lib/mongodb.ts`, `lib/neo4j.ts`, ...) |
 | Errors | Handle expected failure states in the UI (409/403/404 inline). Never fail silently |
-| Dependencies | Justify every new package in the PR/commit message. Judge0 has no network, so grading harnesses must be dependency-free |
+| Dependencies | Justify every new package in the PR/commit message. Disable network for each Judge0 job; configure server-side runner limits and keep grading harnesses dependency-free |
 
 ## 4. How to add things
 

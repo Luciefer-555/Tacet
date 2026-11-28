@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   FileText,
   Upload,
@@ -45,7 +46,10 @@ import {
 import CodeMirror from "@uiw/react-codemirror"
 import { python } from "@codemirror/lang-python"
 import { java } from "@codemirror/lang-java"
-import { MentorClassesSection, TimedTestController } from "@/components/classes-hub"
+import { MentorClassesSection } from "@/components/classes-hub"
+import { TimedTestController } from "@/components/timed-test-controller"
+import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
+import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
 
@@ -77,8 +81,11 @@ type Submission = {
   correctnessGatePassed?: boolean
   testResults?: TestResult[]
   submittedAt: string
-  rank?: number
+  rank?: number | null
   flags?: string[]
+  aiFlags?: string[]
+  rankStale?: boolean
+  attempts?: ReviewAttempt[]
   studentId?: { username?: string; email?: string; collegeName?: string } | string
   autoPromoted?: boolean
   autoPromotionReason?: string
@@ -140,6 +147,8 @@ function ScoreBadge({ score }: { score: number }) {
 
 function StudentView() {
   const { isLoggedIn, isLoading: authLoading } = useAuth()
+  const [challengeCode, setChallengeCode] = useState("")
+  const [challengeCodeError, setChallengeCodeError] = useState("")
   // — Submission form state —
   const [problemId, setProblemId] = useState("")
   const [textContent, setTextContent] = useState("")
@@ -354,16 +363,19 @@ function StudentView() {
 
       // Coding results
       if (isCodingProblem && (json.submission?.testResults !== undefined || json.testResults !== undefined)) {
-        const results = json.submission?.testResults ?? json.testResults ?? []
+        const results = json.testResults ?? json.submission?.testResults ?? []
         setCodingResult({
           testResults: results,
           passedCases: json.passedCases ?? 0,
           totalCases: json.totalCases ?? 0,
           correctnessGatePassed: json.correctnessGatePassed ?? false,
         })
+        const attemptNote = json.maxAttempts > 1 ? ` Attempt ${json.attemptNo} of ${json.maxAttempts}; your best attempt counts.` : ""
         const gateMsg = json.correctnessGatePassed
-          ? `All ${json.totalCases} test cases passed! Your submission is eligible for ranking. 🎉`
-          : `${json.passedCases}/${json.totalCases} test cases passed. Must pass all to qualify for ranking.`
+          ? `All ${json.totalCases} test cases passed!${attemptNote}`
+          : json.passedCases > 0
+            ? `${json.passedCases}/${json.totalCases} test cases passed.${attemptNote}`
+            : `0/${json.totalCases} test cases passed. Submissions with no passing tests are not ranked.${attemptNote}`
         setSubmitStatus({ kind: json.correctnessGatePassed ? "success" : "warning", message: gateMsg })
       } else {
         setSubmitStatus({ kind: "success", message: "Submitted successfully! 🎉" })
@@ -466,6 +478,18 @@ function StudentView() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          <div className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">
+            <Label htmlFor="open-challenge-code" className="text-sm font-medium text-[#1A1A1A]">Open a challenge link code</Label>
+            <div className="mt-2 flex gap-2">
+              <Input id="open-challenge-code" value={challengeCode} onChange={(e) => { setChallengeCode(e.target.value.toUpperCase().replace(/\s/g, "")); setChallengeCodeError("") }} maxLength={8} placeholder="8-character code" className="font-mono uppercase" aria-invalid={Boolean(challengeCodeError)} aria-describedby={challengeCodeError ? "open-challenge-code-error" : undefined} />
+              <Button type="button" disabled={challengeCode.length !== 8} onClick={() => {
+                // Malformed codes never reach the server; access itself is decided on the challenge page.
+                if (!isShareCodeFormat(challengeCode)) { setChallengeCodeError(CHALLENGE_UNAVAILABLE_MESSAGE); return }
+                window.location.assign(`/challenge/${encodeURIComponent(challengeCode)}`)
+              }}>Open</Button>
+            </div>
+            {challengeCodeError && <p id="open-challenge-code-error" role="alert" className="mt-2 text-xs text-red-700">{challengeCodeError}</p>}
+          </div>
           {submitStatus && (
             <StatusBanner kind={submitStatus.kind}>{submitStatus.message}</StatusBanner>
           )}
@@ -479,6 +503,7 @@ function StudentView() {
                 handleSubmit(fakeEvent)
               }}
               currentCode={codeContent}
+              language={problemMeta?.language ?? undefined}
             />
           )}
 
@@ -982,9 +1007,15 @@ function UnifiedAddProblemForm({
 }) {
   const [problemType, setProblemType] = useState<"open_ended" | "coding" | "sql" | "mongodb">("open_ended")
   const [form, setForm] = useState({ title: "", description: "", difficulty: "Medium" })
+  // PILOT_MODE: mentors create coding challenges only (no open-ended, SQL, Mongo, AI variants or classes).
+  const { pilotMode } = useAuth()
+  const pilotMentor = Boolean(isMentor && pilotMode)
+  useEffect(() => { if (pilotMentor) setProblemType("coding") }, [pilotMentor])
 
   // Coding problem fields
   const [codingLanguage, setCodingLanguage] = useState<"java" | "python" | "c" | "cpp">("java")
+  const [enabledLanguages, setEnabledLanguages] = useState<Array<"java" | "python" | "c" | "cpp">>(["java"])
+  const [starterCode, setStarterCode] = useState<Record<string, string>>({ ...BOILERPLATES })
   const [gradingMode, setGradingMode] = useState<"function_signature" | "stdin_stdout">("function_signature")
   const [functionName, setFunctionName] = useState("isMirrorSequence")
   const [returnType, setReturnType] = useState("boolean")
@@ -1026,6 +1057,7 @@ function UnifiedAddProblemForm({
   const [collegeOptions, setCollegeOptions] = useState<Array<{ id: string; name: string }>>([])
   const [selectedCollegeIds, setSelectedCollegeIds] = useState<string[]>([])
   const [timeLimit, setTimeLimit] = useState<string>("")
+  const [maxAttempts, setMaxAttempts] = useState<string>("3")
 
   useEffect(() => {
     if (!isMentor) return
@@ -1173,6 +1205,9 @@ function UnifiedAddProblemForm({
             problemFormat: "coding",
             gradingMode: "function_signature",
             language: codingLanguage,
+            enabledLanguages: ["java"],
+            maxAttempts: Number(maxAttempts) || 3,
+            starterCode,
             functionName: functionName.trim(),
             returnType: returnType.trim(),
             parameters: parameters.map((p) => ({ name: p.name.trim(), type: p.type.trim() })),
@@ -1191,6 +1226,9 @@ function UnifiedAddProblemForm({
             problemFormat: "coding",
             gradingMode: "stdin_stdout",
             language: codingLanguage,
+            enabledLanguages,
+            maxAttempts: Number(maxAttempts) || 3,
+            starterCode: { ...starterCode, java: `class Solution {\n    public ${returnType.trim()} ${functionName.trim()}(${parameters.map((p) => `${p.type.trim()} ${p.name.trim()}`).join(", ")}) {\n        // TODO: implement\n    }\n}` },
             testCases: validCases,
           }
         }
@@ -1344,7 +1382,7 @@ function UnifiedAddProblemForm({
                 icon: Database,
                 desc: "JSON documents & aggregation",
               },
-            ].map((f) => {
+            ].filter((f) => !pilotMentor || f.id === "coding").map((f) => {
               const Icon = f.icon
               const isSelected = problemType === f.id
               return (
@@ -1483,7 +1521,7 @@ function UnifiedAddProblemForm({
 
               {isMentor && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E8E2D9]/60">
-                  <div className="space-y-1.5">
+                  {!pilotMentor && <div className="space-y-1.5">
                     <Label className="text-xs font-medium text-[#1A1A1A] flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5 text-[#3F3FF3]" />
                       Assign to Class (Optional)
@@ -1501,7 +1539,7 @@ function UnifiedAddProblemForm({
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
+                  </div>}
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-medium text-[#1A1A1A] flex items-center gap-1.5">
@@ -1554,6 +1592,7 @@ function UnifiedAddProblemForm({
                   value={codingLanguage}
                   onValueChange={(val: any) => {
                     setCodingLanguage(val)
+                    setEnabledLanguages((current) => current.includes(val) ? current : [...current, val])
                     if (val !== "java") setGradingMode("stdin_stdout")
                   }}
                 >
@@ -1605,6 +1644,27 @@ function UnifiedAddProblemForm({
                     <span className="text-[10px] text-[#A8A29E] block mt-0.5">All Languages</span>
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="max-attempts" className="text-sm font-medium text-[#1A1A1A]">Attempts per student</Label>
+              <Input id="max-attempts" type="number" min={1} max={10} value={maxAttempts} onChange={(event) => setMaxAttempts(event.target.value)} className="h-9 w-28 bg-[#FAF7F2] border-[#E8E2D9] text-xs text-[#1A1A1A]" />
+              <p className="text-[11px] text-[#78716C]">Each student&apos;s best attempt is ranked. Timed tests always allow one attempt.</p>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">
+              <Label className="text-sm font-medium text-[#1A1A1A]">Enabled languages for this challenge</Label>
+              <div className="flex flex-wrap gap-4">
+                {(["java", "c", "cpp", "python"] as const).map((lang) => <label key={lang} className="flex items-center gap-2 text-sm text-[#1A1A1A]">
+                  <input type="checkbox" checked={enabledLanguages.includes(lang)} disabled={(gradingMode === "function_signature" && lang !== "java") || (enabledLanguages.length === 1 && enabledLanguages.includes(lang))} onChange={(event) => setEnabledLanguages((current) => event.target.checked ? [...current, lang] : current.filter((value) => value !== lang))} />
+                  {lang.toUpperCase()}
+                </label>)}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {enabledLanguages.map((lang) => <label key={lang} className="block text-xs font-medium text-[#57534E]">{lang.toUpperCase()} starter code
+                  <Textarea value={starterCode[lang] ?? ""} onChange={(event) => setStarterCode((current) => ({ ...current, [lang]: event.target.value }))} className="mt-1 min-h-24 bg-white font-mono text-xs" aria-label={`${lang} starter code`} />
+                </label>)}
               </div>
             </div>
 
@@ -1988,6 +2048,41 @@ function MyProblemsList({
   const [problems, setProblems] = useState<ProblemListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [sharePanelId, setSharePanelId] = useState<string | null>(null)
+  const [shareInfo, setShareInfo] = useState<Record<string, { shareCode: string; url: string; expiresAt: string | null; revokedAt: string | null }>>({})
+  const [shareExpiryInput, setShareExpiryInput] = useState("")
+  const [shareError, setShareError] = useState("")
+  const [pendingShareAction, setPendingShareAction] = useState<{ problemId: string; action: "regenerate" | "revoke" } | null>(null)
+  const shareActionTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  async function loadShare(id: string) {
+    setShareError("")
+    setSharePanelId(id)
+    try {
+      const response = await fetch(`/api/problems/${id}/share`)
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error ?? "Could not load challenge link.")
+      setShareInfo((current) => ({ ...current, [id]: data }))
+      setShareExpiryInput(data.expiresAt ? new Date(data.expiresAt).toISOString().slice(0, 16) : "")
+    } catch (error) { setShareError(error instanceof Error ? error.message : "Could not load challenge link.") }
+  }
+
+  async function updateShare(id: string, action: string, expiresAt?: string | null) {
+    setShareError("")
+    try {
+      const response = await fetch(`/api/problems/${id}/share`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...(action === "expiry" ? { expiresAt } : {}) }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error ?? "Could not update challenge link.")
+      setShareInfo((current) => ({ ...current, [id]: data }))
+    } catch (error) { setShareError(error instanceof Error ? error.message : "Could not update challenge link.") }
+  }
+
+  function confirmShareAction() {
+    if (!pendingShareAction) return
+    const { problemId, action } = pendingShareAction
+    setPendingShareAction(null)
+    void updateShare(problemId, action)
+  }
 
   useEffect(() => {
     async function loadProblems() {
@@ -2092,10 +2187,13 @@ function MyProblemsList({
           return (
             <div
               key={prob.id}
-              className={`p-4 sm:p-5 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+              id={`problem-${prob.id}`}
+              data-testid="mentor-problem-card"
+              className={`p-4 sm:p-5 transition-all flex flex-col gap-3 ${
                 isSelected ? "bg-[#FAF7F2] border-l-4 border-l-[#1A1A1A]" : "hover:bg-[#FAF7F2]"
               }`}
             >
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="font-semibold text-sm text-[#1A1A1A] font-sans truncate">{prob.title}</h3>
@@ -2141,6 +2239,7 @@ function MyProblemsList({
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
                 <Button
                   size="sm"
                   onClick={() => onSelectProblem(prob.id, Boolean(prob.isDbProblem))}
@@ -2154,10 +2253,45 @@ function MyProblemsList({
                   {isSelected ? "Inspecting" : "Inspect Submissions"}
                 </Button>
               </div>
+              </div>
+              {sharePanelId === prob.id && <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm">
+                {shareError && <p role="alert" className="mb-2 text-red-700">{shareError}</p>}
+                {shareInfo[prob.id] ? <>
+                  <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Code</span><code className="rounded bg-white px-2 py-1 font-mono">{shareInfo[prob.id].shareCode}</code><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(shareInfo[prob.id].shareCode)}>Copy code</Button><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(`${window.location.origin}${shareInfo[prob.id].url}`)}>Copy link</Button></div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2"><label className="text-xs" htmlFor={`share-expiry-${prob.id}`}>Expires</label><input id={`share-expiry-${prob.id}`} type="datetime-local" value={shareExpiryInput} onChange={(e) => setShareExpiryInput(e.target.value)} className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs"/><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "expiry", shareExpiryInput ? new Date(shareExpiryInput).toISOString() : null)}>Save expiry</Button><Button size="sm" variant="outline" onClick={(event) => { shareActionTriggerRef.current = event.currentTarget; setPendingShareAction({ problemId: prob.id, action: "regenerate" }) }}>Regenerate</Button><Button size="sm" variant="outline" onClick={(event) => { shareActionTriggerRef.current = event.currentTarget; setPendingShareAction({ problemId: prob.id, action: "revoke" }) }}>Revoke</Button></div>
+                  <p className="mt-2 text-xs text-indigo-800">{shareInfo[prob.id].revokedAt ? "Revoked — regenerate to allow new students." : shareInfo[prob.id].expiresAt ? `Expires ${new Date(shareInfo[prob.id].expiresAt as string).toLocaleString()}` : "No expiry"}</p>
+                </> : <p className="text-xs text-indigo-800">Loading link settings…</p>}
+              </div>}
             </div>
           )
         })}
       </div>
+      <Dialog open={pendingShareAction !== null} onOpenChange={(open) => { if (!open) setPendingShareAction(null) }}>
+        <DialogContent
+          showCloseButton={false}
+          aria-describedby="share-action-description"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            shareActionTriggerRef.current?.focus()
+            shareActionTriggerRef.current = null
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{pendingShareAction?.action === "regenerate" ? "Regenerate challenge link?" : "Revoke challenge link?"}</DialogTitle>
+            <DialogDescription id="share-action-description">
+              {pendingShareAction?.action === "regenerate"
+                ? "The old code and link will stop working. Students who already opened the problem with the old code will lose access."
+                : "The code will stop working. Students who already opened the problem with this code will lose access."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPendingShareAction(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" onClick={confirmShareAction}>
+              {pendingShareAction?.action === "regenerate" ? "Regenerate link" : "Revoke link"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -2462,30 +2596,101 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [ranking, setRanking] = useState(false)
   const [rankStatus, setRankStatus] = useState<{ kind: "error" | "success" | "info"; message: string } | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
+  const [details, setDetails] = useState<Record<string, { status: "loading" | "error" | "ready"; submission?: Submission }>>({})
+  const pollRef = useRef<{ cancelled: boolean } | null>(null)
 
   useEffect(() => {
     loadSubmissions()
+    // Resume polling if a ranking job is still running for this problem.
+    void fetch(`/api/submissions/rank/${problemId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => { if (json?.job?.status === "running") void pollRankJob(json.job.jobId) })
+      .catch(() => {})
+    return () => { if (pollRef.current) pollRef.current.cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [problemId])
+
+  // The server returns one page of the ranked list (pass rate, then AI score, then earliest)
+  // with row fields only; code, test results and attempts load when Details opens.
+  async function fetchPage(page: number) {
+    const res = await fetch(`/api/submissions/for-problem/${problemId}?page=${page}&pageSize=50`)
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(json.error ?? "Failed to load submissions.")
+    return json as { submissions: Submission[]; page: number; total: number; hasMore: boolean }
+  }
 
   async function loadSubmissions() {
     setLoading(true)
     setFetchError(null)
+    setDetails({})
     try {
-      const res = await fetch(`/api/submissions/for-problem/${problemId}`)
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}))
-        throw new Error(json.error ?? "Failed to load submissions.")
-      }
-      const json = await res.json()
-      const sorted = [...(json.submissions ?? [])].sort(
-        (a: Submission, b: Submission) => (b.aiScore ?? -1) - (a.aiScore ?? -1)
-      )
-      setSubmissions(sorted)
+      const json = await fetchPage(1)
+      setSubmissions(json.submissions ?? [])
+      setPaging({ page: 1, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : "Unknown error")
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function loadMore() {
+    setPaging((current) => ({ ...current, loadingMore: true }))
+    try {
+      const json = await fetchPage(paging.page + 1)
+      setSubmissions((current) => [...current, ...(json.submissions ?? [])])
+      setPaging({ page: json.page, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : "Unknown error")
+      setPaging((current) => ({ ...current, loadingMore: false }))
+    }
+  }
+
+  async function toggleDetails(submissionId: string) {
+    if (expandedId === submissionId) { setExpandedId(null); return }
+    setExpandedId(submissionId)
+    if (details[submissionId]?.status === "ready") return
+    setDetails((current) => ({ ...current, [submissionId]: { status: "loading" } }))
+    try {
+      const res = await fetch(`/api/submissions/for-problem/${problemId}/${submissionId}`)
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? "Failed to load the submission.")
+      setDetails((current) => ({ ...current, [submissionId]: { status: "ready", submission: json.submission } }))
+    } catch {
+      setDetails((current) => ({ ...current, [submissionId]: { status: "error" } }))
+    }
+  }
+
+  // Ranking runs in the background on the server; poll its status until it finishes.
+  async function pollRankJob(jobId: string) {
+    if (pollRef.current) pollRef.current.cancelled = true
+    const token = { cancelled: false }
+    pollRef.current = token
+    setRanking(true)
+    try {
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+        if (token.cancelled) return
+        const res = await fetch(`/api/submissions/rank/${problemId}?jobId=${encodeURIComponent(jobId)}`)
+        const json = await res.json().catch(() => ({}))
+        if (token.cancelled) return
+        if (!res.ok) throw new Error(json.error ?? "Could not read ranking status.")
+        const job = json.job
+        if (job?.status === "running") {
+          setRankStatus({ kind: "info", message: `Ranking ${job.submissionCount} submission(s) in the background. You can leave this page; results appear when it finishes.` })
+          continue
+        }
+        if (job?.status === "failed") throw new Error(job.error ?? "Ranking failed. Please try again.")
+        setRankStatus({ kind: "success", message: `Ranked ${job?.rankedCount ?? 0} submission(s). Scores updated.` })
+        await loadSubmissions()
+        return
+      }
+    } catch (err) {
+      setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Ranking failed. Please try again." })
+    } finally {
+      if (!token.cancelled) setRanking(false)
     }
   }
 
@@ -2495,22 +2700,16 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     try {
       const res = await fetch(`/api/submissions/rank/${problemId}`, { method: "POST" })
       const json = await res.json().catch(() => ({}))
-
-      if (!res.ok) {
-        throw new Error(json.error ?? "Ranking failed.")
+      if (!res.ok) throw new Error(json.error ?? "Ranking failed.")
+      if (!json.job) {
+        setRankStatus({ kind: "info", message: json.message ?? "No unscored submissions to rank." })
+        setRanking(false)
+        return
       }
-      if (json.ranked?.length === 0) {
-        setRankStatus({ kind: "info", message: "No unscored submissions to rank." })
-      } else {
-        setRankStatus({ kind: "success", message: `Ranked ${json.ranked.length} submission(s). Scores updated!` })
-        await loadSubmissions()
-      }
+      setRankStatus({ kind: "info", message: `Ranking ${json.job.submissionCount} submission(s) in the background. You can leave this page; results appear when it finishes.` })
+      void pollRankJob(json.job.jobId)
     } catch (err) {
-      setRankStatus({
-        kind: "error",
-        message: err instanceof Error ? err.message : "Ranking failed. Please try again.",
-      })
-    } finally {
+      setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Ranking failed. Please try again." })
       setRanking(false)
     }
   }
@@ -2530,9 +2729,12 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   return (
     <div className="pt-3 space-y-4">
       {rankStatus && <StatusBanner kind={rankStatus.kind}>{rankStatus.message}</StatusBanner>}
+      {submissions.some((sub) => sub.rankStale) && (
+        <StatusBanner kind="warning">Re-rank needed: {submissions.filter((sub) => sub.rankStale).length} student(s) improved after ranking. Click Rank submissions to update AI scores.</StatusBanner>
+      )}
 
       <div className="flex items-center justify-between">
-        <p className="text-xs text-[#78716C] font-sans">{submissions.length} submission(s)</p>
+        <p className="text-xs text-[#78716C] font-sans">{paging.total} submission(s)</p>
         <Button
           size="sm"
           disabled={ranking || submissions.length === 0}
@@ -2540,7 +2742,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
           className="rounded-full bg-black text-white hover:bg-zinc-800 disabled:opacity-60 text-xs px-4"
         >
           <Trophy className="h-3.5 w-3.5 mr-1.5" />
-          {ranking ? "Ranking… this may take a moment" : "Rank submissions"}
+          {ranking ? "Ranking in background…" : "Rank submissions"}
         </Button>
       </div>
 
@@ -2551,19 +2753,20 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
         </div>
       ) : (
         <div className="space-y-2">
-          {submissions.map((sub, idx) => {
+          {submissions.map((sub) => {
             const studentName =
               typeof sub.studentId === "object" && sub.studentId?.username
                 ? sub.studentId.username
                 : "Student"
-            const gateFailed = sub.correctnessGatePassed === false
+            const unranked = sub.language != null && (sub.correctnessScore ?? 0) === 0
+            const flags = sub.aiFlags?.length ? sub.aiFlags : sub.flags
             return (
-              <div key={sub._id} className={`rounded-xl border px-4 py-3 shadow-xs ${gateFailed ? "border-red-200 bg-red-50/30 opacity-80" : "border-[#E8E2D9] bg-white"}`}>
+              <div key={sub._id} className={`rounded-xl border px-4 py-3 shadow-xs ${unranked ? "border-red-200 bg-red-50/30" : "border-[#E8E2D9] bg-white"}`}>
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      {sub.status === "scored" && (
-                        <span className="text-xs text-[#78716C] font-sans font-bold">#{idx + 1}</span>
+                      {sub.rank != null && (
+                        <span className="text-xs text-[#78716C] font-sans font-bold">#{sub.rank}</span>
                       )}
                       <p className="text-sm font-medium text-[#1A1A1A] font-sans truncate">{studentName}</p>
                       {sub.fileType && (
@@ -2600,21 +2803,48 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                 {sub.aiRationale && (
                   <p className="mt-2 text-xs text-[#78716C] font-sans line-clamp-2">{sub.aiRationale}</p>
                 )}
-                {gateFailed && (
-                  <p className="mt-1 text-xs text-red-600 font-sans">Did not pass correctness gate — excluded from ranking</p>
+                {unranked && (
+                  <p className="mt-1 text-xs text-red-600 font-sans">No tests passed — not ranked</p>
                 )}
-                {sub.flags && sub.flags.length > 0 && (
+                {sub.rankStale && (
+                  <p className="mt-1 text-xs text-amber-700 font-sans">Improved after ranking — re-rank needed</p>
+                )}
+                {flags && flags.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {sub.flags.map((flag) => (
+                    {flags.map((flag) => (
                       <Badge key={flag} className="text-xs border border-amber-200 bg-amber-50 text-amber-800">
                         {flag}
                       </Badge>
                     ))}
                   </div>
                 )}
+                {sub.language != null && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-expanded={expandedId === sub._id}
+                    onClick={() => void toggleDetails(sub._id)}
+                    className="mt-2 text-xs"
+                  >
+                    {expandedId === sub._id ? "Hide details" : "Details"}
+                  </Button>
+                )}
+                {expandedId === sub._id && (
+                  details[sub._id]?.status === "ready" && details[sub._id].submission
+                    ? <SubmissionReview submission={details[sub._id].submission!} />
+                    : details[sub._id]?.status === "error"
+                      ? <p role="alert" className="mt-2 text-xs text-red-600 font-sans">Could not load this submission. Try again.</p>
+                      : <p className="mt-2 text-xs text-[#78716C] font-sans">Loading submission…</p>
+                )}
               </div>
             )
           })}
+          {paging.hasMore && (
+            <Button type="button" variant="outline" size="sm" disabled={paging.loadingMore} onClick={() => void loadMore()} className="w-full text-xs">
+              {paging.loadingMore ? "Loading…" : `Load more (${submissions.length} of ${paging.total})`}
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -2629,7 +2859,6 @@ interface DbSubmissionItem {
   id: string
   _id?: string
   studentName: string
-  studentEmail?: string
   studentCollege?: string
   query: string
   actualResult: any
@@ -2720,9 +2949,6 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
                         <span className="text-xs text-[#78716C] font-sans font-mono">({sub.studentCollege})</span>
                       )}
                     </div>
-                    {sub.studentEmail && (
-                      <p className="text-xs text-[#78716C] font-sans truncate">{sub.studentEmail}</p>
-                    )}
                   </div>
                   <Badge
                     className={`text-xs font-sans border shrink-0 ${
@@ -2780,6 +3006,9 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
 function HiringManagerView({ role }: { role?: string }) {
   const isMentor = role === "mentor"
+  // PILOT_MODE: no class management and no database-submission tab for mentors.
+  const { pilotMode } = useAuth()
+  const pilotMentor = isMentor && pilotMode
   const isHm = role === "hiring_manager"
   const [checkingCompany, setCheckingCompany] = useState(isHm)
   const [hasCompany, setHasCompany] = useState(!isHm)
@@ -2893,7 +3122,7 @@ function HiringManagerView({ role }: { role?: string }) {
       </div>
 
       {/* ── Mentor Tab Switcher ── */}
-      {isMentor && (
+      {isMentor && !pilotMentor && (
         <div className="flex items-center gap-2 p-1 bg-white rounded-full border border-[#E8E2D9] w-fit shadow-xs">
           <button
             type="button"
@@ -3023,7 +3252,7 @@ function HiringManagerView({ role }: { role?: string }) {
             </Button>
           </div>
 
-          <Tabs defaultValue={selectedIsDb ? "database" : "coding"} className="w-full">
+          {pilotMentor ? <SubmissionsPanel key={`std-${expandedPanel}-${refreshKey}`} problemId={expandedPanel} /> : <Tabs defaultValue={selectedIsDb ? "database" : "coding"} className="w-full">
             <TabsList className="bg-[#FAF7F2] border border-[#E8E2D9] p-1 rounded-xl">
               <TabsTrigger
                 value="coding"
@@ -3046,7 +3275,7 @@ function HiringManagerView({ role }: { role?: string }) {
             <TabsContent value="database">
               <DbSubmissionsPanel key={`db-${expandedPanel}-${refreshKey}`} problemId={expandedPanel} />
             </TabsContent>
-          </Tabs>
+          </Tabs>}
         </Card>
       )}
 

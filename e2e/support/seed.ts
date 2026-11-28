@@ -17,6 +17,7 @@ async function seedVerifiedUsers(connection: Connection) {
     { key: 'admin', role: 'admin', profileId: e2eProfiles.admin, username: 'E2E admin', email: 'e2e-admin@example.test', phone: '+15550000006', collegeId: '', collegeName: '' },
     { key: 'student', role: 'student', profileId: e2eProfiles.student, username: 'E2E student', email: 'e2e-student@example.test', phone: '+15550000001', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College' },
     { key: 'studentB', role: 'student', profileId: e2eProfiles.studentB, username: 'E2E student B', email: 'e2e-student-b@example.test', phone: '+15550000004', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College' },
+    { key: 'studentRateLimit', role: 'student', profileId: e2eProfiles.studentRateLimit, username: 'E2E rate limit student', email: 'e2e-student-rate-limit@example.test', phone: '+15550000007', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College' },
     { key: 'hiringManager', role: 'hiring_manager', profileId: e2eProfiles.hiringManager, username: 'E2E hiring_manager', email: 'e2e-hiring_manager@example.test', phone: '+15550000002', collegeId: 'CAMPUS_DEFAULT', collegeName: 'E2E Test Company', companyId: 'COMP_E2E_TEST' },
     { key: 'mentor', role: 'mentor', profileId: e2eProfiles.mentor, username: 'E2E mentor', email: 'e2e-mentor@example.test', phone: '+15550000003', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College', mentorApprovalStatus: 'approved' },
     { key: 'pendingMentor', role: 'mentor', profileId: e2eProfiles.pendingMentor, username: 'E2E pending mentor', email: 'e2e-pending-mentor@example.test', phone: '+15550000005', collegeId: 'E2E_TEST_COLLEGE', collegeName: 'E2E Test College', mentorApprovalStatus: 'pending' },
@@ -80,6 +81,9 @@ async function seedVerifiedUsers(connection: Connection) {
     problemFormat: 'coding',
     gradingMode: 'stdin_stdout',
     language: 'python',
+    enabledLanguages: ['python'],
+    shareCode: e2eIds.mentorProblemShareCode,
+    starterCode: { python: 'import sys\n\n# Write your solution here\n' },
     testCases: [{ input: '1 2', expectedOutput: '3', hidden: false }],
     referenceSolution: 'Read two integers and print their sum.',
     postedBy: userIds.mentor,
@@ -135,8 +139,60 @@ async function seedVerifiedUsers(connection: Connection) {
     postedByRole: 'hiring_manager',
     problemType: 'company',
     companyId: 'COMP_E2E_TEST',
+    collegeIds: ['E2E_TEST_COLLEGE'],
     createdAt: now,
     updatedAt: now,
+  });
+
+  // Open (public practice) problem - visible to all verified students
+  const openProblemId = new mongoose.Types.ObjectId('650000000000000000000007');
+  await problems.insertOne({
+    _id: openProblemId,
+    title: 'E2E Open Practice Problem',
+    description: 'A public practice problem for all verified students.',
+    difficulty: 'Easy',
+    status: 'open',
+    visibility: 'open',
+    timeLimit: 3600,
+    sourceUrl: 'https://example.com/open-problem',
+    sourceLicence: 'MIT',
+    hintsEnabled: false,
+    problemType: 'company',
+    problemFormat: 'coding',
+    gradingMode: 'stdin_stdout',
+    language: 'python',
+    enabledLanguages: ['python'],
+    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }],
+    referenceSolution: 'print(input()[::-1])',
+    postedBy: userIds.hiringManager,
+    postedByRole: 'hiring_manager',
+    requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
+    variants: [{ variantId: 'e2e-open-default', title: 'E2E Open Practice Problem', description: 'Reverse a string.' }],
+    createdAt: now,
+  });
+
+  // Restricted problem with collegeIds targeting a specific college
+  const restrictedProblemId = new mongoose.Types.ObjectId('650000000000000000000008');
+  await problems.insertOne({
+    _id: restrictedProblemId,
+    title: 'E2E Restricted College Problem',
+    description: 'A problem restricted to a specific college.',
+    difficulty: 'Medium',
+    status: 'open',
+    visibility: 'restricted',
+    collegeIds: ['TARGET_COLLEGE_ONLY'],
+    problemType: 'company',
+    problemFormat: 'coding',
+    gradingMode: 'stdin_stdout',
+    language: 'python',
+    enabledLanguages: ['python'],
+    testCases: [{ input: 'test', expectedOutput: 'tset', hidden: false }],
+    referenceSolution: 'print(input()[::-1])',
+    postedBy: userIds.hiringManager,
+    postedByRole: 'hiring_manager',
+    requiredSkills: [{ name: 'String manipulation', weight: 1 }],
+    variants: [{ variantId: 'e2e-restricted-default', title: 'E2E Restricted College Problem', description: 'Reverse a string.' }],
+    createdAt: now,
   });
 }
 

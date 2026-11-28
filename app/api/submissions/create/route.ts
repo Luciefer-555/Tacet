@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { readJson } from '@/lib/http';
+import { readJson, readBoundedBody } from '@/lib/http';
 import { z } from 'zod';
 import { Types } from 'mongoose';
 import crypto from 'crypto';
@@ -10,14 +10,13 @@ import { connectToDatabase } from '@/lib/mongodb';
 import Submission from '@/models/submission';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
-import ClassMembership from '@/models/classMembership';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { syncSubmission } from '@/lib/graphSync';
 import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES, hasValidUploadSignature } from '@/lib/uploadSecurity';
 import { rankingServiceHeaders } from '@/lib/rankingService';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
-const PISTON_URL = 'https://emkc.org/api/v2/piston/execute';
 const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'submissions');
 const ALLOWED_FILE_TYPES: string[] = [...ALLOWED_UPLOAD_EXTENSIONS];
 const MAX_FILE_SIZE_BYTES = MAX_UPLOAD_SIZE_BYTES;
@@ -31,13 +30,20 @@ const textOnlySchema = z.object({
 import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
-import { gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
+import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
+import { checkClassMembership } from '@/lib/accessUtils';
+import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
+import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
-  code: z.string().min(1, 'Code cannot be empty'),
+  code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
   language: z.enum(['python', 'java', 'c', 'cpp'], { error: 'Language must be python, java, c, or cpp.' }).optional(),
 });
+const MAX_SUBMISSION_BODY_BYTES = 512 * 1024;
 
 function getVariantIdForStudent(studentId: string, problemId: string, variants: any[]): string | null {
   const validVariants = (variants || []).filter((v) => !v.generationFailed);
@@ -76,7 +82,14 @@ export async function POST(req: Request) {
 
     if (contentType.includes('multipart/form-data')) {
       // ── File upload path ──────────────────────────────────────────────
-      const formData = await req.formData();
+      const boundedBody = await readBoundedBody(req, MAX_MULTIPART_SIZE_BYTES);
+      if (boundedBody instanceof Response) return boundedBody;
+      const boundedRequest = new Request(req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: boundedBody as BodyInit,
+      });
+      const formData = await boundedRequest.formData();
       const problemIdField = formData.get('problemId');
       const file = formData.get('file') as File | null;
 
@@ -138,7 +151,7 @@ export async function POST(req: Request) {
       // ── JSON path: try coding schema first, fall back to text-only ────
       let payload: any;
       try {
-        payload = await readJson(req); if (payload instanceof Response) return payload;
+        payload = await readJson(req, MAX_SUBMISSION_BODY_BYTES); if (payload instanceof Response) return payload;
       } catch {
         return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
       }
@@ -183,38 +196,40 @@ export async function POST(req: Request) {
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
+    if (!await allowSubmissionAttempt(session.userId, req)) {
+      return NextResponse.json({ success: false, error: 'Too many submissions. Try again shortly.' }, { status: 429 });
+    }
+    // Open (public practice) problems tell unverified students to verify first.
+    if ((problem as any).visibility === 'open') {
+      const gate = studentEmailVerificationGate(session.role, session.emailVerified, session.emailVerificationLegacy);
+      if (!gate.allowed) {
+        return NextResponse.json(gate.body, { status: gate.status });
+      }
+    }
+
+    // Access first for every format, so an inaccessible problem's status (open,
+    // closed) is never revealed. Coding challenges use the share-code rule; other
+    // formats use college targeting and class membership.
+    const isCodingProblem = (problem as any).problemFormat === 'coding';
+    const allowed = isCodingProblem
+      ? await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)
+      : (await canUseWithoutShareCode(
+          { userId: session.userId, role: 'student', collegeId: session.collegeId, emailVerified: session.emailVerified },
+          toAccessProblem(problem as any),
+          checkClassMembership,
+        )).allowed;
+    if (!allowed) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+
     if ((problem as any).status !== 'open') {
       return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
     }
 
-    // Option A: Class assignments are restricted to students belonging to the mentor's college
-    if ((problem as any).problemType === 'class_assignment' || (problem as any).postedByRole === 'mentor') {
-      if ((problem as any).collegeId && session.collegeId !== (problem as any).collegeId) {
-        return NextResponse.json(
-          { success: false, error: 'This class assignment is restricted to students of the hosting college.' },
-          { status: 403 }
-        );
-      }
-    }
-
-    // Class-scoped membership enforcement
-    if ((problem as any).classId) {
-      const membership = await ClassMembership.findOne({
-        classId: (problem as any).classId,
-        studentId: session.userId,
-        status: 'approved',
-      });
-      if (!membership) {
-        return NextResponse.json(
-          { success: false, error: 'You must be an approved member of the class to submit.' },
-          { status: 403 }
-        );
-      }
-    }
-
     // Timed test deadline enforcement — server is source of truth
-    // ponytail: 60s grace window is hardcoded; upgrade path: configurable per-problem grace
+    // Submissions up to 60 s after the deadline are accepted (network and clock slack).
     const GRACE_PERIOD_MS = 60_000;
+    let timedSessionId: unknown = null;
     if ((problem as any).timeLimit) {
       const testSession = await TestSession.findOne({
         problemId,
@@ -243,10 +258,9 @@ export async function POST(req: Request) {
           { status: 403 }
         );
       }
-      // Mark test session as submitted
-      testSession.status = 'submitted';
-      testSession.submittedAt = new Date();
-      await testSession.save();
+      // The session closes only once a graded submission exists (below), so a
+      // failed or refused submit (busy runner, bad language) can be retried.
+      timedSessionId = testSession._id;
     }
 
     const isCoding = (problem as any).problemFormat === 'coding';
@@ -270,13 +284,24 @@ export async function POST(req: Request) {
       const submittedCode = codeFromPayload;
       const submittedLanguage = languageFromPayload || (problem as any).language;
 
-      if ((problem as any).language && submittedLanguage !== (problem as any).language) {
+      if (!enabledLanguagesFor(problem).includes(submittedLanguage)) {
+        return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
+      }
+
+      // Refuse before spending sandbox time once every attempt is used.
+      const maxAttempts = maxAttemptsFor(problem as any);
+      const existingSubmission = await Submission.findOne({ problemId: (problem as any)._id, studentId: session.userId })
+        .select('attempts.attemptNo')
+        .lean();
+      if (existingSubmission && attemptsUsed(existingSubmission as any) >= maxAttempts) {
         return NextResponse.json(
-          { success: false, error: `This problem requires submissions in ${(problem as any).language}.` },
-          { status: 400 }
+          { success: false, code: 'NO_ATTEMPTS_LEFT', error: new AttemptLimitError(maxAttempts).message, maxAttempts },
+          { status: 409 }
         );
       }
 
+      const releaseSlot = await acquireJudge0Slot();
+      if (!releaseSlot) return executionBusyResponse();
       let gradedResult;
       try {
         gradedResult = await gradeAndCreateCodingSubmission({
@@ -286,13 +311,15 @@ export async function POST(req: Request) {
           language: submittedLanguage,
         });
       } catch (err: any) {
-        if (err?.code === 11000) {
+        if (err instanceof AttemptLimitError) {
           return NextResponse.json(
-            { success: false, error: 'You have already submitted to this problem.' },
+            { success: false, code: 'NO_ATTEMPTS_LEFT', error: err.message, maxAttempts: err.maxAttempts },
             { status: 409 }
           );
         }
         throw err;
+      } finally {
+        await releaseSlot();
       }
 
       const {
@@ -302,26 +329,25 @@ export async function POST(req: Request) {
         correctnessGatePassed,
         passedCases,
         totalCases,
+        attemptNo,
+        improved,
       } = gradedResult;
+      if (timedSessionId) await closeTestSession(timedSessionId, submission._id);
 
-      // Strip hidden test case details from student response
-      const safeTestResults = testResults.map(r =>
-        r.hidden
-          ? { passed: r.passed, hidden: true }
-          : { input: r.input, expectedOutput: r.expectedOutput, actualOutput: r.actualOutput, passed: r.passed, hidden: false }
-      );
+      // This attempt's results, with hidden cases reduced to pass/fail.
+      const safeTestResults = studentSafeTestResults(testResults);
 
       return NextResponse.json({
         success: true,
-        submission: {
-          ...submission.toObject(),
-          testResults: safeTestResults,
-        },
+        submission: studentSafeSubmission(submission),
         testResults: safeTestResults,
         correctnessScore,
         correctnessGatePassed,
         passedCases,
         totalCases,
+        attemptNo,
+        maxAttempts: gradedResult.maxAttempts,
+        improved,
       }, { status: 201 });
     }
 
@@ -348,6 +374,7 @@ export async function POST(req: Request) {
       }
       throw err;
     }
+    if (timedSessionId) await closeTestSession(timedSessionId, (submission as any)._id);
 
     syncSubmission({
       id: String((submission as any)._id),

@@ -1,17 +1,14 @@
 import mongoose from 'mongoose';
 import dns from 'node:dns';
+import { getRequiredEnv } from '@/lib/env';
+import { assertMongoUriSafeForTests } from '@/lib/mongoSafety';
 
 if (process.env.NODE_ENV !== 'production') {
   dns.setServers(['8.8.8.8', '1.1.1.1']);
 }
 
-const MONGODB_URI = process.env.MONGODB_URI as string;
-
-if (!MONGODB_URI) {
-  throw new Error(
-    'Please define the MONGODB_URI environment variable inside .env.local'
-  );
-}
+const MONGODB_URI = getRequiredEnv('MONGODB_URI');
+assertMongoUriSafeForTests(MONGODB_URI);
 
 /**
  * Global is used here to maintain a cached connection across hot reloads

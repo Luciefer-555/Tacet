@@ -30,6 +30,7 @@ export async function GET() {
   // 2. Fetch all submissions by this student (standard and database)
   const [submissions, dbSubmissions] = await Promise.all([
     Submission.find({ studentId: studentObjectId })
+      .select('-attempts')
       .populate({
         path: 'problemId',
         select: 'title difficulty archetype requiredSkills',

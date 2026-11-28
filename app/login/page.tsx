@@ -53,7 +53,7 @@ export default function LoginPage() {
         throw new Error(json.error ?? "Sign-in failed. Please try again.")
       }
 
-      const serverUser = json.user as { username: string; role: string; mentorApprovalStatus?: "pending" | "approved" | "rejected" }
+      const serverUser = json.user as { username: string; role: string; emailVerified?: boolean; mentorApprovalStatus?: "pending" | "approved" | "rejected" }
       login({
         username: serverUser.username,
         profileId: profileId.trim(),
@@ -61,13 +61,15 @@ export default function LoginPage() {
         collegeName: "",
         skills: [],
         role: serverUser.role,
+        emailVerified: serverUser.emailVerified,
         joinedAt: new Date().toISOString(),
         email: email.trim() || undefined,
         mentorApprovalStatus: serverUser.mentorApprovalStatus,
       })
 
       setStatus({ kind: "success", message: "Signed in successfully." })
-      router.push("/")
+      const returnTo = new URLSearchParams(window.location.search).get("returnTo")
+      router.push(returnTo && /^\/challenge\/[A-Z0-9]{8}(?:\?.*)?$/i.test(returnTo) ? returnTo : "/")
     } catch (error) {
       setStatus({ kind: "error", message: error instanceof Error ? error.message : "An unexpected error occurred." })
     } finally {

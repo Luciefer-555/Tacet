@@ -1,0 +1,283 @@
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
+import mongoose from 'mongoose';
+import { OpenProblemInputSchema, normalizeSourceUrl } from './schema.mjs';
+import { validateSeedTarget } from '../seed-guard.mjs';
+import { assertMongoUriSafeForTests } from '../../lib/mongoSafety.ts';
+import { DEFAULT_HINT_TIER_WAIT_SECONDS } from '../../lib/problemDefaults.ts';
+
+const SYSTEM_PROFILE_ID = 'tacet@system';
+
+function parseArgs(argv = process.argv) {
+  const files = [];
+  let apply = false;
+  for (const arg of argv.slice(2)) {
+    if (arg.startsWith('--file=')) files.push(arg.slice('--file='.length));
+    else if (arg === '--apply') apply = true;
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--file' && argv[i + 1]) {
+      files.push(argv[i + 1]);
+      i += 1;
+    }
+  }
+  return { files, apply };
+}
+
+function refuseFile(filePath) {
+  const name = basename(filePath);
+  if (name.startsWith('_')) {
+    throw new Error(`Refusing seed file "${name}": filenames starting with "_" are reserved.`);
+  }
+}
+
+function checkExampleFlag(parsed) {
+  if (parsed.example === true) {
+    throw new Error('Refusing seed file: contains "example": true. Example data cannot be seeded.');
+  }
+}
+
+function printDryRun(validated, normalizedUrl) {
+  const visibleCases = validated.testCases.filter((tc) => !tc.hidden);
+  const hiddenCases = validated.testCases.filter((tc) => tc.hidden);
+  console.log('DRY-RUN: would create/update open problem:');
+  console.log(`  title: ${validated.title}`);
+  console.log(`  statement: ${validated.statement}`);
+  console.log(`  difficulty: ${validated.difficulty}`);
+  console.log(`  problemFormat: ${validated.problemFormat}`);
+  console.log(`  visible test cases: ${visibleCases.length}`);
+  console.log(`  hidden test cases: ${hiddenCases.length} (not printed)`);
+  console.log(`  starter code languages: ${Object.keys(validated.starterCode).join(', ')}`);
+  console.log(`  sourceCompany: ${validated.sourceCompany}`);
+  console.log(`  sourceUrl: ${normalizedUrl}`);
+  console.log(`  sourceLicence: ${validated.sourceLicence}`);
+  console.log(`  sourceFetchedAt: ${validated.sourceFetchedAt}`);
+  console.log(`  visibility: open`);
+  console.log(`  hintsEnabled: true`);
+  console.log(`  hintTierWaitSeconds: ${JSON.stringify(DEFAULT_HINT_TIER_WAIT_SECONDS)}`);
+  console.log(`  owner: ${SYSTEM_PROFILE_ID} (system service, no login)`);
+  console.log('No database connection was made.');
+}
+
+async function findSystemOwner(connection) {
+  let owner = await connection.collection('users').findOne({ profileId: SYSTEM_PROFILE_ID });
+  if (!owner) {
+    const result = await connection.collection('users').insertOne({
+      username: 'Tacet System',
+      profileId: SYSTEM_PROFILE_ID,
+      collegeId: '',
+      collegeName: '',
+      email: 'system@tacet.internal',
+      phone: '',
+      skills: [],
+      role: 'admin',
+      joinedAt: new Date(),
+      passwordHash: null,
+      emailVerified: false,
+      emailVerificationTokenIssuedAt: null,
+      loggedOutAt: null,
+    });
+    owner = await connection.collection('users').findOne({ _id: result.insertedId });
+  } else {
+    // Abort if the system owner already exists with a passwordHash or wrong role
+    if (owner.passwordHash) {
+      throw new Error(`System owner ${SYSTEM_PROFILE_ID} already has a passwordHash. Aborting to prevent credential takeover.`);
+    }
+    if (owner.role !== 'admin') {
+      throw new Error(`System owner ${SYSTEM_PROFILE_ID} has role '${owner.role}', expected 'admin'. Aborting.`);
+    }
+    if (owner.email !== 'system@tacet.internal') {
+      throw new Error(`System owner ${SYSTEM_PROFILE_ID} has email '${owner.email}', expected 'system@tacet.internal'. Aborting.`);
+    }
+  }
+  return owner;
+}
+
+async function upsertProblem(connection, validated, normalizedUrl, ownerId, isApply) {
+  const existing = await connection.collection('problems').findOne({ sourceUrl: normalizedUrl });
+
+  const starterCodeLangs = Object.keys(validated.starterCode).filter((l) => ['python','java','c','cpp'].includes(l));
+  const problemDoc = {
+    title: validated.title,
+    description: validated.statement,
+    difficulty: validated.difficulty,
+    status: 'open',
+    visibility: 'open',
+    sourceUrl: normalizedUrl,
+    sourceLicence: validated.sourceLicence,
+    sourceFetchedAt: new Date(validated.sourceFetchedAt),
+    sourceCompany: validated.sourceCompany,
+    hintsEnabled: true,
+    hintTierWaitSeconds: DEFAULT_HINT_TIER_WAIT_SECONDS,
+    problemType: 'company',
+    problemFormat: validated.problemFormat,
+    gradingMode: 'stdin_stdout',
+    language: starterCodeLangs.length ? starterCodeLangs[0] : 'python',
+    enabledLanguages: starterCodeLangs.length ? starterCodeLangs : ['python'],
+    testCases: validated.testCases,
+    starterCode: validated.starterCode,
+    postedBy: ownerId,
+    postedByRole: 'admin',
+    requiredSkills: [],
+    collegeIds: [],
+    collegeId: undefined,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  let graphSyncFailed = false;
+  let graphSyncError = null;
+
+  if (existing) {
+    await connection.collection('problems').updateOne({ _id: existing._id }, { $set: problemDoc });
+    problemDoc._id = existing._id;
+    if (isApply) {
+      try {
+        const { syncProblemNode } = await import('../../lib/graphSync.ts');
+        await syncProblemNode({
+          id: String(existing._id),
+          title: validated.title,
+          difficulty: validated.difficulty,
+          status: 'open',
+          visibility: 'open',
+          sourceUrl: normalizedUrl,
+          sourceLicence: validated.sourceLicence,
+          sourceFetchedAt: new Date(validated.sourceFetchedAt),
+          isPublicPractice: true,
+        });
+      } catch (err) {
+        graphSyncFailed = true;
+        graphSyncError = err;
+      }
+    }
+    return { action: 'updated', id: String(existing._id), graphSyncFailed, graphSyncError, title: validated.title };
+  }
+
+  const result = await connection.collection('problems').insertOne(problemDoc);
+  problemDoc._id = result.insertedId;
+  if (isApply) {
+    try {
+      const { syncProblemNode } = await import('../../lib/graphSync.ts');
+      await syncProblemNode({
+        id: String(result.insertedId),
+        title: validated.title,
+        difficulty: validated.difficulty,
+        status: 'open',
+        visibility: 'open',
+        sourceUrl: normalizedUrl,
+        sourceLicence: validated.sourceLicence,
+        sourceFetchedAt: new Date(validated.sourceFetchedAt),
+        isPublicPractice: true,
+      });
+    } catch (err) {
+      graphSyncFailed = true;
+      graphSyncError = err;
+    }
+  }
+  return { action: 'created', id: String(result.insertedId), graphSyncFailed, graphSyncError, title: validated.title };
+}
+
+export async function confirmDatabaseName(databaseName, input = process.stdin) {
+  const readline = await import('node:readline/promises');
+  const rl = readline.createInterface({ input, output: process.stdout });
+  const answer = await rl.question(`Confirm database name "${databaseName}" to apply: `);
+  rl.close();
+  if (answer !== databaseName) {
+    throw new Error('Database name confirmation did not match. Aborting.');
+  }
+}
+
+export { refuseFile, checkExampleFlag, parseArgs, printDryRun, upsertProblem, findSystemOwner };
+
+export async function runSeedOpenProblems(argv = process.argv) {
+  const { files, apply } = parseArgs(argv);
+
+  if (files.length === 0) {
+    throw new Error('Usage: node scripts/seed-open-problems/index.mjs --file problems/open/<name>.json [--apply]');
+  }
+
+  // Pass 1: read, validate, normalize all files; check for duplicate sourceUrls before any write
+  const prepared = [];
+  const seenUrls = new Map();
+
+  for (const filePath of files) {
+    refuseFile(filePath);
+
+    const content = await readFile(filePath, 'utf-8');
+    const parsed = JSON.parse(content);
+    checkExampleFlag(parsed);
+
+    const validated = OpenProblemInputSchema.parse(parsed);
+    const normalizedUrl = normalizeSourceUrl(validated.sourceUrl);
+
+    if (seenUrls.has(normalizedUrl)) {
+      throw new Error(`Duplicate normalized sourceUrl "${normalizedUrl}" across files in one run. Aborting.`);
+    }
+    seenUrls.set(normalizedUrl, filePath);
+
+    prepared.push({ filePath, validated, normalizedUrl });
+
+    const visibleCount = validated.testCases.filter((tc) => !tc.hidden).length;
+    const hiddenCount = validated.testCases.filter((tc) => tc.hidden).length;
+    console.log(`File: ${filePath}`);
+    console.log(`  title: ${validated.title}`);
+    console.log(`  visible test cases: ${visibleCount}, hidden test cases: ${hiddenCount}`);
+    console.log(`  normalized sourceUrl: ${normalizedUrl}`);
+  }
+
+  const results = { created: 0, updated: 0, skipped: 0 };
+  const failedSyncs = [];
+
+  for (const { filePath, validated, normalizedUrl } of prepared) {
+    if (!apply) {
+      printDryRun(validated, normalizedUrl);
+      results.skipped += 1;
+      continue;
+    }
+
+    // --apply path: database safety
+    const { databaseName } = validateSeedTarget({ argv, env: process.env });
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error('MONGODB_URI is required for --apply.');
+
+    const dbUrl = new URL(uri);
+    const host = dbUrl.hostname;
+    const port = dbUrl.port || '27017';
+    console.log(`Database name: ${databaseName}`);
+    console.log(`Database host: ${host}:${port}`);
+
+    if (process.env.NODE_ENV !== 'test') {
+      await confirmDatabaseName(databaseName);
+    }
+
+    assertMongoUriSafeForTests(uri, process.env);
+
+    const connection = await mongoose.createConnection(uri).asPromise();
+    try {
+      const owner = await findSystemOwner(connection);
+      const result = await upsertProblem(connection, validated, normalizedUrl, owner._id, true);
+      results[result.action] += 1;
+      if (result.graphSyncFailed) {
+        failedSyncs.push({ title: result.title, error: result.graphSyncError.message });
+      }
+    } finally {
+      await connection.close();
+    }
+  }
+
+  if (failedSyncs.length > 0) {
+    const err = new Error('Graph sync failed for the following problems:\n' + failedSyncs.map((f) => `  - ${f.title}: ${f.error}`).join('\n'));
+    err.failedSyncs = failedSyncs;
+    throw err;
+  }
+
+  console.log(`\nSummary: created=${results.created} updated=${results.updated} skipped=${results.skipped}`);
+  return results;
+}
+
+if (process.argv[1] && basename(process.argv[1]) === 'index.mjs' && process.argv[1].includes('seed-open-problems')) {
+  runSeedOpenProblems().then(() => process.exit(0)).catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });
+}

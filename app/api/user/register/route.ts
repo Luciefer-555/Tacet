@@ -45,6 +45,13 @@ export async function POST(request: Request) {
     const { username, collegeId, collegeName, email, phone, skills, role, password } = parseResult.data;
 
     const normalizedEmail = email.toLowerCase();
+    // Reserve system identity: no one may register as the system owner
+    if (normalizedEmail === 'system@tacet.internal' || normalizedEmail === 'tacet@system') {
+      return NextResponse.json(
+        { success: false, error: 'This email is reserved for the system owner and cannot be used for registration.' },
+        { status: 403 },
+      );
+    }
     if (role === 'student') {
       const isCollegeEmail = /@(.*\.)?(edu|ac)(\.\w+)?$/i.test(normalizedEmail);
       if (!isCollegeEmail) {
@@ -55,9 +62,9 @@ export async function POST(request: Request) {
       }
     }
 
-    if (!process.env.MONGO_URI && !process.env.MONGODB_URI) {
+    if (!process.env.MONGODB_URI) {
       return NextResponse.json(
-        { success: false, error: 'Database connection is not configured. Please set MONGO_URI in your environment.' },
+        { success: false, error: 'Database connection is not configured. Please set MONGODB_URI in your environment.' },
         { status: 503 },
       );
     }
@@ -91,6 +98,7 @@ export async function POST(request: Request) {
       phone,
       skills,
       role,
+      emailVerified: false,
       ...(role === 'mentor' ? { mentorApprovalStatus: 'pending' as const } : {}),
       passwordHash,
     });
@@ -103,7 +111,7 @@ export async function POST(request: Request) {
       });
     }
 
-    if (user.role === 'hiring_manager' || user.role === 'mentor') {
+    if (user.role === 'student' || user.role === 'hiring_manager' || user.role === 'mentor') {
       let verificationLink: string;
       let tokenIssuedAt: Date;
       try {
@@ -168,6 +176,7 @@ export async function POST(request: Request) {
         collegeName: user.collegeName,
         skills: user.skills,
         role: user.role,
+        ...(user.role === 'student' ? { emailVerified: Boolean(user.emailVerified) } : {}),
         ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus } : {}),
         joinedAt: user.joinedAt,
         email: user.email,

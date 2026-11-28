@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deliverEmailOrRespond, getAppBaseUrl, selectEmailTransport } from '../lib/email.ts';
 import { hashRecoveryCode, hashResetToken, recoveryCodeMatches } from '../lib/emailSecurity.ts';
+import { EMAIL_VERIFICATION_REQUIRED_CODE, studentEmailVerificationGate } from '../lib/emailVerificationGate.ts';
 
 test('selects Resend only when configured outside tests', () => {
   assert.equal(selectEmailTransport({ NODE_ENV: 'production', RESEND_API_KEY: 'configured' }), 'resend');
+  assert.equal(selectEmailTransport({ NODE_ENV: 'production', RESEND_API_KEY: 'configured', TACET_TEST_HARNESS: '1' }), 'resend');
   assert.equal(selectEmailTransport({ NODE_ENV: 'test', RESEND_API_KEY: 'configured' }), 'dev');
   assert.equal(selectEmailTransport({ NODE_ENV: 'development' }), 'dev');
 });
@@ -50,3 +52,19 @@ test('email delivery failure returns the same generic body as an unknown account
     console.error = originalError;
   }
 });
+test('student email verification gate exposes a stable reason code only for unverified students', () => {
+  const blocked = studentEmailVerificationGate('student', false);
+  assert.equal(blocked.allowed, false);
+  if (!blocked.allowed) {
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.body.code, 'EMAIL_VERIFICATION_REQUIRED');
+    assert.equal(blocked.body.code, EMAIL_VERIFICATION_REQUIRED_CODE);
+    assert.match(blocked.body.error, /dashboard banner/);
+  }
+  assert.deepEqual(studentEmailVerificationGate('student', true), { allowed: true });
+  assert.deepEqual(studentEmailVerificationGate('student', false, true), { allowed: true }, 'only a missing legacy field is grandfathered');
+  assert.deepEqual(studentEmailVerificationGate('student', undefined), blocked, 'unknown state stays gated without the DB legacy marker');
+  assert.deepEqual(studentEmailVerificationGate('hiring_manager', false), { allowed: true });
+  assert.deepEqual(studentEmailVerificationGate(undefined, false), { allowed: true });
+});
+process.env.NODE_ENV ??= 'test';

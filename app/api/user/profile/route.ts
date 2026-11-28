@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getSession, requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
+import { isPilotMode } from '@/lib/pilotMode';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +16,7 @@ function sanitizeProfile(userDoc: any) {
     username: userDoc.username ?? '',
     email: userDoc.email ?? '',
     role: userDoc.role ?? 'student',
+    ...(userDoc.role === 'student' ? { emailVerified: Boolean(userDoc.emailVerified) } : {}),
     ...(userDoc.role === 'mentor' ? { mentorApprovalStatus: userDoc.mentorApprovalStatus ?? 'approved' } : {}),
     collegeId: userDoc.collegeId ?? '',
     collegeName: userDoc.collegeName ?? '',
@@ -43,6 +45,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       profile: sanitizeProfile(user),
+      pilotMode: isPilotMode(process.env),
     });
   } catch (error) {
     console.error('Error fetching user profile:', error);

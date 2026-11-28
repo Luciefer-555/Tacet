@@ -4,6 +4,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import Submission from '@/models/submission';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { checkAndPromoteStudentSessions } from '@/lib/submissionGrading';
+import { studentSafeSubmission } from '@/lib/submissionAttempts';
 
 export async function GET(_req: Request) {
   let session;
@@ -25,15 +26,8 @@ export async function GET(_req: Request) {
       .sort({ submittedAt: -1 })
       .lean();
 
-    // Strip hidden test case inputs from student view
-    const safe = submissions.map((s: any) => ({
-      ...s,
-      testResults: (s.testResults ?? []).map((r: any) =>
-        r.hidden
-          ? { passed: r.passed, hidden: true }
-          : r
-      ),
-    }));
+    // Strip hidden test case details from the best result and from every attempt.
+    const safe = submissions.map((submission: any) => studentSafeSubmission(submission));
 
     return NextResponse.json({ success: true, submissions: safe });
   } catch (error) {
