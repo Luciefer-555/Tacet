@@ -123,8 +123,14 @@ export function startFakeRankingService(secret: string): Promise<LocalService> {
   });
 }
 
+export const E2E_JUDGE0_TOKEN = 'e2e-only-judge0-token';
+
 export function startFakeCodeRunner(): Promise<LocalService> {
   return listen(async (request, response) => {
+    if (request.headers['x-auth-token'] !== E2E_JUDGE0_TOKEN) {
+      json(response, 401, { error: 'Authentication failed.' });
+      return;
+    }
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (request.method !== 'POST' || url.pathname !== '/submissions') {
       json(response, 404, { error: 'Unknown fake code-runner route.' });

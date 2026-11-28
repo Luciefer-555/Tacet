@@ -5,6 +5,23 @@ export function judge0UrlForEnv(env: NodeJS.ProcessEnv): string | null {
   return env.JUDGE0_URL || 'https://ce.judge0.com/submissions?wait=true';
 }
 
+const DEFAULT_JUDGE0_AUTH_HEADER = 'X-Auth-Token'; // Judge0's AUTHN_HEADER default
+const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * Headers for Judge0 calls. When JUDGE0_AUTH_TOKEN is set it is sent in
+ * JUDGE0_AUTH_HEADER (default X-Auth-Token), matching Judge0's AUTHN_TOKEN /
+ * AUTHN_HEADER. Production requires the token: returns null, and callers refuse
+ * to execute, rather than calling an unauthenticated sandbox.
+ */
+export function judge0RequestHeaders(env: Record<string, string | undefined>): Record<string, string> | null {
+  const token = env.JUDGE0_AUTH_TOKEN?.trim();
+  if (!token) return env.NODE_ENV === 'production' ? null : { 'Content-Type': 'application/json' };
+  const header = env.JUDGE0_AUTH_HEADER?.trim() || DEFAULT_JUDGE0_AUTH_HEADER;
+  if (!HEADER_NAME.test(header)) return null;
+  return { 'Content-Type': 'application/json', [header]: token };
+}
+
 const DEFAULT_JUDGE0_CONCURRENCY = 4;
 const MAX_JUDGE0_CONCURRENCY = 16;
 
@@ -57,13 +74,14 @@ export async function executeSnippet(
   stdin: string = ''
 ): Promise<{ output: string; stderr: string; time: number | null; memory: number | null }> {
   const judge0Url = judge0UrlForEnv(process.env);
-  if (!judge0Url) {
+  const headers = judge0RequestHeaders(process.env);
+  if (!judge0Url || !headers) {
     throw new Error('Code execution is not configured.');
   }
   // All untrusted code runs through Judge0 with explicit per-submission limits.
   const judgeRes = await fetch(judge0Url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     signal: AbortSignal.timeout(20_000),
     body: JSON.stringify(judge0SubmissionPayload(language, code, stdin ?? '')),
   });

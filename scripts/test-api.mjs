@@ -70,6 +70,11 @@ async function startFakeJudge0() {
       if (!fakeRankJobs.has(jobId)) return send(404, { detail: 'Unknown ranking job.' });
       return send(200, { jobId, status: 'done', results: fakeRankJobs.get(jobId) });
     }
+    if (request.headers['x-auth-token'] !== 'test-only-judge0-token') {
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: 'Authentication failed.' }));
+      return;
+    }
     judge0Requests.push(body);
     judge0Load.inFlight += 1;
     judge0Load.peak = Math.max(judge0Load.peak, judge0Load.inFlight);
@@ -119,6 +124,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
     RANKING_SERVICE_URL: `http://127.0.0.1:${fakeJudge0.address().port}`,
     JUDGE0_URL: `http://127.0.0.1:${fakeJudge0.address().port}/submissions?wait=true`,
+    JUDGE0_AUTH_TOKEN: 'test-only-judge0-token',
     APP_BASE_URL: apiOrigin,
   });
   return env;
@@ -1212,6 +1218,18 @@ async function run() {
       } finally {
         await slots.deleteOne({ _id: 'judge0' });
       }
+    });
+
+    await probe('Judge0 calls carry the configured auth token', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUTHTQK2' });
+      await unlockFor(problemId, 'AUTHTQK2');
+      judge0Requests.length = 0;
+      const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
+      assert.equal(run.status, 200, 'run returned HTTP ' + run.status);
+      const body = await run.json();
+      // The fake Judge0 answers 401 without the token, which the app reports as an execution error.
+      assert.equal(judge0Requests.length, 1, 'the request must reach Judge0 authenticated');
+      assert.equal(body.results[0].passed, true);
     });
 
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {

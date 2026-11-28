@@ -5,7 +5,7 @@ import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { appOrigin, e2eHost, e2ePort } from './env';
-import { startFakeCodeRunner, startFakeRankingService, type LocalService } from './support/fakes';
+import { E2E_JUDGE0_TOKEN, startFakeCodeRunner, startFakeRankingService, type LocalService } from './support/fakes';
 import { resetAndSeedE2eDatabase } from './support/seed';
 
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -51,6 +51,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     RANKING_SERVICE_SECRET: 'e2e-only-ranking-secret',
     RANKING_SERVICE_URL: rankingUrl,
     JUDGE0_URL: judge0Url,
+    JUDGE0_AUTH_TOKEN: E2E_JUDGE0_TOKEN,
     APP_BASE_URL: appOrigin,
   });
   return env;

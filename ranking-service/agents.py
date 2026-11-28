@@ -1,4 +1,6 @@
 import os
+import re
+from typing import Optional
 import json
 import autogen
 from dotenv import load_dotenv
@@ -20,10 +22,26 @@ llm_config = {
 }
 
 
+_HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+
+def judge0_request_headers() -> Optional[dict]:
+    """Headers for Judge0. JUDGE0_AUTH_TOKEN goes in JUDGE0_AUTH_HEADER (default
+    X-Auth-Token, Judge0's AUTHN_HEADER default). Production requires the token."""
+    token = (os.environ.get("JUDGE0_AUTH_TOKEN") or "").strip()
+    if not token:
+        return None if os.environ.get("NODE_ENV") == "production" else {"Content-Type": "application/json"}
+    header = (os.environ.get("JUDGE0_AUTH_HEADER") or "").strip() or "X-Auth-Token"
+    if not _HEADER_NAME.match(header):
+        return None
+    return {"Content-Type": "application/json", header: token}
+
+
 def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
     """Execute untrusted code through Judge0 with explicit resource limits."""
     judge0_url = os.environ.get("JUDGE0_URL")
-    if not judge0_url and os.environ.get("NODE_ENV") == "production":
+    headers = judge0_request_headers()
+    if headers is None or (not judge0_url and os.environ.get("NODE_ENV") == "production"):
         return {"status": "error", "stdout": "", "stderr": "Code execution is not configured.", "time": None, "memory": None}
     judge0_url = judge0_url or "https://ce.judge0.com/submissions?wait=true"
     if len(code.encode("utf-8")) > 64 * 1024 or len((stdin or "").encode("utf-8")) > 32 * 1024:
@@ -50,6 +68,7 @@ def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
         res = requests.post(
             judge0_url,
             json={"source_code": code, "language_id": language_id, "stdin": stdin or "", **limits},
+            headers=headers,
             timeout=20,
             stream=True,
         )
