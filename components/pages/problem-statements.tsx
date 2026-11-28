@@ -1007,6 +1007,10 @@ function UnifiedAddProblemForm({
 }) {
   const [problemType, setProblemType] = useState<"open_ended" | "coding" | "sql" | "mongodb">("open_ended")
   const [form, setForm] = useState({ title: "", description: "", difficulty: "Medium" })
+  // PILOT_MODE: mentors create coding challenges only (no open-ended, SQL, Mongo, AI variants or classes).
+  const { pilotMode } = useAuth()
+  const pilotMentor = Boolean(isMentor && pilotMode)
+  useEffect(() => { if (pilotMentor) setProblemType("coding") }, [pilotMentor])
 
   // Coding problem fields
   const [codingLanguage, setCodingLanguage] = useState<"java" | "python" | "c" | "cpp">("java")
@@ -1378,7 +1382,7 @@ function UnifiedAddProblemForm({
                 icon: Database,
                 desc: "JSON documents & aggregation",
               },
-            ].map((f) => {
+            ].filter((f) => !pilotMentor || f.id === "coding").map((f) => {
               const Icon = f.icon
               const isSelected = problemType === f.id
               return (
@@ -1517,7 +1521,7 @@ function UnifiedAddProblemForm({
 
               {isMentor && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E8E2D9]/60">
-                  <div className="space-y-1.5">
+                  {!pilotMentor && <div className="space-y-1.5">
                     <Label className="text-xs font-medium text-[#1A1A1A] flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5 text-[#3F3FF3]" />
                       Assign to Class (Optional)
@@ -1535,7 +1539,7 @@ function UnifiedAddProblemForm({
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
+                  </div>}
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-medium text-[#1A1A1A] flex items-center gap-1.5">
@@ -3002,6 +3006,9 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
 function HiringManagerView({ role }: { role?: string }) {
   const isMentor = role === "mentor"
+  // PILOT_MODE: no class management and no database-submission tab for mentors.
+  const { pilotMode } = useAuth()
+  const pilotMentor = isMentor && pilotMode
   const isHm = role === "hiring_manager"
   const [checkingCompany, setCheckingCompany] = useState(isHm)
   const [hasCompany, setHasCompany] = useState(!isHm)
@@ -3115,7 +3122,7 @@ function HiringManagerView({ role }: { role?: string }) {
       </div>
 
       {/* ── Mentor Tab Switcher ── */}
-      {isMentor && (
+      {isMentor && !pilotMentor && (
         <div className="flex items-center gap-2 p-1 bg-white rounded-full border border-[#E8E2D9] w-fit shadow-xs">
           <button
             type="button"
@@ -3245,7 +3252,7 @@ function HiringManagerView({ role }: { role?: string }) {
             </Button>
           </div>
 
-          <Tabs defaultValue={selectedIsDb ? "database" : "coding"} className="w-full">
+          {pilotMentor ? <SubmissionsPanel key={`std-${expandedPanel}-${refreshKey}`} problemId={expandedPanel} /> : <Tabs defaultValue={selectedIsDb ? "database" : "coding"} className="w-full">
             <TabsList className="bg-[#FAF7F2] border border-[#E8E2D9] p-1 rounded-xl">
               <TabsTrigger
                 value="coding"
@@ -3268,7 +3275,7 @@ function HiringManagerView({ role }: { role?: string }) {
             <TabsContent value="database">
               <DbSubmissionsPanel key={`db-${expandedPanel}-${refreshKey}`} problemId={expandedPanel} />
             </TabsContent>
-          </Tabs>
+          </Tabs>}
         </Card>
       )}
 

@@ -82,7 +82,8 @@ function pendingStudentRow(panel: Locator, email: string): Locator {
 async function finishDashboardSplash(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
   await action(page, 'dashboard-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+  // Problem Statements is in the nav with or without PILOT_MODE (which hides Dashboard).
+  await expect(page.locator('header nav').getByRole('button', { name: 'Problem Statements', exact: true })).toBeVisible();
 }
 
 // Softly records an unexpected UI/API failure and continues into later journey steps.
@@ -706,5 +707,39 @@ test.describe('mentor journeys', () => {
     await expect(results.getByText('Hidden', { exact: true })).toBeVisible();
     await expect(results.getByText('Passed', { exact: true })).toHaveCount(2);
     await shot(page, 'mentor', 'pilot-ranked-list-with-breakdown');
+  });
+
+  test('PILOT_MODE leaves mentors only create, share, and the ranked list', async ({ page }) => {
+    // The e2e server runs with the flag off (other mentor tests need the extras),
+    // so this session reads pilotMode: true from the profile response.
+    await page.route('**/api/user/profile', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, pilotMode: true } });
+    });
+    await loginThroughForm(page, activeMentorProfileId);
+    const nav = page.locator('header nav');
+    await expect(nav.getByRole('button', { name: 'Problem Statements', exact: true })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Dashboard', exact: true })).toHaveCount(0);
+    // Mentors land on their challenges instead of the dashboard.
+    await expect(page.getByRole('button', { name: /Add Assignment/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Classes & Rosters', exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: /Add Assignment/ }).click();
+    const form = page.locator('form').last();
+    await expect(form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ })).toBeVisible();
+    for (const hidden of [/Open-Ended/, /SQL Query/, /MongoDB/]) {
+      await expect(form.getByRole('button', { name: hidden })).toHaveCount(0);
+    }
+    await expect(form.getByText('Assign to Class (Optional)', { exact: true })).toHaveCount(0);
+    await expect(form.getByLabel('Attempts per student')).toBeVisible();
+    await shot(page, 'mentor', 'pilot-mode-create-form');
+
+    await page.getByRole('button', { name: 'Hide Form', exact: true }).click();
+    await page.getByRole('button', { name: /Inspect Submissions/ }).first().click();
+    await expect(page.getByRole('button', { name: 'Rank submissions', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Database Submissions/ })).toHaveCount(0);
+    await shot(page, 'mentor', 'pilot-mode-ranked-list');
   });
 });

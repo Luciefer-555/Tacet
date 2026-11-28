@@ -131,6 +131,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     RANKING_SERVICE_URL: `http://127.0.0.1:${fakeJudge0.address().port}`,
     JUDGE0_URL: `http://127.0.0.1:${fakeJudge0.address().port}/submissions?wait=true`,
     JUDGE0_AUTH_TOKEN: 'test-only-judge0-token',
+    PILOT_MODE: 'true',
     APP_BASE_URL: apiOrigin,
   });
   return env;
@@ -1296,6 +1297,12 @@ async function run() {
       assert.deepEqual(hidden, { passed: false, hidden: true, verdict: 'time_limit_exceeded' }, 'hidden cases show only the verdict');
       const stored = await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId) });
       assert.deepEqual(stored.testResults.map((result) => result.verdict), ['time_limit_exceeded', 'time_limit_exceeded']);
+    });
+
+    await probe('profile reports PILOT_MODE so the client can trim the mentor UI', async () => {
+      const response = await fetch(apiOrigin + '/api/user/profile', { headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).pilotMode, true);
     });
 
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {

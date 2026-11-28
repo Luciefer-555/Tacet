@@ -30,6 +30,7 @@ Configure production values in the Vercel project's encrypted Environment Variab
 | `JUDGE0_MAX_ACTIVE_REQUESTS` | No | No | Run/Submit requests allowed to use Judge0 at once across all app instances; 1-64, default 8. Over the cap, students see "busy, try again" (503). |
 | `RUN_RATE_LIMIT_USER_MAX`, `RUN_RATE_LIMIT_IP_MAX`, `RUN_RATE_LIMIT_WINDOW_MS` | No | No | Run limits; defaults 20 per user and 120 per IP per 60000 ms. Separate from `SUBMISSION_RATE_LIMIT_*` (defaults 10 per user, 60 per IP per minute). |
 | `NODE_ENV` | Platform-managed | No | Vercel sets production mode for production deployments. |
+| `PILOT_MODE` | No | No | `true` (or `1`) trims the mentor UI to the pilot flow: no Dashboard, no classes, coding challenges only, no database-submission tab. Read at request time (no rebuild). It only hides UI; the hidden APIs still work for anyone authorised to call them. |
 | `REGISTER_RATE_LIMIT_EMAIL_MAX` | No | No | Optional registration limit override; defaults to 5. |
 | `REGISTER_RATE_LIMIT_IP_MAX` | No | No | Optional registration limit override; defaults to 20. |
 | `REGISTER_RATE_LIMIT_WINDOW_MS` | No | No | Optional registration window in milliseconds; defaults to 900000. |

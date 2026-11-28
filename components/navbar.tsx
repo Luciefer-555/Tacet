@@ -13,7 +13,9 @@ interface NavbarProps {
 }
 
 export default function Navbar({ currentPage = "dashboard", onNavigate }: NavbarProps) {
-  const { isLoggedIn, user, logout } = useAuth()
+  const { isLoggedIn, user, logout, pilotMode } = useAuth()
+  // PILOT_MODE mentors have no dashboard; Problem Statements is their home page.
+  const pilotMentor = pilotMode && user?.role === "mentor"
   const router = useRouter()
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -60,7 +62,7 @@ export default function Navbar({ currentPage = "dashboard", onNavigate }: Navbar
 
           {isLoggedIn && (
             <nav className="hidden sm:flex items-center gap-8">
-              <button
+              {!pilotMentor && <button
                 type="button"
                 onClick={() => handleNavigate("dashboard")}
                 className={`text-sm tracking-wide font-medium transition-colors cursor-pointer py-1 ${
@@ -70,12 +72,12 @@ export default function Navbar({ currentPage = "dashboard", onNavigate }: Navbar
                 }`}
               >
                 Dashboard
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() => handleNavigate("problem-statements")}
                 className={`text-sm tracking-wide font-medium transition-colors cursor-pointer py-1 ${
-                  currentPage === "problem-statements"
+                  currentPage === "problem-statements" || (pilotMentor && (currentPage === "dashboard" || currentPage === "wrapped"))
                     ? "text-[#1A1A1A] border-b-2 border-[#1A1A1A]"
                     : "text-[#78716C] hover:text-[#1A1A1A]"
                 }`}

@@ -13,7 +13,9 @@ import { HeroSplash } from "@/components/hero-splash"
 import { useState } from "react"
 
 export default function Page() {
-  const { isLoggedIn, user } = useAuth()
+  const { isLoggedIn, user, pilotMode } = useAuth()
+  // In PILOT_MODE mentors only create, share, and rank: their home is Problem Statements.
+  const pilotMentor = pilotMode && user?.role === "mentor"
   const [currentPage, setCurrentPage] = useState("dashboard")
   const [heroDone, setHeroDone] = useState(false)
 
@@ -45,7 +47,7 @@ export default function Page() {
     switch (currentPage) {
       case "dashboard":
       case "wrapped":
-        return <WrappedDashboard />
+        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
       case "problem-statements":
         return <ProblemStatements />
       case "classes":
@@ -55,7 +57,7 @@ export default function Page() {
       case "about":
         return <AboutTacet />
       default:
-        return <WrappedDashboard />
+        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
     }
   }
 

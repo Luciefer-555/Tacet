@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getSession, requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
+import { isPilotMode } from '@/lib/pilotMode';
 
 export const runtime = 'nodejs';
 
@@ -44,6 +45,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       profile: sanitizeProfile(user),
+      pilotMode: isPilotMode(process.env),
     });
   } catch (error) {
     console.error('Error fetching user profile:', error);
