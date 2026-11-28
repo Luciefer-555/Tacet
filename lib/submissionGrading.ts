@@ -5,6 +5,7 @@ import Submission from '@/models/submission';
 import TestSession, { ITestSession } from '@/models/testSession';
 import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
+import { verdictFor, type Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
@@ -62,6 +63,7 @@ export async function gradeAndCreateCodingSubmission({
     hidden: boolean;
     time: number | null;
     memory: number | null;
+    verdict: Verdict;
   };
 
   const isFunctionSignature = problem.gradingMode === 'function_signature';
@@ -78,26 +80,30 @@ export async function gradeAndCreateCodingSubmission({
           testCaseInputsJson: JSON.stringify(tc.inputs),
         });
         const execRes = await executeSnippet('java', harnessCode, '');
+        const verdict = verdictFor(execRes.statusId, compareFunctionOutput(problem.returnType, execRes.output, tc.expectedOutput));
         return {
           input: JSON.stringify(tc.inputs),
           expectedOutput: JSON.stringify(tc.expectedOutput),
           actualOutput: execRes.output,
-          passed: compareFunctionOutput(problem.returnType, execRes.output, tc.expectedOutput),
+          passed: verdict === 'passed',
           hidden: tc.hidden ?? false,
           time: execRes.time,
           memory: execRes.memory,
+          verdict,
         };
       })
     : await mapWithConcurrency(problem.testCases || [], concurrency, async (tc: any) => {
         const execRes = await executeSnippet(submittedLanguage, submittedCode, tc.input ?? '');
+        const verdict = verdictFor(execRes.statusId, execRes.output === (tc.expectedOutput ?? '').trimEnd());
         return {
           input: tc.input,
           expectedOutput: tc.expectedOutput,
           actualOutput: execRes.output,
-          passed: execRes.output === (tc.expectedOutput ?? '').trimEnd(),
+          passed: verdict === 'passed',
           hidden: tc.hidden ?? false,
           time: execRes.time,
           memory: execRes.memory,
+          verdict,
         };
       });
 

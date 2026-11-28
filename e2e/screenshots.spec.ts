@@ -165,10 +165,18 @@ test('student challenge entry and access-denied screenshots', async ({ page }) =
   await expect(page.getByLabel('Open a challenge link code')).toBeVisible();
   await capture(page, 'student-open-by-code');
 
+  // A malformed code ("O" is not in the share-code alphabet) is refused on the entry page itself.
   await page.locator('#open-challenge-code').fill('BADCODE2');
   await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'This code is invalid, expired, or not available to you. Ask your mentor for a new link.' })).toBeVisible();
+  await expect(page).toHaveURL(/\/problem-statements|\/$/);
+  await capture(page, 'student-open-code-malformed');
+
+  // A well-formed code the student cannot open gets the same message on the challenge page.
+  await page.locator('#open-challenge-code').fill('BADCQDE2');
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Challenge unavailable', exact: true })).toBeVisible();
-  await expect(page.getByText('Challenge not found or no longer available.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This code is invalid, expired, or not available to you. Ask your mentor for a new link.', { exact: true })).toBeVisible();
   await capture(page, 'student-open-code-generic-error');
 
   await page.goto('/problem-statements');

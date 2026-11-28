@@ -49,6 +49,7 @@ import { java } from "@codemirror/lang-java"
 import { MentorClassesSection } from "@/components/classes-hub"
 import { TimedTestController } from "@/components/timed-test-controller"
 import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
+import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
 
@@ -147,6 +148,7 @@ function ScoreBadge({ score }: { score: number }) {
 function StudentView() {
   const { isLoggedIn, isLoading: authLoading } = useAuth()
   const [challengeCode, setChallengeCode] = useState("")
+  const [challengeCodeError, setChallengeCodeError] = useState("")
   // — Submission form state —
   const [problemId, setProblemId] = useState("")
   const [textContent, setTextContent] = useState("")
@@ -479,9 +481,14 @@ function StudentView() {
           <div className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">
             <Label htmlFor="open-challenge-code" className="text-sm font-medium text-[#1A1A1A]">Open a challenge link code</Label>
             <div className="mt-2 flex gap-2">
-              <Input id="open-challenge-code" value={challengeCode} onChange={(e) => setChallengeCode(e.target.value.toUpperCase().replace(/\s/g, ""))} maxLength={8} placeholder="8-character code" className="font-mono uppercase" />
-              <Button type="button" disabled={challengeCode.length !== 8} onClick={() => { window.location.assign(`/challenge/${encodeURIComponent(challengeCode)}`) }}>Open</Button>
+              <Input id="open-challenge-code" value={challengeCode} onChange={(e) => { setChallengeCode(e.target.value.toUpperCase().replace(/\s/g, "")); setChallengeCodeError("") }} maxLength={8} placeholder="8-character code" className="font-mono uppercase" aria-invalid={Boolean(challengeCodeError)} aria-describedby={challengeCodeError ? "open-challenge-code-error" : undefined} />
+              <Button type="button" disabled={challengeCode.length !== 8} onClick={() => {
+                // Malformed codes never reach the server; access itself is decided on the challenge page.
+                if (!isShareCodeFormat(challengeCode)) { setChallengeCodeError(CHALLENGE_UNAVAILABLE_MESSAGE); return }
+                window.location.assign(`/challenge/${encodeURIComponent(challengeCode)}`)
+              }}>Open</Button>
             </div>
+            {challengeCodeError && <p id="open-challenge-code-error" role="alert" className="mt-2 text-xs text-red-700">{challengeCodeError}</p>}
           </div>
           {submitStatus && (
             <StatusBanner kind={submitStatus.kind}>{submitStatus.message}</StatusBanner>

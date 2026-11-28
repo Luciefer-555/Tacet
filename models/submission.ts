@@ -9,6 +9,7 @@ const TestResultSchema = new Schema(
     hidden: { type: Boolean, default: false },
     time: { type: Number, default: null },
     memory: { type: Number, default: null },
+    verdict: { type: String, default: null },
   },
   { _id: false }
 );

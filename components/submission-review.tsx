@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { verdictLabel } from "@/lib/judgeVerdict"
 
 export type ReviewTestResult = {
   input?: string
@@ -8,6 +9,7 @@ export type ReviewTestResult = {
   actualOutput?: string
   passed: boolean
   hidden?: boolean
+  verdict?: string | null
   time?: number | string | null
   memory?: number | null
 }
@@ -83,7 +85,7 @@ export function SubmissionReview({ submission }: { submission: ReviewSubmission 
               <tr key={index} className="border-t border-[#E8E2D9] align-top text-[#1A1A1A]">
                 <td className="py-1 pr-3">TC {String(index + 1).padStart(2, "0")}</td>
                 <td className="py-1 pr-3">{result.hidden ? "Hidden" : "Sample"}</td>
-                <td className={`py-1 pr-3 font-medium ${result.passed ? "text-emerald-700" : "text-red-700"}`}>{result.passed ? "Passed" : "Failed"}</td>
+                <td className={`py-1 pr-3 font-medium ${result.passed ? "text-emerald-700" : "text-red-700"}`}>{verdictLabel(result.verdict, result.passed)}</td>
                 <td className="py-1 pr-3">{result.time != null ? `${result.time}s` : "n/a"}</td>
                 <td className="py-1">{result.memory != null ? `${result.memory} KB` : "n/a"}</td>
               </tr>

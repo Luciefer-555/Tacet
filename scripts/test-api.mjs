@@ -84,8 +84,14 @@ async function startFakeJudge0() {
     const stdin = String(body.stdin ?? '');
     const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? stdin)
       : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
+    // VERDICT_* markers make the fake answer like Judge0 does for those outcomes.
+    const status = source.includes('VERDICT_TLE') ? { id: 5, description: 'Time Limit Exceeded' }
+      : source.includes('VERDICT_COMPILE') ? { id: 6, description: 'Compilation Error' }
+      : source.includes('VERDICT_CRASH') ? { id: 11, description: 'Runtime Error (NZEC)' }
+      : { id: 3, description: 'Accepted' };
+    const compileFailed = status.id === 6;
     response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ stdout: `${stdout}\n`, stderr: null, compile_output: null, message: null, time: '0.01', memory: 1024, status: { id: 3, description: 'Accepted' } }));
+    response.end(JSON.stringify({ stdout: compileFailed ? null : `${stdout}\n`, stderr: null, compile_output: compileFailed ? 'main: syntax error' : null, message: null, time: '0.01', memory: 1024, status }));
   });
   await new Promise((resolve) => instance.listen(0, '127.0.0.1', resolve));
   return instance;
@@ -1265,6 +1271,31 @@ async function run() {
       // The fake Judge0 answers 401 without the token, which the app reports as an execution error.
       assert.equal(judge0Requests.length, 1, 'the request must reach Judge0 authenticated');
       assert.equal(body.results[0].passed, true);
+    });
+
+    await probe('Run and Submit report Judge0 verdicts; a time-out never passes', async () => {
+      const verdictStudent = await registerAndLogin({ role: 'student', email: 'verdict-' + runId + '@student.example.edu', phone: randomPhone(19) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'VERDCTS2' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(verdictStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'VERDCTS2' });
+      const runVerdict = async (code) => {
+        const response = await jsonRequest('/api/submissions/run', { problemId, code, language: 'python' }, { cookie: verdictStudent.cookie });
+        assert.equal(response.status, 200);
+        const [result] = (await response.json()).results;
+        return { verdict: result.verdict, passed: result.passed };
+      };
+      assert.deepEqual(await runVerdict('# PASS_ALL'), { verdict: 'passed', passed: true });
+      assert.deepEqual(await runVerdict('# wrong'), { verdict: 'wrong_answer', passed: false });
+      assert.deepEqual(await runVerdict('# PASS_ALL VERDICT_TLE'), { verdict: 'time_limit_exceeded', passed: false });
+      assert.deepEqual(await runVerdict('# VERDICT_COMPILE'), { verdict: 'compilation_error', passed: false });
+      assert.deepEqual(await runVerdict('# VERDICT_CRASH'), { verdict: 'runtime_error', passed: false });
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL VERDICT_TLE', language: 'python' }, { cookie: verdictStudent.cookie });
+      assert.equal(submit.status, 201);
+      const body = await submit.json();
+      assert.equal(body.passedCases, 0);
+      const hidden = body.testResults.find((result) => result.hidden);
+      assert.deepEqual(hidden, { passed: false, hidden: true, verdict: 'time_limit_exceeded' }, 'hidden cases show only the verdict');
+      const stored = await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId) });
+      assert.deepEqual(stored.testResults.map((result) => result.verdict), ['time_limit_exceeded', 'time_limit_exceeded']);
     });
 
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {

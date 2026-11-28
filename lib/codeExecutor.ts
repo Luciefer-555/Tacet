@@ -72,7 +72,7 @@ export async function executeSnippet(
   language: string,
   code: string,
   stdin: string = ''
-): Promise<{ output: string; stderr: string; time: number | null; memory: number | null }> {
+): Promise<{ output: string; stderr: string; time: number | null; memory: number | null; statusId: number | null }> {
   const judge0Url = judge0UrlForEnv(process.env);
   const headers = judge0RequestHeaders(process.env);
   if (!judge0Url || !headers) {
@@ -119,6 +119,7 @@ export async function executeSnippet(
   const stderr = boundedOutput(judgeResult.stderr);
   const time = judgeResult.time != null ? parseFloat(judgeResult.time) : null;
   const memory = judgeResult.memory != null ? Number(judgeResult.memory) : null;
+  const statusId = Number.isInteger(judgeResult.status?.id) ? Number(judgeResult.status.id) : null;
 
-  return { output, stderr, time, memory };
+  return { output, stderr, time, memory, statusId };
 }

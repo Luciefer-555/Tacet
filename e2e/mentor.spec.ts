@@ -484,7 +484,7 @@ test.describe('mentor journeys', () => {
 
       await page.getByRole('button', { name: 'Details', exact: true }).click();
       await expect(page.getByRole('button', { name: /^Attempt 1 · \d+% · best$/ })).toBeVisible();
-      await expect(page.getByRole('table', { name: 'Test results for attempt 1' }).getByText(/^(Passed|Failed)$/).first()).toBeVisible();
+      await expect(page.getByRole('table', { name: 'Test results for attempt 1' }).getByText(/^(Passed|Wrong answer|Failed)$/).first()).toBeVisible();
       await expect(page.getByLabel('Code for attempt 1')).toContainText('print(sum(map(int, input().split())))');
       await testConnection!.collection('submissions').updateOne(
         { problemId: new mongoose.Types.ObjectId(codingProblemId) },
@@ -555,7 +555,7 @@ test.describe('mentor journeys', () => {
         await studentPage.getByRole('button', { name: 'skip', exact: true }).click();
         await studentPage.goto(new URL(`/challenge/${shareBody.shareCode}`, appOrigin).toString());
         await expect(studentPage.getByRole('heading', { name: 'Challenge unavailable', exact: true })).toBeVisible();
-        await expect(studentPage.getByText('Challenge not found or no longer available.', { exact: true })).toBeVisible();
+        await expect(studentPage.getByText('This code is invalid, expired, or not available to you. Ask your mentor for a new link.', { exact: true })).toBeVisible();
       } finally {
         await studentContext.close();
       }

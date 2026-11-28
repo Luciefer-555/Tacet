@@ -273,6 +273,22 @@ test.describe('student journeys', () => {
     }
   });
 
+  test('run results show the Judge0 verdict with time in seconds and memory in KB', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+    await loginThroughForm(page, e2eProfiles.studentB, false);
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+    // The e2e code runner always succeeds, so this replays a Judge0 time-out from the run API.
+    await page.route('**/api/submissions/run', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, results: [{ input: '1 2', expectedOutput: '3', actualOutput: '', stderr: '', passed: false, verdict: 'time_limit_exceeded', time: 2.1, memory: 1024 }] }),
+    }));
+    await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+    await expect(page.getByText('Time limit exceeded', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Time: 2.1 s · Memory: 1024 KB').first()).toBeVisible();
+    await page.unroute('**/api/submissions/run');
+  });
+
   test('timed shared challenge shows the server-backed countdown', async ({ page }) => {
     assert.ok(testConnection);
     const problemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);

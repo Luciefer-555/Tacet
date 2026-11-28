@@ -46,6 +46,7 @@ export interface GradedTestResult {
   hidden?: boolean;
   time?: number | null;
   memory?: number | null;
+  verdict?: string | null;
 }
 
 export interface NewAttempt {
@@ -107,15 +108,18 @@ export function buildAttemptPushUpdate(match: Record<string, unknown>, attempt: 
 
 type AnyResult = GradedTestResult & Record<string, unknown>;
 
-/** Hidden cases show only pass/fail to students. */
+/** Hidden cases show students only pass/fail and the verdict, never input or output. */
 export function studentSafeTestResults(results: unknown): GradedTestResult[] {
   if (!Array.isArray(results)) return [];
-  return results.map((raw: AnyResult) => raw?.hidden
-    ? { passed: Boolean(raw.passed), hidden: true }
-    : {
-        input: raw?.input, expectedOutput: raw?.expectedOutput, actualOutput: raw?.actualOutput,
-        passed: Boolean(raw?.passed), hidden: false, time: raw?.time ?? null, memory: raw?.memory ?? null,
-      });
+  return results.map((raw: AnyResult) => {
+    const verdict = raw?.verdict ? { verdict: raw.verdict } : {};
+    return raw?.hidden
+      ? { passed: Boolean(raw.passed), hidden: true, ...verdict }
+      : {
+          input: raw?.input, expectedOutput: raw?.expectedOutput, actualOutput: raw?.actualOutput,
+          passed: Boolean(raw?.passed), hidden: false, time: raw?.time ?? null, memory: raw?.memory ?? null, ...verdict,
+        };
+  });
 }
 
 /**

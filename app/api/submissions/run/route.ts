@@ -7,6 +7,7 @@ import Problem from '@/models/problem';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
+import { verdictFor } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
@@ -108,6 +109,7 @@ export async function POST(req: Request) {
         actualOutput: string;
         stderr: string;
         passed: boolean;
+        verdict: string;
         time: number | null;
         memory: number | null;
         harnessSource?: string;
@@ -133,12 +135,14 @@ export async function POST(req: Request) {
         const harnessCode = harnesses[index];
         try {
           const execRes = await executeSnippet('java', harnessCode, '');
+          const verdict = verdictFor(execRes.statusId, compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput));
           return {
             inputs: tc.inputs,
             expectedOutput: tc.expectedOutput,
             actualOutput: execRes.output,
             stderr: execRes.stderr,
-            passed: compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput),
+            passed: verdict === 'passed',
+            verdict,
             time: execRes.time,
             memory: execRes.memory,
             harnessSource: harnessCode, // Included for inspection / verification
@@ -150,6 +154,7 @@ export async function POST(req: Request) {
             actualOutput: `Execution error: ${err.message}`,
             stderr: '',
             passed: false,
+            verdict: 'execution_error' as const,
             time: null,
             memory: null,
             harnessSource: harnessCode,
@@ -177,6 +182,7 @@ export async function POST(req: Request) {
         actualOutput: string;
         stderr: string;
         passed: boolean;
+        verdict: string;
         time: number | null;
         memory: number | null;
       }> = [];
@@ -184,12 +190,15 @@ export async function POST(req: Request) {
       results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any) => {
         try {
           const execRes = await executeSnippet(language, code, tc.input ?? '');
+          // Custom input has no expected output, so only the execution verdict matters.
+          const verdict = verdictFor(execRes.statusId, customInput !== undefined || execRes.output === (tc.expectedOutput ?? '').trimEnd());
           return {
             input: tc.input,
             expectedOutput: tc.expectedOutput,
             actualOutput: execRes.output,
             stderr: execRes.stderr,
-            passed: execRes.output === (tc.expectedOutput ?? '').trimEnd(),
+            passed: customInput === undefined && verdict === 'passed',
+            verdict,
             time: execRes.time,
             memory: execRes.memory,
           };
@@ -200,6 +209,7 @@ export async function POST(req: Request) {
             actualOutput: `Execution error: ${err.message}`,
             stderr: '',
             passed: false,
+            verdict: 'execution_error' as const,
             time: null,
             memory: null,
           };

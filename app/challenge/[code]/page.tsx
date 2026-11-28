@@ -8,6 +8,8 @@ import { java } from "@codemirror/lang-java"
 import { python } from "@codemirror/lang-python"
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
 import { TimedTestController } from "@/components/timed-test-controller"
+import { verdictLabel } from "@/lib/judgeVerdict"
+import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 
 type Problem = {
   _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number
@@ -15,7 +17,13 @@ type Problem = {
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
 }
 type Preview = { mode: "owner"; revoked: boolean; expired: boolean }
-type Result = { input?: string; actualOutput: string; stderr?: string; passed: boolean; time?: number | null; memory?: number | null }
+type Result = { input?: string; expectedOutput?: string; actualOutput: string; stderr?: string; passed: boolean; verdict?: string; time?: number | null; memory?: number | null }
+
+// A custom-input run has no expected output: "Ran" instead of a pass/fail verdict.
+function resultLabel(item: Result) {
+  if (item.expectedOutput === "" && item.verdict === "passed") return "Ran"
+  return verdictLabel(item.verdict, item.passed)
+}
 
 function MarkdownDescription({ text }: { text: string }) {
   const inline = (value: string) => value.split(/(`[^`]+`)/g).map((part, index) => part.startsWith("`") && part.endsWith("`")
@@ -87,7 +95,7 @@ export default function ChallengePage() {
           return
         }
         const data = await response.json()
-        if (!response.ok || !data.success) throw new Error(response.status === 429 ? "Too many attempts. Try again shortly." : "Challenge not found or no longer available.")
+        if (!response.ok || !data.success) throw new Error(response.status === 429 ? "Too many attempts. Try again shortly." : CHALLENGE_UNAVAILABLE_MESSAGE)
         if (!active) return
         setProblem(data.problem)
         setPreview(data.preview?.mode === "owner" ? data.preview : null)
@@ -98,8 +106,8 @@ export default function ChallengePage() {
       } catch (error) { if (active) setMessage(error instanceof Error ? error.message : "Unable to load challenge.") }
       finally { if (active) setLoading(false) }
     }
-    if (/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) void load()
-    else { setMessage("Challenge not found or no longer available."); setLoading(false) }
+    if (isShareCodeFormat(code)) void load()
+    else { setMessage(CHALLENGE_UNAVAILABLE_MESSAGE); setLoading(false) }
     return () => { active = false }
   }, [code, router])
 
@@ -123,7 +131,7 @@ export default function ChallengePage() {
     try {
       const response = await fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source, ...(customInput ? { customInput } : {}) }) })
       const data = await response.json()
-      if (!response.ok) throw new Error(data.error ?? "Run failed.")
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Run failed.")
       setResults(data.results ?? [])
     } catch (error) { setMessage(error instanceof Error ? error.message : "Run failed.") }
     finally { setBusy(false) }
@@ -135,7 +143,7 @@ export default function ChallengePage() {
     try {
       const response = await fetch("/api/submissions/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, language, code: source }) })
       const data = await response.json()
-      if (!response.ok) throw new Error(data.error ?? "Submission failed.")
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Submission failed.")
       setResults(data.testResults ?? []); setResultTab("result"); setMessage(data.maxAttempts > 1 ? `Submission received. Attempt ${data.attemptNo} of ${data.maxAttempts}; your best attempt counts.` : "Submission received."); await loadSubmissions()
     } catch (error) { setMessage(error instanceof Error ? error.message : "Submission failed.") }
     finally { setBusy(false) }
@@ -152,7 +160,7 @@ export default function ChallengePage() {
     EditorView.contentAttributes.of({ "aria-label": "Challenge code editor" }),
   ], [extensions])
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
-  if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || "Challenge not found or no longer available."}</p></main>
+  if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || CHALLENGE_UNAVAILABLE_MESSAGE}</p></main>
 
   return <main className="flex h-screen min-h-[600px] flex-col overflow-hidden bg-zinc-950 text-zinc-100">
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-800 px-5">
@@ -197,7 +205,7 @@ export default function ChallengePage() {
         </section>
         <section className="h-[34%] min-h-40 border-t border-zinc-800">
           <div className="flex h-10 items-center gap-2 border-b border-zinc-800 px-3"><button onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button><button onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button></div>
-          {resultTab === "tests" ? <div className="p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed ? "text-emerald-400" : "text-red-400"}>{item.passed ? "Passed" : "Failed"}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Runtime: {item.time ?? "n/a"} ms · Memory: {item.memory ?? "n/a"}</p></article>)}</div>}
+          {resultTab === "tests" ? <div className="p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div className="h-[calc(100%-40px)] space-y-2 overflow-auto p-3">{results.length === 0 ? <p className="text-xs text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2 text-xs"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
         </section>
       </Panel>
     </PanelGroup> : <div className="flex min-h-0 flex-1 flex-col">
@@ -213,7 +221,7 @@ export default function ChallengePage() {
             <button type="button" role="tab" aria-selected={resultTab === "tests"} id="mobile-test-case-tab" onClick={() => setResultTab("tests")} className={`text-xs ${resultTab === "tests" ? "text-white" : "text-zinc-500"}`}>Test Case</button>
             <button type="button" role="tab" aria-selected={resultTab === "result"} id="mobile-result-tab" onClick={() => setResultTab("result")} className={`text-xs ${resultTab === "result" ? "text-white" : "text-zinc-500"}`}>Result</button>
           </div>
-          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="mobile-test-case-tab" className="overflow-auto p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div role="tabpanel" aria-labelledby="mobile-result-tab" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">{message && <p className="text-amber-300" aria-live="polite">{message}</p>}{results.length === 0 ? <p className="text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed ? "text-emerald-400" : "text-red-400"}>{item.passed ? "Passed" : "Failed"}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Runtime: {item.time ?? "n/a"} ms · Memory: {item.memory ?? "n/a"}</p></article>)}</div>}
+          {resultTab === "tests" ? <div role="tabpanel" aria-labelledby="mobile-test-case-tab" className="overflow-auto p-3"><label className="mb-1 block text-xs text-zinc-400" htmlFor="custom-input">Custom input</label><textarea id="custom-input" value={customInput} onChange={(e) => setCustomInput(e.target.value)} className="h-20 w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs" placeholder="Optional stdin input" /></div> : <div role="tabpanel" aria-labelledby="mobile-result-tab" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">{message && <p className="text-amber-300" aria-live="polite">{message}</p>}{results.length === 0 ? <p className="text-zinc-500">Run your code to see per-case results.</p> : results.map((item, i) => <article key={i} className="rounded border border-zinc-800 p-2"><div className="flex justify-between"><strong>TC {String(i + 1).padStart(2, "0")}</strong><span className={item.passed || resultLabel(item) === "Ran" ? "text-emerald-400" : "text-red-400"}>{resultLabel(item)}</span></div><pre className="mt-2 whitespace-pre-wrap text-zinc-300">{item.actualOutput || "(no output)"}</pre>{item.stderr && <pre className="mt-2 whitespace-pre-wrap text-amber-300">stderr: {item.stderr}</pre>}<p className="mt-1 text-zinc-500">Time: {item.time != null ? `${item.time} s` : "n/a"} · Memory: {item.memory != null ? `${item.memory} KB` : "n/a"}</p></article>)}</div>}
         </section>
       </section>}
     </div>}
