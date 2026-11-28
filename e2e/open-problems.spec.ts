@@ -176,6 +176,13 @@ test('@smoke C: verified student sees open problem in list via API, opens it, an
   expect(workspaceJson.success).toBe(true);
   expect(workspaceJson.problem.title).toBe('E2E Open Practice Problem');
 
+  // The fixture is a timed problem, and Run needs a running test session (as the UI starts on open).
+  const startResponse = await page.context().request.post(`${appOrigin}/api/test-sessions/start`, {
+    data: { problemId: OPEN_PROBLEM_ID },
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+  });
+  expect([200, 201]).toContain(startResponse.status());
+
   // Try to run code on the open problem via API
   const runResponse = await page.context().request.post(`${appOrigin}/api/submissions/run`, {
     data: {
