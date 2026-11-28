@@ -209,7 +209,7 @@ test.describe('student journeys', () => {
     expect(submissionResponse.status()).toBe(201);
     const submissionBody = await submissionResponse.json();
     expect(submissionBody.correctnessGatePassed).toBe(true);
-    const successMessage = `All ${submissionBody.totalCases} test cases passed! Your submission is eligible for ranking. 🎉`;
+    const successMessage = `All ${submissionBody.totalCases} test cases passed! Attempt ${submissionBody.attemptNo} of ${submissionBody.maxAttempts}; your best attempt counts.`;
     await expect(page.locator('form p.rounded-xl.border').filter({ hasText: successMessage })).toHaveText(successMessage);
     await shot(page, 'student', 'submission-response-rendered');
     const inlineStatusText = await page.locator('form p.rounded-xl.border').allTextContents();
@@ -243,7 +243,7 @@ test.describe('student journeys', () => {
     const submitResponsePromise = page.waitForResponse((response) => response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Submit', exact: true }).first().click();
     expect((await submitResponsePromise).status()).toBe(201);
-    await expect(page.getByText('Submission received.', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Submission received./)).toBeVisible();
     await shot(page, 'student', 'share-code-challenge-submitted');
     await page.goto('/problem-statements');
     await page.locator('#open-challenge-code').fill(e2eIds.mentorProblemShareCode.toLowerCase());

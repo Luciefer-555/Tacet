@@ -8,6 +8,8 @@ import { syncProblemNode } from '@/lib/graphSync';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
+import { z } from 'zod';
+import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
 
 export const runtime = 'nodejs';
 
@@ -118,6 +120,15 @@ export async function POST(req: Request) {
     }
   }
 
+  // Resubmission cap for coding challenges (timed tests are always one attempt).
+  const maxAttemptsResult = z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional().safeParse(body.maxAttempts ?? undefined);
+  if (!maxAttemptsResult.success) {
+    return NextResponse.json(
+      { success: false, error: `maxAttempts must be a whole number from 1 to ${MAX_ATTEMPTS_CEILING}.` },
+      { status: 400 }
+    );
+  }
+
   // Use sanitized input from validation (forces visibility='restricted', strips open-problem fields)
     const sanitized = validation.sanitizedInput!;
     const problem = await Problem.create({
@@ -149,6 +160,7 @@ export async function POST(req: Request) {
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
       classId: session.role === 'mentor' && sanitized.classId ? sanitized.classId : undefined,
       timeLimit: sanitized.timeLimit ? Number(sanitized.timeLimit) : undefined,
+      maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? DEFAULT_MAX_ATTEMPTS) : undefined,
       opensAt: sanitized.opensAt ? new Date(sanitized.opensAt) : undefined,
       problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
       postedBy: session.userId,

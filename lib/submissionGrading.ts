@@ -7,6 +7,7 @@ import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
+import { buildAttemptPushUpdate, maxAttemptsFor, statusForPassRate, type NewAttempt } from '@/lib/submissionAttempts';
 
 export const AUTO_PROMOTION_MESSAGE =
   'Your test was auto-submitted from your last saved draft after your connection was lost';
@@ -21,6 +22,13 @@ export function getVariantIdForStudent(
   const hash = crypto.createHash('sha256').update(`${studentId}:${problemId}`).digest('hex');
   const index = parseInt(hash.slice(0, 8), 16) % validVariants.length;
   return validVariants[index].variantId;
+}
+
+/** The student has used every attempt this problem allows. */
+export class AttemptLimitError extends Error {
+  constructor(readonly maxAttempts: number) {
+    super(maxAttempts === 1 ? 'You have already submitted to this problem.' : `You have used all ${maxAttempts} attempts for this problem.`);
+  }
 }
 
 export interface GradeSubmissionParams {
@@ -103,33 +111,69 @@ export async function gradeAndCreateCodingSubmission({
   const correctnessScore = totalCases > 0 ? passedCases / totalCases : 0;
   const correctnessGatePassed = correctnessScore === 1;
 
-  const problemVariantId = getVariantIdForStudent(studentId, problemId, problem.variants);
-
-  const submission = await Submission.create({
-    problemId: new mongoose.Types.ObjectId(problemId),
-    studentId: new mongoose.Types.ObjectId(studentId),
+  const cap = maxAttemptsFor(problem);
+  const now = new Date();
+  const attempt: NewAttempt = {
     code: submittedCode,
     language: submittedLanguage,
     testResults,
-    correctnessScore,
-    correctnessGatePassed,
-    status: correctnessGatePassed ? 'submitted' : 'failed_gate',
-    problemVariantId,
-    autoPromoted,
-    autoPromotionReason: autoPromoted ? (autoPromotionReason || AUTO_PROMOTION_MESSAGE) : null,
-  });
+    passRate: correctnessScore,
+    createdAt: now,
+  };
+  const match = {
+    problemId: new mongoose.Types.ObjectId(problemId),
+    studentId: new mongoose.Types.ObjectId(studentId),
+  };
 
-  // Async Neo4j graph sync (best effort)
-  syncSubmission({
-    id: String(submission._id),
-    studentId,
-    problemId,
-    aiScore: null,
-    rank: null,
-    submittedAt: submission.submittedAt,
-  }).catch((err: unknown) => {
-    console.error('Neo4j graph sync failed for submission:', err);
-  });
+  let submission: any = null;
+  let attemptNo = 1;
+  let improved = true;
+
+  if (!await Submission.exists(match)) {
+    try {
+      const created = await Submission.create({
+        ...match,
+        code: submittedCode,
+        language: submittedLanguage,
+        testResults,
+        correctnessScore,
+        correctnessGatePassed,
+        status: statusForPassRate(correctnessScore),
+        attempts: [{ ...attempt, attemptNo: 1 }],
+        submittedAt: now,
+        problemVariantId: getVariantIdForStudent(studentId, problemId, problem.variants),
+        autoPromoted,
+        autoPromotionReason: autoPromoted ? (autoPromotionReason || AUTO_PROMOTION_MESSAGE) : null,
+      });
+      submission = created.toObject();
+    } catch (err: any) {
+      // A concurrent first attempt won the insert; record this one as a resubmit below.
+      if (err?.code !== 11000) throw err;
+    }
+  }
+
+  if (!submission) {
+    const { filter, pipeline } = buildAttemptPushUpdate(match, attempt, cap);
+    const updated = await (Submission.collection as any).findOneAndUpdate(filter, pipeline, { returnDocument: 'after' });
+    if (!updated) throw new AttemptLimitError(cap);
+    submission = updated;
+    attemptNo = Array.isArray(updated.attempts) ? updated.attempts.length : 1;
+    improved = new Date(updated.submittedAt).getTime() === now.getTime();
+  }
+
+  if (improved) {
+    // Async Neo4j graph sync (best effort)
+    syncSubmission({
+      id: String(submission._id),
+      studentId,
+      problemId,
+      aiScore: null,
+      rank: null,
+      submittedAt: submission.submittedAt,
+    }).catch((err: unknown) => {
+      console.error('Neo4j graph sync failed for submission:', err);
+    });
+  }
 
   return {
     submission,
@@ -138,6 +182,9 @@ export async function gradeAndCreateCodingSubmission({
     correctnessGatePassed,
     passedCases,
     totalCases,
+    attemptNo,
+    maxAttempts: cap,
+    improved,
   };
 }
 

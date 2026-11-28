@@ -240,7 +240,7 @@ test('challenge workspace screenshots: load, run, submit, fullscreen, and mobile
   const submissionResponse = page.waitForResponse((response) => response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   expect((await submissionResponse).status()).toBe(201);
-  await expect(page.getByText('Submission received.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Submission received./)).toBeVisible();
   await page.getByRole('button', { name: 'My Submissions', exact: true }).click();
   await expect(page.getByText('submitted', { exact: true })).toBeVisible();
   await capture(page, 'challenge-my-submissions');

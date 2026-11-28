@@ -7,6 +7,7 @@ import { allowChallengeLookup, challengeUnavailableResponse, enabledLanguagesFor
 import { canOpenShareCode, challengeViewerMode } from '@/lib/challengeAccessDecision';
 import { Types } from 'mongoose';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
+import { maxAttemptsFor } from '@/lib/submissionAttempts';
 
 export const runtime = 'nodejs';
 
@@ -62,6 +63,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     sourceUrl: problem.sourceUrl ?? null,
     sourceLicence: problem.sourceLicence ?? null,
     hintsEnabled: Boolean(problem.hintsEnabled),
+    maxAttempts: maxAttemptsFor(problem),
     timeLimit: typeof problem.timeLimit === 'number' && problem.timeLimit > 0 ? problem.timeLimit : null,
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,

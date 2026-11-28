@@ -41,16 +41,29 @@ let defaultLoginIpSequence = 0;
 
 let fakeJudge0;
 const judge0Requests = [];
+const rankingRequests = [];
 const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
 
-// Local, offline stand-in for Judge0. Source containing PASS_ALL prints the
-// expected output for every fixture input; PASS_VISIBLE passes only the visible case.
+// Local, offline stand-in for Judge0 (POST /submissions) and the ranking service
+// (POST /rank). Source containing PASS_ALL prints the expected output for every
+// fixture input; PASS_VISIBLE passes only the visible case.
 async function startFakeJudge0() {
   const { createServer } = await import('node:http');
   const instance = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    if (request.url === '/rank') {
+      const authorized = request.headers['x-ranking-service-secret'] === 'test-only-ranking-secret';
+      rankingRequests.push(body);
+      response.writeHead(authorized ? 200 : 401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(authorized ? {
+        results: (body.submissions ?? []).map((submission, index) => ({
+          submissionId: submission.id, finalScore: 80 - index, rationale: 'Fake ranking rationale.', flags: ['fake-flag'],
+        })),
+      } : { error: 'Invalid ranking service secret.' }));
+      return;
+    }
     judge0Requests.push(body);
     const source = String(body.source_code ?? '');
     const stdin = String(body.stdin ?? '');
@@ -91,7 +104,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     NEO4J_PASSWORD: 'test-only',
     NVIDIA_API_KEY: 'test-only-dummy-key',
     RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
-    RANKING_SERVICE_URL: 'http://127.0.0.1:1',
+    RANKING_SERVICE_URL: `http://127.0.0.1:${fakeJudge0.address().port}`,
     JUDGE0_URL: `http://127.0.0.1:${fakeJudge0.address().port}/submissions?wait=true`,
     APP_BASE_URL: apiOrigin,
   });
@@ -300,7 +313,7 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId, enabledLanguages = ['python'], timeLimit }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId, enabledLanguages = ['python'], timeLimit, maxAttempts }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id, title: 'Share link coding challenge', description: 'Input a value and output it.', difficulty: 'Easy',
@@ -310,7 +323,7 @@ async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager'
       { input: 'visible input', expectedOutput: 'visible output', hidden: false },
       { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
     ], variants: [], requiredSkills: [], collegeId, companyId, classId,
-    ...(shareCode ? { shareCode } : {}), ...(timeLimit ? { timeLimit } : {}),
+    ...(shareCode ? { shareCode } : {}), ...(timeLimit ? { timeLimit } : {}), ...(maxAttempts ? { maxAttempts } : {}),
     postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
   });
   return _id.toString();
@@ -977,6 +990,101 @@ async function run() {
       const stored = await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(timedId) });
       assert.equal(stored?.language, 'java');
       assert.equal(stored?.correctnessScore, 1);
+    });
+
+    const attemptsStudent = await registerAndLogin({ role: 'student', email: `attempts-${runId}@student.example.edu`, phone: randomPhone(15) });
+    const unlockFor = (problemId, shareCode) => seedConnection.db.collection('problemunlocks').insertOne({
+      userId: new mongoose.Types.ObjectId(attemptsStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode,
+    });
+    const submitAs = (problemId, code) => jsonRequest('/api/submissions/create', { problemId, code, language: 'python' }, { cookie: attemptsStudent.cookie });
+    const storedSubmission = (problemId) => seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(attemptsStudent.me.userId) });
+
+    await probe('resubmits keep one document, mirror the best attempt, and stop at the cap', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ATTEMPT3' });
+      await unlockFor(problemId, 'ATTEMPT3');
+      const first = await submitAs(problemId, '# PASS_VISIBLE');
+      assert.equal(first.status, 201);
+      assert.equal((await first.json()).attemptNo, 1);
+      const second = await submitAs(problemId, '# wrong');
+      assert.equal(second.status, 201);
+      const secondBody = await second.json();
+      assert.equal(secondBody.attemptNo, 2);
+      assert.equal(secondBody.improved, false);
+      assert.equal(secondBody.submission.correctnessScore, 0.5, 'a worse attempt must not replace the best one');
+      const third = await submitAs(problemId, '# PASS_ALL');
+      assert.equal(third.status, 201);
+      assert.equal((await third.json()).improved, true);
+      const fourth = await submitAs(problemId, '# PASS_ALL again');
+      assert.equal(fourth.status, 409);
+      assert.equal((await fourth.json()).code, 'NO_ATTEMPTS_LEFT');
+      assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 1);
+      const stored = await storedSubmission(problemId);
+      assert.deepEqual(stored.attempts.map((attempt) => attempt.attemptNo), [1, 2, 3]);
+      assert.equal(stored.code, '# PASS_ALL');
+      assert.equal(stored.correctnessScore, 1);
+      assert.equal(stored.status, 'submitted');
+    });
+
+    await probe('an equal pass rate keeps the earliest best attempt', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ATTMPTTE', maxAttempts: 2 });
+      await unlockFor(problemId, 'ATTMPTTE');
+      assert.equal((await submitAs(problemId, '# PASS_VISIBLE first')).status, 201);
+      assert.equal((await submitAs(problemId, '# PASS_VISIBLE second')).status, 201);
+      assert.equal((await storedSubmission(problemId)).code, '# PASS_VISIBLE first');
+    });
+
+    await probe('legacy submission without attempts counts as attempt 1 and code is stored literally', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'BEGACY23', maxAttempts: 2 });
+      await unlockFor(problemId, 'BEGACY23');
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(attemptsStudent.me.userId),
+        code: 'old code', language: 'python', testResults: [], correctnessScore: 0.5, correctnessGatePassed: false,
+        status: 'submitted', submittedAt: new Date(Date.now() - 60_000),
+      });
+      const resubmit = await submitAs(problemId, '$code /* PASS_ALL */');
+      assert.equal(resubmit.status, 201);
+      assert.equal((await resubmit.json()).attemptNo, 2);
+      const stored = await storedSubmission(problemId);
+      assert.equal(stored.attempts.length, 2);
+      assert.equal(stored.attempts[0].code, 'old code');
+      assert.equal(stored.code, '$code /* PASS_ALL */');
+      const capped = await submitAs(problemId, '# PASS_ALL');
+      assert.equal(capped.status, 409);
+    });
+
+    await probe('student submission list hides hidden cases inside every attempt', async () => {
+      const response = await fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(response.status, 200);
+      const text = await response.text();
+      assert.ok(text.includes('"attempts"'), 'attempt history should be returned');
+      assert.ok(!text.includes('hidden output') && !text.includes('hidden input'), 'hidden case details leaked');
+      assert.ok(!text.includes('aiFlags'), 'agent flags must not reach students');
+    });
+
+    await probe('ranking includes partial passes, skips 0%, persists flags, and marks better resubmits stale', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RANKSTAT', maxAttempts: 2 });
+      await unlockFor(problemId, 'RANKSTAT');
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(), code: 'x', language: 'python',
+        testResults: [], correctnessScore: 0, status: 'failed_gate', submittedAt: new Date(),
+      });
+      assert.equal((await submitAs(problemId, '# PASS_VISIBLE')).status, 201);
+      rankingRequests.length = 0;
+      const rank = await fetch(apiOrigin + '/api/submissions/rank/' + problemId, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(rank.status, 200, 'rank returned HTTP ' + rank.status);
+      assert.equal(rankingRequests[0]?.submissions?.length, 1, 'only the partial pass is sent for ranking');
+      let stored = await storedSubmission(problemId);
+      assert.equal(stored.status, 'scored');
+      assert.deepEqual(stored.aiFlags, ['fake-flag']);
+      assert.equal(stored.rankStale, false);
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      stored = await storedSubmission(problemId);
+      assert.equal(stored.rankStale, true);
+      assert.equal(stored.status, 'submitted');
+      const view = await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId, { headers: { Cookie: mentorCookie } });
+      const listed = (await view.json()).submissions;
+      assert.deepEqual(listed.map((submission) => submission.rank), [1, null]);
+      assert.equal(listed[0].attempts.length, 2);
     });
 
     await probe('login-heavy sequence stays below 429 unless login limiter is explicitly enforced', async () => {

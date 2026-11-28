@@ -45,14 +45,20 @@ export async function POST(
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
-    // status: 'submitted' already excludes 'failed_gate' coding submissions
-    const unscored = await Submission.find({ problemId, status: 'submitted' }).lean();
+    const isCoding = (problem as any).problemFormat === 'coding';
+    // Coding: rank each student's best attempt once it passes at least one test.
+    // 0% submissions stay visible but unranked. A better resubmit resets a scored
+    // submission to 'submitted' (rankStale), so re-ranking picks it up here.
+    const eligibility = isCoding
+      ? { correctnessScore: { $gt: 0 }, status: { $in: ['submitted', 'failed_gate'] } }
+      : { status: 'submitted' };
+    const unscored = await Submission.find({ problemId, ...eligibility })
+      .select('_id studentId content code language testResults submittedAt')
+      .lean();
 
     if (unscored.length === 0) {
       return NextResponse.json({ success: true, message: 'No unscored submissions to rank.', ranked: [] });
     }
-
-    const isCoding = (problem as any).problemFormat === 'coding';
 
     const rankingResponse = await fetch(`${RANKING_SERVICE_URL}/rank`, {
       method: 'POST',
@@ -95,15 +101,20 @@ export async function POST(
       const r = sorted[i];
       const rank = i + 1;
 
+      const ranked = unscored.find((submission: any) => submission._id.toString() === r.submissionId) as any;
+      // submittedAt pins the best attempt that was scored; a better attempt that
+      // arrived mid-ranking keeps its own unscored state instead of this score.
       const updatedDoc = await Submission.findOneAndUpdate(
-        { _id: r.submissionId, problemId, status: 'submitted' },
+        { _id: r.submissionId, problemId, status: { $ne: 'scored' }, submittedAt: ranked?.submittedAt },
         {
           aiScore: r.finalScore,
           aiRationale: r.rationale,
+          aiFlags: r.flags,
+          rankStale: false,
           status: 'scored',
         },
         { new: true }
-      ).lean();
+      ).select('-attempts').lean();
 
       if (updatedDoc) {
         updated.push({ ...updatedDoc, rank, flags: r.flags });

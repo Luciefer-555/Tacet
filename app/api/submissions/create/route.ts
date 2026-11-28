@@ -31,7 +31,8 @@ const textOnlySchema = z.object({
 import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
-import { gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { AttemptLimitError, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 
@@ -300,6 +301,18 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
       }
 
+      // Refuse before spending sandbox time once every attempt is used.
+      const maxAttempts = maxAttemptsFor(problem as any);
+      const existingSubmission = await Submission.findOne({ problemId: (problem as any)._id, studentId: session.userId })
+        .select('attempts.attemptNo')
+        .lean();
+      if (existingSubmission && attemptsUsed(existingSubmission as any) >= maxAttempts) {
+        return NextResponse.json(
+          { success: false, code: 'NO_ATTEMPTS_LEFT', error: new AttemptLimitError(maxAttempts).message, maxAttempts },
+          { status: 409 }
+        );
+      }
+
       let gradedResult;
       try {
         gradedResult = await gradeAndCreateCodingSubmission({
@@ -309,9 +322,9 @@ export async function POST(req: Request) {
           language: submittedLanguage,
         });
       } catch (err: any) {
-        if (err?.code === 11000) {
+        if (err instanceof AttemptLimitError) {
           return NextResponse.json(
-            { success: false, error: 'You have already submitted to this problem.' },
+            { success: false, code: 'NO_ATTEMPTS_LEFT', error: err.message, maxAttempts: err.maxAttempts },
             { status: 409 }
           );
         }
@@ -325,26 +338,24 @@ export async function POST(req: Request) {
         correctnessGatePassed,
         passedCases,
         totalCases,
+        attemptNo,
+        improved,
       } = gradedResult;
 
-      // Strip hidden test case details from student response
-      const safeTestResults = testResults.map(r =>
-        r.hidden
-          ? { passed: r.passed, hidden: true }
-          : { input: r.input, expectedOutput: r.expectedOutput, actualOutput: r.actualOutput, passed: r.passed, hidden: false }
-      );
+      // This attempt's results, with hidden cases reduced to pass/fail.
+      const safeTestResults = studentSafeTestResults(testResults);
 
       return NextResponse.json({
         success: true,
-        submission: {
-          ...submission.toObject(),
-          testResults: safeTestResults,
-        },
+        submission: studentSafeSubmission(submission),
         testResults: safeTestResults,
         correctnessScore,
         correctnessGatePassed,
         passedCases,
         totalCases,
+        attemptNo,
+        maxAttempts: gradedResult.maxAttempts,
+        improved,
       }, { status: 201 });
     }
 

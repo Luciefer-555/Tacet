@@ -357,16 +357,19 @@ function StudentView() {
 
       // Coding results
       if (isCodingProblem && (json.submission?.testResults !== undefined || json.testResults !== undefined)) {
-        const results = json.submission?.testResults ?? json.testResults ?? []
+        const results = json.testResults ?? json.submission?.testResults ?? []
         setCodingResult({
           testResults: results,
           passedCases: json.passedCases ?? 0,
           totalCases: json.totalCases ?? 0,
           correctnessGatePassed: json.correctnessGatePassed ?? false,
         })
+        const attemptNote = json.maxAttempts > 1 ? ` Attempt ${json.attemptNo} of ${json.maxAttempts}; your best attempt counts.` : ""
         const gateMsg = json.correctnessGatePassed
-          ? `All ${json.totalCases} test cases passed! Your submission is eligible for ranking. 🎉`
-          : `${json.passedCases}/${json.totalCases} test cases passed. Must pass all to qualify for ranking.`
+          ? `All ${json.totalCases} test cases passed!${attemptNote}`
+          : json.passedCases > 0
+            ? `${json.passedCases}/${json.totalCases} test cases passed.${attemptNote}`
+            : `0/${json.totalCases} test cases passed. Submissions with no passing tests are not ranked.${attemptNote}`
         setSubmitStatus({ kind: json.correctnessGatePassed ? "success" : "warning", message: gateMsg })
       } else {
         setSubmitStatus({ kind: "success", message: "Submitted successfully! 🎉" })
@@ -1039,6 +1042,7 @@ function UnifiedAddProblemForm({
   const [collegeOptions, setCollegeOptions] = useState<Array<{ id: string; name: string }>>([])
   const [selectedCollegeIds, setSelectedCollegeIds] = useState<string[]>([])
   const [timeLimit, setTimeLimit] = useState<string>("")
+  const [maxAttempts, setMaxAttempts] = useState<string>("3")
 
   useEffect(() => {
     if (!isMentor) return
@@ -1187,6 +1191,7 @@ function UnifiedAddProblemForm({
             gradingMode: "function_signature",
             language: codingLanguage,
             enabledLanguages: ["java"],
+            maxAttempts: Number(maxAttempts) || 3,
             starterCode,
             functionName: functionName.trim(),
             returnType: returnType.trim(),
@@ -1207,6 +1212,7 @@ function UnifiedAddProblemForm({
             gradingMode: "stdin_stdout",
             language: codingLanguage,
             enabledLanguages,
+            maxAttempts: Number(maxAttempts) || 3,
             starterCode: { ...starterCode, java: `class Solution {\n    public ${returnType.trim()} ${functionName.trim()}(${parameters.map((p) => `${p.type.trim()} ${p.name.trim()}`).join(", ")}) {\n        // TODO: implement\n    }\n}` },
             testCases: validCases,
           }
@@ -1624,6 +1630,12 @@ function UnifiedAddProblemForm({
                   </button>
                 </div>
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="max-attempts" className="text-sm font-medium text-[#1A1A1A]">Attempts per student</Label>
+              <Input id="max-attempts" type="number" min={1} max={10} value={maxAttempts} onChange={(event) => setMaxAttempts(event.target.value)} className="h-9 w-28 bg-[#FAF7F2] border-[#E8E2D9] text-xs text-[#1A1A1A]" />
+              <p className="text-[11px] text-[#78716C]">Each student&apos;s best attempt is ranked. Timed tests always allow one attempt.</p>
             </div>
 
             <div className="space-y-3 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">

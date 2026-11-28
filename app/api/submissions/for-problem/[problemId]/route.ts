@@ -6,6 +6,7 @@ import Submission from '@/models/submission';
 import Problem from '@/models/problem';
 import '@/models/user';
 import { requireAuth, AuthError } from '@/lib/auth';
+import { assignRanks, RANKED_LIST_SORT } from '@/lib/submissionAttempts';
 
 export async function GET(
   _req: Request,
@@ -43,10 +44,11 @@ export async function GET(
 
     const submissions = await Submission.find({ problemId: problem._id })
       .populate('studentId', 'username collegeName')
-      .sort({ submittedAt: -1 })
+      .sort(RANKED_LIST_SORT)
       .lean();
 
-    return NextResponse.json({ success: true, submissions });
+    const isCoding = (problem as any).problemFormat === 'coding';
+    return NextResponse.json({ success: true, submissions: assignRanks(submissions as any[], isCoding) });
   } catch (error) {
     console.error('Error fetching submissions for problem:', error);
     return NextResponse.json({ success: false, error: 'Failed to fetch submissions.' }, { status: 500 });

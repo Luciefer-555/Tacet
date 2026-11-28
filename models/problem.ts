@@ -29,6 +29,7 @@ export interface ProblemDocument extends Document {
   collegeId?: string;
   classId?: Types.ObjectId;
   timeLimit?: number;
+  maxAttempts?: number;
   opensAt?: Date;
   problemType: 'company' | 'class_assignment';
   problemFormat: 'open_ended' | 'coding';
@@ -93,6 +94,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
     collegeId: { type: String, trim: true, index: true },
     classId: { type: Schema.Types.ObjectId, ref: 'Class', default: null, index: true },
     timeLimit: { type: Number, default: null },
+    // Coding challenges only; timed tests and other formats always allow one attempt.
+    maxAttempts: { type: Number, min: 1, max: 10, default: 3 },
     opensAt: { type: Date, default: null },
     problemType: {
       type: String,
