@@ -1150,6 +1150,11 @@ async function run() {
       assert.deepEqual(stored.testResults.map((result) => result.input), Array.from({ length: 8 }, (_, index) => 'case-' + index));
     });
 
+    await probe('students cannot see classmates on a per-problem leaderboard (route removed)', async () => {
+      const response = await fetch(apiOrigin + '/api/problems/' + sharedChallengeId + '/leaderboard', { headers: { Cookie: student.cookie } });
+      assert.equal(response.status, 404, 'leaderboard returned HTTP ' + response.status);
+    });
+
     await probe('login-heavy sequence stays below 429 unless login limiter is explicitly enforced', async () => {
       for (let i = 0; i < 12; i++) {
         const response = await jsonRequest('/api/user/login', {

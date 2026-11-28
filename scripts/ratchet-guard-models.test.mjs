@@ -15,7 +15,6 @@ const PERMANENT = [
 // All other routes that currently import models directly.
 // These must be migrated to use lib/scope.ts or lib/access.ts.
 // This list may only SHRINK over time.
-// Untracked draft included with comment.
 const GRANDFATHERED = [
   'challenges/[code]/route.ts',
   'classes/[classId]/students/[studentId]/overview/route.ts',
@@ -25,7 +24,6 @@ const GRANDFATHERED = [
   'db-submissions/create/route.ts',
   'db-submissions/for-problem/[problemId]/route.ts',
   'db-submissions/mine/route.ts',
-  'problems/[id]/leaderboard/route.ts', // untracked draft, to be rewritten
   'problems/[id]/route.ts',
   'problems/[id]/share/route.ts',
   'problems/open/route.ts',
