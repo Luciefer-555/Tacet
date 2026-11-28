@@ -1,7 +1,7 @@
 # MEMORY — TACET
 
 **Purpose:** Dense, day-one facts for any new agent or session.
-**Last updated:** 2026-09-21
+**Last updated:** 2026-11-28
 **Read this when:** at the start of every session.
 
 > **Agents: append here whenever you learn something durable** (a gotcha, a working command, a decision that matters). Keep this file under 150 lines. Never write secrets here.
@@ -81,7 +81,8 @@ git status --short ; git diff --stat      # before every commit
 ## Known bugs / risks
 - Submissions: one document per student per problem; `attempts[]` holds every try and top-level fields mirror the best attempt (unique `{problemId, studentId}` index kept). Legacy documents without `attempts` count as attempt 1.
 - Ranking runs as a background job (`RankJob`, ranking-service `/rank-jobs`); jobs live in the Python process's memory, so a restart marks them failed and the reviewer re-ranks.
-- `lib/access.ts` `canSubmitToProblem` is weaker than the share-code rule in `lib/challengeWorkspace.ts` (a mentor problem without a class passes for any same-college student). Do not move routes onto it until the two agree.
+- Student access for share link, Run, Submit, timed start and draft is one rule: `lib/access.ts` `canSubmitToProblem` (class membership OR unrevoked unlock from the current code). `studentCanAccessProblem` wraps it with DB lookups. Denials are a generic 404 (decision 2026-11-28: keep 404, never 403, so ids and codes cannot be probed). `canViewProblem` (lists/detail) still hides company problems with empty `collegeIds`; the submit rule allows HM share links there.
+- Reviewer ownership is `lib/scope.ts` `ownedProblemFilter` (for-problem, rank).
 - `lib/email.ts` sends nothing (stub).
 - Community POST route may still trust a body `authorProfileId` (T-21).
 - Hiring managers' company name once lived in `collegeName`; partial cleanup only (T-22).
@@ -95,3 +96,14 @@ PRD.md (what/why) · ARCHITECTURE.md (how) · RULES.md (do/don't) · DESIGN.md (
 - Pricing unit for colleges? What does the HOD need to see on day one?
 - Will Melodrame's commercial license cover web embedding?
 - Custom domain choice?
+
+## SVCE pilot handoff (2026-11-28, branch `feat/challenge-workspace`, pushed)
+Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted challenge, shares a link/code, sees a ranked list. Keep it simple: no Notes tab, no new AI agents. Work one gap per commit, push after every commit, run typecheck + unit + relevant API/e2e, prove each fix with a test that fails without it.
+
+**Done (oldest first):** 63f3ab4 lockfile · be27c22 G1 submit any enabled language · 5903ebb G2 mobile language picker · 6e1a3e3 G3 timed tests from share link · 16fa0ec fix peer-mentor probe · eb6794d G6 resubmits + best-attempt ranking · fec931f G5 mentor per-test breakdown/code/attempts · ab8f7a5 G7a bounded concurrent grading · 01c610d G7b background ranking job · 0ffb009 G10 leaderboard route deleted · e9f59d3 notes · 8b3fbfd mentor card submission count · f78c17d G11 one access rule + owner scope.
+
+**Decisions:** up to `maxAttempts` per coding challenge (default 3, 1-10); timed tests and non-coding = 1 attempt. One submission doc per student with `attempts[]`; best attempt = highest pass rate, tie earliest; unique {problemId, studentId} kept, no migration. Rank order: pass % then AI score then earliest; 0% visible but unranked; agent flags saved; a better attempt after ranking sets `rankStale` (no auto re-rank). Hiring managers do not see mentor challenges. Students never see classmates' names or scores. Denied = generic 404. PILOT_MODE flag will hide mentor extras (not delete).
+
+**Open items:** (1) 6 `test:api` Mongo sandbox probes return 404 (pre-existing, not pilot flow). (2) Ranking jobs live in ranking-service memory: host it where it does not sleep or restart mid-batch, or jobs fail and need re-ranking. (3) Option B (move all ~24 grandfathered routes onto lib/access + lib/scope) is after the pilot. (4) Non-coding submit still uses its own college/class checks, not `canSubmitToProblem`.
+
+**Remaining gaps, in order:** G12 separate run vs submit rate limits (they share 10/min/user today) and a class-wide Judge0 load cap · G13 Judge0 auth header (e.g. X-Auth-Token via an env var) and an exact list of what to configure on the production Judge0 box (do not guess values; check Judge0's docs/config for the deployed version) · G14 paginate for-problem and trim fields · G15 end-to-end test: mentor creates → share link → student run/submit → rank → ranked list · G4 Judge0 verdicts (TLE/compile/runtime) and seconds-vs-ms label · G8 HackerRank-style sample tests in the bottom panel + C/C++ highlighting (`@codemirror/lang-cpp` approved) · G9 PILOT_MODE hides mentor extras.
