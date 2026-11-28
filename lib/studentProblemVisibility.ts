@@ -12,7 +12,7 @@ export async function getStudentProblemScope(studentId: string, collegeId?: stri
       visibility: 'open',
     });
   }
-  // Restricted company problems: visible only when college matches (or no college restriction set)
+  // Restricted company problems: visible only when collegeIds is non-empty AND includes student's college
   scopes.push({
     problemType: 'company',
     $or: [
@@ -23,8 +23,6 @@ export async function getStudentProblemScope(studentId: string, collegeId?: stri
     $and: [
       {
         $or: [
-          { collegeIds: { $exists: false } },
-          { collegeIds: { $size: 0 } },
           ...(collegeId ? [{ collegeIds: collegeId }] : []),
         ],
       },
