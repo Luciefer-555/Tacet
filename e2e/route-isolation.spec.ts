@@ -891,38 +891,11 @@ test.describe('@smoke db-submissions/create: access denied, no DB write', () => 
     expect(finalCount).toBe(initialCount);
   });
 
-  test('@smoke Student from correct college WITHOUT share unlock DENIED', async () => {
-    // Use existing student from E2E_TEST_COLLEGE, NO unlock created
-    const { user: student, cookie } = await loginRequest('student');
-    const initialCount = await seedConnection!.collection('dbsubmissions').countDocuments({ problemId: restrictedDbProblemId });
-
-    const response = await fetch(`${appOrigin}/api/db-submissions/create`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', cookie },
-      body: JSON.stringify({ problemId: restrictedDbProblemId, query: 'SELECT * FROM t;' }),
-    });
-    expect(response.status).toBe(404);
-    const data = await response.json();
-    expect(data.success).toBe(false);
-    expect(data.error).toBe('Database problem not found.');
-
-    // Verify nothing was written to DB
-    const finalCount = await seedConnection!.collection('dbsubmissions').countDocuments({ problemId: restrictedDbProblemId });
-    expect(finalCount).toBe(initialCount);
-  });
-
-  test('@smoke Student from correct college WITH share unlock can submit', async () => {
-    // Use existing student from E2E_TEST_COLLEGE
-    const { user: student, cookie } = await loginRequest('student');
+  // Database problems have no share codes (the share route is coding-only): a student
+  // in a targeted college may submit without any unlock; other colleges are denied above/below.
+  test('@smoke Student from targeted college can submit without a share unlock', async () => {
+    const { cookie } = await loginRequest('student');
     const initialCount = await seedConnection!.collection('dbsubmissions').countDocuments({ problemId: new mongoose.Types.ObjectId(restrictedDbProblemId) });
-
-    // Create share code unlock for this student
-    await seedConnection!.collection('problemunlocks').insertOne({
-      userId: new mongoose.Types.ObjectId(student.userId),
-      problemId: new mongoose.Types.ObjectId(restrictedDbProblemId),
-      shareCode: 'SHARE123',
-      createdAt: new Date(),
-    });
 
     const response = await fetch(`${appOrigin}/api/db-submissions/create`, {
       method: 'POST',
@@ -933,7 +906,6 @@ test.describe('@smoke db-submissions/create: access denied, no DB write', () => 
     expect(response.status).toBe(201);
     expect(data.success).toBe(true);
 
-    // Verify submission was written to DB
     const finalCount = await seedConnection!.collection('dbsubmissions').countDocuments({ problemId: new mongoose.Types.ObjectId(restrictedDbProblemId) });
     expect(finalCount).toBe(initialCount + 1);
   });
