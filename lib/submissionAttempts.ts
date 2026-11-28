@@ -124,10 +124,11 @@ export function studentSafeTestResults(results: unknown): GradedTestResult[] {
 
 /**
  * Student view of their own submission: hidden-case details removed everywhere,
- * including attempts. Agent flags and the re-rank marker are reviewer-only.
+ * including attempts. Agent flags, the re-rank marker and the AI rationale are
+ * reviewer-only (the rationale is written with classmates' code in the prompt).
  */
 export function studentSafeSubmission<T extends Record<string, any>>(submission: T) {
-  const { attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, ...rest } = submission;
+  const { attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale, ...rest } = submission;
   return {
     ...rest,
     testResults: studentSafeTestResults(testResults),

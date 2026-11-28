@@ -42,13 +42,14 @@ test('student view strips hidden-case details from best result and every attempt
   const hidden = { input: 'secret in', expectedOutput: 'secret out', actualOutput: 'x', passed: false, hidden: true };
   const visible = { input: 'a', expectedOutput: 'b', actualOutput: 'b', passed: true, hidden: false };
   const safe = studentSafeSubmission({
-    _id: '1', code: 'c', testResults: [visible, hidden], aiFlags: ['copied'], rankStale: true,
+    _id: '1', code: 'c', testResults: [visible, hidden], aiFlags: ['copied'], rankStale: true, aiRationale: 'mentions a classmate',
     attempts: [{ attemptNo: 1, code: 'c', language: 'python', passRate: 0.5, testResults: [visible, hidden] }],
   });
   const text = JSON.stringify(safe);
   assert.ok(!text.includes('secret'), 'hidden input/output must not reach students');
   assert.equal(safe.aiFlags, undefined);
   assert.equal(safe.rankStale, undefined);
+  assert.equal(safe.aiRationale, undefined, 'the rationale is written with classmates code in the prompt');
   assert.deepEqual(safe.attempts[0].testResults[1], { passed: false, hidden: true });
   assert.equal(safe.testResults[0].expectedOutput, 'b');
 });
