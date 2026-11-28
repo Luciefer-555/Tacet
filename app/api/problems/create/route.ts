@@ -11,6 +11,19 @@ import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
 
+const MAX_TEST_CASES = 50;
+const MAX_CASE_TEXT = 32 * 1024;
+const stdinTestCasesSchema = z.array(z.object({
+  input: z.string().max(MAX_CASE_TEXT),
+  expectedOutput: z.string().max(MAX_CASE_TEXT),
+  hidden: z.boolean().optional(),
+})).min(1).max(MAX_TEST_CASES);
+const functionTestCasesSchema = z.array(z.object({
+  inputs: z.record(z.string(), z.unknown()),
+  expectedOutput: z.unknown(),
+  hidden: z.boolean().optional(),
+}).refine((testCase) => JSON.stringify(testCase).length <= 2 * MAX_CASE_TEXT)).min(1).max(MAX_TEST_CASES);
+
 export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
@@ -117,6 +130,16 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+    }
+    // Bound grading work: every case is a Judge0 run on every Run/Submit, and a
+    // request must finish within its Judge0 slot lease.
+    const casesResult = (isFunctionGrading ? functionTestCasesSchema : stdinTestCasesSchema)
+      .safeParse(isFunctionGrading ? body.functionTestCases : body.testCases);
+    if (!casesResult.success) {
+      return NextResponse.json(
+        { success: false, error: `Test cases: at most ${MAX_TEST_CASES} per problem, each input and expected output at most 32 KB.` },
+        { status: 400 }
+      );
     }
   }
 
