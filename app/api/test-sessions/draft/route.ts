@@ -49,6 +49,7 @@ export async function PATCH(request: Request) {
 
     // Allow draft saves even slightly past deadline — the submission endpoint enforces the real cutoff
     testSession.draftCode = typeof draftCode === 'string' ? draftCode : '';
+    if (problem.problemFormat === 'coding') testSession.draftLanguage = language;
     testSession.lastDraftSavedAt = new Date();
     await testSession.save();
 

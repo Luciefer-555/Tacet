@@ -62,6 +62,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     sourceUrl: problem.sourceUrl ?? null,
     sourceLicence: problem.sourceLicence ?? null,
     hintsEnabled: Boolean(problem.hintsEnabled),
+    timeLimit: typeof problem.timeLimit === 'number' && problem.timeLimit > 0 ? problem.timeLimit : null,
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
     starterCode: problem.starterCode ?? {},

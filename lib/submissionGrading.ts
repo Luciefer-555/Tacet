@@ -193,7 +193,7 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
     problem,
     studentId: testSession.studentId.toString(),
     code: testSession.draftCode,
-    language: problem.language || 'python',
+    language: testSession.draftLanguage || problem.language || 'python',
     autoPromoted: true,
     autoPromotionReason: AUTO_PROMOTION_MESSAGE,
   });

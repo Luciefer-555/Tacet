@@ -273,6 +273,22 @@ test.describe('student journeys', () => {
     }
   });
 
+  test('timed shared challenge shows the server-backed countdown', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);
+    await testConnection.collection('problems').updateOne({ _id: problemId }, { $set: { timeLimit: 30 } });
+    try {
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.studentB, false);
+      await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
+      await expect(page.getByText('Time Remaining:', { exact: true })).toBeVisible();
+      await expect.poll(() => testConnection!.collection('testsessions').countDocuments({ problemId })).toBe(1);
+    } finally {
+      await testConnection.collection('problems').updateOne({ _id: problemId }, { $unset: { timeLimit: '' } });
+      await testConnection.collection('testsessions').deleteMany({ problemId });
+    }
+  });
+
   // Notes link removed from navbar in commit 5a725d0 "docs: prepare security guidance for pilot"
 // Notes feature is parked for pilot; re-enable when Notes returns
 test.skip('student creates and types a plain-text note', async ({ page }) => {

@@ -7,9 +7,10 @@ import { EditorView } from "@codemirror/view"
 import { java } from "@codemirror/lang-java"
 import { python } from "@codemirror/lang-python"
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
+import { TimedTestController } from "@/components/timed-test-controller"
 
 type Problem = {
-  _id: string; title: string; description: string; difficulty: string; gradingMode?: string
+  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
 }
@@ -140,6 +141,11 @@ export default function ChallengePage() {
     finally { setBusy(false) }
   }
 
+  // The timer's interval depends on this callback, so keep its identity stable.
+  const submitRef = useRef(submit)
+  submitRef.current = submit
+  const autoSubmit = useCallback(() => { void submitRef.current() }, [])
+
   const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : [], [language])
   const editorExtensions = useMemo(() => [
     ...extensions,
@@ -159,6 +165,9 @@ export default function ChallengePage() {
       <span>{preview.revoked ? "This link is revoked for students." : preview.expired ? "This link is expired for students." : "Read-only preview; students see this challenge after opening the link."}</span>
       <a className="ml-auto underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300" href={`/problem-statements#problem-${problem._id}`}>Back to problem</a>
     </aside>}
+    {problem.timeLimit && !preview ? <div className="shrink-0 px-5 pt-3">
+      <TimedTestController problemId={problem._id} timeLimitMinutes={problem.timeLimit} onAutoSubmit={autoSubmit} currentCode={source} language={language} />
+    </div> : null}
     {isDesktopLayout ? <PanelGroup direction="horizontal" className="min-h-0 flex-1">
       <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
         <div className="mb-4 flex gap-2"><button type="button" onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button>{!preview && <button type="button" onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button>}</div>

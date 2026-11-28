@@ -55,8 +55,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // If class-scoped, verify student membership
-    if (problem.classId) {
+    // Coding problems were already checked by studentCanAccessProblem, which accepts
+    // either approved class membership or a valid share-code unlock. Other class-scoped
+    // formats still require approved membership.
+    if (problem.classId && problem.problemFormat !== 'coding') {
       const membership = await ClassMembership.findOne({
         classId: problem.classId,
         studentId: session.userId,

@@ -46,7 +46,8 @@ import {
 import CodeMirror from "@uiw/react-codemirror"
 import { python } from "@codemirror/lang-python"
 import { java } from "@codemirror/lang-java"
-import { MentorClassesSection, TimedTestController } from "@/components/classes-hub"
+import { MentorClassesSection } from "@/components/classes-hub"
+import { TimedTestController } from "@/components/timed-test-controller"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
 

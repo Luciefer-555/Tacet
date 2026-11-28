@@ -300,7 +300,7 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId, enabledLanguages = ['python'] }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, classId, enabledLanguages = ['python'], timeLimit }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id, title: 'Share link coding challenge', description: 'Input a value and output it.', difficulty: 'Easy',
@@ -310,7 +310,8 @@ async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager'
       { input: 'visible input', expectedOutput: 'visible output', hidden: false },
       { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
     ], variants: [], requiredSkills: [], collegeId, companyId, classId,
-    ...(shareCode ? { shareCode } : {}), postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
+    ...(shareCode ? { shareCode } : {}), ...(timeLimit ? { timeLimit } : {}),
+    postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
   });
   return _id.toString();
 }
@@ -948,6 +949,34 @@ async function run() {
       const body = await submit.json();
       assert.equal(body.submission.language, 'java');
       assert.equal(body.passedCases, 2);
+    });
+
+    await probe('share-link student can start, draft, and auto-submit a timed class challenge in the drafted language', async () => {
+      const timedStudent = await registerAndLogin({ role: 'student', email: `timed-${runId}@student.example.edu`, phone: randomPhone(14) });
+      const timedId = await insertCodingChallenge({
+        postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'TMDJAVA2',
+        classId: new mongoose.Types.ObjectId(), enabledLanguages: ['python', 'java'], timeLimit: 30,
+      });
+      const detail = await fetch(`${apiOrigin}/api/challenges/TMDJAVA2`, { headers: { Cookie: timedStudent.cookie } });
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).problem.timeLimit, 30);
+      const start = await jsonRequest('/api/test-sessions/start', { problemId: timedId }, { cookie: timedStudent.cookie });
+      assert.equal(start.status, 201, `unlocked student start returned HTTP ${start.status}`);
+      const draft = await fetch(`${apiOrigin}/api/test-sessions/draft`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', Cookie: timedStudent.cookie },
+        body: JSON.stringify({ problemId: timedId, draftCode: 'public class Main { /* PASS_ALL */ }', language: 'java' }),
+      });
+      assert.equal(draft.status, 200);
+      await seedConnection.db.collection('testsessions').updateOne(
+        { problemId: new mongoose.Types.ObjectId(timedId) },
+        { $set: { startedAt: new Date(Date.now() - 40 * 60 * 1000) } },
+      );
+      const promoted = await jsonRequest('/api/test-sessions/start', { problemId: timedId }, { cookie: timedStudent.cookie });
+      assert.equal(promoted.status, 200);
+      assert.equal((await promoted.json()).autoPromoted, true);
+      const stored = await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(timedId) });
+      assert.equal(stored?.language, 'java');
+      assert.equal(stored?.correctnessScore, 1);
     });
 
     await probe('login-heavy sequence stays below 429 unless login limiter is explicitly enforced', async () => {
