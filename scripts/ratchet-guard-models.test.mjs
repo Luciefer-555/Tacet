@@ -25,7 +25,6 @@ const GRANDFATHERED = [
   'db-submissions/for-problem/[problemId]/route.ts',
   'db-submissions/mine/route.ts',
   'problems/[id]/route.ts',
-  'problems/[id]/share/route.ts',
   'problems/open/route.ts',
   'problems/route.ts',
   'stats/hiring-manager/route.ts',

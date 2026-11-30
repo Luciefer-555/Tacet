@@ -357,7 +357,7 @@ async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager'
 }
 
 // Company problems are visible to students only in targeted colleges (lib/access canViewProblem).
-async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 'hiring_manager', collegeIds = ['COLLEGE_TEST'] }) {
+async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 'hiring_manager', collegeIds = ['COLLEGE_TEST'], problemType = 'company', shareCode }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('dbproblems').insertOne({
     _id,
@@ -372,10 +372,11 @@ async function insertDbProblem({ postedBy, companyId, collegeId, postedByRole = 
     status: 'open',
     postedBy: new mongoose.Types.ObjectId(postedBy),
     postedByRole,
-    problemType: 'company',
+    problemType,
     companyId,
     collegeId,
     collegeIds,
+    ...(shareCode ? { shareCode } : {}),
     createdAt: new Date(),
     updatedAt: new Date(),
   });
@@ -1393,6 +1394,26 @@ async function run() {
       assert.equal(seed.status, 200, 'seed returned HTTP ' + seed.status);
       const denied = await jsonRequest('/api/db-submissions/create', { problemId: otherCollege, query: JSON.stringify([{ $match: {} }]) }, { cookie: student.cookie });
       assert.equal(denied.status, 404);
+    });
+
+    await probe('mentor shares a SQL/Mongo challenge by code; only the owner manages it', async () => {
+      const dbId = await insertDbProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', collegeIds: null, problemType: 'class_assignment' });
+      const url = apiOrigin + '/api/problems/' + dbId + '/share';
+      const first = await fetch(url, { headers: { Cookie: mentorCookie } });
+      assert.equal(first.status, 200, 'DB share returned HTTP ' + first.status);
+      const info = await first.json();
+      assert.match(info.shareCode, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      assert.equal(info.url, '/challenge/' + info.shareCode);
+      assert.equal((await (await fetch(url, { headers: { Cookie: mentorCookie } })).json()).shareCode, info.shareCode, 'lazy generation should be idempotent');
+      assert.equal((await fetch(url, { headers: { Cookie: otherMentorCookie } })).status, 404);
+      assert.equal((await fetch(url, { headers: { Cookie: student.cookie } })).status, 403);
+      const regenerated = await (await jsonRequest('/api/problems/' + dbId + '/share', { action: 'regenerate' }, { method: 'PATCH', cookie: mentorCookie })).json();
+      assert.notEqual(regenerated.shareCode, info.shareCode);
+      const revoked = await (await jsonRequest('/api/problems/' + dbId + '/share', { action: 'revoke' }, { method: 'PATCH', cookie: mentorCookie })).json();
+      assert.ok(revoked.revokedAt, 'revoke should set revokedAt');
+      // Hiring-manager database problems keep college targeting and get no share code.
+      const hmDb = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      assert.equal((await fetch(apiOrigin + '/api/problems/' + hmDb + '/share', { headers: { Cookie: hmOne.cookie } })).status, 404);
     });
 
     await probe('M2: a timed challenge stays locked until the student starts it, and Run needs an active session', async () => {

@@ -18,6 +18,10 @@ export interface IDbProblem {
   collegeIds?: string[];
   collegeId?: string;
   classId?: mongoose.Types.ObjectId;
+  // Mentor SQL/Mongo challenges open from a share code (lib/challengeSharing.ts).
+  shareCode?: string;
+  shareExpiresAt?: Date | null;
+  shareRevokedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -102,10 +106,14 @@ const DbProblemSchema = new Schema<IDbProblem>(
       default: null,
       index: true,
     },
+    shareCode: { type: String, trim: true, uppercase: true },
+    shareExpiresAt: { type: Date, default: null },
+    shareRevokedAt: { type: Date, default: null },
   },
   {
     timestamps: true,
   }
 );
+DbProblemSchema.index({ shareCode: 1 }, { unique: true, sparse: true });
 
 export default models.DbProblem || model<IDbProblem>('DbProblem', DbProblemSchema);
