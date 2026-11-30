@@ -3,7 +3,8 @@ import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
+import { canUseDbProblem, canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
+import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
 
 export const runtime = 'nodejs';
 
@@ -58,7 +59,10 @@ export async function GET(
     shareExpiresAt: problem.shareExpiresAt,
   };
 
-  const accessResult = canViewProblem(user, accessProblem);
+  // Students: a mentor challenge needs its share code or class membership (canUseDbProblem).
+  const accessResult = session.role === 'student'
+    ? await canUseDbProblem(user, accessProblem, checkClassMembership, checkShareUnlock)
+    : canViewProblem(user, accessProblem);
   if (!accessResult.allowed) {
     const status = accessResult.status ?? 404;
     const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };

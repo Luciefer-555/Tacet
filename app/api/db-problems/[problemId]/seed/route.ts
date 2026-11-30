@@ -3,8 +3,8 @@ import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { canUseWithoutShareCode, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
-import { checkClassMembership } from '@/lib/accessUtils';
+import { canUseDbProblem, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
+import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
 
 export const runtime = 'nodejs';
 
@@ -31,7 +31,7 @@ export async function GET(
     emailVerificationLegacy: session.emailVerificationLegacy,
   };
 
-  const accessResult = await canUseWithoutShareCode(user, toAccessProblem(problem), checkClassMembership);
+  const accessResult = await canUseDbProblem(user, toAccessProblem(problem), checkClassMembership, checkShareUnlock);
   if (!accessResult.allowed) {
     const status = accessResult.status ?? 404;
     const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };

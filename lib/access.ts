@@ -298,7 +298,7 @@ export function toAccessProblem(doc: Record<string, any>): AccessProblem {
 }
 
 /** Database problem fields every DB access check needs (pass to .select()). */
-export const DB_PROBLEM_ACCESS_FIELDS = 'problemType visibility companyId collegeId collegeIds postedBy postedByRole classId status';
+export const DB_PROBLEM_ACCESS_FIELDS = 'problemType visibility companyId collegeId collegeIds postedBy postedByRole classId status shareCode shareRevokedAt shareExpiresAt';
 
 /**
  * Problems without share codes (database and open-ended problems): students may
@@ -318,4 +318,23 @@ export async function canUseWithoutShareCode(
     return { allowed: false, status: 404, reason: 'not_class_member' };
   }
   return { allowed: true };
+}
+
+/**
+ * Database (SQL/Mongo) problems. A mentor's database challenge is opened like a coding
+ * challenge: a student needs approved class membership or an unlock from its current,
+ * unrevoked share code (canSubmitToProblem). Hiring-manager database problems, and every
+ * non-student caller, keep the college-targeting rule (canUseWithoutShareCode).
+ * Denials are a generic 404.
+ */
+export async function canUseDbProblem(
+  user: AccessUser,
+  problem: AccessProblem,
+  checkClassMembership: (classId: Types.ObjectId | string, studentId: string) => Promise<boolean>,
+  checkShareUnlock: (userId: string, problemId: Types.ObjectId | string) => Promise<{ unlocked: boolean; shareCode?: string; revoked?: boolean }>
+): Promise<AccessResult> {
+  if (user.role === 'student' && problem.postedByRole === 'mentor') {
+    return canSubmitToProblem(user, problem, checkClassMembership, checkShareUnlock);
+  }
+  return canUseWithoutShareCode(user, problem, checkClassMembership);
 }

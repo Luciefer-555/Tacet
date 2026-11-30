@@ -1416,6 +1416,31 @@ async function run() {
       assert.equal((await fetch(apiOrigin + '/api/problems/' + hmDb + '/share', { headers: { Cookie: hmOne.cookie } })).status, 404);
     });
 
+    await probe('mentor SQL/Mongo challenge needs its share code: view, seed, preview and submit', async () => {
+      const dbStudent = await freshStudent('db-share', 33);
+      const dbId = await insertDbProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', collegeIds: null, problemType: 'class_assignment', shareCode: 'DBSHRQ23' });
+      const query = JSON.stringify([{ $match: { score: { $gt: 0 } } }, { $project: { _id: 0, name: 1 } }]);
+      const view = () => fetch(apiOrigin + '/api/db-problems/' + dbId, { headers: { Cookie: dbStudent.cookie } });
+      const seed = () => fetch(apiOrigin + '/api/db-problems/' + dbId + '/seed', { headers: { Cookie: dbStudent.cookie } });
+      const preview = () => jsonRequest('/api/db-problems/' + dbId + '/mongo-preview', { query }, { cookie: dbStudent.cookie });
+      const submit = () => jsonRequest('/api/db-submissions/create', { problemId: dbId, query }, { cookie: dbStudent.cookie });
+      assert.equal((await view()).status, 404, 'view without the code');
+      assert.equal((await seed()).status, 404, 'seed without the code');
+      assert.equal((await preview()).status, 404, 'preview without the code');
+      assert.equal((await submit()).status, 404, 'submit without the code');
+      await unlockStudent(dbStudent, dbId, 'DBSHRQ23');
+      const opened = await view();
+      assert.equal(opened.status, 200, 'view with the code returned HTTP ' + opened.status);
+      const text = await opened.text();
+      assert.ok(!text.includes('referenceQuery') && !text.includes('expectedResult'), 'students never get the answer');
+      assert.equal((await seed()).status, 200);
+      assert.notEqual((await preview()).status, 404);
+      const submitted = await submit();
+      assert.ok(submitted.status === 200 || submitted.status === 201, 'submit with the code returned HTTP ' + submitted.status);
+      await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(dbId) }, { $set: { shareRevokedAt: new Date() } });
+      assert.equal((await seed()).status, 404, 'revoked code cuts access');
+    });
+
     await probe('M2: a timed challenge stays locked until the student starts it, and Run needs an active session', async () => {
       const locked = await freshStudent('locked', 24);
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'KQCKEDT2', timeLimit: 30 });
