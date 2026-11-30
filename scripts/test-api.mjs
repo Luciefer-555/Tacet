@@ -1494,6 +1494,55 @@ async function run() {
       assert.ok(!(await run.text()).includes('harnessSource'));
     });
 
+    await probe('mentor edits a published challenge (owner only, validated)', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'EDITQNE2' });
+      const patch = (body, cookie = mentorCookie) => jsonRequest('/api/problems/' + problemId, body, { method: 'PATCH', cookie });
+      const ok = await patch({ title: 'Edited title', description: 'Edited statement.', timeLimit: 45, maxAttempts: 2 });
+      assert.equal(ok.status, 200, 'edit returned HTTP ' + ok.status);
+      const body = await ok.json();
+      assert.equal(body.testsChanged, false);
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(problemId) });
+      assert.deepEqual([stored.title, stored.description, stored.timeLimit, stored.maxAttempts], ['Edited title', 'Edited statement.', 45, 2]);
+      assert.equal((await patch({ title: 'Hijack' }, otherMentorCookie)).status, 404, 'another mentor cannot edit');
+      assert.equal((await patch({ title: 'Hijack' }, attemptsStudent.cookie)).status, 403, 'students cannot edit');
+      assert.equal((await patch({ maxAttempts: 0 })).status, 400);
+      assert.equal((await patch({ testCases: Array.from({ length: 51 }, () => ({ input: 'a', expectedOutput: 'b', hidden: false })) })).status, 400);
+      assert.equal((await patch({ title: 'x', postedBy: attemptsStudent.me.userId })).status, 400, 'unknown fields are rejected');
+    });
+
+    await probe('changing tests reports stale submissions; re-grade uses the new tests and marks ranking stale', async () => {
+      const editor = await freshStudent('regrade', 27);
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'REGRADQ2' });
+      await unlockStudent(editor, problemId, 'REGRADQ2');
+      assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: editor.cookie })).status, 201);
+      const problemObjectId = new mongoose.Types.ObjectId(problemId);
+      await seedConnection.db.collection('submissions').updateOne({ problemId: problemObjectId }, { $set: { aiScore: 70, status: 'scored' } });
+      const edited = await jsonRequest('/api/problems/' + problemId, {
+        testCases: [
+          { input: 'visible input', expectedOutput: 'visible output', hidden: false },
+          { input: 'new hidden input', expectedOutput: 'new expected output', hidden: true },
+        ],
+      }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(edited.status, 200);
+      const editBody = await edited.json();
+      assert.equal(editBody.testsChanged, true);
+      assert.equal(editBody.staleSubmissions, 1);
+      assert.equal((await fetch(apiOrigin + '/api/problems/' + problemId + '/regrade', { method: 'POST', headers: { Cookie: otherMentorCookie } })).status, 404);
+      let remaining = 1;
+      for (let i = 0; i < 5 && remaining > 0; i++) {
+        const regrade = await fetch(apiOrigin + '/api/problems/' + problemId + '/regrade', { method: 'POST', headers: { Cookie: mentorCookie } });
+        assert.equal(regrade.status, 200, 'regrade returned HTTP ' + regrade.status);
+        remaining = (await regrade.json()).remaining;
+      }
+      assert.equal(remaining, 0);
+      const stored = await seedConnection.db.collection('submissions').findOne({ problemId: problemObjectId });
+      assert.equal(stored.correctnessScore, 0.5, 'graded against the new tests');
+      assert.equal(stored.attempts[0].passRate, 0.5);
+      assert.equal(stored.rankStale, true);
+      assert.equal(stored.status, 'submitted', 'a re-graded submission is ranked again');
+      assert.equal(stored.gradedTestsVersion, 1);
+    });
+
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
       const problemId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').insertOne({

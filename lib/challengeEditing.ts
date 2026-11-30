@@ -1,0 +1,138 @@
+import { z } from 'zod';
+import { Types } from 'mongoose';
+import Problem from '@/models/problem';
+import Submission from '@/models/submission';
+import type { AccessUser } from '@/lib/access';
+import { ownedProblemFilter } from '@/lib/scope';
+import { gradeCodeAgainstProblem } from '@/lib/submissionGrading';
+import { acquireJudge0Slot } from '@/lib/executionSlots';
+import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
+import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
+import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
+
+/** Fields a challenge owner may change after publishing. Unknown fields are rejected. */
+export const challengeEditSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().min(1).max(20_000).optional(),
+  testCases: stdinTestCasesSchema.optional(),
+  functionTestCases: functionTestCasesSchema.optional(),
+  timeLimit: z.number().int().min(1).max(600).nullable().optional(),
+  maxAttempts: z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional(),
+}).strict().refine((edit) => Object.keys(edit).length > 0, 'Nothing to change.');
+
+export type ChallengeEdit = z.infer<typeof challengeEditSchema>;
+
+type Owner = Pick<AccessUser, 'userId' | 'role' | 'collegeId' | 'companyId'>;
+
+/** A coding challenge this reviewer owns (lib/scope ownedProblemFilter), or null. */
+export async function findOwnedChallenge(user: Owner, problemId: string) {
+  const ownerScope = ownedProblemFilter(user);
+  if (!ownerScope || !Types.ObjectId.isValid(problemId)) return null;
+  return Problem.findOne({ _id: problemId, problemFormat: 'coding', ...ownerScope }).lean() as Promise<any>;
+}
+
+/** Submissions graded against older tests than the challenge has now. */
+export function staleSubmissionFilter(problem: { _id: unknown; testsVersion?: number }) {
+  return { problemId: problem._id, gradedTestsVersion: { $ne: problem.testsVersion ?? 0 } };
+}
+
+/**
+ * Apply an owner's edit. Changing test cases bumps testsVersion, which makes every
+ * existing submission stale until it is re-graded. Returns null when the edit does
+ * not fit the challenge's grading mode.
+ */
+export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
+  const isFunction = problem.gradingMode === 'function_signature';
+  if ((isFunction && edit.testCases) || (!isFunction && edit.functionTestCases)) return null;
+
+  const set: Record<string, unknown> = {};
+  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts'] as const) {
+    if (edit[key] !== undefined) set[key] = edit[key];
+  }
+  const testsChanged = edit.testCases !== undefined || edit.functionTestCases !== undefined;
+  const updated = await Problem.findOneAndUpdate(
+    { _id: problem._id },
+    { $set: set, ...(testsChanged ? { $inc: { testsVersion: 1 } } : {}) },
+    { new: true },
+  ).lean() as any;
+  const staleSubmissions = updated ? await Submission.countDocuments(staleSubmissionFilter(updated)) : 0;
+  return { problem: updated, testsChanged, staleSubmissions };
+}
+
+/**
+ * Re-grade stale submissions until the time budget runs out. Each submission is
+ * claimed atomically and graded through a shared Judge0 slot; every attempt is
+ * re-graded with the current tests and the best attempt recomputed. A submission
+ * that was ranked keeps its AI score but is marked rankStale and returns to the
+ * ranking queue. Callers repeat until nothing remains.
+ */
+export async function regradeStaleSubmissions(problem: any, budgetMs = 15_000) {
+  const version = problem.testsVersion ?? 0;
+  const deadline = Date.now() + budgetMs;
+  let regraded = 0;
+  let busy = false;
+
+  while (Date.now() < deadline) {
+    const claimedAt = new Date();
+    const claimed = await Submission.findOneAndUpdate(
+      {
+        ...staleSubmissionFilter(problem),
+        $or: [{ regradeClaimedAt: null }, { regradeClaimedAt: { $lt: new Date(claimedAt.getTime() - SLOT_LEASE_MS) } }],
+      },
+      { $set: { regradeClaimedAt: claimedAt } },
+      { new: true },
+    ).lean() as any;
+    if (!claimed) break;
+
+    const release = () => Submission.updateOne({ _id: claimed._id, regradeClaimedAt: claimedAt }, { $set: { regradeClaimedAt: null } });
+    const releaseSlot = await acquireJudge0Slot();
+    if (!releaseSlot) { await release(); busy = true; break; }
+
+    try {
+      // Documents from before attempts[] existed hold one attempt in their top-level fields.
+      const previous: any[] = Array.isArray(claimed.attempts) && claimed.attempts.length
+        ? claimed.attempts
+        : [{ attemptNo: 1, code: claimed.code, language: claimed.language, createdAt: claimed.submittedAt }];
+      const attempts = [];
+      for (const attempt of previous) {
+        const language = attempt.language || problem.language || 'python';
+        const graded = await gradeCodeAgainstProblem(problem, attempt.code ?? '', language);
+        attempts.push({
+          attemptNo: attempt.attemptNo, code: attempt.code ?? '', language,
+          testResults: graded.testResults, passRate: graded.correctnessScore, createdAt: attempt.createdAt,
+        });
+      }
+      const best = bestAttemptOf(attempts)!;
+      const wasRanked = claimed.aiScore !== null && claimed.aiScore !== undefined;
+      // Written only if the student did not resubmit meanwhile (updatedAt unchanged).
+      const written = await Submission.updateOne(
+        { _id: claimed._id, regradeClaimedAt: claimedAt, updatedAt: claimed.updatedAt },
+        {
+          $set: {
+            attempts,
+            code: best.code,
+            language: best.language,
+            testResults: best.testResults,
+            correctnessScore: best.passRate,
+            correctnessGatePassed: best.passRate === 1,
+            status: statusForPassRate(best.passRate),
+            submittedAt: best.createdAt,
+            rankStale: Boolean(claimed.rankStale) || wasRanked,
+            gradedTestsVersion: version,
+            regradeClaimedAt: null,
+          },
+        },
+      );
+      if (written.modifiedCount === 1) regraded += 1;
+      else await release();
+    } catch (error) {
+      await release();
+      throw error;
+    } finally {
+      await releaseSlot();
+    }
+  }
+
+  const remaining = await Submission.countDocuments(staleSubmissionFilter(problem));
+  return { regraded, remaining, busy };
+}

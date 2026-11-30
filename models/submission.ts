@@ -106,6 +106,16 @@ const SubmissionSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    // Problem.testsVersion these results were graded against (0 for older documents).
+    gradedTestsVersion: {
+      type: Number,
+      default: 0,
+    },
+    // Set while one request re-grades this submission, so re-grades do not overlap.
+    regradeClaimedAt: {
+      type: Date,
+      default: null,
+    },
     aiRationale: {
       type: String,
       default: null,

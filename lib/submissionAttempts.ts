@@ -159,3 +159,16 @@ export function assignRanks<T extends { correctnessScore?: number | null; status
     return { ...submission, rank: rankable ? next++ : null };
   });
 }
+
+/** The attempt the top-level fields mirror: highest pass rate, earliest on ties. */
+export function bestAttemptOf<T extends { passRate?: number | null; createdAt?: Date | string | null }>(attempts: T[]): T | null {
+  let best: T | null = null;
+  for (const attempt of attempts) {
+    if (!best) { best = attempt; continue; }
+    const rate = attempt.passRate ?? 0;
+    const bestRate = best.passRate ?? 0;
+    const earlier = new Date(attempt.createdAt ?? 0).getTime() < new Date(best.createdAt ?? 0).getTime();
+    if (rate > bestRate || (rate === bestRate && earlier)) best = attempt;
+  }
+  return best;
+}

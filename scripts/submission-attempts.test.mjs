@@ -78,3 +78,12 @@ test('ranks continue across pages and page parameters are validated', async () =
     assert.ok(!REVIEW_ROW_FIELDS.split(' ').includes(heavy), `${heavy} must load on demand`);
   }
 });
+
+test('best attempt after re-grading: highest pass rate, earliest on ties', async () => {
+  const { bestAttemptOf } = await import('../lib/submissionAttempts.ts');
+  const at = (attemptNo, passRate, minute) => ({ attemptNo, passRate, createdAt: new Date(Date.UTC(2026, 10, 30, 10, minute)) });
+  assert.equal(bestAttemptOf([at(1, 0.5, 0), at(2, 1, 5), at(3, 1, 9)]).attemptNo, 2);
+  assert.equal(bestAttemptOf([at(1, 0.5, 0), at(2, 0.5, 5)]).attemptNo, 1);
+  assert.equal(bestAttemptOf([at(1, 0, 0)]).attemptNo, 1);
+  assert.equal(bestAttemptOf([]), null);
+});

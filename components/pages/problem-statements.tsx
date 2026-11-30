@@ -49,6 +49,7 @@ import { java } from "@codemirror/lang-java"
 import { MentorClassesSection } from "@/components/classes-hub"
 import { TimedTestController } from "@/components/timed-test-controller"
 import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
+import { EditChallengePanel } from "@/components/edit-challenge-panel"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
@@ -2049,6 +2050,7 @@ function MyProblemsList({
   const [loading, setLoading] = useState(true)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [sharePanelId, setSharePanelId] = useState<string | null>(null)
+  const [editPanelId, setEditPanelId] = useState<string | null>(null)
   const [shareInfo, setShareInfo] = useState<Record<string, { shareCode: string; url: string; expiresAt: string | null; revokedAt: string | null }>>({})
   const [shareExpiryInput, setShareExpiryInput] = useState("")
   const [shareError, setShareError] = useState("")
@@ -2239,6 +2241,7 @@ function MyProblemsList({
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => setEditPanelId(editPanelId === prob.id ? null : prob.id)} className="text-xs">{editPanelId === prob.id ? "Close Edit" : "Edit"}</Button>}
                 {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
                 <Button
                   size="sm"
@@ -2254,6 +2257,7 @@ function MyProblemsList({
                 </Button>
               </div>
               </div>
+              {editPanelId === prob.id && <EditChallengePanel problemId={prob.id} onSaved={(title) => setProblems((current) => current.map((item) => item.id === prob.id ? { ...item, title } : item))} />}
               {sharePanelId === prob.id && <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm">
                 {shareError && <p role="alert" className="mb-2 text-red-700">{shareError}</p>}
                 {shareInfo[prob.id] ? <>

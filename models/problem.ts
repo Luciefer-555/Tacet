@@ -30,6 +30,7 @@ export interface ProblemDocument extends Document {
   classId?: Types.ObjectId;
   timeLimit?: number;
   maxAttempts?: number;
+  testsVersion?: number;
   opensAt?: Date;
   problemType: 'company' | 'class_assignment';
   problemFormat: 'open_ended' | 'coding';
@@ -96,6 +97,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
     timeLimit: { type: Number, default: null },
     // Coding challenges only; timed tests and other formats always allow one attempt.
     maxAttempts: { type: Number, min: 1, max: 10, default: 3 },
+    // Bumped whenever test cases are edited; submissions graded at an older version are stale.
+    testsVersion: { type: Number, default: 0 },
     opensAt: { type: Date, default: null },
     problemType: {
       type: String,

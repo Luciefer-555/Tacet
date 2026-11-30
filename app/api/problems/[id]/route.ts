@@ -7,6 +7,9 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
+import { readJson } from '@/lib/http';
+import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
+import { validateProblemCreateInput } from '@/lib/problemValidation';
 
 export async function GET(
   _req: Request,
@@ -84,10 +87,71 @@ export async function GET(
         returnType: p.returnType,
         testCases,
         requiredSkills: p.requiredSkills ?? [],
+        // Owner-only edit fields (the scope above already limits non-students to owners).
+        ...(session.role !== 'student' ? {
+          timeLimit: p.timeLimit ?? null,
+          maxAttempts: p.maxAttempts ?? 3,
+          functionTestCases: p.functionTestCases ?? [],
+        } : {}),
       },
     });
   } catch (error) {
     console.error('Error fetching problem:', error);
     return NextResponse.json({ success: false, error: 'Failed to fetch problem.' }, { status: 500 });
+  }
+}
+
+/**
+ * PATCH: the owner edits a published coding challenge (statement, tests, time limit,
+ * attempts). Owner-scoped by lib/scope ownedProblemFilter; others get a 404. When test
+ * cases change, the response says how many submissions need re-grading.
+ */
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  let session;
+  try {
+    session = await requireAuth(['hiring_manager', 'mentor']);
+  } catch (err) {
+    if (err instanceof AuthError) return err;
+    throw err;
+  }
+
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json({ success: false, error: 'Invalid problem ID format.' }, { status: 400 });
+  }
+  const payload = await readJson(req, 512 * 1024);
+  if (payload instanceof Response) return payload;
+  // Same guard as create: clients can never make a problem open or set open-problem fields.
+  const guard = validateProblemCreateInput({ ...(payload && typeof payload === 'object' ? payload : {}), role: session.role } as any);
+  if (!guard.valid) {
+    return NextResponse.json({ success: false, error: guard.error }, { status: 400 });
+  }
+  const parsed = challengeEditSchema.safeParse(payload);
+  if (!parsed.success) {
+    return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid edit.' }, { status: 400 });
+  }
+
+  try {
+    await connectToDatabase();
+    const problem = await findOwnedChallenge(session, id);
+    if (!problem) {
+      return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+    const result = await applyChallengeEdit(problem, parsed.data);
+    if (!result) {
+      return NextResponse.json({ success: false, error: 'These test cases do not match the challenge grading mode.' }, { status: 400 });
+    }
+    return NextResponse.json({
+      success: true,
+      testsChanged: result.testsChanged,
+      staleSubmissions: result.staleSubmissions,
+      problem: { _id: String(result.problem._id), title: result.problem.title, testsVersion: result.problem.testsVersion ?? 0 },
+    });
+  } catch (error) {
+    console.error('Error editing challenge:', error);
+    return NextResponse.json({ success: false, error: 'Failed to save the challenge.' }, { status: 500 });
   }
 }

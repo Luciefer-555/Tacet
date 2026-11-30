@@ -742,4 +742,25 @@ test.describe('mentor journeys', () => {
     await expect(page.getByRole('tab', { name: /Database Submissions/ })).toHaveCount(0);
     await shot(page, 'mentor', 'pilot-mode-ranked-list');
   });
+
+  test('mentor edits a published challenge and re-grades after changing tests', async ({ page }) => {
+    await loginThroughForm(page, activeMentorProfileId);
+    await page.locator('header nav').getByRole('button', { name: 'Problem Statements', exact: true }).click();
+    // The pilot-flow test above left one graded submission on this challenge.
+    const card = page.getByTestId('mentor-problem-card').filter({ hasText: /E2E Pilot Flow/ }).first();
+    await card.getByRole('button', { name: 'Edit', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Edit challenge' });
+    const newTitle = 'E2E Pilot Flow edited ' + randomUUID().slice(0, 4);
+    await panel.getByLabel('Title').fill(newTitle);
+    await panel.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(panel.getByRole('status')).toHaveText('Saved.');
+    await expect(page.getByRole('heading', { level: 3, name: newTitle, exact: true })).toBeVisible();
+
+    await panel.getByLabel('Expected output 2').fill('4');
+    await panel.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(panel.getByText('Tests changed. Re-grade 1 submission(s)?', { exact: true })).toBeVisible();
+    await panel.getByRole('button', { name: 'Re-grade now', exact: true }).click();
+    await expect(panel.getByRole('status')).toHaveText('Re-graded with the new tests. Rank submissions again to update AI scores.', { timeout: 20_000 });
+    await shot(page, 'mentor', 'challenge-edited-and-regraded');
+  });
 });

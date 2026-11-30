@@ -44,19 +44,13 @@ export interface GradeSubmissionParams {
   autoPromotionReason?: string | null;
 }
 
-export async function gradeAndCreateCodingSubmission({
-  problem,
-  studentId,
-  code,
-  language,
-  autoPromoted = false,
-  autoPromotionReason = null,
-}: GradeSubmissionParams) {
+/**
+ * Run code against every test case of a coding problem (sample and hidden) through
+ * Judge0. Shared by Submit, auto-submit and re-grading so all grade the same way.
+ */
+export async function gradeCodeAgainstProblem(problem: ProblemDocument | any, code: string, language: string) {
   const submittedCode = code;
-  const submittedLanguage = language || problem.language || 'python';
-  const problemId = problem._id.toString();
-
-  // Run code against test cases
+  const submittedLanguage = language;
   type GradedCase = {
     input: string;
     expectedOutput: string;
@@ -113,6 +107,22 @@ export async function gradeAndCreateCodingSubmission({
   const passedCases = testResults.filter((r) => r.passed).length;
   const correctnessScore = totalCases > 0 ? passedCases / totalCases : 0;
   const correctnessGatePassed = correctnessScore === 1;
+  return { testResults, totalCases, passedCases, correctnessScore, correctnessGatePassed };
+}
+
+export async function gradeAndCreateCodingSubmission({
+  problem,
+  studentId,
+  code,
+  language,
+  autoPromoted = false,
+  autoPromotionReason = null,
+}: GradeSubmissionParams) {
+  const submittedCode = code;
+  const submittedLanguage = language || problem.language || 'python';
+  const problemId = problem._id.toString();
+  const { testResults, totalCases, passedCases, correctnessScore, correctnessGatePassed } =
+    await gradeCodeAgainstProblem(problem, submittedCode, submittedLanguage);
 
   const cap = maxAttemptsFor(problem);
   const now = new Date();
@@ -144,6 +154,7 @@ export async function gradeAndCreateCodingSubmission({
         status: statusForPassRate(correctnessScore),
         attempts: [{ ...attempt, attemptNo: 1 }],
         submittedAt: now,
+        gradedTestsVersion: problem.testsVersion ?? 0,
         problemVariantId: getVariantIdForStudent(studentId, problemId, problem.variants),
         autoPromoted,
         autoPromotionReason: autoPromoted ? (autoPromotionReason || AUTO_PROMOTION_MESSAGE) : null,

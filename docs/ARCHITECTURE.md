@@ -158,6 +158,8 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/problems/[id]` | yes | Problem |
 | POST | `/api/problems/create-with-variants` | yes | Company, Problem |
 | POST | `/api/problems/create` | yes | Class, Company, Problem |
+| PATCH | `/api/problems/[id]` | yes | Problem, Submission (owner edits a coding challenge; test changes bump testsVersion) |
+| POST | `/api/problems/[id]/regrade` | yes | Problem, Submission (owner re-grades stale submissions for ~15 s per call; returns remaining) |
 | GET | `/api/problems` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/colleges` | yes | User (distinct student/mentor college IDs) |
 | GET | `/api/stats/hiring-manager` | yes | DbProblem, DbSubmission, Problem, Submission |
