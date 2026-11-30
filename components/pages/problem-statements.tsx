@@ -50,6 +50,7 @@ import { MentorClassesSection } from "@/components/classes-hub"
 import { TimedTestController } from "@/components/timed-test-controller"
 import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
 import { EditChallengePanel } from "@/components/edit-challenge-panel"
+import { ReferenceVerifier, type VerifyCaseResult } from "@/components/reference-verifier"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
@@ -1059,6 +1060,12 @@ function UnifiedAddProblemForm({
   const [selectedCollegeIds, setSelectedCollegeIds] = useState<string[]>([])
   const [timeLimit, setTimeLimit] = useState<string>("")
   const [maxAttempts, setMaxAttempts] = useState<string>("3")
+  const [referenceSolution, setReferenceSolution] = useState("")
+  const [referenceLanguage, setReferenceLanguage] = useState("")
+  const [verifiedSignature, setVerifiedSignature] = useState<string | null>(null)
+  const [verifyResults, setVerifyResults] = useState<VerifyCaseResult[] | null>(null)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyError, setVerifyError] = useState("")
 
   useEffect(() => {
     if (!isMentor) return
@@ -1143,6 +1150,74 @@ function UnifiedAddProblemForm({
     } catch (err) { setDatasetError(err instanceof Error ? err.message : "Could not parse dataset.") }
   }
 
+  // The tests a coding draft would publish, shared by "Verify tests" and Publish so both check the same thing.
+  function buildCodingTests(): Record<string, unknown> {
+    if (gradingMode === "function_signature") {
+      const parsedCases = functionTestCases.map((tc, idx) => {
+        let inputs: any
+        try {
+          inputs = JSON.parse(tc.inputsJson)
+        } catch {
+          throw new Error(`Test Case ${idx + 1}: Inputs must be valid JSON object (e.g. {"arr": [1, 2, 3]}).`)
+        }
+        let expectedOutput: any
+        try {
+          expectedOutput = JSON.parse(tc.expectedOutput)
+        } catch {
+          expectedOutput = tc.expectedOutput
+        }
+        return { inputs, expectedOutput, hidden: tc.hidden }
+      })
+      return {
+        gradingMode: "function_signature",
+        functionName: functionName.trim(),
+        returnType: returnType.trim(),
+        parameters: parameters.map((p) => ({ name: p.name.trim(), type: p.type.trim() })),
+        functionTestCases: parsedCases,
+      }
+    }
+    const validCases = stdinTestCases.filter((tc) => tc.input.trim() || tc.expectedOutput.trim())
+    if (validCases.length === 0) {
+      throw new Error("At least one test case is required for coding problems.")
+    }
+    return { gradingMode: "stdin_stdout", testCases: validCases }
+  }
+
+  const referenceLanguages: string[] = gradingMode === "function_signature" ? ["java"] : enabledLanguages
+  const effectiveReferenceLanguage = referenceLanguages.includes(referenceLanguage) ? referenceLanguage : referenceLanguages[0] ?? "python"
+  // What was verified; Publish needs the current tests and solution to match it.
+  const currentVerifySignature = (() => {
+    if (problemType !== "coding") return null
+    try {
+      return JSON.stringify({ tests: buildCodingTests(), referenceSolution, referenceLanguage: effectiveReferenceLanguage })
+    } catch {
+      return null
+    }
+  })()
+  const codingVerified = problemType !== "coding" || (currentVerifySignature !== null && verifiedSignature === currentVerifySignature)
+
+  async function verifyTests() {
+    setVerifying(true); setVerifyError(""); setVerifyResults(null)
+    try {
+      const signature = currentVerifySignature
+      const res = await fetch("/api/problems/verify-tests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...buildCodingTests(), referenceSolution, referenceLanguage: effectiveReferenceLanguage }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? "Verification failed.")
+      setVerifyResults(json.results ?? [])
+      setVerifiedSignature(json.allPassed ? signature : null)
+      if (!json.allPassed) setVerifyError("Some test cases fail with this solution. Fix the tests or the solution and verify again.")
+    } catch (err) {
+      setVerifiedSignature(null)
+      setVerifyError(err instanceof Error ? err.message : "Verification failed.")
+    } finally {
+      setVerifying(false)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setStatus(null)
@@ -1178,48 +1253,22 @@ function UnifiedAddProblemForm({
         }
       } else if (problemType === "coding") {
         endpoint = "/api/problems/create"
+        const tests = buildCodingTests()
+        const reference = { referenceSolution, referenceLanguage: effectiveReferenceLanguage }
         if (gradingMode === "function_signature") {
-          const parsedCases = functionTestCases.map((tc, idx) => {
-            let inputs: any
-            try {
-              inputs = JSON.parse(tc.inputsJson)
-            } catch {
-              throw new Error(`Test Case ${idx + 1}: Inputs must be valid JSON object (e.g. {"arr": [1, 2, 3]}).`)
-            }
-            let expectedOutput: any
-            try {
-              expectedOutput = JSON.parse(tc.expectedOutput)
-            } catch {
-              expectedOutput = tc.expectedOutput
-            }
-            return {
-              inputs,
-              expectedOutput,
-              hidden: tc.hidden,
-            }
-          })
-
           payload = {
             title: form.title.trim(),
             description: form.description.trim(),
             difficulty: form.difficulty,
             problemFormat: "coding",
-            gradingMode: "function_signature",
             language: codingLanguage,
             enabledLanguages: ["java"],
             maxAttempts: Number(maxAttempts) || 3,
             starterCode,
-            functionName: functionName.trim(),
-            returnType: returnType.trim(),
-            parameters: parameters.map((p) => ({ name: p.name.trim(), type: p.type.trim() })),
-            functionTestCases: parsedCases,
+            ...tests,
+            ...reference,
           }
         } else {
-          // stdin_stdout
-          const validCases = stdinTestCases.filter((tc) => tc.input.trim() || tc.expectedOutput.trim())
-          if (validCases.length === 0) {
-            throw new Error("At least one test case is required for coding problems.")
-          }
           payload = {
             title: form.title.trim(),
             description: form.description.trim(),
@@ -1230,7 +1279,8 @@ function UnifiedAddProblemForm({
             enabledLanguages,
             maxAttempts: Number(maxAttempts) || 3,
             starterCode: { ...starterCode, java: `class Solution {\n    public ${returnType.trim()} ${functionName.trim()}(${parameters.map((p) => `${p.type.trim()} ${p.name.trim()}`).join(", ")}) {\n        // TODO: implement\n    }\n}` },
-            testCases: validCases,
+            ...tests,
+            ...reference,
           }
         }
       } else if (problemType === "open_ended") {
@@ -1991,10 +2041,25 @@ function UnifiedAddProblemForm({
           </div>
         )}
 
+        {problemType === "coding" && (
+          <ReferenceVerifier
+            languages={referenceLanguages}
+            referenceSolution={referenceSolution}
+            referenceLanguage={effectiveReferenceLanguage}
+            onChange={(solution, language) => { setReferenceSolution(solution); setReferenceLanguage(language) }}
+            onVerify={() => void verifyTests()}
+            verifying={verifying}
+            verified={codingVerified}
+            results={verifyResults}
+            error={verifyError}
+          />
+        )}
+
         <div className="pt-2">
+          {!codingVerified && <p className="mb-2 text-center text-xs text-[#78716C]">Verify the tests with a reference solution to enable publishing.</p>}
           <Button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !codingVerified}
             className="w-full rounded-full bg-black hover:bg-zinc-800 text-white font-medium py-3 transition-all cursor-pointer"
           >
             {submitting ? (

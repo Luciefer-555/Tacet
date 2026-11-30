@@ -9,6 +9,7 @@ import { acquireJudge0Slot } from '@/lib/executionSlots';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
+import { REFERENCE_FAILED, verifyReferenceSolution } from '@/lib/referenceVerification';
 
 /** Fields a challenge owner may change after publishing. Unknown fields are rejected. */
 export const challengeEditSchema = z.object({
@@ -28,7 +29,10 @@ type Owner = Pick<AccessUser, 'userId' | 'role' | 'collegeId' | 'companyId'>;
 export async function findOwnedChallenge(user: Owner, problemId: string) {
   const ownerScope = ownedProblemFilter(user);
   if (!ownerScope || !Types.ObjectId.isValid(problemId)) return null;
-  return Problem.findOne({ _id: problemId, problemFormat: 'coding', ...ownerScope }).lean() as Promise<any>;
+  // The reference solution is loaded only to re-verify edited tests; routes never return it.
+  return Problem.findOne({ _id: problemId, problemFormat: 'coding', ...ownerScope })
+    .select('+referenceSolution +referenceLanguage')
+    .lean() as Promise<any>;
 }
 
 /** Submissions graded against older tests than the challenge has now. */
@@ -36,14 +40,31 @@ export function staleSubmissionFilter(problem: { _id: unknown; testsVersion?: nu
   return { problemId: problem._id, gradedTestsVersion: { $ne: problem.testsVersion ?? 0 } };
 }
 
+type EditRefusal = { refused: true; status: number; body: Record<string, unknown> };
+
 /**
  * Apply an owner's edit. Changing test cases bumps testsVersion, which makes every
- * existing submission stale until it is re-graded. Returns null when the edit does
- * not fit the challenge's grading mode.
+ * existing submission stale until it is re-graded. New tests must pass the stored
+ * reference solution, when the challenge has one. Returns a refusal otherwise.
  */
 export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   const isFunction = problem.gradingMode === 'function_signature';
-  if ((isFunction && edit.testCases) || (!isFunction && edit.functionTestCases)) return null;
+  if ((isFunction && edit.testCases) || (!isFunction && edit.functionTestCases)) {
+    return { refused: true, status: 400, body: { success: false, error: 'These test cases do not match the challenge grading mode.' } } as EditRefusal;
+  }
+  if ((edit.testCases || edit.functionTestCases) && problem.referenceSolution) {
+    const verification = await verifyReferenceSolution(
+      { ...problem, ...(edit.testCases ? { testCases: edit.testCases } : {}), ...(edit.functionTestCases ? { functionTestCases: edit.functionTestCases } : {}) },
+      problem.referenceSolution,
+      problem.referenceLanguage || problem.language || 'python',
+    );
+    if (verification.busy) {
+      return { refused: true, status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' } } as EditRefusal;
+    }
+    if (!verification.allPassed) {
+      return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results } } as EditRefusal;
+    }
+  }
 
   const set: Record<string, unknown> = {};
   for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts'] as const) {
@@ -56,7 +77,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     { new: true },
   ).lean() as any;
   const staleSubmissions = updated ? await Submission.countDocuments(staleSubmissionFilter(updated)) : 0;
-  return { problem: updated, testsChanged, staleSubmissions };
+  return { refused: false as const, problem: updated, testsChanged, staleSubmissions };
 }
 
 /**

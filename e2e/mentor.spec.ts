@@ -79,6 +79,15 @@ function pendingStudentRow(panel: Locator, email: string): Locator {
   return panel.locator('div.rounded-xl.border').filter({ hasText: email });
 }
 
+// Publishing a coding challenge needs a verified reference solution. The e2e code
+// runner prints 3 for every program, so every expected output in these tests is 3.
+async function verifyReferenceSolution(form: Locator): Promise<void> {
+  const verifier = form.getByRole('region', { name: 'Verify tests' });
+  await verifier.getByLabel('Reference solution').fill('a, b = map(int, input().split())\nprint(a + b)');
+  await verifier.getByRole('button', { name: 'Verify tests', exact: true }).click();
+  await expect(verifier.getByRole('status')).toHaveText('All test cases pass. Ready to publish.');
+}
+
 async function finishDashboardSplash(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
   await action(page, 'dashboard-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
@@ -445,6 +454,8 @@ test.describe('mentor journeys', () => {
         page, form, 'Assign to Class (Optional)', `${problemClass.name} (${problemClass.classId})`, 'coding-class-picker',
       );
       await selectRadixOption(page, form, 'Target Language', 'Python (3.10+)', 'coding-language-picker');
+      await form.locator('textarea[placeholder="e.g. 6"]').first().fill('3');
+      await verifyReferenceSolution(form);
 
       const responsePromise = page.waitForResponse((response) =>
         response.url().endsWith('/api/problems/create') && response.request().method() === 'POST',
@@ -644,6 +655,8 @@ test.describe('mentor journeys', () => {
     await form.locator('textarea[placeholder^="e.g. 5"]').nth(1).fill('2 1');
     await form.locator('textarea[placeholder="e.g. 6"]').nth(1).fill('3');
     await form.getByText('Case 2', { exact: true }).locator('xpath=../..').getByRole('checkbox').click();
+    await expect(form.getByRole('button', { name: 'Publish Assignment', exact: true })).toBeDisabled();
+    await verifyReferenceSolution(form);
     const created = page.waitForResponse((response) => response.url().endsWith('/api/problems/create') && response.request().method() === 'POST');
     await form.getByRole('button', { name: 'Publish Assignment', exact: true }).click();
     const createdResponse = await created;
@@ -756,7 +769,13 @@ test.describe('mentor journeys', () => {
     await expect(panel.getByRole('status')).toHaveText('Saved.');
     await expect(page.getByRole('heading', { level: 3, name: newTitle, exact: true })).toBeVisible();
 
+    // Tests that the stored reference solution fails are refused.
     await panel.getByLabel('Expected output 2').fill('4');
+    await panel.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(panel.getByRole('alert')).toHaveText('The reference solution does not pass every test case. Fix the tests or the solution and verify again.');
+    // A valid change (the e2e runner prints 3) is saved and makes the submission stale.
+    await panel.getByLabel('Expected output 2').fill('3');
+    await panel.getByLabel('Input 2').fill('0 3');
     await panel.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(panel.getByText('Tests changed. Re-grade 1 submission(s)?', { exact: true })).toBeVisible();
     await panel.getByRole('button', { name: 'Re-grade now', exact: true }).click();

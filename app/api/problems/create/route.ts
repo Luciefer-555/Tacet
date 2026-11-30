@@ -11,6 +11,8 @@ import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
 import { functionTestCasesSchema, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
+import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { executionBusyResponse } from '@/lib/executionSlots';
 
 export const runtime = 'nodejs';
 
@@ -82,6 +84,7 @@ export async function POST(req: Request) {
   // Coding-problem validation
   const problemFormat = body.problemFormat ?? 'open_ended';
   let normalizedEnabledLanguages: string[] | undefined;
+  let verifiedReference: { referenceSolution: string; referenceLanguage: string } | undefined;
   if (problemFormat === 'coding') {
     if (!body.language || !['python', 'java', 'c', 'cpp'].includes(body.language)) {
       return NextResponse.json(
@@ -129,6 +132,25 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+
+    // Publish only tests a reference solution passes. Re-run here; never trust a client "verified" flag.
+    const referenceResult = referenceFieldsSchema.safeParse(body);
+    const referenceLanguageOk = referenceResult.success && (isFunctionGrading
+      ? referenceResult.data.referenceLanguage === 'java'
+      : normalizedEnabledLanguages!.includes(referenceResult.data.referenceLanguage));
+    if (!referenceResult.success || !referenceLanguageOk) {
+      return NextResponse.json({ success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED }, { status: 400 });
+    }
+    const verification = await verifyReferenceSolution(
+      { gradingMode: body.gradingMode, testCases: body.testCases, functionTestCases: body.functionTestCases, functionName: body.functionName, parameters: body.parameters, returnType: body.returnType },
+      referenceResult.data.referenceSolution,
+      referenceResult.data.referenceLanguage,
+    );
+    if (verification.busy) return executionBusyResponse();
+    if (!verification.allPassed) {
+      return NextResponse.json({ success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results }, { status: 400 });
+    }
+    verifiedReference = referenceResult.data;
   }
 
   // Resubmission cap for coding challenges (timed tests are always one attempt).
@@ -172,6 +194,8 @@ export async function POST(req: Request) {
       classId: session.role === 'mentor' && sanitized.classId ? sanitized.classId : undefined,
       timeLimit: sanitized.timeLimit ? Number(sanitized.timeLimit) : undefined,
       maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? DEFAULT_MAX_ATTEMPTS) : undefined,
+      referenceSolution: verifiedReference?.referenceSolution,
+      referenceLanguage: verifiedReference?.referenceLanguage,
       opensAt: sanitized.opensAt ? new Date(sanitized.opensAt) : undefined,
       problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
       postedBy: session.userId,

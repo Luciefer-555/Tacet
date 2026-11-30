@@ -58,6 +58,7 @@ export interface ProblemDocument extends Document {
   starterCode?: Record<string, string>;
   testCases: TestCase[];
   referenceSolution?: string;
+  referenceLanguage?: string | null;
   postedBy: Types.ObjectId;
   postedByRole: string;
   requiredSkills: RequiredSkill[];
@@ -166,6 +167,13 @@ const ProblemSchema = new Schema<ProblemDocument>(
     },
     referenceSolution: {
       type: String,
+      select: false,
+    },
+    // Language of a mentor-pasted reference solution (verify-tests). Never sent to students.
+    referenceLanguage: {
+      type: String,
+      enum: ['python', 'java', 'c', 'cpp', null],
+      default: null,
       select: false,
     },
     postedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },

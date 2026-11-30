@@ -1543,6 +1543,58 @@ async function run() {
       assert.equal(stored.gradedTestsVersion, 1);
     });
 
+    // The fake Judge0 echoes stdin for PASS_ALL code it has no fixture output for.
+    const echoCases = [
+      { input: 'alpha', expectedOutput: 'alpha', hidden: false },
+      { input: 'beta', expectedOutput: 'beta', hidden: true },
+    ];
+    const codingDraft = (extra) => ({
+      title: 'Verified challenge', description: 'Echo the input.', difficulty: 'Easy', problemFormat: 'coding', gradingMode: 'stdin_stdout',
+      language: 'python', enabledLanguages: ['python'], testCases: echoCases, ...extra,
+    });
+
+    await probe('verify-tests runs the reference solution against every case and reports per-case results', async () => {
+      const verify = (body, cookie = mentorCookie) => jsonRequest('/api/problems/verify-tests', body, { cookie });
+      const passing = await verify({ gradingMode: 'stdin_stdout', testCases: echoCases, referenceSolution: '# PASS_ALL', referenceLanguage: 'python' });
+      assert.equal(passing.status, 200, 'verify returned HTTP ' + passing.status);
+      const passingBody = await passing.json();
+      assert.equal(passingBody.allPassed, true);
+      assert.equal(passingBody.results.length, 2);
+      const failing = await (await verify({ gradingMode: 'stdin_stdout', testCases: [...echoCases, { input: 'gamma', expectedOutput: 'not gamma', hidden: true }], referenceSolution: '# PASS_ALL', referenceLanguage: 'python' })).json();
+      assert.equal(failing.allPassed, false);
+      assert.deepEqual(failing.results.map((result) => result.passed), [true, true, false]);
+      assert.equal((await verify({ gradingMode: 'stdin_stdout', testCases: echoCases, referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }, attemptsStudent.cookie)).status, 403);
+    });
+
+    await probe('publishing a coding challenge requires a reference solution that passes every case; students never see it', async () => {
+      const create = (body) => jsonRequest('/api/problems/create', body, { cookie: mentorCookie });
+      assert.equal((await create(codingDraft({}))).status, 400, 'a reference solution is required');
+      const failing = await create(codingDraft({ referenceSolution: '# wrong', referenceLanguage: 'python' }));
+      assert.equal(failing.status, 400);
+      const failingBody = await failing.json();
+      assert.equal(failingBody.code, 'REFERENCE_FAILED');
+      assert.equal(failingBody.results.length, 2);
+      const created = await create(codingDraft({ referenceSolution: '# PASS_ALL reference', referenceLanguage: 'python' }));
+      assert.equal(created.status, 201, 'create returned HTTP ' + created.status);
+      const problemId = (await created.json()).problem._id;
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(problemId) });
+      assert.equal(stored.referenceSolution, '# PASS_ALL reference');
+      assert.equal(stored.referenceLanguage, 'python');
+      await seedConnection.db.collection('problems').updateOne({ _id: stored._id }, { $set: { shareCode: 'REFSQLN2' } });
+      const verifiedStudent = await freshStudent('reference', 28);
+      const studentView = await (await fetch(apiOrigin + '/api/challenges/REFSQLN2', { headers: { Cookie: verifiedStudent.cookie } })).text();
+      assert.ok(!studentView.includes('PASS_ALL reference'), 'the reference solution never reaches students');
+      const ownerView = await (await fetch(apiOrigin + '/api/problems/' + problemId, { headers: { Cookie: mentorCookie } })).text();
+      assert.ok(!ownerView.includes('PASS_ALL reference'));
+
+      // Editing tests re-checks them against the stored reference solution.
+      const badEdit = await jsonRequest('/api/problems/' + problemId, { testCases: [{ input: 'x', expectedOutput: 'y', hidden: false }] }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(badEdit.status, 400);
+      assert.equal((await badEdit.json()).code, 'REFERENCE_FAILED');
+      const goodEdit = await jsonRequest('/api/problems/' + problemId, { testCases: [{ input: 'x', expectedOutput: 'x', hidden: false }] }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(goodEdit.status, 200);
+    });
+
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
       const problemId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').insertOne({

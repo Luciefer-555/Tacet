@@ -182,8 +182,10 @@ test.describe('@smoke Company isolation: Company A problem invisible to Company 
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
     });
     expect(problemResponse.status).toBe(201);
@@ -323,8 +325,10 @@ test.describe('@smoke College isolation: College X problem invisible to College 
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
     });
     expect(problemXResponse.status).toBe(201);
@@ -369,8 +373,10 @@ test.describe('@smoke College isolation: College X problem invisible to College 
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
     });
     expect(problemYResponse.status).toBe(201);
@@ -764,8 +770,10 @@ test.describe('@smoke Regular company Problem with no collegeIds: hidden from st
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       postedBy: hm.user.userId,
       postedByRole: 'hiring_manager',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],

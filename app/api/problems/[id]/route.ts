@@ -141,8 +141,8 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
     const result = await applyChallengeEdit(problem, parsed.data);
-    if (!result) {
-      return NextResponse.json({ success: false, error: 'These test cases do not match the challenge grading mode.' }, { status: 400 });
+    if (result.refused) {
+      return NextResponse.json(result.body, { status: result.status });
     }
     return NextResponse.json({
       success: true,
