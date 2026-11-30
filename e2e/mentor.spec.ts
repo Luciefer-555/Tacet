@@ -781,5 +781,16 @@ test.describe('mentor journeys', () => {
     await panel.getByRole('button', { name: 'Re-grade now', exact: true }).click();
     await expect(panel.getByRole('status')).toHaveText('Re-graded with the new tests. Rank submissions again to update AI scores.', { timeout: 20_000 });
     await shot(page, 'mentor', 'challenge-edited-and-regraded');
+
+    // The ranked list downloads as CSV with the agreed columns.
+    await card.getByRole('button', { name: /Inspect Submissions/ }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download CSV', exact: true }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^challenge-[0-9a-f]{24}-ranking\.csv$/);
+    const csvPath = await file.path();
+    const csv = (await import('node:fs')).readFileSync(csvPath, 'utf8');
+    expect(csv.split(/\r?\n/)[0]).toBe('Rank,Name,USN or email,Pass %,Attempts used,AI score,Flags,Last submitted');
+    expect(csv).toContain('E2E student');
   });
 });

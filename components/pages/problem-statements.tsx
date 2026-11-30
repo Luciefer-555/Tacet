@@ -2820,6 +2820,16 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
 
       <div className="flex items-center justify-between">
         <p className="text-xs text-[#78716C] font-sans">{paging.total} submission(s)</p>
+        <div className="flex items-center gap-2">
+        {submissions.length > 0 && (
+          <a
+            href={`/api/problems/${problemId}/export`}
+            download
+            className="rounded-full border border-[#E8E2D9] bg-white px-4 py-1.5 text-xs font-medium text-[#1A1A1A] hover:bg-[#F5F2EC]"
+          >
+            Download CSV
+          </a>
+        )}
         <Button
           size="sm"
           disabled={ranking || submissions.length === 0}
@@ -2829,6 +2839,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
           <Trophy className="h-3.5 w-3.5 mr-1.5" />
           {ranking ? "Ranking in background…" : "Rank submissions"}
         </Button>
+        </div>
       </div>
 
       {submissions.length === 0 ? (

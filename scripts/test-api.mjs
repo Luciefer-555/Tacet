@@ -1654,6 +1654,36 @@ async function run() {
       assert.equal(badCreate.status, 400);
     });
 
+    await probe('ranked list exports as CSV for the owner only, without code or hidden tests, formula-safe', async () => {
+      const exporter = await freshStudent('export', 32);
+      await seedConnection.db.collection('users').updateOne({ _id: new mongoose.Types.ObjectId(exporter.me.userId) }, { $set: { username: '=HYPERLINK("http://evil.example")' } });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'EXPQRTC2' });
+      const lastAt = new Date('2026-11-30T10:05:00Z');
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(exporter.me.userId),
+        code: 'SECRET_CODE_TEXT', language: 'python', correctnessScore: 0.5, status: 'scored', aiScore: 77, aiFlags: ['similar-to-another'],
+        testResults: [{ input: 'HIDDEN_INPUT_TEXT', expectedOutput: 'HIDDEN_EXPECTED_TEXT', actualOutput: 'x', passed: false, hidden: true }],
+        attempts: [
+          { attemptNo: 1, code: 'SECRET_CODE_TEXT', language: 'python', passRate: 0.5, testResults: [], createdAt: new Date('2026-11-30T10:00:00Z') },
+          { attemptNo: 2, code: 'SECRET_CODE_TEXT 2', language: 'python', passRate: 0, testResults: [], createdAt: lastAt },
+        ],
+        submittedAt: new Date('2026-11-30T10:00:00Z'),
+      });
+      const url = apiOrigin + '/api/problems/' + problemId + '/export';
+      const response = await fetch(url, { headers: { Cookie: mentorCookie } });
+      assert.equal(response.status, 200, 'export returned HTTP ' + response.status);
+      assert.match(response.headers.get('content-type') ?? '', /^text\/csv/);
+      assert.match(response.headers.get('content-disposition') ?? '', /attachment; filename=".+\.csv"/);
+      const csv = await response.text();
+      const [header, row] = csv.trim().split(/\r?\n/);
+      assert.equal(header, 'Rank,Name,USN or email,Pass %,Attempts used,AI score,Flags,Last submitted');
+      const expectedRow = ['1', '"\'=HYPERLINK(""http://evil.example"")"', exporter.email, '50', '2', '77', 'similar-to-another', lastAt.toISOString()].join(',');
+      assert.equal(row, expectedRow);
+      for (const secret of ['SECRET_CODE_TEXT', 'HIDDEN_INPUT_TEXT', 'HIDDEN_EXPECTED_TEXT']) assert.ok(!csv.includes(secret), secret + ' must not be exported');
+      assert.equal((await fetch(url, { headers: { Cookie: otherMentorCookie } })).status, 404);
+      assert.equal((await fetch(url, { headers: { Cookie: exporter.cookie } })).status, 403);
+    });
+
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
       const problemId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').insertOne({
