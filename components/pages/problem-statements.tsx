@@ -1012,6 +1012,7 @@ function UnifiedAddProblemForm({
   // PILOT_MODE: mentors create coding challenges only (no open-ended, SQL, Mongo, AI variants or classes).
   const { pilotMode } = useAuth()
   const pilotMentor = Boolean(isMentor && pilotMode)
+  const mentorNoun = pilotMentor ? "Challenge" : "Assignment"
   useEffect(() => { if (pilotMentor) setProblemType("coding") }, [pilotMentor])
 
   // Coding problem fields
@@ -1325,14 +1326,14 @@ function UnifiedAddProblemForm({
       const json = await res.json().catch(() => ({}))
 
       if (!res.ok || !json.success) {
-        throw new Error(json.error ?? `Failed to create ${isMentor ? "assignment" : "problem"}.`)
+        throw new Error(json.error ?? `Failed to create ${isMentor ? mentorNoun.toLowerCase() : "problem"}.`)
       }
 
       const newId = json.problem?._id || json.problemId || json.problem?.id
       setCreatedProblemId(newId)
       setStatus({
         kind: "success",
-        message: `${isMentor ? "Assignment" : "Problem"} successfully posted! Reference ID: ${newId}`,
+        message: `${isMentor ? mentorNoun : "Problem"} successfully posted! Reference ID: ${newId}`,
       })
       onCreated(newId)
     } catch (err) {
@@ -1349,7 +1350,7 @@ function UnifiedAddProblemForm({
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 space-y-4 shadow-sm">
           <div className="flex items-center gap-2.5 text-emerald-800 font-semibold text-base">
             <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-            <span>{isMentor ? "Assignment Created & Published!" : "Problem Created & Published!"}</span>
+            <span>{isMentor ? `${mentorNoun} Created & Published!` : "Problem Created & Published!"}</span>
           </div>
           <p className="text-xs text-[#78716C]">
             Below is the permanent reference ID for this problem. Use this ID to track submissions, trigger AI ranking, or inspect candidate code.
@@ -2081,10 +2082,10 @@ function UnifiedAddProblemForm({
             {submitting ? (
               <div className="flex items-center gap-2">
                 <RefreshCw className="h-4 w-4 animate-spin" />
-                <span>Publishing {isMentor ? "Assignment" : "Problem"}...</span>
+                <span>Publishing {isMentor ? mentorNoun : "Problem"}...</span>
               </div>
             ) : (
-              `Publish ${isMentor ? "Assignment" : "Problem"}`
+              `Publish ${isMentor ? mentorNoun : "Problem"}`
             )}
           </Button>
         </div>
@@ -2129,6 +2130,8 @@ function MyProblemsList({
 }) {
   const [problems, setProblems] = useState<ProblemListItem[]>([])
   const [loading, setLoading] = useState(true)
+  const { pilotMode } = useAuth()
+  const pilotMentor = Boolean(isMentor && pilotMode)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [sharePanelId, setSharePanelId] = useState<string | null>(null)
   const [editPanelId, setEditPanelId] = useState<string | null>(null)
@@ -2216,10 +2219,12 @@ function MyProblemsList({
       <div className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-8 text-center space-y-2">
         <FileText className="h-8 w-8 text-[#A8A29E] mx-auto" />
         <h4 className="text-sm font-semibold text-[#1A1A1A]">
-          {isMentor ? "No assignments posted yet" : "No problems posted yet"}
+          {pilotMentor ? "No challenges posted yet" : isMentor ? "No assignments posted yet" : "No problems posted yet"}
         </h4>
         <p className="text-xs text-[#78716C] max-w-sm mx-auto">
-          {isMentor
+          {pilotMentor
+            ? "Create your first challenge using the + Add Challenge button above."
+            : isMentor
             ? "Create your first class assignment using the + Add Assignment button above."
             : "Create your first problem statement using the + Add Problem button above."}
         </p>
@@ -2231,7 +2236,7 @@ function MyProblemsList({
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-[#78716C] px-1">
         <span>
-          Showing {problems.length} {isMentor ? "assignment(s)" : "problem(s)"}
+          Showing {problems.length} {pilotMentor ? "challenge(s)" : isMentor ? "assignment(s)" : "problem(s)"}
         </span>
       </div>
 
@@ -3105,6 +3110,7 @@ function HiringManagerView({ role }: { role?: string }) {
   // PILOT_MODE: no class management and no database-submission tab for mentors.
   const { pilotMode } = useAuth()
   const pilotMentor = isMentor && pilotMode
+  const mentorNoun = pilotMentor ? "Challenge" : "Assignment"
   const isHm = role === "hiring_manager"
   const [checkingCompany, setCheckingCompany] = useState(isHm)
   const [hasCompany, setHasCompany] = useState(!isHm)
@@ -3183,7 +3189,7 @@ function HiringManagerView({ role }: { role?: string }) {
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-serif italic font-bold text-[#1A1A1A]">
-                {company?.name || (isMentor ? "Mentor Campus Assignment Desk" : "Organization Dashboard")}
+                {company?.name || (isMentor ? `Mentor Campus ${mentorNoun} Desk` : "Organization Dashboard")}
               </h2>
               <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] uppercase font-bold">
                 {isMentor ? "CAMPUS VERIFIED" : "VERIFIED ORG"}
@@ -3213,7 +3219,7 @@ function HiringManagerView({ role }: { role?: string }) {
           className="rounded-full bg-black text-white hover:bg-zinc-800 text-xs py-2 px-5 font-medium cursor-pointer shrink-0"
         >
           <Plus className="h-4 w-4 mr-1.5" />
-          {showAddModal ? "Hide Form" : isMentor ? "+ Add Assignment" : "+ Add Problem"}
+          {showAddModal ? "Hide Form" : isMentor ? `+ Add ${mentorNoun}` : "+ Add Problem"}
         </Button>
       </div>
 
@@ -3259,7 +3265,7 @@ function HiringManagerView({ role }: { role?: string }) {
               </div>
               <div>
                 <h3 className="font-serif italic text-lg font-bold text-[#1A1A1A]">
-                  {isMentor ? "Create New Class Assignment" : "Create New Problem Statement"}
+                  {pilotMentor ? "Create New Challenge" : isMentor ? "Create New Class Assignment" : "Create New Problem Statement"}
                 </h3>
                 <p className="text-xs text-[#78716C]">
                   Select a format and fill out the details. Problem ID will be surfaced immediately upon creation.
@@ -3298,7 +3304,7 @@ function HiringManagerView({ role }: { role?: string }) {
             </div>
             <div>
               <h2 className="font-serif italic text-lg font-bold text-[#1A1A1A]">
-                {isMentor ? "My Class Assignments" : "My Posted Problems"}
+                {pilotMentor ? "My Challenges" : isMentor ? "My Class Assignments" : "My Posted Problems"}
               </h2>
               <p className="text-xs text-[#78716C]">
                 All problems published under your organization with live submission counts.
@@ -3408,7 +3414,7 @@ function HiringManagerView({ role }: { role?: string }) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 export default function ProblemStatements() {
-  const { user } = useAuth()
+  const { user, pilotMode } = useAuth()
   const role = user?.role ?? "student"
   const isManagement = role === "hiring_manager" || role === "mentor"
   const isMentor = role === "mentor"
@@ -3417,14 +3423,18 @@ export default function ProblemStatements() {
     <div className="min-h-screen bg-[#FAF7F2] pt-8 pb-16 text-[#1A1A1A]">
       <div className="mx-auto w-full max-w-3xl px-6">
         <h1 className="font-serif italic text-4xl font-bold mb-2 tracking-tight text-[#1A1A1A]">
-          {isMentor
+          {isMentor && pilotMode
+            ? "Challenges Dashboard"
+            : isMentor
             ? "Assignments Dashboard"
             : role === "hiring_manager"
             ? "Problems Dashboard"
             : "Problem Statements"}
         </h1>
         <p className="text-[#78716C] font-sans mb-10 text-base">
-          {isMentor
+          {isMentor && pilotMode
+            ? "Post coding challenges and rank your students' submissions."
+            : isMentor
             ? "Post class assignments and manage submissions from your students."
             : role === "hiring_manager"
             ? "Post problems and manage submissions from candidates."

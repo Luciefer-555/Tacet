@@ -736,10 +736,14 @@ test.describe('mentor journeys', () => {
     await expect(nav.getByRole('button', { name: 'Problem Statements', exact: true })).toBeVisible();
     await expect(nav.getByRole('button', { name: 'Dashboard', exact: true })).toHaveCount(0);
     // Mentors land on their challenges instead of the dashboard.
-    await expect(page.getByRole('button', { name: /Add Assignment/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Add Challenge/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Challenges Dashboard' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Classes & Rosters', exact: true })).toHaveCount(0);
+    // Pilot mentors see "Challenge" everywhere, never "Assignment".
+    await expect(page.locator('body')).not.toContainText(/assignment/i);
 
-    await page.getByRole('button', { name: /Add Assignment/ }).click();
+    await page.getByRole('button', { name: /Add Challenge/ }).click();
+    await expect(page.locator('body')).not.toContainText(/assignment/i);
     const form = page.locator('form').last();
     await expect(form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ })).toBeVisible();
     for (const hidden of [/Open-Ended/, /SQL Query/, /MongoDB/]) {
