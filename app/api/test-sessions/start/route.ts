@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
+import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { INVALID_PROBLEM_ID, startSessionSchema } from '@/lib/testSessionInput';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
@@ -48,12 +49,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED' }, { status: 400 });
     }
 
-    // If problem has opensAt, check if it's past the gate
-    if (problem.opensAt && new Date() < new Date(problem.opensAt)) {
-      return NextResponse.json(
-        { success: false, error: 'This test has not opened yet.', opensAt: problem.opensAt },
-        { status: 403 }
-      );
+    // A timed test starts only between opensAt and closesAt.
+    const outsideWindow = scheduleRefusal(problem, 'run');
+    if (outsideWindow && !(await TestSession.exists({ problemId, studentId: session.userId }))) {
+      return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
     }
 
     // Coding problems were already checked by studentCanAccessProblem, which accepts
@@ -80,7 +79,7 @@ export async function POST(request: Request) {
     });
 
     if (existing) {
-      const deadlineMs = new Date(existing.startedAt).getTime() + existing.timeLimitMinutes * 60 * 1000;
+      const deadlineMs = sessionDeadlineMs(existing.startedAt, existing.timeLimitMinutes, problem.closesAt);
       const now = Date.now();
 
       // Check if already submitted or auto-promoted
@@ -143,7 +142,7 @@ export async function POST(request: Request) {
       status: 'active',
     });
 
-    const deadlineMs = testSession.startedAt.getTime() + testSession.timeLimitMinutes * 60 * 1000;
+    const deadlineMs = sessionDeadlineMs(testSession.startedAt, testSession.timeLimitMinutes, problem.closesAt);
 
     return NextResponse.json(
       {

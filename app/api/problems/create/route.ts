@@ -13,6 +13,7 @@ import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAtte
 import { functionTestCasesSchema, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
 import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { executionBusyResponse } from '@/lib/executionSlots';
+import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -153,6 +154,12 @@ export async function POST(req: Request) {
     verifiedReference = referenceResult.data;
   }
 
+  // Optional schedule: Run/Submit only between opensAt and closesAt.
+  const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt ?? undefined, closesAt: body.closesAt ?? undefined });
+  if (!scheduleResult.success || scheduleOutOfOrder(scheduleResult.data?.opensAt, scheduleResult.data?.closesAt)) {
+    return NextResponse.json({ success: false, error: scheduleResult.success ? SCHEDULE_ORDER_ERROR : 'opensAt and closesAt must be ISO date-times.' }, { status: 400 });
+  }
+
   // Resubmission cap for coding challenges (timed tests are always one attempt).
   const maxAttemptsResult = z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional().safeParse(body.maxAttempts ?? undefined);
   if (!maxAttemptsResult.success) {
@@ -196,7 +203,8 @@ export async function POST(req: Request) {
       maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? DEFAULT_MAX_ATTEMPTS) : undefined,
       referenceSolution: verifiedReference?.referenceSolution,
       referenceLanguage: verifiedReference?.referenceLanguage,
-      opensAt: sanitized.opensAt ? new Date(sanitized.opensAt) : undefined,
+      opensAt: scheduleResult.data.opensAt ? new Date(scheduleResult.data.opensAt) : undefined,
+      closesAt: scheduleResult.data.closesAt ? new Date(scheduleResult.data.closesAt) : undefined,
       problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
       postedBy: session.userId,
       postedByRole: session.role,

@@ -11,10 +11,19 @@ type Loaded = {
   description: string
   timeLimit: string
   maxAttempts: string
+  opensAt: string
+  closesAt: string
   gradingMode: string
   testCases: StdinCase[]
   functionCases: FunctionCaseText[]
 }
+
+const toLocalInput = (iso: string | null | undefined) => {
+  if (!iso) return ""
+  const date = new Date(iso)
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null)
 
 const inputClass = "w-full rounded border border-[#E8E2D9] bg-[#FAF7F2] px-2 py-1.5 text-xs text-[#1A1A1A]"
 
@@ -45,6 +54,8 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
         description: p.description ?? "",
         timeLimit: p.timeLimit ? String(p.timeLimit) : "",
         maxAttempts: String(p.maxAttempts ?? 3),
+        opensAt: toLocalInput(p.opensAt),
+        closesAt: toLocalInput(p.closesAt),
         gradingMode: p.gradingMode ?? "stdin_stdout",
         testCases: (p.testCases ?? []).map((tc: any) => ({ input: tc.input ?? "", expectedOutput: tc.expectedOutput ?? "", hidden: Boolean(tc.hidden) })),
         functionCases: (p.functionTestCases ?? []).map((tc: any) => ({ inputs: JSON.stringify(tc.inputs ?? {}), expectedOutput: JSON.stringify(tc.expectedOutput ?? null), hidden: Boolean(tc.hidden) })),
@@ -68,6 +79,8 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
       if (form.description !== original.description) body.description = form.description
       if (form.timeLimit !== original.timeLimit) body.timeLimit = form.timeLimit.trim() ? Number(form.timeLimit) : null
       if (form.maxAttempts !== original.maxAttempts) body.maxAttempts = Number(form.maxAttempts)
+      if (form.opensAt !== original.opensAt) body.opensAt = fromLocalInput(form.opensAt)
+      if (form.closesAt !== original.closesAt) body.closesAt = fromLocalInput(form.closesAt)
       if (!isFunction && JSON.stringify(form.testCases) !== JSON.stringify(original.testCases)) body.testCases = form.testCases
       if (isFunction && JSON.stringify(form.functionCases) !== JSON.stringify(original.functionCases)) {
         try {
@@ -123,6 +136,8 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">Time limit (minutes, blank for none)<input className={inputClass} type="number" min={1} value={form.timeLimit} onChange={(e) => update({ timeLimit: e.target.value })} /></label>
         <label className="block">Attempts per student<input className={inputClass} type="number" min={1} max={10} value={form.maxAttempts} onChange={(e) => update({ maxAttempts: e.target.value })} /></label>
+        <label className="block">Opens at<input className={inputClass} type="datetime-local" value={form.opensAt} onChange={(e) => update({ opensAt: e.target.value })} /></label>
+        <label className="block">Closes at<input className={inputClass} type="datetime-local" value={form.closesAt} onChange={(e) => update({ closesAt: e.target.value })} /></label>
       </div>
 
       <fieldset className="space-y-2">

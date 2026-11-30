@@ -91,6 +91,8 @@ export async function GET(
         ...(session.role !== 'student' ? {
           timeLimit: p.timeLimit ?? null,
           maxAttempts: p.maxAttempts ?? 3,
+          opensAt: p.opensAt ?? null,
+          closesAt: p.closesAt ?? null,
           functionTestCases: p.functionTestCases ?? [],
         } : {}),
       },

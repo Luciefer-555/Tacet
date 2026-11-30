@@ -1595,6 +1595,65 @@ async function run() {
       assert.equal(goodEdit.status, 200);
     });
 
+    const scheduledChallenge = async (shareCode, schedule, extra = {}) => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode, ...extra });
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: schedule });
+      return problemId;
+    };
+
+    await probe('before opensAt a challenge is locked and Run/Submit are refused', async () => {
+      const early = await freshStudent('early', 29);
+      const problemId = await scheduledChallenge('EARQYQK2', { opensAt: new Date(Date.now() + 60 * 60 * 1000) });
+      const detail = await (await fetch(apiOrigin + '/api/challenges/EARQYQK2', { headers: { Cookie: early.cookie } })).json();
+      assert.equal(detail.problem.locked, true);
+      assert.equal(detail.problem.description, '');
+      const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: early.cookie });
+      assert.equal(run.status, 403);
+      assert.equal((await run.json()).code, 'NOT_OPEN_YET');
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: early.cookie });
+      assert.equal(submit.status, 403);
+      assert.equal((await submit.json()).code, 'NOT_OPEN_YET');
+    });
+
+    await probe('after closesAt Run and Submit are refused with a clear message', async () => {
+      const late = await freshStudent('late', 30);
+      const problemId = await scheduledChallenge('MATEQKC2', { closesAt: new Date(Date.now() - 2 * 60 * 1000) });
+      const detail = await (await fetch(apiOrigin + '/api/challenges/MATEQKC2', { headers: { Cookie: late.cookie } })).json();
+      assert.equal(detail.problem.closed, true);
+      assert.ok(detail.problem.description.length > 0, 'a closed challenge stays readable');
+      for (const route of ['/api/submissions/run', '/api/submissions/create']) {
+        const response = await jsonRequest(route, { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: late.cookie });
+        assert.equal(response.status, 403, route + ' returned HTTP ' + response.status);
+        const body = await response.json();
+        assert.equal(body.code, 'CHALLENGE_CLOSED');
+        assert.match(body.error, /closed/);
+      }
+    });
+
+    await probe('a timed session cannot run past closesAt', async () => {
+      const timed = await freshStudent('timed-close', 31);
+      const problemId = await scheduledChallenge('TIMECLQ2', { closesAt: new Date(Date.now() + 5 * 60 * 1000) }, { timeLimit: 60 });
+      await unlockStudent(timed, problemId, 'TIMECLQ2');
+      const start = await jsonRequest('/api/test-sessions/start', { problemId }, { cookie: timed.cookie });
+      assert.equal(start.status, 201);
+      const remainingMs = (await start.json()).testSession.remainingMs;
+      assert.ok(remainingMs <= 5 * 60 * 1000 + 1000, 'the timer ends at closesAt, got ' + remainingMs + ' ms');
+    });
+
+    await probe('mentors set opensAt/closesAt; closing before opening is rejected', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'SCHEDQK2' });
+      const opensAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      const closesAt = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+      const ok = await jsonRequest('/api/problems/' + problemId, { opensAt, closesAt }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(ok.status, 200, 'schedule edit returned HTTP ' + ok.status);
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(problemId) });
+      assert.equal(stored.closesAt.toISOString(), closesAt);
+      const bad = await jsonRequest('/api/problems/' + problemId, { opensAt: closesAt, closesAt: opensAt }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(bad.status, 400);
+      const badCreate = await jsonRequest('/api/problems/create', { ...codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }), opensAt: closesAt, closesAt: opensAt }, { cookie: mentorCookie });
+      assert.equal(badCreate.status, 400);
+    });
+
     await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
       const problemId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').insertOne({

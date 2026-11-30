@@ -320,6 +320,21 @@ test.describe('student journeys', () => {
     await page.unroute('**/api/submissions/run');
   });
 
+  test('a closed challenge says so and refuses Run', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
+    await testConnection.collection('problems').updateOne(problemFilter, { $set: { closesAt: new Date(Date.now() - 5 * 60 * 1000) } });
+    try {
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.student, false); // studentB is near the e2e challenge-lookup limit
+      await expect(page.getByText(/^This challenge closed at .+. Run and Submit are no longer available.$/)).toBeVisible();
+      await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+      await expect(page.getByText('This challenge has closed and no longer accepts runs or submissions.').first()).toBeVisible();
+    } finally {
+      await testConnection.collection('problems').updateOne(problemFilter, { $unset: { closesAt: '' } });
+    }
+  });
+
   test('timed shared challenge shows the server-backed countdown', async ({ page }) => {
     assert.ok(testConnection);
     const problemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);

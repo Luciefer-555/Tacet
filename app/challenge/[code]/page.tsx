@@ -14,7 +14,7 @@ import { verdictLabel } from "@/lib/judgeVerdict"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 
 type Problem = {
-  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null
+  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null; closesAt?: string | null; closed?: boolean
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
 }
@@ -191,6 +191,7 @@ export default function ChallengePage() {
       <span>{preview.revoked ? "This link is revoked for students." : preview.expired ? "This link is expired for students." : "Read-only preview; students see this challenge after opening the link."}</span>
       <a className="ml-auto underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300" href={`/problem-statements#problem-${problem._id}`}>Back to problem</a>
     </aside>}
+    {problem.closed && !preview && <p role="status" className="shrink-0 border-b border-amber-500/40 bg-amber-950/60 px-5 py-2 text-sm text-amber-100">This challenge closed{problem.closesAt ? ` at ${new Date(problem.closesAt).toLocaleString()}` : ""}. Run and Submit are no longer available.</p>}
     {problem.timeLimit && !preview ? <div className="shrink-0 px-5 pt-3">
       <TimedTestController problemId={problem._id} timeLimitMinutes={problem.timeLimit} onAutoSubmit={autoSubmit} currentCode={source} language={language} />
     </div> : null}

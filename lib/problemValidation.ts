@@ -28,6 +28,7 @@ export interface ProblemCreateInput {
   requiredSkills?: { name: string; weight: number }[];
   timeLimit?: number;
   opensAt?: string | Date;
+  closesAt?: string | Date;
   status?: 'open' | 'closed' | 'draft';
   rawData?: string;
   variantCount?: number;

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
+import { scheduleRefusal } from '@/lib/challengeSchedule';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
@@ -81,6 +82,10 @@ export async function POST(req: Request) {
   if (!await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
   }
+
+  // Only between opensAt and closesAt.
+  const outsideWindow = scheduleRefusal(problem as any, 'run');
+  if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
 
   // Timed tests: Run only while the student's clock is running.
   if ((problem as any).timeLimit &&

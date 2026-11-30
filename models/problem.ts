@@ -32,6 +32,7 @@ export interface ProblemDocument extends Document {
   maxAttempts?: number;
   testsVersion?: number;
   opensAt?: Date;
+  closesAt?: Date | null;
   problemType: 'company' | 'class_assignment';
   problemFormat: 'open_ended' | 'coding';
   gradingMode?: 'stdin_stdout' | 'function_signature';
@@ -101,6 +102,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
     // Bumped whenever test cases are edited; submissions graded at an older version are stale.
     testsVersion: { type: Number, default: 0 },
     opensAt: { type: Date, default: null },
+    // After closesAt, Run and Submit are refused; timed sessions end by then.
+    closesAt: { type: Date, default: null },
     problemType: {
       type: String,
       enum: ['company', 'class_assignment'],

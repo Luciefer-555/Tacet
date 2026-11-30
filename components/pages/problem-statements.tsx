@@ -1060,6 +1060,8 @@ function UnifiedAddProblemForm({
   const [selectedCollegeIds, setSelectedCollegeIds] = useState<string[]>([])
   const [timeLimit, setTimeLimit] = useState<string>("")
   const [maxAttempts, setMaxAttempts] = useState<string>("3")
+  const [opensAtInput, setOpensAtInput] = useState("")
+  const [closesAtInput, setClosesAtInput] = useState("")
   const [referenceSolution, setReferenceSolution] = useState("")
   const [referenceLanguage, setReferenceLanguage] = useState("")
   const [verifiedSignature, setVerifiedSignature] = useState<string | null>(null)
@@ -1312,6 +1314,8 @@ function UnifiedAddProblemForm({
       if (timeLimit.trim()) {
         payload.timeLimit = Number(timeLimit.trim())
       }
+      if (problemType === "coding" && opensAtInput) payload.opensAt = new Date(opensAtInput).toISOString()
+      if (problemType === "coding" && closesAtInput) payload.closesAt = new Date(closesAtInput).toISOString()
 
       const res = await fetch(endpoint, {
         method: "POST",
@@ -1702,6 +1706,18 @@ function UnifiedAddProblemForm({
               <Label htmlFor="max-attempts" className="text-sm font-medium text-[#1A1A1A]">Attempts per student</Label>
               <Input id="max-attempts" type="number" min={1} max={10} value={maxAttempts} onChange={(event) => setMaxAttempts(event.target.value)} className="h-9 w-28 bg-[#FAF7F2] border-[#E8E2D9] text-xs text-[#1A1A1A]" />
               <p className="text-[11px] text-[#78716C]">Each student&apos;s best attempt is ranked. Timed tests always allow one attempt.</p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="challenge-opens-at" className="text-sm font-medium text-[#1A1A1A]">Opens at (optional)</Label>
+                <Input id="challenge-opens-at" type="datetime-local" value={opensAtInput} onChange={(event) => setOpensAtInput(event.target.value)} className="h-9 bg-[#FAF7F2] border-[#E8E2D9] text-xs text-[#1A1A1A]" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="challenge-closes-at" className="text-sm font-medium text-[#1A1A1A]">Closes at (optional)</Label>
+                <Input id="challenge-closes-at" type="datetime-local" value={closesAtInput} onChange={(event) => setClosesAtInput(event.target.value)} className="h-9 bg-[#FAF7F2] border-[#E8E2D9] text-xs text-[#1A1A1A]" />
+              </div>
+              <p className="text-[11px] text-[#78716C] sm:col-span-2">Students see the challenge only from the opening time, and Run and Submit stop at the closing time. A timed test ends at the closing time at the latest.</p>
             </div>
 
             <div className="space-y-3 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">

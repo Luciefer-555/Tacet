@@ -31,6 +31,7 @@ import { executeSnippet } from '@/lib/codeExecutor';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
@@ -222,6 +223,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
+    // Only between opensAt and closesAt (Submit gets a short grace after closing).
+    const outsideWindow = scheduleRefusal(problem as any, 'submit');
+    if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
+
     if ((problem as any).status !== 'open') {
       return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
     }
@@ -247,7 +252,7 @@ export async function POST(req: Request) {
           { status: 409 }
         );
       }
-      const serverDeadlineMs = new Date(testSession.startedAt).getTime() + testSession.timeLimitMinutes * 60 * 1000;
+      const serverDeadlineMs = sessionDeadlineMs(testSession.startedAt, testSession.timeLimitMinutes, (problem as any).closesAt);
       const nowMs = Date.now();
       if (nowMs > serverDeadlineMs + GRACE_PERIOD_MS) {
         // Past the grace window — reject and mark expired

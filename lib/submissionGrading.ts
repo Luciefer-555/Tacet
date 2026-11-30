@@ -7,6 +7,7 @@ import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { acquireJudge0Slot } from '@/lib/executionSlots';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
+import { sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { verdictFor, type Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
@@ -211,8 +212,8 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
     return { promoted: false, status: testSession.status };
   }
 
-  const deadlineMs =
-    new Date(testSession.startedAt).getTime() + testSession.timeLimitMinutes * 60 * 1000;
+  const scheduled = await Problem.findById(testSession.problemId).select('closesAt').lean() as { closesAt?: Date | null } | null;
+  const deadlineMs = sessionDeadlineMs(testSession.startedAt, testSession.timeLimitMinutes, scheduled?.closesAt);
   const promotionThresholdMs = deadlineMs + 5 * 60 * 1000; // deadline + 5 minutes
   const now = Date.now();
 

@@ -10,6 +10,7 @@ import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
 import { REFERENCE_FAILED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 
 /** Fields a challenge owner may change after publishing. Unknown fields are rejected. */
 export const challengeEditSchema = z.object({
@@ -19,6 +20,8 @@ export const challengeEditSchema = z.object({
   functionTestCases: functionTestCasesSchema.optional(),
   timeLimit: z.number().int().min(1).max(600).nullable().optional(),
   maxAttempts: z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional(),
+  opensAt: scheduleFieldsSchema.shape.opensAt,
+  closesAt: scheduleFieldsSchema.shape.closesAt,
 }).strict().refine((edit) => Object.keys(edit).length > 0, 'Nothing to change.');
 
 export type ChallengeEdit = z.infer<typeof challengeEditSchema>;
@@ -52,6 +55,11 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   if ((isFunction && edit.testCases) || (!isFunction && edit.functionTestCases)) {
     return { refused: true, status: 400, body: { success: false, error: 'These test cases do not match the challenge grading mode.' } } as EditRefusal;
   }
+  const opensAt = edit.opensAt !== undefined ? edit.opensAt : problem.opensAt;
+  const closesAt = edit.closesAt !== undefined ? edit.closesAt : problem.closesAt;
+  if (scheduleOutOfOrder(opensAt, closesAt)) {
+    return { refused: true, status: 400, body: { success: false, error: SCHEDULE_ORDER_ERROR } } as EditRefusal;
+  }
   if ((edit.testCases || edit.functionTestCases) && problem.referenceSolution) {
     const verification = await verifyReferenceSolution(
       { ...problem, ...(edit.testCases ? { testCases: edit.testCases } : {}), ...(edit.functionTestCases ? { functionTestCases: edit.functionTestCases } : {}) },
@@ -69,6 +77,9 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   const set: Record<string, unknown> = {};
   for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts'] as const) {
     if (edit[key] !== undefined) set[key] = edit[key];
+  }
+  for (const key of ['opensAt', 'closesAt'] as const) {
+    if (edit[key] !== undefined) set[key] = edit[key] === null ? null : new Date(edit[key] as string);
   }
   const testsChanged = edit.testCases !== undefined || edit.functionTestCases !== undefined;
   const updated = await Problem.findOneAndUpdate(
