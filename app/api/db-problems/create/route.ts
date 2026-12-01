@@ -7,6 +7,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateSeedDefinition } from '@/lib/datasetValidation';
+import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -64,6 +65,11 @@ export async function POST(req: Request) {
     resultComparisonMode = 'unordered',
     problemType = 'company',
   } = body;
+
+  const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt, closesAt: body.closesAt });
+  if (!scheduleResult.success || scheduleOutOfOrder(scheduleResult.data?.opensAt, scheduleResult.data?.closesAt)) {
+    return NextResponse.json({ success: false, error: scheduleResult.success ? SCHEDULE_ORDER_ERROR : 'opensAt and closesAt must be ISO date-times.' }, { status: 400 });
+  }
 
   if (!title?.trim() || !description?.trim()) {
     return NextResponse.json({ success: false, error: 'Title and description are required.' }, { status: 400 });
@@ -144,6 +150,8 @@ export async function POST(req: Request) {
     collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
     collegeId: session.role === 'mentor' ? session.collegeId : null,
     classId: session.role === 'mentor' && body.classId ? body.classId : undefined,
+    opensAt: scheduleResult.data.opensAt ? new Date(scheduleResult.data.opensAt) : undefined,
+    closesAt: scheduleResult.data.closesAt ? new Date(scheduleResult.data.closesAt) : undefined,
   });
 
   return NextResponse.json(

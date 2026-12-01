@@ -9,6 +9,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { gradeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
 import { canUseDbProblem, toAccessProblem, type AccessUser } from '@/lib/access';
 import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { scheduleRefusal } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -71,6 +72,9 @@ export async function POST(req: Request) {
   if (problem.status !== 'open') {
     return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
   }
+
+  const outsideWindow = scheduleRefusal(problem, 'submit');
+  if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
 
   // Prevent duplicate submissions by the same student
   const existingSubmission = await DbSubmission.findOne({ problemId, studentId: session.userId });

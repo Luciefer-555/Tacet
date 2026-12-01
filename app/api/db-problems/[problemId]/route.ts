@@ -5,6 +5,7 @@ import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { canUseDbProblem, canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
 import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { scheduleState } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -73,15 +74,21 @@ export async function GET(
 
   // Student: problem statement only — NEVER expectedResult or referenceQuery
   if (session.role === 'student') {
+    const schedule = scheduleState(problem);
+    const locked = schedule === 'not_open';
     return NextResponse.json({
       success: true,
       problem: {
         _id: problem._id,
         title: problem.title,
-        description: problem.description,
+        description: locked ? '' : problem.description,
         difficulty: problem.difficulty,
         dbType: problem.dbType,
-        schemaDefinition: problem.schemaDefinition,
+        schemaDefinition: locked ? '' : problem.schemaDefinition,
+        opensAt: problem.opensAt ?? null,
+        closesAt: problem.closesAt ?? null,
+        locked,
+        closed: schedule === 'closed',
         resultComparisonMode: problem.resultComparisonMode,
         status: problem.status,
         problemType: problem.problemType,

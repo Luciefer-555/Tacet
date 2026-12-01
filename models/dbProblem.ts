@@ -22,6 +22,8 @@ export interface IDbProblem {
   shareCode?: string;
   shareExpiresAt?: Date | null;
   shareRevokedAt?: Date | null;
+  opensAt?: Date | null;
+  closesAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -109,6 +111,8 @@ const DbProblemSchema = new Schema<IDbProblem>(
     shareCode: { type: String, trim: true, uppercase: true },
     shareExpiresAt: { type: Date, default: null },
     shareRevokedAt: { type: Date, default: null },
+    opensAt: { type: Date, default: null },
+    closesAt: { type: Date, default: null },
   },
   {
     timestamps: true,

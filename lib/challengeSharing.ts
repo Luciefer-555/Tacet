@@ -99,7 +99,7 @@ export async function setShareExpiry(target: ShareTarget, expiresAt: Date | null
 }
 
 /** Fields a student or owner may see for a database challenge opened by code (never the answer). */
-const DB_CHALLENGE_FIELDS = 'title description difficulty dbType schemaDefinition status postedBy postedByRole problemType collegeId shareCode shareRevokedAt shareExpiresAt';
+const DB_CHALLENGE_FIELDS = 'title description difficulty dbType schemaDefinition status postedBy postedByRole problemType collegeId shareCode shareRevokedAt shareExpiresAt opensAt closesAt';
 
 /** An open mentor SQL/Mongo challenge by its share code, or null. */
 export async function findDbChallengeByCode(code: string) {

@@ -65,10 +65,12 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   }
   if (!coding) {
     // Database challenge: statement and schema only; the reference query and expected result never leave the server.
+    const schedule = scheduleState(problem);
+    const locked = viewerMode === 'student' && schedule === 'not_open';
     return NextResponse.json({ success: true, problem: {
-      _id: String(problem._id), title: problem.title, description: problem.description, difficulty: problem.difficulty,
-      problemFormat: problem.dbType, dbType: problem.dbType, schemaDefinition: problem.schemaDefinition,
-      locked: false, closed: false, visibility: 'restricted',
+      _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description, difficulty: problem.difficulty,
+      problemFormat: problem.dbType, dbType: problem.dbType, schemaDefinition: locked ? '' : problem.schemaDefinition,
+      locked, opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null, closed: schedule === 'closed', visibility: 'restricted',
     }, ...(viewerMode === 'owner-preview' ? { preview: { mode: 'owner', revoked, expired } } : {}) });
   }
   const enabledLanguages = enabledLanguagesFor(problem);

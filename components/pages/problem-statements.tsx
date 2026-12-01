@@ -1315,8 +1315,8 @@ function UnifiedAddProblemForm({
       if (timeLimit.trim()) {
         payload.timeLimit = Number(timeLimit.trim())
       }
-      if (problemType === "coding" && opensAtInput) payload.opensAt = new Date(opensAtInput).toISOString()
-      if (problemType === "coding" && closesAtInput) payload.closesAt = new Date(closesAtInput).toISOString()
+      if ((problemType === "coding" || problemType === "sql" || problemType === "mongodb") && opensAtInput) payload.opensAt = new Date(opensAtInput).toISOString()
+      if ((problemType === "coding" || problemType === "sql" || problemType === "mongodb") && closesAtInput) payload.closesAt = new Date(closesAtInput).toISOString()
 
       const res = await fetch(endpoint, {
         method: "POST",
@@ -1995,6 +1995,18 @@ function UnifiedAddProblemForm({
             <label className="text-xs font-semibold uppercase tracking-wider text-[#78716C] font-sans">
               Step 3: {problemType === "sql" ? "SQL Schema & Reference Query" : "MongoDB Collections & Aggregation"}
             </label>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="challenge-opens-at" className="text-sm font-medium text-[#1A1A1A]">Opens at (optional)</Label>
+                <Input id="challenge-opens-at" type="datetime-local" value={opensAtInput} onChange={(event) => setOpensAtInput(event.target.value)} className="h-9 bg-[#FAF7F2] border-[#E8E2D9] text-xs text-[#1A1A1A]" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="challenge-closes-at" className="text-sm font-medium text-[#1A1A1A]">Closes at (optional)</Label>
+                <Input id="challenge-closes-at" type="datetime-local" value={closesAtInput} onChange={(event) => setClosesAtInput(event.target.value)} className="h-9 bg-[#FAF7F2] border-[#E8E2D9] text-xs text-[#1A1A1A]" />
+              </div>
+              <p className="text-[11px] text-[#78716C] sm:col-span-2">Students can open and run this challenge only during its schedule; submissions close at the closing time.</p>
+            </div>
 
             <div className="space-y-2">
               <Label className="text-[#1A1A1A] font-sans text-sm font-medium">

@@ -5,6 +5,7 @@ import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { canUseDbProblem, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
 import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { scheduleRefusal } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -18,7 +19,7 @@ export async function GET(
   const { problemId } = await params;
   if (!Types.ObjectId.isValid(problemId)) return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
   await connectToDatabase();
-  const problem = await DbProblem.findById(problemId).select(`dbType schemaDefinition ${DB_PROBLEM_ACCESS_FIELDS}`).lean() as any;
+  const problem = await DbProblem.findById(problemId).select(`dbType schemaDefinition opensAt closesAt ${DB_PROBLEM_ACCESS_FIELDS}`).lean() as any;
   if (!problem) return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
 
   // Access check
@@ -37,6 +38,9 @@ export async function GET(
     const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };
     return NextResponse.json(body, { status });
   }
+
+  const outsideWindow = scheduleRefusal(problem, 'run');
+  if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
 
   return NextResponse.json({ success: true, seed: { dbType: problem.dbType, schemaDefinition: problem.schemaDefinition } });
 }

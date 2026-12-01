@@ -8,6 +8,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { canUseDbProblem, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
 import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
 import { gradeMongoQuery } from '@/lib/dbSandbox';
+import { scheduleRefusal } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 const previewSchema = z.object({ query: z.string().min(1, 'Query cannot be empty.') });
@@ -23,7 +24,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ problem
   const parsed = previewSchema.safeParse(payload);
   if (!parsed.success) return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid preview query.' }, { status: 400 });
   await connectToDatabase();
-  const problem = await DbProblem.findById(problemId).select(`schemaDefinition ${DB_PROBLEM_ACCESS_FIELDS}`).lean() as any;
+  const problem = await DbProblem.findById(problemId).select(`schemaDefinition opensAt closesAt ${DB_PROBLEM_ACCESS_FIELDS}`).lean() as any;
   if (!problem) return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
 
   // Access check
@@ -42,6 +43,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ problem
     const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };
     return NextResponse.json(body, { status });
   }
+
+  const outsideWindow = scheduleRefusal(problem, 'run');
+  if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
 
   try {
     const result = await gradeMongoQuery({ schemaDefinition: problem.schemaDefinition, studentQuery: parsed.data.query });

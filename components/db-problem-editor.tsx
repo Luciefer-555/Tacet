@@ -5,7 +5,7 @@ import CodeMirror from "@uiw/react-codemirror"
 import { Button } from "@/components/ui/button"
 
 type Column = { name: string; type: string }
-type Props = { dbType: "sql" | "mongodb"; schemaDefinition: string; problemId: string; value: string; onChange: (value: string) => void }
+type Props = { dbType: "sql" | "mongodb"; schemaDefinition: string; problemId: string; value: string; onChange: (value: string) => void; disabled?: boolean }
 type SqlDatabase = { exec: (query: string) => { columns: string[]; values: unknown[][] }[]; close: () => void }
 
 function sqlTables(schema: string) {
@@ -28,7 +28,7 @@ function mongoFields(schema: string) {
   } catch { return [] }
 }
 
-export function DbProblemEditor({ dbType, schemaDefinition, problemId, value, onChange }: Props) {
+export function DbProblemEditor({ dbType, schemaDefinition, problemId, value, onChange, disabled = false }: Props) {
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, unknown>[]>([])
@@ -82,7 +82,7 @@ export function DbProblemEditor({ dbType, schemaDefinition, problemId, value, on
     </aside>
     <div className="space-y-3">
       <div className="overflow-hidden rounded-xl border border-[#E8E2D9] shadow-sm"><CodeMirror value={value} onChange={onChange} theme="dark" height="220px" placeholder={dbType === "sql" ? "SELECT * FROM users;" : '{"role":"engineer"}'} /></div>
-      <Button type="button" onClick={run} disabled={running || !value.trim() || (dbType === "sql" && loadingDatabase)} className="rounded-full bg-black text-white hover:bg-zinc-800">{running ? "Running…" : loadingDatabase ? "Loading SQLite…" : "Run"}</Button>
+      <Button type="button" onClick={run} disabled={disabled || running || !value.trim() || (dbType === "sql" && loadingDatabase)} className="rounded-full bg-black text-white hover:bg-zinc-800">{running ? "Running…" : loadingDatabase ? "Loading SQLite…" : "Run"}</Button>
       {databaseError && <pre className="whitespace-pre-wrap rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{databaseError}</pre>}
       {error && <pre className="whitespace-pre-wrap rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</pre>}
       {!error && !results.length && <p className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-3 text-sm text-[#78716C]">No rows returned.</p>}

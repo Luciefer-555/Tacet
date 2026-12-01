@@ -352,6 +352,59 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'shared-sql-challenge-submitted');
   });
 
+  test('closed SQL share challenge refuses submission', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemId = new mongoose.Types.ObjectId();
+    const mentor = await testConnection.collection('users').findOne({ profileId: e2eProfiles.mentor });
+    assert.ok(mentor, 'the seeded mentor must own the scheduled SQL challenge');
+    const shareCode = 'E2ECSX22';
+    await testConnection.collection('dbproblems').insertOne({
+      _id: problemId,
+      title: 'E2E Closed SQL Challenge',
+      description: 'This SQL challenge has already closed.',
+      difficulty: 'Easy',
+      dbType: 'sql',
+      schemaDefinition: 'CREATE TABLE users (id INT); INSERT INTO users VALUES (1);',
+      referenceQuery: 'SELECT id FROM users;',
+      expectedResult: [{ id: 1 }],
+      resultComparisonMode: 'unordered',
+      status: 'open',
+      postedBy: mentor._id,
+      postedByRole: 'mentor',
+      problemType: 'class_assignment',
+      collegeId: 'E2E_TEST_COLLEGE',
+      shareCode,
+      closesAt: new Date(Date.now() - 5 * 60 * 1000),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    try {
+      await page.goto(`/challenge/${shareCode}`);
+      await loginThroughForm(page, e2eProfiles.student, false);
+      await expect(page).toHaveURL(new RegExp(`/challenge/${shareCode}`));
+      await expect(page.getByRole('heading', { name: 'E2E Closed SQL Challenge', exact: true })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'This challenge closed' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+
+      const submitResponsePromise = page.waitForResponse((response) =>
+        response.url().endsWith('/api/db-submissions/create') && response.request().method() === 'POST',
+      );
+      await page.evaluate(async (id) => fetch('/api/db-submissions/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ problemId: id, query: 'SELECT 1;' }),
+      }), problemId.toString());
+      const submitResponse = await submitResponsePromise;
+      expect(submitResponse.status()).toBe(403);
+      expect((await submitResponse.json()).code).toBe('CHALLENGE_CLOSED');
+      expect(await testConnection.collection('dbsubmissions').countDocuments({ problemId })).toBe(0);
+    } finally {
+      await testConnection.collection('dbproblems').deleteOne({ _id: problemId });
+    }
+  });
+
   test('student opens a shared Mongo challenge, unlocks it, submits a query and sees the result', async ({ page }) => {
     await page.goto(`/challenge/${e2eIds.mentorMongoChallengeShareCode}`);
     await loginThroughForm(page, e2eProfiles.studentRateLimit, false);

@@ -12,6 +12,10 @@ export type DbChallenge = {
   difficulty: string
   dbType: "sql" | "mongodb"
   schemaDefinition: string
+  locked?: boolean
+  opensAt?: string | null
+  closesAt?: string | null
+  closed?: boolean
 }
 
 type Status = { kind: "success" | "warning" | "error"; message: string } | null
@@ -53,6 +57,19 @@ export function DbChallengeView({ problem, preview }: { problem: DbChallenge; pr
     ? "border-emerald-200 bg-emerald-50 text-emerald-800"
     : status?.kind === "warning" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-red-200 bg-red-50 text-red-800"
 
+  if (problem.locked) return <main className="min-h-screen bg-[#FAF7F2] text-[#1A1A1A]">
+    <header className="flex h-14 items-center justify-between border-b border-[#E8E2D9] bg-white px-5">
+      <a className="font-bold tracking-wide text-[#3F3FF3]" href="/problem-statements">TACET / CHALLENGE</a>
+      <span className="text-xs text-[#78716C]">{problem.dbType === "sql" ? "SQL" : "MongoDB"} · {problem.difficulty}</span>
+    </header>
+    <div className="mx-auto max-w-5xl space-y-3 px-5 py-8">
+      <h1 className="font-serif text-3xl font-bold italic">{problem.title}</h1>
+      <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        This challenge has not opened yet{problem.opensAt ? `; it opens at ${new Date(problem.opensAt).toLocaleString()}` : ""}.
+      </p>
+    </div>
+  </main>
+
   return <main className="min-h-screen bg-[#FAF7F2] text-[#1A1A1A]">
     <header className="flex h-14 items-center justify-between border-b border-[#E8E2D9] bg-white px-5">
       <a className="font-bold tracking-wide text-[#3F3FF3]" href="/problem-statements">TACET / CHALLENGE</a>
@@ -61,6 +78,7 @@ export function DbChallengeView({ problem, preview }: { problem: DbChallenge; pr
     {preview && <aside role="status" aria-label="Student challenge preview" className="border-b border-indigo-200 bg-indigo-50 px-5 py-2 text-sm text-indigo-900">
       <span className="font-semibold">Preview as student.</span> Read-only; students write and submit their query here after opening the link.
     </aside>}
+    {problem.closed && !preview && <p role="status" className="border-b border-amber-500/40 bg-amber-50 px-5 py-2 text-sm text-amber-900">This challenge closed{problem.closesAt ? ` at ${new Date(problem.closesAt).toLocaleString()}` : ""}. Run and Submit are no longer available.</p>}
     <div className="mx-auto max-w-5xl space-y-6 px-5 py-8">
       <section>
         <h1 className="font-serif text-3xl font-bold italic">{problem.title}</h1>
@@ -69,9 +87,9 @@ export function DbChallengeView({ problem, preview }: { problem: DbChallenge; pr
       {preview
         ? <pre className="overflow-auto rounded-xl border border-[#E8E2D9] bg-white p-3 text-xs">{problem.schemaDefinition}</pre>
         : <>
-          <DbProblemEditor dbType={problem.dbType} schemaDefinition={problem.schemaDefinition} problemId={problem._id} value={query} onChange={setQuery} />
+          <DbProblemEditor dbType={problem.dbType} schemaDefinition={problem.schemaDefinition} problemId={problem._id} value={query} onChange={setQuery} disabled={problem.closed} />
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" onClick={() => void submit()} disabled={busy || !query.trim()} className="rounded-full bg-[#3F3FF3] text-white hover:bg-indigo-700">{busy ? "Submitting…" : "Submit"}</Button>
+            <Button type="button" onClick={() => void submit()} disabled={busy || !query.trim() || problem.closed} className="rounded-full bg-[#3F3FF3] text-white hover:bg-indigo-700">{busy ? "Submitting…" : "Submit"}</Button>
             <p className="text-xs text-[#78716C]">You can submit once. Run previews your query first.</p>
           </div>
           {status && <p role="status" className={`rounded-xl border p-3 text-sm ${statusClass}`}>{status.message}</p>}
