@@ -846,7 +846,7 @@ async function run() {
       await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
     });
 
-    await probe('revoking a code cuts off prior unlock access while class membership remains valid', async () => {
+    await probe('revoking a code cuts off prior unlock access even for class members', async () => {
       const classId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { classId } });
       await seedConnection.db.collection('classmemberships').insertOne({
@@ -868,7 +868,8 @@ async function run() {
       await generic404(await jsonRequest('/api/submissions/create', { problemId: sharedChallengeId, content: 'print(1)', code: 'print(1)', language: 'python' }, { cookie: revokedStudent.cookie }));
       await generic404(await jsonRequest('/api/test-sessions/draft', { problemId: sharedChallengeId, draftCode: 'print(1)', language: 'python' }, { method: 'PATCH', cookie: revokedStudent.cookie }));
       const classMember = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}`, { headers: { Cookie: student.cookie } });
-      assert.equal(classMember.status, 200);
+      assert.equal(classMember.status, 404);
+      assert.deepEqual(await classMember.json(), { success: false, error: 'Problem not found.' });
     });
 
     await probe('former class membership alone does not unlock a mentor challenge', async () => {
@@ -992,6 +993,8 @@ async function run() {
 
     await probe('disabled languages are rejected by run and submit', async () => {
       await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
+      const unlock = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });
+      assert.equal(unlock.status, 200, 'student must explicitly open the current share link before running');
       const run = await jsonRequest('/api/submissions/run', { problemId: sharedChallengeId, code: 'print(1)', language: 'java' }, { cookie: student.cookie });
       assert.equal(run.status, 400);
       assert.equal((await run.json()).code, 'LANGUAGE_NOT_ENABLED');

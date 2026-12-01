@@ -19,11 +19,11 @@ export function challengeViewerMode(facts: { student: boolean; owner: boolean })
   return null;
 }
 
-// Class access is independent of sharing. Share unlocks are invalidated on revocation
-// (and when a new code replaces the one that granted access); expiry affects new unlocks only.
+// Share unlocks are invalidated on revocation (and when a new code replaces the
+// granting code); expiry affects new unlocks only.
 export function canAccessProblem(facts: ChallengeAccessFacts): boolean {
   if (facts.visibility === 'open') return true;
-  if (facts.owner || facts.classMember) return true;
+  if (facts.owner) return true;
   if (!facts.unlocked || facts.revoked) return false;
   if (facts.unlockedShareCode && facts.shareCode && facts.unlockedShareCode !== facts.shareCode) return false;
   return true;

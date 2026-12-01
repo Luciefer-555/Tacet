@@ -1,7 +1,7 @@
-import ClassMembership from '@/models/classMembership';
+import ProblemUnlock from '@/models/problemUnlock';
 
 export async function getStudentProblemScope(studentId: string, collegeId?: string, emailVerified?: boolean) {
-  const classIds = await ClassMembership.find({ studentId, status: 'approved' }).distinct('classId');
+  const unlocks = await ProblemUnlock.find({ userId: studentId }).select('problemId shareCode').lean() as Array<{ problemId: unknown; shareCode?: string }>;
   const verified = emailVerified === true;
   const scopes: Record<string, unknown>[] = [];
   // Open (public practice) problems are visible only to verified students
@@ -29,13 +29,14 @@ export async function getStudentProblemScope(studentId: string, collegeId?: stri
     ],
   });
 
-  if (collegeId) {
-    scopes.push({
-      problemType: 'class_assignment',
-      collegeId,
-      classId: { $in: classIds },
-    });
-  }
+  const currentShareUnlocks = unlocks.filter((unlock) => unlock.shareCode).map((unlock) => ({
+    _id: unlock.problemId,
+    shareCode: unlock.shareCode,
+    postedByRole: 'mentor',
+    ...(collegeId ? { collegeId } : { _id: { $exists: false } }),
+    shareRevokedAt: null,
+  }));
+  if (currentShareUnlocks.length) scopes.push(...currentShareUnlocks);
 
   return {
     $or: scopes,

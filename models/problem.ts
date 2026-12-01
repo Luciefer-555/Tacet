@@ -33,7 +33,7 @@ export interface ProblemDocument extends Document {
   testsVersion?: number;
   opensAt?: Date;
   closesAt?: Date | null;
-  problemType: 'company' | 'class_assignment';
+  problemType: 'company' | 'class_assignment' | 'mentor_challenge';
   problemFormat: 'open_ended' | 'coding';
   gradingMode?: 'stdin_stdout' | 'function_signature';
   functionName?: string;
@@ -106,7 +106,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     closesAt: { type: Date, default: null },
     problemType: {
       type: String,
-      enum: ['company', 'class_assignment'],
+      enum: ['company', 'class_assignment', 'mentor_challenge'],
       default: 'company',
       index: true,
     },

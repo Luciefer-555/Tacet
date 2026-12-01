@@ -151,7 +151,7 @@ export async function POST(req: Request) {
       companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
       collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
-      problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
+      problemType: session.role === 'mentor' ? 'mentor_challenge' : 'company',
       problemFormat: isCoding ? 'coding' : 'open_ended',
       language: isCoding ? (body.language ?? 'python') : undefined,
       testCases: isCoding ? (aiResult.testCases ?? []) : [],

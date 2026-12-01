@@ -2340,7 +2340,7 @@ function MyProblemsList({
 
               <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
                 {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => setEditPanelId(editPanelId === prob.id ? null : prob.id)} className="text-xs">{editPanelId === prob.id ? "Close Edit" : "Edit"}</Button>}
-                {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
+                {(isMentor || prob.format === "coding") && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
                 <Button
                   size="sm"
                   onClick={() => onSelectProblem(prob.id, Boolean(prob.isDbProblem))}

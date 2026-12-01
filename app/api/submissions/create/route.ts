@@ -35,7 +35,7 @@ import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
-import { checkClassMembership } from '@/lib/accessUtils';
+import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 
@@ -210,7 +210,7 @@ export async function POST(req: Request) {
 
     // Access first for every format, so an inaccessible problem's status (open,
     // closed) is never revealed. Coding challenges use the share-code rule; other
-    // formats use college targeting and class membership.
+    // formats use company/college targeting or a mentor share unlock.
     const isCodingProblem = (problem as any).problemFormat === 'coding';
     const allowed = isCodingProblem
       ? await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)
@@ -218,6 +218,7 @@ export async function POST(req: Request) {
           { userId: session.userId, role: 'student', collegeId: session.collegeId, emailVerified: session.emailVerified },
           toAccessProblem(problem as any),
           checkClassMembership,
+          checkShareUnlock,
         )).allowed;
     if (!allowed) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });

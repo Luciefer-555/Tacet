@@ -42,9 +42,9 @@ test('revoked links and unlocks from a replaced code are denied', async () => {
   assert.equal((await canSubmitToProblem(student, classlessMentorChallenge({ shareCode: 'NEWCQDE2' }), noMembership, unlockWith('ABCDEFGH'))).allowed, false);
 });
 
-test('approved class membership grants access without a code', async () => {
+test('approved class membership does not grant access without a code', async () => {
   const problem = classlessMentorChallenge({ classId: new Types.ObjectId().toString() });
-  assert.equal((await canSubmitToProblem(student, problem, member, noUnlock)).allowed, true);
+  assert.equal((await canSubmitToProblem(student, problem, member, noUnlock)).allowed, false);
   const denied = await canSubmitToProblem(student, problem, noMembership, noUnlock);
   assert.equal(denied.allowed, false);
   assert.equal(denied.status, 404);
@@ -70,7 +70,7 @@ test('owner scope: mentors see only problems they posted in their college; hirin
   assert.equal(ownedProblemFilter({ userId: studentId, role: 'student', collegeId: 'COLLEGE_A' }), null);
 });
 
-test('database problems: college targeting and class membership, no share code needed', async () => {
+test('database problems: company targeting remains; mentor challenges require share code', async () => {
   const { canUseWithoutShareCode, toAccessProblem } = await import('../lib/access.ts');
   const company = toAccessProblem({ _id: '507f1f77bcf86cd799439014', problemType: 'company', companyId: 'COMP', collegeIds: ['COLLEGE_A'], postedBy: mentorId, postedByRole: 'hiring_manager' });
   assert.equal((await canUseWithoutShareCode(student, company, noMembership)).allowed, true, 'targeted college, no unlock needed');
@@ -78,7 +78,7 @@ test('database problems: college targeting and class membership, no share code n
   assert.equal((await canUseWithoutShareCode(student, otherCollege, noMembership)).status, 404);
   const classProblem = toAccessProblem({ _id: '507f1f77bcf86cd799439016', problemType: 'class_assignment', collegeId: 'COLLEGE_A', classId: '507f1f77bcf86cd799439017', postedBy: mentorId, postedByRole: 'mentor' });
   assert.equal((await canUseWithoutShareCode(student, classProblem, noMembership)).allowed, false, 'class problems need approved membership');
-  assert.equal((await canUseWithoutShareCode(student, classProblem, member)).allowed, true);
+  assert.equal((await canUseWithoutShareCode(student, classProblem, member)).allowed, false);
 });
 
 test('mentor database challenges open by share code; hiring-manager database problems keep college targeting', async () => {
@@ -90,7 +90,7 @@ test('mentor database challenges open by share code; hiring-manager database pro
   assert.equal((await canUseDbProblem(student, mentorDb, noMembership, unlockWith('ABCDEFGH'))).allowed, true);
   assert.equal((await canUseDbProblem(student, mentorDb, noMembership, unlockWith('OLDCODE2'))).allowed, false, 'unlock from a replaced code');
   assert.equal((await canUseDbProblem(student, { ...mentorDb, shareRevokedAt: new Date() }, noMembership, unlockWith('ABCDEFGH'))).allowed, false, 'revoked');
-  assert.equal((await canUseDbProblem(student, { ...mentorDb, classId: '507f1f77bcf86cd799439017' }, member, noUnlock)).allowed, true, 'class members keep access');
+  assert.equal((await canUseDbProblem(student, { ...mentorDb, classId: '507f1f77bcf86cd799439017' }, member, noUnlock)).allowed, false, 'class membership alone does not grant access');
   assert.equal((await canUseDbProblem({ ...student, collegeId: 'COLLEGE_B' }, mentorDb, noMembership, unlockWith('ABCDEFGH'))).allowed, false, 'other college');
   const owner = { userId: mentorId, role: 'mentor', collegeId: 'COLLEGE_A' };
   assert.equal((await canUseDbProblem(owner, mentorDb, noMembership, noUnlock)).allowed, true, 'owner keeps access');

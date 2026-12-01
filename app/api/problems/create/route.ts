@@ -205,7 +205,7 @@ export async function POST(req: Request) {
       referenceLanguage: verifiedReference?.referenceLanguage,
       opensAt: scheduleResult.data.opensAt ? new Date(scheduleResult.data.opensAt) : undefined,
       closesAt: scheduleResult.data.closesAt ? new Date(scheduleResult.data.closesAt) : undefined,
-      problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
+      problemType: session.role === 'mentor' ? 'mentor_challenge' : 'company',
       postedBy: session.userId,
       postedByRole: session.role,
       createdAt: new Date(),

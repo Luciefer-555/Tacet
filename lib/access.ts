@@ -22,7 +22,7 @@ export interface AccessUser {
 /** Minimal problem shape for access decisions */
 export interface AccessProblem {
   _id: string;
-  problemType?: 'company' | 'class_assignment';
+  problemType?: 'company' | 'class_assignment' | 'mentor_challenge';
   visibility?: 'open' | 'restricted';
   companyId?: string;
   collegeId?: string;
@@ -86,7 +86,7 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
   }
 
   // Class assignment problems - CHECK FIRST before company problems
-  if (problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') {
+  if (problem.problemType === 'class_assignment' || problem.problemType === 'mentor_challenge' || problem.postedByRole === 'mentor') {
     // Mentor: must match collegeId and be the poster
     if (user.role === 'mentor') {
       if (!user.collegeId || problem.collegeId?.toString() !== user.collegeId) {
@@ -103,9 +103,7 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
       if (!user.collegeId || problem.collegeId?.toString() !== user.collegeId) {
         return { allowed: false, status: 404, reason: 'student_college_mismatch' };
       }
-      // Class membership check would be done at route level with ClassMembership model
-      // Here we just check college match; route will verify ClassMembership
-      return { allowed: true };
+      return { allowed: false, status: 404, reason: 'share_unlock_required' };
     }
 
     // Hiring manager: no access to class assignments
@@ -219,18 +217,14 @@ export async function canSubmitToProblem(
     return { allowed: false, status: 404, reason: 'student_college_mismatch' };
   }
 
-  const [classMember, unlock] = await Promise.all([
-    problem.classId ? checkClassMembership(problem.classId, studentId) : Promise.resolve(false),
-    checkShareUnlock(studentId, problem._id),
-  ]);
+  const unlock = await checkShareUnlock(studentId, problem._id);
   const allowed = canAccessProblem({
-    classMember,
     unlocked: unlock.unlocked,
     unlockedShareCode: unlock.shareCode,
     shareCode: problem.shareCode,
     revoked: Boolean(problem.shareRevokedAt) || Boolean(unlock.revoked),
   });
-  return allowed ? { allowed: true } : { allowed: false, status: 404, reason: 'no_class_membership_or_valid_unlock' };
+  return allowed ? { allowed: true } : { allowed: false, status: 404, reason: 'no_valid_share_unlock' };
 }
 
 /**
@@ -310,13 +304,13 @@ export async function canUseWithoutShareCode(
   user: AccessUser,
   problem: AccessProblem,
   checkClassMembership: (classId: Types.ObjectId | string, studentId: string) => Promise<boolean>,
+  checkShareUnlock?: (userId: string, problemId: Types.ObjectId | string) => Promise<{ unlocked: boolean; shareCode?: string; revoked?: boolean }>,
 ): Promise<AccessResult> {
+  if (user.role === 'student' && problem.postedByRole === 'mentor') {
+    return canSubmitToProblem(user, problem, checkClassMembership, checkShareUnlock ?? (async () => ({ unlocked: false })));
+  }
   const view = canViewProblem(user, problem);
   if (!view.allowed) return view;
-  if (user.role === 'student' && problem.classId &&
-      !await checkClassMembership(problem.classId, user.userId.toString())) {
-    return { allowed: false, status: 404, reason: 'not_class_member' };
-  }
   return { allowed: true };
 }
 
@@ -336,5 +330,5 @@ export async function canUseDbProblem(
   if (user.role === 'student' && problem.postedByRole === 'mentor') {
     return canSubmitToProblem(user, problem, checkClassMembership, checkShareUnlock);
   }
-  return canUseWithoutShareCode(user, problem, checkClassMembership);
+  return canUseWithoutShareCode(user, problem, checkClassMembership, checkShareUnlock);
 }

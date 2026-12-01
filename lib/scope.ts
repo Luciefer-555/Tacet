@@ -39,19 +39,19 @@ export function problemsVisibleTo(user: AccessUser): ScopeFilter {
     return { filter: { companyId: user.companyId }, reason: 'hm_company_scope' };
   }
 
-  // Mentor: only their college's class assignments they posted
+  // Mentor: only challenges they posted in their college
   if (user.role === 'mentor') {
     if (!user.collegeId) {
       return { filter: { _id: { $exists: false } }, reason: 'mentor_no_college' };
     }
     return {
       filter: {
-        problemType: 'class_assignment',
+        problemType: { $in: ['class_assignment', 'mentor_challenge'] },
         collegeId: new Types.ObjectId(user.collegeId),
         postedBy: new Types.ObjectId(user.userId),
         postedByRole: 'mentor',
       },
-      reason: 'mentor_own_class_assignments',
+      reason: 'mentor_own_challenges',
     };
   }
 
@@ -83,18 +83,6 @@ export function problemsVisibleTo(user: AccessUser): ScopeFilter {
         },
       ],
     });
-
-    // Class assignments for colleges the student is enrolled in
-    // Note: class membership check requires ClassMembership lookup, so we
-    // can't fully express this in a pure MongoDB filter without a subquery.
-    // The route will need to do a ClassMembership lookup and add classId filter.
-    if (user.collegeId) {
-      scopes.push({
-        problemType: 'class_assignment',
-        collegeId: user.collegeId,
-        // classId will be added by route after ClassMembership lookup
-      });
-    }
 
     if (scopes.length === 0) {
       return { filter: { _id: { $exists: false } }, reason: 'student_no_scope' };

@@ -170,7 +170,7 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'class-request-approved');
   });
 
-  test('@smoke student opens the mentor problem by ID, runs and submits a solution', async ({ page }) => {
+  test('@smoke class membership alone cannot open mentor problem by ID, but its share code can', async ({ page }) => {
     await loginThroughForm(page);
     await ensureStudentHasApprovedClass(page);
 
@@ -179,9 +179,22 @@ test.describe('student journeys', () => {
     await shot(page, 'student', 'problem-statements-arrival');
 
     const problemIdInput = page.locator('#problemId');
+    const deniedProblemResponse = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/problems/${e2eIds.mentorProblem}`) && response.request().method() === 'GET',
+    );
     await problemIdInput.fill(e2eIds.mentorProblem);
+    expect((await deniedProblemResponse).status()).toBe(404);
+    await expect(page.getByText('Coding problem — PYTHON', { exact: true })).toHaveCount(0);
+    await shot(page, 'student', 'mentor-problem-id-denied-with-class-membership');
+
+    // The share-code lookup creates the explicit unlock required for a restricted mentor challenge.
+    await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+    await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
+    await shot(page, 'student', 'mentor-problem-opened-by-share-code');
+    await page.goto('/problem-statements');
+    await page.locator('#problemId').fill(e2eIds.mentorProblem);
     await expect(page.getByText('Coding problem — PYTHON', { exact: true })).toBeVisible();
-    await shot(page, 'student', 'mentor-problem-open-by-id');
+    await shot(page, 'student', 'unlocked-mentor-problem-opened-by-id');
 
     // CodeMirror's app markup has no accessible name; use its single contenteditable editor.
     const codeEditor = page.locator('.cm-content[contenteditable="true"]');
@@ -220,7 +233,8 @@ test.describe('student journeys', () => {
     await expect(mySubmissions.getByText('E2E Add Two Numbers', { exact: true })).toBeVisible();
     await shot(page, 'student', 'submission-visible-under-my-submissions');
 
-    await problemIdInput.fill(e2eIds.publicDatabaseProblem);
+    await page.goto('/problem-statements');
+    await page.locator('#problemId').fill(e2eIds.publicDatabaseProblem);
     await expect(page.getByText(/Database Query —/)).toBeVisible();
     await shot(page, 'student', 'seeded-public-database-problem-open');
   });

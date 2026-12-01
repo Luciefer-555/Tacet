@@ -5,9 +5,9 @@ import Problem from '@/models/problem';
 import DbProblem from '@/models/dbProblem';
 import Submission from '@/models/submission';
 import DbSubmission from '@/models/dbSubmission';
+import Class from '@/models/class';
 import { requireAuth, AuthError } from '@/lib/auth';
 import Company from '@/models/company';
-import Class from '@/models/class';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 
 export const runtime = 'nodejs';

@@ -24,9 +24,15 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const { code: raw } = await context.params;
   const code = raw.trim().toUpperCase();
   if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) return challengeUnavailableResponse();
-  // A code names a coding challenge or a mentor SQL/Mongo challenge (codes are unique across both).
-  const coding = await Problem.findOne({ shareCode: code, problemFormat: 'coding', status: 'open' }).lean() as any;
-  const problem = coding ?? await findDbChallengeByCode(code) as any;
+  // A code names a mentor challenge in either collection, or a hiring-manager
+  // coding challenge. Codes are unique across the two problem collections.
+  const standard = await Problem.findOne({
+    shareCode: code,
+    status: 'open',
+    $or: [{ problemFormat: 'coding' }, { postedByRole: 'mentor' }],
+  }).lean() as any;
+  const database = standard ? null : await findDbChallengeByCode(code) as any;
+  const problem = standard ?? database;
   const now = new Date();
   if (!problem) return challengeUnavailableResponse();
   const owner = Types.ObjectId.isValid(session.userId) &&
@@ -63,7 +69,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
       if (err?.code !== 11000) throw err;
     }
   }
-  if (!coding) {
+  if (database) {
     // Database challenge: statement and schema only; the reference query and expected result never leave the server.
     const schedule = scheduleState(problem);
     const locked = viewerMode === 'student' && schedule === 'not_open';
@@ -71,6 +77,15 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
       _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description, difficulty: problem.difficulty,
       problemFormat: problem.dbType, dbType: problem.dbType, schemaDefinition: locked ? '' : problem.schemaDefinition,
       locked, opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null, closed: schedule === 'closed', visibility: 'restricted',
+    }, ...(viewerMode === 'owner-preview' ? { preview: { mode: 'owner', revoked, expired } } : {}) });
+  }
+  if (problem.problemFormat !== 'coding') {
+    const schedule = scheduleState(problem);
+    return NextResponse.json({ success: true, problem: {
+      _id: String(problem._id), title: problem.title, description: problem.description,
+      difficulty: problem.difficulty, problemFormat: 'open_ended',
+      opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null,
+      closed: schedule === 'closed', visibility: 'restricted',
     }, ...(viewerMode === 'owner-preview' ? { preview: { mode: 'owner', revoked, expired } } : {}) });
   }
   const enabledLanguages = enabledLanguagesFor(problem);

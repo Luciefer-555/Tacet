@@ -145,7 +145,7 @@ export async function POST(req: Request) {
     status: 'open',
     postedBy: session.userId,
     postedByRole: session.role,
-    problemType: session.role === 'mentor' ? 'class_assignment' : problemType,
+    problemType: session.role === 'mentor' ? 'mentor_challenge' : problemType,
     companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
     collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
     collegeId: session.role === 'mentor' ? session.collegeId : null,

@@ -16,6 +16,7 @@ import { DbChallengeView, type DbChallenge } from "@/components/db-challenge-vie
 
 type Problem = {
   _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null; closesAt?: string | null; closed?: boolean
+  problemFormat?: 'coding' | 'open_ended'
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
   // Set for a mentor SQL/Mongo challenge, which has no languages or test cases.
@@ -71,6 +72,8 @@ export default function ChallengePage() {
   const [submissions, setSubmissions] = useState<any[]>([])
   const [mobileView, setMobileView] = useState<"problem" | "editor">("problem")
   const [fullscreen, setFullscreen] = useState(false)
+  const [writtenResponse, setWrittenResponse] = useState("")
+  const [writtenResult, setWrittenResult] = useState("")
   const [isDesktopLayout, setIsDesktopLayout] = useState(false)
   const fullscreenShellRef = useRef<HTMLDivElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
@@ -158,6 +161,22 @@ export default function ChallengePage() {
     finally { setBusy(false) }
   }
 
+  async function submitWrittenResponse() {
+    if (!problem || preview || !writtenResponse.trim()) return
+    setBusy(true); setMessage(""); setWrittenResult("")
+    try {
+      const response = await fetch("/api/submissions/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ problemId: problem._id, content: writtenResponse }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Submission failed.")
+      setWrittenResult("Submission received. Your response will appear in your submissions.")
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Submission failed.") }
+    finally { setBusy(false) }
+  }
+
   const sampleCases = useMemo(() => problem?.gradingMode === "function_signature" ? (problem?.functionTestCases ?? []) : (problem?.testCases ?? []), [problem])
 
   // The timer's interval depends on this callback, so keep its identity stable.
@@ -173,6 +192,25 @@ export default function ChallengePage() {
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
   if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || CHALLENGE_UNAVAILABLE_MESSAGE}</p></main>
   if (problem.dbType) return <DbChallengeView problem={problem as unknown as DbChallenge} preview={Boolean(preview)} />
+  if (problem.problemFormat === "open_ended") return <main className="min-h-screen bg-zinc-950 text-zinc-100">
+    <header className="flex h-14 items-center justify-between border-b border-zinc-800 px-5">
+      <a className="font-bold tracking-wide text-indigo-400" href="/problem-statements">TACET / CHALLENGE</a>
+      <span className="truncate px-3 text-sm font-medium">{problem.title}</span>
+      <span className="text-xs text-zinc-400">{problem.difficulty}</span>
+    </header>
+    {preview && <aside role="status" aria-label="Student challenge preview" className="flex min-h-12 flex-wrap items-center gap-2 border-b border-indigo-500/40 bg-indigo-950/70 px-5 py-2 text-sm text-indigo-100"><span className="font-semibold">Preview as student</span><span>{preview.revoked ? "This link is revoked for students." : preview.expired ? "This link is expired for students." : "Read-only preview; students see this challenge after opening the link."}</span><a className="ml-auto underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300" href={`/problem-statements#problem-${problem._id}`}>Back to problem</a></aside>}
+    <section className="mx-auto max-w-4xl space-y-6 p-6 sm:p-10">
+      <h1 className="text-3xl font-semibold">{problem.title}</h1>
+      <MarkdownDescription text={problem.description} />
+      {problem.closed && !preview && <p role="status" className="rounded border border-amber-500/40 bg-amber-950/50 p-3 text-amber-100">This challenge is closed. Submissions are no longer available.</p>}
+      {!preview && <>
+        <label className="block space-y-2 text-sm font-medium" htmlFor="written-challenge-response">Your response<textarea id="written-challenge-response" value={writtenResponse} onChange={(event) => setWrittenResponse(event.target.value)} className="min-h-56 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-4 text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" /></label>
+        <button type="button" disabled={busy || problem.closed || !writtenResponse.trim()} onClick={() => void submitWrittenResponse()} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Submitting…" : "Submit response"}</button>
+        {message && <p role="alert" className="text-sm text-red-300">{message}</p>}
+        {writtenResult && <p role="status" className="text-sm text-emerald-300">{writtenResult}</p>}
+      </>}
+    </section>
+  </main>
   if (problem.locked && problem.timeLimit) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200">
     <h1 className="text-2xl font-bold">{problem.title}</h1>
     <p className="mt-2 text-sm text-zinc-400">

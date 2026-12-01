@@ -22,11 +22,11 @@ test('canOpenShareCode allows open problems unconditionally', () => {
   assert.equal(allowed, true, 'Open problem ignores audience restriction or share expiry');
 });
 
-test('canAccessProblem denies restricted problem if not unlocked or member', () => {
+test('canAccessProblem denies restricted problem without an unlock, regardless of membership', () => {
   const allowed = canAccessProblem({
     visibility: 'restricted',
     unlocked: false,
-    classMember: false,
+    classMember: true,
     owner: false,
   });
   assert.equal(allowed, false, 'Restricted problem without unlock or membership must be denied');

@@ -5,9 +5,9 @@ import ProblemUnlock from '@/models/problemUnlock';
 import { generateShareCode } from '@/lib/shareCode';
 
 /**
- * Share codes for challenges a student opens at /challenge/<code>: coding challenges
- * (mentor or hiring manager) and mentor SQL/Mongo challenges. Hiring-manager database
- * problems keep college targeting and are never shareable.
+ * Share codes for challenges a student opens at /challenge/<code>: mentor challenges
+ * in any standard format, hiring-manager coding challenges, and mentor SQL/Mongo.
+ * Hiring-manager database problems keep college targeting and are never shareable.
  *
  * A code is unique across both collections, so one code always names one challenge.
  */
@@ -29,9 +29,12 @@ const GENERATION_TRIES = 8;
 export async function findOwnedShareTarget(id: string, session: { userId: string; role: string }): Promise<ShareTarget | null> {
   if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(session.userId)) return null;
   const owner = { _id: id, postedBy: new Types.ObjectId(session.userId), postedByRole: session.role };
-  const coding = await Problem.findOne({ ...owner, problemFormat: 'coding' });
-  if (coding) return { model: Problem, doc: coding };
-  if (session.role !== 'mentor') return null;
+  if (session.role === 'hiring_manager') {
+    const coding = await Problem.findOne({ ...owner, problemFormat: 'coding' });
+    return coding ? { model: Problem, doc: coding } : null;
+  }
+  const mentorProblem = await Problem.findOne(owner);
+  if (mentorProblem) return { model: Problem, doc: mentorProblem };
   const database = await DbProblem.findOne(owner);
   return database ? { model: DbProblem, doc: database } : null;
 }

@@ -13,7 +13,7 @@ export interface IDbProblem {
   status: 'open' | 'closed';
   postedBy: mongoose.Types.ObjectId;
   postedByRole: 'hiring_manager' | 'mentor';
-  problemType: 'company' | 'class_assignment';
+  problemType: 'company' | 'class_assignment' | 'mentor_challenge';
   companyId?: string;
   collegeIds?: string[];
   collegeId?: string;
@@ -85,7 +85,7 @@ const DbProblemSchema = new Schema<IDbProblem>(
     },
     problemType: {
       type: String,
-      enum: ['company', 'class_assignment'],
+      enum: ['company', 'class_assignment', 'mentor_challenge'],
       default: 'company',
       index: true,
     },

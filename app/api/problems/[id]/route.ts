@@ -47,7 +47,7 @@ export async function GET(
     const problem = await Problem.findOne({ _id: id, ...scope }).lean();
     const unlockedProblem = session.role === 'student' ? await Problem.findById(id).lean() : null;
     const p = (problem ?? (unlockedProblem && (unlockedProblem.visibility === 'open' || await studentCanAccessProblem(unlockedProblem, session.userId, session.collegeId, session.emailVerified)) ? unlockedProblem : null)) as any;
-    if (!p || (session.role === 'student' && p.problemFormat === 'coding' && p.visibility !== 'open' && !await studentCanAccessProblem(p, session.userId, session.collegeId, session.emailVerified))) {
+    if (!p || (session.role === 'student' && p.postedByRole === 'mentor' && p.visibility !== 'open' && !await studentCanAccessProblem(p, session.userId, session.collegeId, session.emailVerified))) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 

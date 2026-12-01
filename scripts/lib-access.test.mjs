@@ -170,7 +170,7 @@ test('canViewProblem - mentor cannot see company problem', () => {
   assert.equal(result.reason, 'mentor_no_company_access');
 });
 
-test('canViewProblem - student sees class assignment in their college', () => {
+test('canViewProblem - student cannot use class assignment by membership or college alone', () => {
   const user = mockUser({ collegeId: 'COLLEGE_A' });
   const problem = mockProblem({
     problemType: 'class_assignment',
@@ -179,7 +179,8 @@ test('canViewProblem - student sees class assignment in their college', () => {
     visibility: 'restricted',
   });
   const result = canViewProblem(user, problem);
-  assert.equal(result.allowed, true);
+  assert.equal(result.allowed, false);
+  assert.equal(result.status, 404);
 });
 
 test('canViewProblem - student cannot see class assignment from other college', () => {
