@@ -5,7 +5,7 @@ async function testSandFlea() {
   console.log("Testing Sand Flea extraction pipeline...");
   const startTime = Date.now();
 
-  const filePath = path.resolve(__dirname, '../test-ocr-text.png');
+  const filePath = path.resolve(__dirname, 'fixtures/test-ocr-text.png');
   const fileBytes = fs.readFileSync(filePath);
   
   // Create a Blob/File for FormData

@@ -67,7 +67,7 @@ async function runTest() {
 
   // Test 1: Multipart file upload
   console.log('\\n--- Test 1: Multipart file upload ---');
-  const filePath = path.resolve(__dirname, '../test-ocr-text.png');
+  const filePath = path.resolve(__dirname, 'fixtures/test-ocr-text.png');
   const fileBytes = fs.readFileSync(filePath);
   
   const formData = new FormData();
