@@ -871,6 +871,40 @@ async function run() {
       assert.equal(classMember.status, 200);
     });
 
+    await probe('former class membership alone does not unlock a mentor challenge', async () => {
+      const classId = new mongoose.Types.ObjectId();
+      const problemId = await insertCodingChallenge({
+        postedBy: mentorId,
+        postedByRole: 'mentor',
+        collegeId: 'COLLEGE_TEST',
+        shareCode: 'MEMBER02',
+        classId,
+      });
+      await seedConnection.db.collection('classmemberships').insertOne({
+        classId,
+        studentId: new mongoose.Types.ObjectId(student.me.userId),
+        status: 'approved',
+        requestedAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      assert.equal(await seedConnection.db.collection('problemunlocks').countDocuments({
+        problemId: new mongoose.Types.ObjectId(problemId),
+        userId: new mongoose.Types.ObjectId(student.me.userId),
+      }), 0);
+
+      const headers = { Cookie: student.cookie };
+      const detail = await fetch(`${apiOrigin}/api/problems/${problemId}`, { headers });
+      assert.equal(detail.status, 404, 'approved membership without a share unlock must not reveal the challenge');
+      assert.deepEqual(await detail.json(), { success: false, error: 'Problem not found.' });
+      const run = await jsonRequest('/api/submissions/run', { problemId, code: 'print(1)', language: 'python' }, { cookie: student.cookie });
+      assert.equal(run.status, 404, 'approved membership without a share unlock must not allow Run');
+      assert.deepEqual(await run.json(), { success: false, error: 'Problem not found.' });
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: 'print(1)', content: 'print(1)', language: 'python' }, { cookie: student.cookie });
+      assert.equal(submit.status, 404, 'approved membership without a share unlock must not allow Submit');
+      assert.deepEqual(await submit.json(), { success: false, error: 'Problem not found.' });
+    });
+
     await probe('owner lazily receives stable share code; non-owner cannot view it', async () => {
       const lazyChallengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
       const ownerFirst = await fetch(`${apiOrigin}/api/problems/${lazyChallengeId}/share`, { headers: { Cookie: mentorCookie } });
