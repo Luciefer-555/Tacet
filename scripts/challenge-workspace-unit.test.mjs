@@ -80,9 +80,8 @@ test('challenge viewer distinguishes student access, owner preview, and non-owne
 });
 
 test('test enforcement allowlist turns on only named limiters and is inert outside test mode', () => {
-  const testEnv = { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: ' challenge, notes-transcription,challenge,unknown ' };
+  const testEnv = { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: ' challenge,challenge,unknown ' };
   assert.equal(isRateLimiterEnforced('challenge', testEnv), true);
-  assert.equal(isRateLimiterEnforced('notes-transcription', testEnv), true);
   assert.equal(isRateLimiterEnforced('login', testEnv), false);
   assert.equal(isRateLimiterEnforced('recovery', testEnv), false);
   assert.equal(shouldBypassRateLimits('login', testEnv), true);
@@ -95,7 +94,7 @@ test('test enforcement allowlist turns on only named limiters and is inert outsi
   assert.equal(shouldBypassRateLimits('challenge', { NODE_ENV: 'production', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge' }), false);
   assert.equal(shouldBypassRateLimits('login', { NODE_ENV: 'development' }), false, 'plain local dev keeps all limits active');
   assert.equal(shouldBypassRateLimits('login', { NODE_ENV: 'development', TACET_TEST_ENFORCE_RATE_LIMITS: '' }), true, 'empty test allowlist bypasses all limits');
-  const nextDevTestEnv = { NODE_ENV: 'development', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge,notes-transcription' };
+  const nextDevTestEnv = { NODE_ENV: 'development', TACET_TEST_ENFORCE_RATE_LIMITS: 'challenge' };
   assert.equal(isRateLimiterEnforced('challenge', nextDevTestEnv), true);
   assert.equal(isRateLimiterEnforced('login', nextDevTestEnv), false);
   assert.equal(shouldBypassRateLimits('login', nextDevTestEnv), true);

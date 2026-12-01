@@ -233,7 +233,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     }
     if (Date.now() >= readyDeadline) throw new Error(`Next production server did not become ready. ${safeBuildOutput(startupOutput).slice(-2500)}`);
 
-    for (const route of ['/login', '/signup', '/notes', '/api/user/me']) {
+    for (const route of ['/login', '/signup', '/api/user/me']) {
       const response = await fetch(`${appOrigin}${route}`, { signal: AbortSignal.timeout(15_000) });
       if (route === '/api/user/me') assert.equal(response.status, 401, 'warmup profile request should be unauthenticated');
       else assert.ok(response.ok, `warmup ${route} returned HTTP ${response.status}`);

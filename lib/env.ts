@@ -13,7 +13,6 @@ export interface TacetRuntimeEnv extends RuntimeEnv {
   NEO4J_PASSWORD?: string;
   SANDBOX_MONGODB_URI?: string;
   NVIDIA_API_KEY?: string;
-  GNANI_API_KEY?: string;
 }
 
 export function validateJwtSecret(secret: string | undefined): string | undefined {

@@ -409,42 +409,7 @@ test.describe('student journeys', () => {
     }
   });
 
-  // Notes link removed from navbar in commit 5a725d0 "docs: prepare security guidance for pilot"
-// Notes feature is parked for pilot; re-enable when Notes returns
-test.skip('student creates and types a plain-text note', async ({ page }) => {
-    await loginThroughForm(page);
-    await page.getByRole('link', { name: 'Notes', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();
-    await shot(page, 'student', 'notes-page-arrival');
-
-    const emptyMessage = page.getByText('No notes yet. Create one to get started.', { exact: true });
-    if (await emptyMessage.count()) await shot(page, 'student', 'notes-empty-state');
-
-    const createResponsePromise = page.waitForResponse((response) =>
-      response.url().endsWith('/api/notes') && response.request().method() === 'POST',
-    );
-    await page.getByRole('button', { name: 'New note', exact: true }).click();
-    const createResponse = await createResponsePromise;
-    expect(createResponse.status()).toBe(201);
-    const createdNote = await createResponse.json();
-    await expect(page.getByRole('textbox', { name: 'Note content' })).toBeVisible();
-    await shot(page, 'student', 'new-note-created');
-
-    const title = `Student journey ${randomUUID().slice(0, 8)}`;
-    const content = 'Plain-text notes from the student role journey.';
-    await page.getByRole('textbox', { name: 'Note title' }).fill(title);
-    const saveResponsePromise = page.waitForResponse((response) =>
-      response.url().endsWith(`/api/notes/${createdNote.note.id}`) && response.request().method() === 'PATCH',
-    );
-    await page.getByRole('textbox', { name: 'Note content' }).fill(content);
-    const saveResponse = await saveResponsePromise;
-    expect(saveResponse.ok()).toBeTruthy();
-    await expect(page.getByRole('status')).toHaveText('Saved');
-    await expect(page.getByText(title, { exact: true })).toBeVisible();
-    await shot(page, 'student', 'note-text-saved');
-  });
-
-  test('student edits profile and logs out', async ({ page }) => {
+test('student edits profile and logs out', async ({ page }) => {
     await loginThroughForm(page);
     await page.getByRole('banner').getByRole('button').filter({ hasText: 'E2E student' }).click();
     await expect(page.getByRole('button', { name: 'Profile', exact: true })).toBeVisible();

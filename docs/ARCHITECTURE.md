@@ -134,9 +134,6 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 
 | Methods | Path | Auth | Models touched |
 |---|---|---|---|
-| GET, POST | `/api/notes` | yes | Note |
-| GET, PATCH, DELETE | `/api/notes/[noteId]` | yes | Note |
-| POST | `/api/notes/transcribe` | yes (student) | Sends a short WAV recording to Gnani Prisma v3.0 using server-only `GNANI_API_KEY`; returns transcript text. |
 | POST | `/api/classes/[classId]/join` | yes | Class, ClassMembership |
 | POST | `/api/classes/[classId]/requests/[studentId]/approve` | yes | Class, ClassMembership |
 | POST | `/api/classes/[classId]/requests/[studentId]/reject` | yes | Class, ClassMembership |

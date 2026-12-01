@@ -213,7 +213,6 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('You’ll need this Profile ID to log in.', { exact: true })).toBeVisible();
       await expect(page.getByText('Your mentor account is awaiting approval.', { exact: true })).toBeVisible();
       await shot(page, 'mentor', 'signup-account-created-profile-id');
-      await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
       await action(page, 'signup-continue-clicked', () => page.getByRole('button', { name: 'Continue', exact: true }).click());
       await expect(page).toHaveURL(new URL('/', appOrigin).toString());
       await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
@@ -275,8 +274,7 @@ test.describe('mentor journeys', () => {
       const logout = await api(page.context().request, 'POST', '/api/user/logout');
       expect(logout.status()).toBe(200);
       await loginThroughForm(page, activeMentorProfileId);
-      await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
-      await shot(page, 'mentor', 'approved-mentor-dashboard-no-notes-link');
+      await shot(page, 'mentor', 'approved-mentor-dashboard');
     });
   });
 
@@ -439,7 +437,6 @@ test.describe('mentor journeys', () => {
 
     await keepGoing(page, 'mentor posts a class coding problem', async () => {
       if (!problemClass) throw new Error('Problem journey class is unavailable; coding assignment needs its own class.');
-      await expect(page.getByRole('link', { name: 'Notes', exact: true })).toHaveCount(0);
       await action(page, 'problem-statements-opened', () => page.getByRole('button', { name: 'Problem Statements', exact: true }).click());
       await expect(page.getByRole('button', { name: /Add Assignment/ })).toBeVisible();
       await shot(page, 'mentor', 'assignments-page-arrival');

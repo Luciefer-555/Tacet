@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 const FULL = process.argv.includes('--full');
 const SMOKE = !FULL;
 const START = Date.now();
-const EXPECTED_SKIPPED = 2;
+const EXPECTED_SKIPPED = 0;
 
 const ENV = {
   ...process.env,

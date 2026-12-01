@@ -112,7 +112,7 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 - **M3** hidden test cases are not `select: false` (AGENTS rule 4). Every student route filters them today (checked in review), but one missed filter would leak them. Fix needs a data-shape change and migration: do it **after the pilot and before any company problems go live**.
 - **M6 (rest)** ranking batches are not chunked; one job sends every eligible submission and the service scores them sequentially (O(n²) prompt size with siblings). Fine for one department; chunk before larger cohorts.
 - **L2** legacy students with `emailVerified` unset can open open problems but not Run/Submit; the email-gate message mentions "account recovery". Open problems are not part of the pilot.
-- **L5** `notes/transcribe` reads form data without a size limit when Content-Length is absent; `problems/open` and `db-submissions/for-problem` are not paginated. Notes and DB problems are hidden in PILOT_MODE.
+- **L5** `problems/open` and `db-submissions/for-problem` are not paginated. DB problems are hidden in PILOT_MODE.
 - **L6** `problems/create` has no full Zod schema (bad timeLimit/classId → 500); test cases and maxAttempts are validated. Mentor-only route.
 - **L7** outside production, Judge0 falls back to the public ce.judge0.com with no token; set JUDGE0_URL on dev/staging hosts that hold real problems.
 - **npm audit** 7 moderate, all one dev-only ReDoS in minimatch via typescript-eslint; needs a lint-toolchain upgrade.

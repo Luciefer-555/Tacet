@@ -116,10 +116,6 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     RUN_RATE_LIMIT_WINDOW_MS: '60000',
     RUN_RATE_LIMIT_USER_MAX: '5',
     RUN_RATE_LIMIT_IP_MAX: '1000',
-    NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS: '900000',
-    NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX: '2',
-    NOTES_TRANSCRIPTION_RATE_LIMIT_IP_MAX: '100',
-    GNANI_API_KEY: 'api-test-only-dummy-key',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
@@ -399,7 +395,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeJudge0 = await startFakeJudge0();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'notes-transcription', 'run', 'login']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login']);
     server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
       cwd: root,
       env,
@@ -462,7 +458,6 @@ async function run() {
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
     const challengeLimitStudent = await registerAndLogin({ role: 'student', email: `challenge-limit-${runId}@student.example.edu`, phone: randomPhone(5) });
-    const transcriptionLimitStudent = await registerAndLogin({ role: 'student', email: `transcription-limit-${runId}@student.example.edu`, phone: randomPhone(6) });
     const verifiedStudent = await registerAndLogin({ role: 'student', email: `verified-student-${runId}@student.example.edu`, phone: randomPhone(12) });
     const sessionLifecycleUser = await registerAndLogin({ role: 'student', email: `session-lifecycle-${runId}@student.example.edu`, phone: randomPhone(9) });
     const revokedStudent = await registerAndLogin({ role: 'student', email: `revoked-student-${runId}@student.example.edu`, phone: randomPhone(8) });
@@ -1799,20 +1794,6 @@ async function run() {
       assert.equal(response?.status, 429);
     });
 
-    await probe('notes transcription returns 429 when its limiter is enforced', async () => {
-      let lastResponse;
-      for (let i = 0; i < 3; i++) {
-        lastResponse = await fetch(`${apiOrigin}/api/notes/transcribe`, {
-          method: 'POST',
-          headers: { Cookie: transcriptionLimitStudent.cookie, 'X-Forwarded-For': '198.51.100.211' },
-          body: new FormData(),
-        });
-        if (lastResponse.status === 429) break;
-        assert.equal(lastResponse.status, 400, 'invalid empty audio should be rejected before any Gnani request');
-      }
-      assert.equal(lastResponse?.status, 429);
-    });
-
     const pendingMentor = await registerAndLogin({
       role: 'mentor',
       email: `pending-mentor-${runId}@example.test`,
@@ -1858,94 +1839,6 @@ async function run() {
       role: 'mentor',
       email: `rejected-mentor-${runId}@example.test`,
       phone: randomPhone(9),
-    });
-
-    const notesUserB = await registerAndLogin({
-      role: 'student',
-      email: `notes-other-${runId}@student.example.edu`,
-      phone: randomPhone(5),
-    });
-    let ownerNote;
-
-    await probe('notes owner can create and read a plain-text note', async () => {
-      const created = await jsonRequest('/api/notes', { title: 'Slice 1 note', content: 'A plain-text note body.' }, { cookie: student.cookie });
-      assert.equal(created.status, 201, `create returned HTTP ${created.status}`);
-      const body = await created.json();
-      assert.equal(body.note.content, 'A plain-text note body.');
-      ownerNote = body.note;
-      const read = await fetch(`${apiOrigin}/api/notes/${ownerNote.id}`, { headers: { Cookie: student.cookie } });
-      assert.equal(read.status, 200, `read returned HTTP ${read.status}`);
-      assert.equal((await read.json()).note.content, 'A plain-text note body.');
-    });
-
-    await probe('notes create and update accept empty content', async () => {
-      const created = await jsonRequest('/api/notes', { title: 'Untitled note', content: '' }, { cookie: student.cookie });
-      assert.equal(created.status, 201, `empty note create returned HTTP ${created.status}`);
-      const createdBody = await created.json();
-      assert.equal(createdBody.note.title, 'Untitled note');
-      assert.equal(createdBody.note.content, '');
-
-      const updated = await jsonRequest(`/api/notes/${createdBody.note.id}`, { content: '' }, { cookie: student.cookie, method: 'PATCH' });
-      assert.equal(updated.status, 200, `empty content update returned HTTP ${updated.status}`);
-      assert.equal((await updated.json()).note.content, '');
-    });
-
-    await probe('notes reject a missing title with a clean 4xx response', async () => {
-      const response = await jsonRequest('/api/notes', { content: 'Missing title fixture.' }, { cookie: student.cookie });
-      assert.ok(response.status >= 400 && response.status < 500, `received HTTP ${response.status}`);
-      assert.match(response.headers.get('content-type') ?? '', /application\/json/i);
-      const body = await response.json();
-      assert.equal(typeof body.error, 'string');
-      assert.doesNotMatch(JSON.stringify(body), /stack trace|\bat\s+\S+\s*\(/i, 'response exposed a stack trace');
-    });
-
-    // Forcing an unexpected database/server error requires adding a fault-injection hook to the app.
-    // Keep that case out of this request-only harness rather than adding a production test hook.
-
-    await probe('notes hide another user note from reading', async () => {
-      const response = await fetch(`${apiOrigin}/api/notes/${ownerNote.id}`, { headers: { Cookie: notesUserB.cookie } });
-      assert.equal(response.status, 404, `read returned HTTP ${response.status}`);
-      assert.doesNotMatch(await response.text(), /A plain-text note body\./);
-    });
-
-    await probe('notes list contains only the current user notes', async () => {
-      const response = await fetch(`${apiOrigin}/api/notes`, { headers: { Cookie: notesUserB.cookie } });
-      assert.equal(response.status, 200);
-      const body = await response.json();
-      assert.equal(body.notes.some((note) => note.id === ownerNote.id), false);
-    });
-
-    await probe('notes prevent another user from updating a note', async () => {
-      const response = await jsonRequest(`/api/notes/${ownerNote.id}`, { content: 'unauthorized overwrite' }, { cookie: notesUserB.cookie, method: 'PATCH' });
-      assert.equal(response.status, 404, `update returned HTTP ${response.status}`);
-    });
-
-    await probe('notes prevent another user from deleting a note', async () => {
-      const response = await fetch(`${apiOrigin}/api/notes/${ownerNote.id}`, { method: 'DELETE', headers: { Cookie: notesUserB.cookie } });
-      assert.equal(response.status, 404, `delete returned HTTP ${response.status}`);
-    });
-
-    await probe('notes reject request bodies over 100 KB before parsing', async () => {
-      const response = await jsonRequest('/api/notes', { title: 'Oversize', content: 'x'.repeat(101 * 1024) }, { cookie: student.cookie });
-      assert.equal(response.status, 413, `received HTTP ${response.status}`);
-    });
-
-    await probe('notes reject content above 50,000 characters', async () => {
-      const response = await jsonRequest('/api/notes', { title: 'Too long', content: 'x'.repeat(50_001) }, { cookie: student.cookie });
-      assert.ok(response.status >= 400 && response.status < 500, `received HTTP ${response.status}`);
-    });
-
-    await probe('notes reject the 201st note for one user', async () => {
-      const now = new Date();
-      await seedConnection.db.collection('notes').insertMany(Array.from({ length: 198 }, (_, index) => ({
-        userId: student.me.userId,
-        title: `Cap fixture ${index}`,
-        content: '',
-        createdAt: now,
-        updatedAt: now,
-      })));
-      const response = await jsonRequest('/api/notes', { title: 'Over cap', content: '' }, { cookie: student.cookie });
-      assert.equal(response.status, 409, `received HTTP ${response.status}`);
     });
 
     for (const { route, method, roles } of specs.filter(({ consumesJson }) => consumesJson)) {
