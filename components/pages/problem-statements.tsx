@@ -46,7 +46,7 @@ import {
 import CodeMirror from "@uiw/react-codemirror"
 import { python } from "@codemirror/lang-python"
 import { java } from "@codemirror/lang-java"
-import { MentorClassesSection } from "@/components/classes-hub"
+import { buildChallengeShareUrl, generateChallengeShareQr } from "@/lib/challengeQr"
 import { TimedTestController } from "@/components/timed-test-controller"
 import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
 import { EditChallengePanel } from "@/components/edit-challenge-panel"
@@ -475,7 +475,7 @@ function StudentView() {
           </div>
           <div>
             <h2 className="font-serif text-2xl font-normal tracking-tight text-[#1A1A1A]">Submit a Solution</h2>
-            <p className="text-xs text-[#78716C] font-sans mt-0.5">Paste your Problem or Assignment ID</p>
+            <p className="text-xs text-[#78716C] font-sans mt-0.5">Paste your Problem or Challenge ID</p>
           </div>
         </div>
 
@@ -1012,7 +1012,7 @@ function UnifiedAddProblemForm({
   // PILOT_MODE: mentors create coding challenges only (no open-ended, SQL, Mongo, AI variants or classes).
   const { pilotMode } = useAuth()
   const pilotMentor = Boolean(isMentor && pilotMode)
-  const mentorNoun = pilotMentor ? "Challenge" : "Assignment"
+  const mentorNoun = isMentor ? "Challenge" : "Problem"
   useEffect(() => { if (pilotMentor) setProblemType("coding") }, [pilotMentor])
 
   // Coding problem fields
@@ -1055,8 +1055,6 @@ function UnifiedAddProblemForm({
   const [createdProblemId, setCreatedProblemId] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const [mentorClasses, setMentorClasses] = useState<Array<{ id: string; name: string; classId: string }>>([])
-  const [selectedClassId, setSelectedClassId] = useState<string>("none")
   const [collegeOptions, setCollegeOptions] = useState<Array<{ id: string; name: string }>>([])
   const [selectedCollegeIds, setSelectedCollegeIds] = useState<string[]>([])
   const [timeLimit, setTimeLimit] = useState<string>("")
@@ -1069,22 +1067,6 @@ function UnifiedAddProblemForm({
   const [verifyResults, setVerifyResults] = useState<VerifyCaseResult[] | null>(null)
   const [verifying, setVerifying] = useState(false)
   const [verifyError, setVerifyError] = useState("")
-
-  useEffect(() => {
-    if (!isMentor) return
-    async function fetchClasses() {
-      try {
-        const res = await fetch("/api/classes")
-        if (res.ok) {
-          const json = await res.json()
-          setMentorClasses(json.classes || [])
-        }
-      } catch {
-        // silently ignore
-      }
-    }
-    fetchClasses()
-  }, [isMentor])
 
   useEffect(() => {
     if (isMentor) return
@@ -1306,9 +1288,6 @@ function UnifiedAddProblemForm({
         }
       }
 
-      if (isMentor && selectedClassId && selectedClassId !== "none") {
-        payload.classId = selectedClassId
-      }
       if (!isMentor && selectedCollegeIds.length > 0) {
         payload.collegeIds = selectedCollegeIds
       }
@@ -1577,26 +1556,6 @@ function UnifiedAddProblemForm({
 
               {isMentor && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E8E2D9]/60">
-                  {!pilotMentor && <div className="space-y-1.5">
-                    <Label className="text-xs font-medium text-[#1A1A1A] flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-[#3F3FF3]" />
-                      Assign to Class (Optional)
-                    </Label>
-                    <Select value={selectedClassId} onValueChange={setSelectedClassId}>
-                      <SelectTrigger className="bg-[#FAF7F2] border-[#E8E2D9] text-[#1A1A1A] text-xs h-9">
-                        <SelectValue placeholder="All College Students (Public)" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-white border-[#E8E2D9] text-[#1A1A1A]">
-                        <SelectItem value="none">All College Students (Public)</SelectItem>
-                        {mentorClasses.map((c) => (
-                          <SelectItem key={c.id} value={c.id}>
-                            {c.name} ({c.classId})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>}
-
                   <div className="space-y-1.5">
                     <Label className="text-xs font-medium text-[#1A1A1A] flex items-center gap-1.5">
                       <Timer className="w-3.5 h-3.5 text-[#3F3FF3]" />
@@ -2148,10 +2107,24 @@ function MyProblemsList({
   const [sharePanelId, setSharePanelId] = useState<string | null>(null)
   const [editPanelId, setEditPanelId] = useState<string | null>(null)
   const [shareInfo, setShareInfo] = useState<Record<string, { shareCode: string; url: string; expiresAt: string | null; revokedAt: string | null }>>({})
+  const [shareQrDataUrl, setShareQrDataUrl] = useState<string | null>(null)
   const [shareExpiryInput, setShareExpiryInput] = useState("")
   const [shareError, setShareError] = useState("")
   const [pendingShareAction, setPendingShareAction] = useState<{ problemId: string; action: "regenerate" | "revoke" } | null>(null)
   const shareActionTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    const info = sharePanelId ? shareInfo[sharePanelId] : null
+    if (!info || typeof window === "undefined") {
+      setShareQrDataUrl(null)
+      return
+    }
+    let active = true
+    void generateChallengeShareQr(window.location.origin, info.url)
+      .then(({ dataUrl }) => { if (active) setShareQrDataUrl(dataUrl) })
+      .catch(() => { if (active) setShareQrDataUrl(null) })
+    return () => { active = false }
+  }, [sharePanelId, shareInfo])
 
   async function loadShare(id: string) {
     setShareError("")
@@ -2231,13 +2204,13 @@ function MyProblemsList({
       <div className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-8 text-center space-y-2">
         <FileText className="h-8 w-8 text-[#A8A29E] mx-auto" />
         <h4 className="text-sm font-semibold text-[#1A1A1A]">
-          {pilotMentor ? "No challenges posted yet" : isMentor ? "No assignments posted yet" : "No problems posted yet"}
+          {isMentor ? "No challenges posted yet" : "No problems posted yet"}
         </h4>
         <p className="text-xs text-[#78716C] max-w-sm mx-auto">
           {pilotMentor
             ? "Create your first challenge using the + Add Challenge button above."
             : isMentor
-            ? "Create your first class assignment using the + Add Assignment button above."
+            ? "Create your first challenge using the + Add Challenge button above."
             : "Create your first problem statement using the + Add Problem button above."}
         </p>
       </div>
@@ -2248,7 +2221,7 @@ function MyProblemsList({
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-[#78716C] px-1">
         <span>
-          Showing {problems.length} {pilotMentor ? "challenge(s)" : isMentor ? "assignment(s)" : "problem(s)"}
+          Showing {problems.length} {isMentor ? "challenge(s)" : "problem(s)"}
         </span>
       </div>
 
@@ -2360,6 +2333,10 @@ function MyProblemsList({
                 {shareError && <p role="alert" className="mb-2 text-red-700">{shareError}</p>}
                 {shareInfo[prob.id] ? <>
                   <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Code</span><code className="rounded bg-white px-2 py-1 font-mono">{shareInfo[prob.id].shareCode}</code><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(shareInfo[prob.id].shareCode)}>Copy code</Button><Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(`${window.location.origin}${shareInfo[prob.id].url}`)}>Copy link</Button></div>
+                  {isMentor && shareQrDataUrl && <div className="mt-3 flex items-center gap-3 rounded-lg border border-indigo-100 bg-white p-3">
+                    <img data-share-url={buildChallengeShareUrl(window.location.origin, shareInfo[prob.id].url)} src={shareQrDataUrl} alt="QR code for challenge share link" className="h-28 w-28 rounded border border-indigo-100" />
+                    <p className="text-xs text-indigo-900">Scan to open this challenge link.</p>
+                  </div>}
                   <div className="mt-3 flex flex-wrap items-center gap-2"><label className="text-xs" htmlFor={`share-expiry-${prob.id}`}>Expires</label><input id={`share-expiry-${prob.id}`} type="datetime-local" value={shareExpiryInput} onChange={(e) => setShareExpiryInput(e.target.value)} className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs"/><Button size="sm" variant="outline" onClick={() => void updateShare(prob.id, "expiry", shareExpiryInput ? new Date(shareExpiryInput).toISOString() : null)}>Save expiry</Button><Button size="sm" variant="outline" onClick={(event) => { shareActionTriggerRef.current = event.currentTarget; setPendingShareAction({ problemId: prob.id, action: "regenerate" }) }}>Regenerate</Button><Button size="sm" variant="outline" onClick={(event) => { shareActionTriggerRef.current = event.currentTarget; setPendingShareAction({ problemId: prob.id, action: "revoke" }) }}>Revoke</Button></div>
                   <p className="mt-2 text-xs text-indigo-800">{shareInfo[prob.id].revokedAt ? "Revoked — regenerate to allow new students." : shareInfo[prob.id].expiresAt ? `Expires ${new Date(shareInfo[prob.id].expiresAt as string).toLocaleString()}` : "No expiry"}</p>
                 </> : <p className="text-xs text-indigo-800">Loading link settings…</p>}
@@ -2442,7 +2419,7 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
     setSavedProblemId(null)
 
     if (!rawBrief.trim()) {
-      setGenStatus({ kind: "error", message: `Please provide ${isMentor ? "an assignment" : "a problem"} brief.` })
+      setGenStatus({ kind: "error", message: `Please provide ${isMentor ? "a challenge" : "a problem"} brief.` })
       return
     }
 
@@ -2463,7 +2440,7 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
 
       if (res.status === 403) {
         if (json.error?.toLowerCase().includes("verify")) {
-          setGenStatus({ kind: "error", message: `Please verify your email before posting ${isMentor ? "assignments" : "problems"}.` })
+        setGenStatus({ kind: "error", message: `Please verify your email before posting ${isMentor ? "challenges" : "problems"}.` })
           setShowResend(true)
           return
         }
@@ -2477,7 +2454,7 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
       setGeneratedVariants(json.ai.variants ?? [])
       setGeneratedSkills(json.ai.requiredSkillsExtracted ?? [])
       setSavedProblemId(json.problem._id)
-      setGenStatus({ kind: "success", message: `${isMentor ? "Assignment" : "Problem"} saved (ID: ${json.problem._id}). Review below.` })
+      setGenStatus({ kind: "success", message: `${isMentor ? "Challenge" : "Problem"} saved (ID: ${json.problem._id}). Review below.` })
       setRawBrief("")
       onCreated()
     } catch (err) {
@@ -2552,11 +2529,11 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
         )}
 
         <div className="space-y-2">
-          <Label className="text-[#1A1A1A] font-sans text-sm font-medium">{isMentor ? "Assignment brief" : "Problem brief"}</Label>
+          <Label className="text-[#1A1A1A] font-sans text-sm font-medium">{isMentor ? "Challenge brief" : "Problem brief"}</Label>
           <Textarea
             value={rawBrief}
             onChange={(e) => setRawBrief(e.target.value)}
-            placeholder={isMentor ? "Paste or write your raw assignment brief here. Shellfish will extract skills and generate variants…" : "Paste or write your raw problem brief here. Shellfish will extract skills and generate variants…"}
+            placeholder={isMentor ? "Paste or write your raw challenge brief here. Shellfish will extract skills and generate variants…" : "Paste or write your raw problem brief here. Shellfish will extract skills and generate variants…"}
             className="min-h-[160px] bg-white border-[#E8E2D9] text-[#1A1A1A] placeholder:text-[#A8A29E] font-sans resize-none focus:border-black"
           />
         </div>
@@ -2602,7 +2579,7 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
       {generatedVariants.length > 0 && (
         <div className="space-y-5 border-t border-[#E8E2D9] pt-5">
           <div>
-            <p className="text-xs text-[#78716C] font-sans mb-1">{isMentor ? "Saved Assignment ID" : "Saved Problem ID"}</p>
+            <p className="text-xs text-[#78716C] font-sans mb-1">{isMentor ? "Saved Challenge ID" : "Saved Problem ID"}</p>
             <code className="text-xs text-[#1A1A1A] bg-[#FAF7F2] border border-[#E8E2D9] rounded px-2 py-0.5 font-mono">{savedProblemId}</code>
           </div>
 
@@ -3122,7 +3099,7 @@ function HiringManagerView({ role }: { role?: string }) {
   // PILOT_MODE: no class management and no database-submission tab for mentors.
   const { pilotMode } = useAuth()
   const pilotMentor = isMentor && pilotMode
-  const mentorNoun = pilotMentor ? "Challenge" : "Assignment"
+  const mentorNoun = isMentor ? "Challenge" : "Problem"
   const isHm = role === "hiring_manager"
   const [checkingCompany, setCheckingCompany] = useState(isHm)
   const [hasCompany, setHasCompany] = useState(!isHm)
@@ -3132,7 +3109,6 @@ function HiringManagerView({ role }: { role?: string }) {
   const [expandedPanel, setExpandedPanel] = useState<string | null>(null)
   const [selectedIsDb, setSelectedIsDb] = useState(false)
   const [viewSubmissionsFor, setViewSubmissionsFor] = useState<string | null>(null)
-  const [mentorTab, setMentorTab] = useState<"assignments" | "classes">("assignments")
 
   const bump = () => setRefreshKey((k) => k + 1)
 
@@ -3235,38 +3211,7 @@ function HiringManagerView({ role }: { role?: string }) {
         </Button>
       </div>
 
-      {/* ── Mentor Tab Switcher ── */}
-      {isMentor && !pilotMentor && (
-        <div className="flex items-center gap-2 p-1 bg-white rounded-full border border-[#E8E2D9] w-fit shadow-xs">
-          <button
-            type="button"
-            onClick={() => setMentorTab("assignments")}
-            className={`text-xs px-4 py-1.5 rounded-full font-medium transition-all cursor-pointer ${
-              mentorTab === "assignments"
-                ? "bg-black text-white"
-                : "text-[#78716C] hover:text-[#1A1A1A]"
-            }`}
-          >
-            Assignments & Submissions
-          </button>
-          <button
-            type="button"
-            onClick={() => setMentorTab("classes")}
-            className={`text-xs px-4 py-1.5 rounded-full font-medium transition-all cursor-pointer ${
-              mentorTab === "classes"
-                ? "bg-black text-white"
-                : "text-[#78716C] hover:text-[#1A1A1A]"
-            }`}
-          >
-            Classes & Rosters
-          </button>
-        </div>
-      )}
-
-      {isMentor && mentorTab === "classes" ? (
-        <MentorClassesSection />
-      ) : (
-        <>
+      <>
           {/* ── Add Problem Form Drawer ── */}
           {showAddModal && (
         <Card className="rounded-2xl border border-[#E8E2D9] bg-white p-6 sm:p-8 shadow-md relative">
@@ -3277,7 +3222,7 @@ function HiringManagerView({ role }: { role?: string }) {
               </div>
               <div>
                 <h3 className="font-serif italic text-lg font-bold text-[#1A1A1A]">
-                  {pilotMentor ? "Create New Challenge" : isMentor ? "Create New Class Assignment" : "Create New Problem Statement"}
+                  {isMentor ? "Create New Challenge" : "Create New Problem Statement"}
                 </h3>
                 <p className="text-xs text-[#78716C]">
                   Select a format and fill out the details. Problem ID will be surfaced immediately upon creation.
@@ -3316,7 +3261,7 @@ function HiringManagerView({ role }: { role?: string }) {
             </div>
             <div>
               <h2 className="font-serif italic text-lg font-bold text-[#1A1A1A]">
-                {pilotMentor ? "My Challenges" : isMentor ? "My Class Assignments" : "My Posted Problems"}
+                {isMentor ? "My Challenges" : "My Posted Problems"}
               </h2>
               <p className="text-xs text-[#78716C]">
                 All problems published under your organization with live submission counts.
@@ -3415,8 +3360,7 @@ function HiringManagerView({ role }: { role?: string }) {
           </Button>
         </div>
       </div>
-        </>
-      )}
+      </>
     </div>
   )
 }
@@ -3438,7 +3382,7 @@ export default function ProblemStatements() {
           {isMentor && pilotMode
             ? "Challenges Dashboard"
             : isMentor
-            ? "Assignments Dashboard"
+            ? "Challenges Dashboard"
             : role === "hiring_manager"
             ? "Problems Dashboard"
             : "Problem Statements"}
@@ -3447,7 +3391,7 @@ export default function ProblemStatements() {
           {isMentor && pilotMode
             ? "Post coding challenges and rank your students' submissions."
             : isMentor
-            ? "Post class assignments and manage submissions from your students."
+            ? "Post restricted challenges and review their ranked submissions."
             : role === "hiring_manager"
             ? "Post problems and manage submissions from candidates."
             : "Browse and submit your solutions to open problems."}

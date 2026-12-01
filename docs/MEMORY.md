@@ -11,9 +11,9 @@
 ## What this is
 TACET (formerly SyncIn → SEBBY → Rhiley/TACET) is a Next.js + MongoDB + Neo4j platform. Companies and mentors post problems; students submit; AI (Seashell) ranks; hiring teams see the top. The college pays. Repo folder on the founder's machine: `Sync-in`. Founder: Sharu (solo, student, Bengaluru). Pilot path: HOD → IBM. Focus: tech jobs only.
 
-## Current state (2026-09-21)
+## Current state (2026-12-01)
 - Rebrand to TACET **done and verified**. Fonts migrated, **browser verification still open** (T-03).
-- Working: 3 roles (student, hiring_manager, mentor), 5 problem types (open-ended, coding stdin/stdout, coding function-signature [Java], SQL, Mongo), classes, timed tests, stats, logout.
+- Working: 3 roles (student, hiring_manager, mentor), 5 problem types (open-ended, coding stdin/stdout, coding function-signature [Java], SQL, Mongo), share-code challenges, timed tests, stats, logout. Notes and Classes are shelved from the mentor pilot branch.
 - Missing: HOD dashboard, shortlist flow, student proof pages, demo seed data, real email, more languages. See TASKS.md.
 - Agent tooling: Antigravity and Cursor free tiers both hit usage limits. Keep prompts self-contained.
 
@@ -58,7 +58,7 @@ TACET (formerly SyncIn → SEBBY → Rhiley/TACET) is a Next.js + MongoDB + Neo4
 npm run build && npm run start            # production check
 git status --short ; git diff --stat      # before every commit
 ```
-- Verification scripts live in `scripts/` (e.g. `verify-full-features.mjs`, `verify-frontend.ts`). They assert on `tacet_session` and use the legacy DB name.
+- Verification scripts live in `scripts/`; class-specific verification scripts were removed with the shelved Classes feature.
 - Playwright is installed and used for browser passes (script files, not inline).
 - Neo4j Desktop must be running at `bolt://127.0.0.1:7687`.
 - ranking-service start command: `UNVERIFIED`. Add it here.
@@ -81,7 +81,7 @@ git status --short ; git diff --stat      # before every commit
 ## Known bugs / risks
 - Submissions: one document per student per problem; `attempts[]` holds every try and top-level fields mirror the best attempt (unique `{problemId, studentId}` index kept). Legacy documents without `attempts` count as attempt 1.
 - Ranking runs as a background job (`RankJob`, ranking-service `/rank-jobs`); jobs live in the Python process's memory, so a restart marks them failed and the reviewer re-ranks.
-- Student access for share link, Run, Submit, timed start and draft is one rule: `lib/access.ts` `canSubmitToProblem` (class membership OR unrevoked unlock from the current code). `studentCanAccessProblem` wraps it with DB lookups. Denials are a generic 404 (decision 2026-11-28: keep 404, never 403, so ids and codes cannot be probed). `canViewProblem` (lists/detail) still hides company problems with empty `collegeIds`; the submit rule allows HM share links there.
+- Student access for share link, Run, Submit, timed start and draft is one rule: `lib/access.ts` `canSubmitToProblem` (unrevoked unlock from the current code for restricted mentor challenges). `studentCanAccessProblem` wraps it with DB lookups. Denials are a generic 404 (decision 2026-11-28: keep 404, never 403, so ids and codes cannot be probed). Open-problem verified-email visibility and company college targeting are unchanged.
 - Reviewer ownership is `lib/scope.ts` `ownedProblemFilter` (for-problem, rank).
 - `lib/email.ts` sends nothing (stub).
 - Community POST route may still trust a body `authorProfileId` (T-21).
@@ -102,7 +102,7 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 
 **All planned gaps are done (oldest first):** 63f3ab4 lockfile · be27c22 G1 submit any enabled language · 5903ebb G2 mobile picker · 6e1a3e3 G3 timed tests from link · 16fa0ec probe fix · eb6794d G6 resubmits + best-attempt ranking · fec931f G5 per-test breakdown · ab8f7a5 G7a bounded concurrent grading · 01c610d G7b background ranking · 0ffb009 G10 leaderboard deleted · 8b3fbfd card submission count · f78c17d G11 one access rule · cb6d61b G12 Run limit + shared Judge0 slots · e00c1ba G13 Judge0 auth token + production checklists · 1cb1413 G14 paginated reviewer list + detail route · 8ad5621 G15 e2e pilot flow (@smoke) · df5bf8a G4 verdicts, s/KB units, denied-access copy · 513d96c G8 sample-case panel + C/C++ highlighting · 4659f66 G9 PILOT_MODE.
 
-**Decisions:** `maxAttempts` per coding challenge (default 3, 1-10); timed and non-coding = 1 attempt. One submission doc per student with `attempts[]`; best = highest pass rate, tie earliest; unique {problemId, studentId} kept. Rank: pass % then AI score then earliest; 0% visible, unranked; flags saved; better attempt after ranking sets `rankStale`. Hiring managers do not see mentor challenges. Students never see classmates. Denied = generic 404 in the API; the UI says "This code is invalid, expired, or not available to you. Ask your mentor for a new link." A case passes only when Judge0 accepts it and the output matches (TLE never passes). Run and Submit have separate limits; at most `JUDGE0_MAX_ACTIVE_REQUESTS` (default 8) Run/Submit requests use Judge0 at once, else 503 EXECUTION_BUSY. Production refuses to execute without `JUDGE0_AUTH_TOKEN`. `PILOT_MODE` is runtime (via /api/user/profile) and only hides UI.
+**Decisions:** `maxAttempts` per coding challenge (default 3, 1-10); timed and non-coding = 1 attempt. One submission doc per student with `attempts[]`; best = highest pass rate, tie earliest; unique {problemId, studentId} kept. Rank: pass % then AI score then earliest; 0% visible, unranked; flags saved; better attempt after ranking sets `rankStale`. Hiring managers do not see mentor challenges. Students never see classmates. Restricted mentor challenges require a valid share-code unlock; class membership alone grants no access. Open-problem verified-email checks are unchanged. Denied = generic 404 in the API; the UI says "This code is invalid, expired, or not available to you. Ask your mentor for a new link." A case passes only when Judge0 accepts it and the output matches (TLE never passes). Run and Submit have separate limits; at most `JUDGE0_MAX_ACTIVE_REQUESTS` (default 8) Run/Submit requests use Judge0 at once, else 503 EXECUTION_BUSY. Production refuses to execute without `JUDGE0_AUTH_TOKEN`. `PILOT_MODE` is runtime (via /api/user/profile) and only hides UI.
 
 **Before the pilot (operations, not code):** work through the Judge0 and ranking-service checklists in `docs/deployment-secrets.md`; set `PILOT_MODE=true`; confirm the Vercel function timeout covers Submit for your largest test set; record the ranking-service start command and Python version here (still UNVERIFIED).
 
@@ -113,7 +113,7 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 - **M6 (rest)** ranking batches are not chunked; one job sends every eligible submission and the service scores them sequentially (O(n²) prompt size with siblings). Fine for one department; chunk before larger cohorts.
 - **L2** legacy students with `emailVerified` unset can open open problems but not Run/Submit; the email-gate message mentions "account recovery". Open problems are not part of the pilot.
 - **L5** `problems/open` and `db-submissions/for-problem` are not paginated. DB problems are hidden in PILOT_MODE.
-- **L6** `problems/create` has no full Zod schema (bad timeLimit/classId → 500); test cases and maxAttempts are validated. Mentor-only route.
+- **L6** `problems/create` has no full Zod schema (bad timeLimit → 500); test cases and maxAttempts are validated. Mentor-only route.
 - **L7** outside production, Judge0 falls back to the public ce.judge0.com with no token; set JUDGE0_URL on dev/staging hosts that hold real problems.
 - **npm audit** 7 moderate, all one dev-only ReDoS in minimatch via typescript-eslint; needs a lint-toolchain upgrade.
 

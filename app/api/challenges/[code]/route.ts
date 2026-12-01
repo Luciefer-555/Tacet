@@ -42,7 +42,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   if (viewerMode === 'owner-preview' && !await allowChallengeLookup(session.userId, request)) {
     return NextResponse.json({ success: false, error: 'Too many challenge lookups. Try again later.' }, { status: 429 });
   }
-  const audienceAllowed = !((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') && problem.collegeId && problem.collegeId !== session.collegeId) &&
+  const audienceAllowed = !(problem.problemType === 'mentor_challenge' && problem.collegeId && problem.collegeId !== session.collegeId) &&
     !(problem.problemType === 'company' && Array.isArray(problem.collegeIds) && problem.collegeIds.length && !problem.collegeIds.includes(session.collegeId ?? ''));
   const revoked = Boolean(problem.shareRevokedAt);
   const expired = Boolean(problem.shareExpiresAt && problem.shareExpiresAt <= now);

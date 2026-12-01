@@ -6,7 +6,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { canUseDbProblem, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
-import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { checkShareUnlock } from '@/lib/accessUtils';
 import { gradeMongoQuery } from '@/lib/dbSandbox';
 import { scheduleRefusal } from '@/lib/challengeSchedule';
 
@@ -37,7 +37,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ problem
     emailVerificationLegacy: session.emailVerificationLegacy,
   };
 
-  const accessResult = await canUseDbProblem(user, toAccessProblem(problem), checkClassMembership, checkShareUnlock);
+  const accessResult = await canUseDbProblem(user, toAccessProblem(problem), checkShareUnlock);
   if (!accessResult.allowed) {
     const status = accessResult.status ?? 404;
     const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };

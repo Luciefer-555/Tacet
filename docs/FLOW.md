@@ -106,19 +106,18 @@ flowchart TD
 
 Separate from coding. Deterministic grading against a reference query run on seeded data. **No AI ranking.** The mentor/hiring manager sees these in a separate "Database Submissions" panel. Stats dashboards count them but keep AI-score fields Submission-only.
 
-## A8. Mentor classes and timed tests
+## A8. Mentor challenges and timed tests
 
 ```mermaid
 sequenceDiagram
   participant M as Mentor
   participant S as Student
   participant API
-  M->>API: Create class (classId + password + QR)
-  S->>API: Scan QR / enter classId + password
-  API-->>S: pending membership
-  M->>API: Approve (single or bulk)
-  API-->>S: approved
-  M->>API: Post assignment / timed test scoped to the class
+  M->>API: Create restricted challenge
+  M->>API: Share challenge link / short code / QR
+  S->>API: Open link or enter short code
+  API-->>S: unlock current share code
+  M->>API: Review ranked submissions for owned challenge
   S->>API: Open test
   API-->>S: server-side clock starts, autosave every so often
   alt student submits in time
@@ -129,7 +128,7 @@ sequenceDiagram
   end
 ```
 
-Class assignments are open only to students of the mentor's **own college** (others get 403).
+The share link is the student access grant for a restricted mentor challenge. Mentor ownership remains scoped to the challenge creator; class membership does not grant access.
 
 ## A9. Planned flows
 

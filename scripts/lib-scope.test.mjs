@@ -35,11 +35,11 @@ test('problemsVisibleTo - hiring manager without company sees none', () => {
   assert.equal(result.reason, 'hm_no_company');
 });
 
-test('problemsVisibleTo - mentor with college sees own class-era and pilot challenges', () => {
+test('problemsVisibleTo - mentor with college sees only own challenges', () => {
   const user = mockUser({ role: 'mentor', collegeId: '507f1f77bcf86cd799439013' });
   const result = problemsVisibleTo(user);
   // Check structure - collegeId and postedBy should be ObjectIds
-  assert.deepEqual(result.filter.problemType, { $in: ['class_assignment', 'mentor_challenge'] });
+  assert.equal(result.filter.problemType, 'mentor_challenge');
   assert.ok(result.filter.collegeId instanceof Types.ObjectId);
   assert.ok(result.filter.postedBy instanceof Types.ObjectId);
   assert.equal(result.filter.postedByRole, 'mentor');

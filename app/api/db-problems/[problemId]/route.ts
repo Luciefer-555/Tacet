@@ -4,7 +4,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { canUseDbProblem, canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
-import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { checkShareUnlock } from '@/lib/accessUtils';
 import { scheduleState } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
@@ -54,15 +54,14 @@ export async function GET(
     collegeIds: problem.collegeIds,
     postedBy: problem.postedBy?.toString(),
     postedByRole: problem.postedByRole,
-    classId: problem.classId?.toString(),
     shareCode: problem.shareCode,
     shareRevokedAt: problem.shareRevokedAt,
     shareExpiresAt: problem.shareExpiresAt,
   };
 
-  // Students: a mentor challenge needs its share code or class membership (canUseDbProblem).
+  // Students: a mentor challenge needs a valid share-code unlock (canUseDbProblem).
   const accessResult = session.role === 'student'
-    ? await canUseDbProblem(user, accessProblem, checkClassMembership, checkShareUnlock)
+    ? await canUseDbProblem(user, accessProblem, checkShareUnlock)
     : canViewProblem(user, accessProblem);
   if (!accessResult.allowed) {
     const status = accessResult.status ?? 404;

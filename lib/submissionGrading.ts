@@ -317,16 +317,14 @@ export async function closeTestSession(sessionId: unknown, submissionId: unknown
 
 /**
  * Opportunistic check for a student's active test sessions.
- * Can be strictly scoped to a specific problem and/or class.
+ * Can be strictly scoped to a specific problem.
  */
 export async function checkAndPromoteStudentSessions({
   studentId,
   problemId,
-  classId,
 }: {
   studentId: string;
   problemId?: string;
-  classId?: string;
 }) {
   const query: Record<string, any> = {
     studentId: new mongoose.Types.ObjectId(studentId),
@@ -336,10 +334,6 @@ export async function checkAndPromoteStudentSessions({
   if (problemId) {
     query.problemId = new mongoose.Types.ObjectId(problemId);
   }
-  if (classId) {
-    query.classId = new mongoose.Types.ObjectId(classId);
-  }
-
   const activeSessions = await TestSession.find(query);
   const results = [];
 

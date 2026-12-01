@@ -17,7 +17,6 @@ const PERMANENT = [
 // This list may only SHRINK over time.
 const GRANDFATHERED = [
   'challenges/[code]/route.ts',
-  'classes/[classId]/students/[studentId]/overview/route.ts',
   'db-problems/[problemId]/route.ts',
   'db-problems/[problemId]/mongo-preview/route.ts',
   'db-problems/[problemId]/seed/route.ts',

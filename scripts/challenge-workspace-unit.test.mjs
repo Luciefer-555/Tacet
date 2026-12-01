@@ -66,10 +66,9 @@ test('challenge return paths accept only local challenge routes', () => {
 });
 
 test('access decision requires an unlock; owners keep preview access', () => {
-  assert.equal(canAccessProblem({ classMember: true }), false);
+  assert.equal(canAccessProblem({}), false);
   assert.equal(canAccessProblem({ unlocked: true }), true);
   assert.equal(canAccessProblem({ owner: true }), true);
-  assert.equal(canAccessProblem({}), false);
 });
 
 test('challenge viewer distinguishes student access, owner preview, and non-owner denial', () => {
@@ -111,7 +110,7 @@ test('revoked links block new and existing share access while expiry blocks only
   assert.equal(canAccessProblem({ unlocked: true, revoked: true }), false);
   assert.equal(canAccessProblem({ unlocked: true, expired: true }), true);
   assert.equal(canAccessProblem({ unlocked: true, shareCode: 'NEWA2345', unlockedShareCode: 'OLDA2345' }), false);
-  assert.equal(canAccessProblem({ classMember: true, revoked: true }), false);
+  assert.equal(canAccessProblem({ revoked: true }), false);
 });
 
 test('rank writes apply only to the attempt that was sent and never overwrite a scored submission', async () => {

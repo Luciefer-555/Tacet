@@ -1,17 +1,14 @@
 import bcrypt from 'bcryptjs';
 import mongoose, { type Connection } from 'mongoose';
-import { e2eClass, e2eIds, e2ePassword, e2eProfiles } from './accounts';
+import { e2eIds, e2ePassword, e2eProfiles } from './accounts';
 
 async function seedVerifiedUsers(connection: Connection) {
   const users = connection.collection('users');
   const companies = connection.collection('companies');
-  const classes = connection.collection('classes');
-  const memberships = connection.collection('classmemberships');
   const problems = connection.collection('problems');
   const submissions = connection.collection('submissions');
   const dbProblems = connection.collection('dbproblems');
   const passwordHash = await bcrypt.hash(e2ePassword, 12);
-  const classPasswordHash = await bcrypt.hash(e2eClass.password, 12);
   const now = new Date();
   const definitions = [
     { key: 'admin', role: 'admin', profileId: e2eProfiles.admin, username: 'E2E admin', email: 'e2e-admin@example.test', phone: '+15550000006', collegeId: '', collegeName: '' },
@@ -53,22 +50,9 @@ async function seedVerifiedUsers(connection: Connection) {
 
   await companies.insertOne({ companyId: 'COMP_E2E_TEST', name: 'E2E Test Company', createdBy: userIds.hiringManager, createdAt: now });
 
-  const classObjectId = new mongoose.Types.ObjectId(e2eIds.class);
   const mentorProblemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);
   const hiringManagerProblemId = new mongoose.Types.ObjectId(e2eIds.hiringManagerProblem);
   const publicDatabaseProblemId = new mongoose.Types.ObjectId(e2eIds.publicDatabaseProblem);
-  await classes.insertOne({
-    _id: classObjectId,
-    mentorId: userIds.mentor,
-    collegeId: 'E2E_TEST_COLLEGE',
-    name: 'E2E Algorithms',
-    classId: e2eClass.classId,
-    passwordHash: classPasswordHash,
-    qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN8sAAAAASUVORK5CYII=',
-    createdAt: now,
-    updatedAt: now,
-  });
-  await memberships.insertOne({ classId: classObjectId, studentId: userIds.studentB, status: 'pending', requestedAt: now, createdAt: now, updatedAt: now });
   await problems.insertOne({
     _id: mentorProblemId,
     title: 'E2E Add Two Numbers',
@@ -76,8 +60,7 @@ async function seedVerifiedUsers(connection: Connection) {
     difficulty: 'Easy',
     status: 'open',
     collegeId: 'E2E_TEST_COLLEGE',
-    classId: classObjectId,
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     problemFormat: 'coding',
     gradingMode: 'stdin_stdout',
     language: 'python',
@@ -158,7 +141,7 @@ async function seedVerifiedUsers(connection: Connection) {
     status: 'open',
     postedBy: userIds.mentor,
     postedByRole: 'mentor',
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     collegeId: 'E2E_TEST_COLLEGE',
     shareCode: e2eIds.mentorSqlChallengeShareCode,
     createdAt: now,
@@ -182,7 +165,7 @@ async function seedVerifiedUsers(connection: Connection) {
     status: 'open',
     postedBy: userIds.mentor,
     postedByRole: 'mentor',
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     collegeId: 'E2E_TEST_COLLEGE',
     shareCode: e2eIds.mentorMongoChallengeShareCode,
     createdAt: now,

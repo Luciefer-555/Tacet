@@ -27,13 +27,12 @@ export interface ProblemDocument extends Document {
   companyId?: string;
   collegeIds?: string[];
   collegeId?: string;
-  classId?: Types.ObjectId;
   timeLimit?: number;
   maxAttempts?: number;
   testsVersion?: number;
   opensAt?: Date;
   closesAt?: Date | null;
-  problemType: 'company' | 'class_assignment' | 'mentor_challenge';
+  problemType: 'company' | 'mentor_challenge';
   problemFormat: 'open_ended' | 'coding';
   gradingMode?: 'stdin_stdout' | 'function_signature';
   functionName?: string;
@@ -95,7 +94,6 @@ const ProblemSchema = new Schema<ProblemDocument>(
     companyId: { type: String, trim: true },
     collegeIds: { type: [String], default: undefined },
     collegeId: { type: String, trim: true, index: true },
-    classId: { type: Schema.Types.ObjectId, ref: 'Class', default: null, index: true },
     timeLimit: { type: Number, default: null },
     // Coding challenges only; timed tests and other formats always allow one attempt.
     maxAttempts: { type: Number, min: 1, max: 10, default: 3 },
@@ -106,7 +104,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     closesAt: { type: Date, default: null },
     problemType: {
       type: String,
-      enum: ['company', 'class_assignment', 'mentor_challenge'],
+      enum: ['company', 'mentor_challenge'],
       default: 'company',
       index: true,
     },

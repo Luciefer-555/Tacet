@@ -1,6 +1,5 @@
 export interface ChallengeAccessFacts {
   owner?: boolean;
-  classMember?: boolean;
   unlocked?: boolean;
   unlockedShareCode?: string;
   shareCode?: string;

@@ -35,7 +35,7 @@ import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
-import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 
@@ -217,7 +217,6 @@ export async function POST(req: Request) {
       : (await canUseWithoutShareCode(
           { userId: session.userId, role: 'student', collegeId: session.collegeId, emailVerified: session.emailVerified },
           toAccessProblem(problem as any),
-          checkClassMembership,
           checkShareUnlock,
         )).allowed;
     if (!allowed) {

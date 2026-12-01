@@ -8,7 +8,7 @@ import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { gradeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
 import { canUseDbProblem, toAccessProblem, type AccessUser } from '@/lib/access';
-import { checkClassMembership, checkShareUnlock } from '@/lib/accessUtils';
+import { checkShareUnlock } from '@/lib/accessUtils';
 import { scheduleRefusal } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
     emailVerified: session.emailVerified,
     emailVerificationLegacy: session.emailVerificationLegacy,
   };
-  const access = await canUseDbProblem(user, toAccessProblem(problem), checkClassMembership, checkShareUnlock);
+  const access = await canUseDbProblem(user, toAccessProblem(problem), checkShareUnlock);
   if (!access.allowed) {
     return NextResponse.json(access.body ?? { success: false, error: 'Database problem not found.' }, { status: access.status ?? 404 });
   }

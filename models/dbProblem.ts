@@ -13,11 +13,10 @@ export interface IDbProblem {
   status: 'open' | 'closed';
   postedBy: mongoose.Types.ObjectId;
   postedByRole: 'hiring_manager' | 'mentor';
-  problemType: 'company' | 'class_assignment' | 'mentor_challenge';
+  problemType: 'company' | 'mentor_challenge';
   companyId?: string;
   collegeIds?: string[];
   collegeId?: string;
-  classId?: mongoose.Types.ObjectId;
   // Mentor SQL/Mongo challenges open from a share code (lib/challengeSharing.ts).
   shareCode?: string;
   shareExpiresAt?: Date | null;
@@ -85,7 +84,7 @@ const DbProblemSchema = new Schema<IDbProblem>(
     },
     problemType: {
       type: String,
-      enum: ['company', 'class_assignment', 'mentor_challenge'],
+      enum: ['company', 'mentor_challenge'],
       default: 'company',
       index: true,
     },
@@ -101,12 +100,6 @@ const DbProblemSchema = new Schema<IDbProblem>(
     collegeId: {
       type: String,
       default: null,
-    },
-    classId: {
-      type: Schema.Types.ObjectId,
-      ref: 'Class',
-      default: null,
-      index: true,
     },
     shareCode: { type: String, trim: true, uppercase: true },
     shareExpiresAt: { type: Date, default: null },

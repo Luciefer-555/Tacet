@@ -149,7 +149,6 @@ export async function POST(req: Request) {
     companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
     collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
     collegeId: session.role === 'mentor' ? session.collegeId : null,
-    classId: session.role === 'mentor' && body.classId ? body.classId : undefined,
     opensAt: scheduleResult.data.opensAt ? new Date(scheduleResult.data.opensAt) : undefined,
     closesAt: scheduleResult.data.closesAt ? new Date(scheduleResult.data.closesAt) : undefined,
   });

@@ -5,7 +5,6 @@ import Problem from '@/models/problem';
 import DbProblem from '@/models/dbProblem';
 import Submission from '@/models/submission';
 import DbSubmission from '@/models/dbSubmission';
-import Class from '@/models/class';
 import { requireAuth, AuthError } from '@/lib/auth';
 import Company from '@/models/company';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
@@ -26,24 +25,18 @@ export async function GET() {
   if (session.role === 'student') {
     const scope = await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified);
     const [standardProblems, dbProblems] = await Promise.all([
-      Problem.find(scope).select('title problemFormat companyId classId createdAt visibility sourceUrl sourceLicence').sort({ createdAt: -1 }).lean(),
-      DbProblem.find(scope).select('title dbType companyId classId createdAt').sort({ createdAt: -1 }).lean(),
+      Problem.find(scope).select('title problemFormat companyId createdAt visibility sourceUrl sourceLicence').sort({ createdAt: -1 }).lean(),
+      DbProblem.find(scope).select('title dbType companyId createdAt').sort({ createdAt: -1 }).lean(),
     ]);
     const companyIds = [...standardProblems, ...dbProblems].map((problem) => problem.companyId).filter(Boolean);
-    const classIds = [...standardProblems, ...dbProblems].map((problem) => problem.classId).filter(Boolean);
-    const [companies, classes] = await Promise.all([
-      Company.find({ companyId: { $in: companyIds } }).select('companyId name').lean(),
-      Class.find({ _id: { $in: classIds } }).select('name').lean(),
-    ]);
+    const companies = await Company.find({ companyId: { $in: companyIds } }).select('companyId name').lean();
     const companyNames = new Map(companies.map((company) => [company.companyId, company.name]));
-    const classNames = new Map(classes.map((classDoc) => [classDoc._id.toString(), classDoc.name]));
     const problems = [
       ...standardProblems.map((problem: any) => ({
         id: String(problem._id),
         title: problem.title,
         format: problem.problemFormat || 'open_ended',
         companyName: problem.companyId ? companyNames.get(problem.companyId) ?? null : null,
-        className: problem.classId ? classNames.get(problem.classId.toString()) ?? null : null,
         postedAt: problem.createdAt,
         visibility: problem.visibility || 'restricted',
         sourceUrl: problem.sourceUrl ?? null,
@@ -54,7 +47,6 @@ export async function GET() {
         title: problem.title,
         format: problem.dbType === 'sql' ? 'sql' : 'mongodb',
         companyName: problem.companyId ? companyNames.get(problem.companyId) ?? null : null,
-        className: problem.classId ? classNames.get(problem.classId.toString()) ?? null : null,
         postedAt: problem.createdAt,
         visibility: 'restricted',
         sourceUrl: null,

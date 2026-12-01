@@ -1,6 +1,6 @@
 # Classes removal plan for the mentor pilot
 
-Status: plan only. No class code or access behavior has been removed by this document. Stage 4 requires explicit approval.
+Status: Stage 4 complete. The migration was dry-run against `tacet_dev` and reported zero records to change; it was not applied. The `classes` and `classmemberships` collections and their documents remain untouched. The pilot app no longer exposes class routes, UI, models, fields, or class-based access.
 
 ## Goal and access rules
 
@@ -39,7 +39,7 @@ These are the application locations that currently make a class membership, `cla
 
 - `lib/access.ts:252-268` already limits hiring-manager submission visibility to the manager's company and mentor visibility to the problem's college plus poster identity. Keep these checks in the final rules; the mentor rule must remain poster-specific.
 - `lib/scope.ts:34-55,125-135,164-219` contains company and staff list scopes alongside class branches. Remove only class branches. Hiring managers remain company-scoped; company/college targeting and company-onboarding checks are not part of class removal and must remain unchanged.
-- Current student listing requires verified email for open problems (`lib/studentProblemVisibility.ts:7-14`). The approved target says open problems should be visible to any logged-in student. Implement that at listing/detail visibility only; leave the existing email-verification submit gate intact unless separately approved.
+- Student listing and access for open problems continue to require verified email exactly as in `lib/studentProblemVisibility.ts` and `lib/scope.ts`. Class removal must not weaken this rule or the existing submit/run gate.
 - The same-college check for mentor share links is an audience restriction, not class membership; retain it (`app/api/challenges/[code]/route.ts:39`).
 
 ## Files and surfaces to remove or update
@@ -93,4 +93,4 @@ Add these regression tests first, with providers/sandbox execution mocked as exi
 4. Remove class UI/routes/models/fields/seeds and class-only test helpers; update docs and gate expectations.
 5. Run `npm run check:full`, inspect the complete diff for access widening and hidden-data exposure, validate the development/seed migration report and counts, and only then prepare a pilot release.
 
-No Stage 4 work is authorized by this plan. Existing class access behavior remains unchanged until approval.
+Stage 4 completed in order: regression tests, fail-closed share-code access switch, then class UI/routes/models and fields removal with documentation updates. The migration remains dry-run only; no users, classes, or class-membership documents were modified or deleted.

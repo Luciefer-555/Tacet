@@ -22,36 +22,32 @@ export async function GET() {
 
   const mentorObjectId = new mongoose.Types.ObjectId(session.userId);
 
-  // 1. Find all problems posted by this mentor
+  // Results are private to the mentor who created each challenge.
   const [problems, dbProblems] = await Promise.all([
-    Problem.find({
-      $or: [{ postedBy: mentorObjectId }, { collegeId: session.collegeId, postedByRole: 'mentor' }],
-    })
+    Problem.find({ postedBy: mentorObjectId, postedByRole: 'mentor' })
       .select('title difficulty archetype problemType requiredSkills')
       .lean(),
-    DbProblem.find({
-      $or: [{ postedBy: mentorObjectId }, { collegeId: session.collegeId, postedByRole: 'mentor' }],
-    })
+    DbProblem.find({ postedBy: mentorObjectId, postedByRole: 'mentor' })
       .select('title difficulty dbType problemType')
       .lean(),
   ]);
 
-  const assignmentsPosted = problems.length + dbProblems.length;
+  const challengesPosted = problems.length + dbProblems.length;
   const problemIds = problems.map((p) => p._id);
   const dbProblemIds = dbProblems.map((p) => p._id);
 
-  if (assignmentsPosted === 0) {
+  if (challengesPosted === 0) {
     return NextResponse.json({
       success: true,
       stats: {
-        assignmentsPosted: 0,
+        challengesPosted: 0,
         totalSubmissionsReceived: 0,
         uniqueStudentsReached: 0,
         avgScore: 0,
         topSubmission: null,
         focusArea: {
           label: 'Not Enough Activity Yet',
-          description: 'Post your first class assignment to begin tracking cohort performance and submissions.',
+          description: 'Post your first challenge to begin tracking submissions.',
           isCalibrating: true,
         },
       },
@@ -98,7 +94,7 @@ export async function GET() {
         topSub = {
           score: sub.aiScore,
           studentName: student?.username || 'Student',
-          problemTitle: problem?.title || 'Assignment',
+          problemTitle: problem?.title || 'Challenge',
           submittedAt: sub.submittedAt ? new Date(sub.submittedAt).toISOString() : new Date().toISOString(),
         };
       }
@@ -110,15 +106,15 @@ export async function GET() {
 
   // Derive Focus Area
   const focusArea = {
-    label: 'Active Cohort Mentor',
-    description: `Mentoring across ${assignmentsPosted} ${assignmentsPosted === 1 ? 'assignment' : 'assignments'} reaching ${uniqueStudentsReached} ${uniqueStudentsReached === 1 ? 'student' : 'students'}.`,
+    label: 'Challenge Results',
+    description: `Your ${challengesPosted} ${challengesPosted === 1 ? 'challenge has' : 'challenges have'} reached ${uniqueStudentsReached} ${uniqueStudentsReached === 1 ? 'student' : 'students'}.`,
     isCalibrating: false,
   };
 
   return NextResponse.json({
     success: true,
     stats: {
-      assignmentsPosted,
+      challengesPosted,
       totalSubmissionsReceived,
       uniqueStudentsReached,
       avgScore,

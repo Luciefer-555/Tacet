@@ -7,10 +7,9 @@ test('canAccessProblem allows open problems unconditionally', () => {
   const allowed = canAccessProblem({
     visibility: 'open',
     unlocked: false,
-    classMember: false,
     owner: false,
   });
-  assert.equal(allowed, true, 'Open problem must be accessible even without prior unlock or class membership');
+  assert.equal(allowed, true, 'Open problem visibility remains unchanged');
 });
 
 test('canOpenShareCode allows open problems unconditionally', () => {
@@ -26,10 +25,9 @@ test('canAccessProblem denies restricted problem without an unlock, regardless o
   const allowed = canAccessProblem({
     visibility: 'restricted',
     unlocked: false,
-    classMember: true,
     owner: false,
   });
-  assert.equal(allowed, false, 'Restricted problem without unlock or membership must be denied');
+  assert.equal(allowed, false, 'Restricted problem without an unlock must be denied');
 });
 
 test('canOpenShareCode denies restricted problem when audience is disallowed', () => {

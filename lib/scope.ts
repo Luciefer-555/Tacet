@@ -22,7 +22,6 @@ export interface ScopeFilter {
  * Rules:
  * - Open problems: visible only to verified students
  * - Restricted company problems: visible ONLY if collegeIds is NON-EMPTY and includes student's collegeId
- * - Class assignments: visible only if student's college matches and they are an approved class member
  * Missing, undefined or EMPTY collegeIds on a company problem means NOT visible to students.
  */
 export function problemsVisibleTo(user: AccessUser): ScopeFilter {
@@ -46,7 +45,7 @@ export function problemsVisibleTo(user: AccessUser): ScopeFilter {
     }
     return {
       filter: {
-        problemType: { $in: ['class_assignment', 'mentor_challenge'] },
+        problemType: 'mentor_challenge',
         collegeId: new Types.ObjectId(user.collegeId),
         postedBy: new Types.ObjectId(user.userId),
         postedByRole: 'mentor',
@@ -55,7 +54,7 @@ export function problemsVisibleTo(user: AccessUser): ScopeFilter {
     };
   }
 
-  // Student: complex scope combining open, restricted company, and class assignments
+  // Student: complex scope combining open and restricted company problems.
   if (user.role === 'student') {
     const verified = user.emailVerified === true;
     const scopes: Record<string, unknown>[] = [];

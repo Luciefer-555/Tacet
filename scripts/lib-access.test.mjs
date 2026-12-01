@@ -24,7 +24,6 @@ const mockProblem = (overrides = {}) => ({
   collegeIds: [],
   postedBy: new Types.ObjectId(VALID_OID_3),
   postedByRole: 'hiring_manager',
-  classId: null,
   shareCode: 'ABC12345',
   shareRevokedAt: null,
   shareExpiresAt: null,
@@ -134,10 +133,10 @@ test('canViewProblem - student CANNOT see restricted company problem with non-ma
   assert.equal(result.reason, 'college_scope_mismatch');
 });
 
-test('canViewProblem - mentor sees own class assignment', () => {
+test('canViewProblem - mentor sees own restricted challenge', () => {
   const user = mockUser({ role: 'mentor', collegeId: 'COLLEGE_A' });
   const problem = mockProblem({
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     postedByRole: 'mentor',
     collegeId: 'COLLEGE_A',
     postedBy: user.userId,
@@ -147,10 +146,10 @@ test('canViewProblem - mentor sees own class assignment', () => {
   assert.equal(result.allowed, true);
 });
 
-test('canViewProblem - mentor cannot see other college class assignment', () => {
+test('canViewProblem - mentor cannot see another college challenge', () => {
   const user = mockUser({ role: 'mentor', collegeId: 'COLLEGE_A' });
   const problem = mockProblem({
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     postedByRole: 'mentor',
     collegeId: 'COLLEGE_B',
     visibility: 'restricted',
@@ -170,10 +169,10 @@ test('canViewProblem - mentor cannot see company problem', () => {
   assert.equal(result.reason, 'mentor_no_company_access');
 });
 
-test('canViewProblem - student cannot use class assignment by membership or college alone', () => {
+test('canViewProblem - student cannot view mentor challenge without a share unlock', () => {
   const user = mockUser({ collegeId: 'COLLEGE_A' });
   const problem = mockProblem({
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     postedByRole: 'mentor',
     collegeId: 'COLLEGE_A',
     visibility: 'restricted',
@@ -183,10 +182,10 @@ test('canViewProblem - student cannot use class assignment by membership or coll
   assert.equal(result.status, 404);
 });
 
-test('canViewProblem - student cannot see class assignment from other college', () => {
+test('canViewProblem - student cannot see mentor challenge from another college', () => {
   const user = mockUser({ collegeId: 'COLLEGE_A' });
   const problem = mockProblem({
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     postedByRole: 'mentor',
     collegeId: 'COLLEGE_B',
     visibility: 'restricted',

@@ -10,13 +10,7 @@ export const e2eProfiles = {
   admin: 'tacet@E2E401',
 } as const;
 
-export const e2eClass = {
-  classId: 'E2E-CLASS-01',
-  password: 'e2e-class-password-123',
-};
-
 export const e2eIds = {
-  class: '650000000000000000000001',
   mentorProblem: '650000000000000000000002',
   mentorProblemShareCode: 'E2ESHARE',
   hiringManagerProblem: '650000000000000000000003',

@@ -22,7 +22,7 @@ interface StudentStats {
 }
 
 interface MentorStats {
-  assignmentsPosted: number
+  challengesPosted: number
   totalSubmissionsReceived: number
   uniqueStudentsReached: number
   avgScore: number
@@ -159,8 +159,8 @@ export default function WrappedDashboard() {
       stat2Val = `${studentStats.avgAiScore}/100`
       personaText = studentStats.persona.label
     } else if (role === "mentor" && mentorStats) {
-      stat1Label = "Assignments Posted"
-      stat1Val = String(mentorStats.assignmentsPosted)
+      stat1Label = "Challenges Posted"
+      stat1Val = String(mentorStats.challengesPosted)
       stat2Label = "Students Reached"
       stat2Val = String(mentorStats.uniqueStudentsReached)
       personaText = mentorStats.focusArea.label
@@ -424,21 +424,21 @@ export default function WrappedDashboard() {
             <div className="md:col-span-2 rounded-2xl border border-[#E8E2D9] bg-white p-6 sm:p-8 shadow-xs flex flex-col justify-between">
               <div>
                 <span className="text-xs font-semibold uppercase tracking-wider text-[#78716C]">
-                  Classroom Engagement
+                  Challenge Results
                 </span>
                 <h2 className="font-serif italic text-2xl sm:text-3xl font-bold text-[#1A1A1A] mt-1">
                   Cohort Performance
                 </h2>
                 <p className="text-xs sm:text-sm text-[#78716C] mt-1.5">
-                  Track student submissions across your published assignments and review multi-agent evaluations.
+                  Track submissions to your challenges and review their evaluations.
                 </p>
               </div>
 
               <div className="grid grid-cols-3 gap-4 pt-6 mt-6 border-t border-[#F0EBE1]">
                 <div>
-                  <p className="text-xs text-[#78716C] uppercase font-semibold">Assignments</p>
+                  <p className="text-xs text-[#78716C] uppercase font-semibold">Challenges</p>
                   <p className="font-mono text-2xl sm:text-3xl font-bold text-[#1A1A1A] mt-0.5">
-                    {mentorStats.assignmentsPosted}
+                    {mentorStats.challengesPosted}
                   </p>
                 </div>
                 <div>

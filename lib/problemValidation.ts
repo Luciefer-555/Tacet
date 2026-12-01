@@ -11,7 +11,6 @@ export interface ProblemCreateInput {
   companyId?: string;
   collegeIds?: string[];
   collegeId?: string;
-  classId?: string;
   language?: 'python' | 'java' | 'c' | 'cpp';
   gradingMode?: 'stdin_stdout' | 'function_signature';
   functionName?: string;
@@ -89,7 +88,7 @@ export function validateProblemCreateInput(input: ProblemCreateInput): Validatio
 export function validateOpenProblemFields(input: Partial<ProblemCreateInput>): ValidationResult {
   // This is a placeholder for the trusted path validation
   // Currently no trusted path exists, so all such fields are rejected
-  const allowedFields = ['title', 'description', 'difficulty', 'problemFormat', 'problemType', 'companyId', 'collegeIds', 'collegeId', 'classId', 'language', 'gradingMode', 'functionName', 'parameters', 'returnType', 'functionTestCases', 'testCases', 'enabledLanguages', 'starterCode', 'requiredSkills', 'timeLimit', 'opensAt', 'status', 'postedBy', 'postedByRole'];
+  const allowedFields = ['title', 'description', 'difficulty', 'problemFormat', 'problemType', 'companyId', 'collegeIds', 'collegeId', 'language', 'gradingMode', 'functionName', 'parameters', 'returnType', 'functionTestCases', 'testCases', 'enabledLanguages', 'starterCode', 'requiredSkills', 'timeLimit', 'opensAt', 'closesAt', 'status', 'postedBy', 'postedByRole'];
   
   for (const key of Object.keys(input)) {
     if (!allowedFields.includes(key)) {

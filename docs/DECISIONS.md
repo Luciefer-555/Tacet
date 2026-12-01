@@ -124,6 +124,7 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Decision:** Company problems may store `collegeIds: string[]` selected from real student/mentor college IDs. Empty or missing `collegeIds` preserves backward compatibility and means visible to all colleges. Mentor assignments continue using their existing `collegeId` plus approved class membership scope.
 - **Why:** Hiring managers need explicit multi-college targeting without inventing a separate Colleges collection or hiding legacy company problems.
 - **Consequences:** Student list and direct-detail routes apply the same targeting rule; responses remain a student-safe projection with no answer keys or hidden grading data.
+- **Superseded for mentor challenges by D-29.** Company targeting remains unchanged.
 
 ## D-27 Client-side SQL preview with sql.js
 - **Decision:** SQL Run uses lazily loaded sql.js/WASM in the browser, initialized from the same `schemaDefinition` string used by the server grading sandbox. Mongo Run remains a scoped server preview because it uses ephemeral collections.
@@ -132,6 +133,12 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 
 ## D-28 Central production environment validation and test database guard
 - **Decision:** Validate required production configuration in Next.js server instrumentation, require a strong `JWT_SECRET`, and reject Atlas Mongo URIs whenever test mode or the repository test harness is active.
+
+## D-29 Mentor pilot uses share-code challenges, not classes
+- **Decision:** Mentor-created restricted challenges use `problemType: 'mentor_challenge'` and require an active share-code unlock for student access. Mentors see results only for challenges they created. Class membership does not grant challenge access. Open-problem verified-email checks and company/college targeting are unchanged.
+- **Supersedes:** the class-assignment consequence in D-18 and the mentor-access portion of D-26.
+- **Why:** The mentor pilot scope is create, share and review ranked challenge submissions, without class or roster management.
+- **Consequences:** Class UI, routes and models are removed from the pilot app. The legacy class collections remain untouched; the migration is dry-run only until separately approved.
 - **Why:** Missing or placeholder deployment values should fail at startup, and isolated tests must not be able to mutate configured Atlas databases.
 - **Consequences:** Production deployment must configure the required variables in `docs/deployment-secrets.md`. Mongo grading writes and drops ephemeral collections, so its dedicated sandbox user needs narrowly scoped write access; a read-only user is not compatible with the current grader.
 

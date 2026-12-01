@@ -118,7 +118,6 @@ export async function POST(request: Request) {
     const testSession = await TestSession.create({
       problemId,
       studentId: session.userId,
-      classId: problem.classId || null,
       startedAt: new Date(),
       timeLimitMinutes: problem.timeLimit,
       status: 'active',

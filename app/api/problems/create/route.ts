@@ -3,7 +3,6 @@ import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import Company from '@/models/company';
-import Class from '@/models/class';
 import { syncProblemNode } from '@/lib/graphSync';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
@@ -66,19 +65,9 @@ export async function POST(req: Request) {
   } else if (session.role === 'mentor') {
     if (body.collegeId && body.collegeId !== session.collegeId) {
       return NextResponse.json(
-        { success: false, error: 'Cannot create a class assignment for a different college than your own.' },
+        { success: false, error: 'Cannot create a challenge for a different college than your own.' },
         { status: 403 }
       );
-    }
-    // If classId provided, verify mentor owns that class
-    if (body.classId) {
-      const classDoc = await Class.findById(body.classId);
-      if (!classDoc || classDoc.mentorId.toString() !== session.userId) {
-        return NextResponse.json(
-          { success: false, error: 'Class not found or you do not own this class.' },
-          { status: 403 }
-        );
-      }
     }
   }
 
@@ -198,7 +187,6 @@ export async function POST(req: Request) {
       companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
       collegeIds: session.role === 'hiring_manager' ? body.collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
-      classId: session.role === 'mentor' && sanitized.classId ? sanitized.classId : undefined,
       timeLimit: sanitized.timeLimit ? Number(sanitized.timeLimit) : undefined,
       maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? DEFAULT_MAX_ATTEMPTS) : undefined,
       referenceSolution: verifiedReference?.referenceSolution,

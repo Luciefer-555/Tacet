@@ -40,7 +40,7 @@ async function login(page: Page, profileId: string, destination = '/problem-stat
   expect(response.status(), `Login failed for ${profileId}`).toBe(200);
   await page.goto(destination);
   if (destination === '/problem-statements') {
-    const heading = profileId === e2eProfiles.mentor ? 'Assignments Dashboard' : 'Problem Statements';
+    const heading = profileId === e2eProfiles.mentor ? 'Challenges Dashboard' : 'Problem Statements';
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
   }
 }
@@ -63,7 +63,7 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
   await desktop(page);
   await login(page, e2eProfiles.mentor);
 
-  await page.getByRole('button', { name: /\+ Add Assignment/ }).click();
+  await page.getByRole('button', { name: /\+ Add Challenge/ }).click();
   const form = page.locator('form').last();
   await expect(form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ })).toBeVisible();
   await form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ }).click();

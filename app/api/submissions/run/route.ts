@@ -96,11 +96,11 @@ export async function POST(req: Request) {
     );
   }
 
-  // Check college restrictions for class assignments
-  if ((problem as any).problemType === 'class_assignment' || (problem as any).postedByRole === 'mentor') {
+  // Mentor challenges stay within their creating college after the share unlock.
+  if ((problem as any).problemType === 'mentor_challenge' || (problem as any).postedByRole === 'mentor') {
     if ((problem as any).collegeId && session.collegeId !== (problem as any).collegeId.toString()) {
       return NextResponse.json(
-        { success: false, error: 'This class assignment is restricted to students of the hosting college.' },
+        { success: false, error: 'This challenge is restricted to students of the hosting college.' },
         { status: 403 }
       );
     }
@@ -112,7 +112,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
   }
 
-  // One shared Judge0 slot per request caps load from a whole class at once.
+  // One shared Judge0 slot per request caps concurrent sandbox load.
   const releaseSlot = await acquireJudge0Slot();
   if (!releaseSlot) return executionBusyResponse();
   try {
