@@ -12,11 +12,14 @@ import { TimedTestController } from "@/components/timed-test-controller"
 import { ChallengeTestPanel } from "@/components/challenge-test-panel"
 import { verdictLabel } from "@/lib/judgeVerdict"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
+import { DbChallengeView, type DbChallenge } from "@/components/db-challenge-view"
 
 type Problem = {
   _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null; closesAt?: string | null; closed?: boolean
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
+  // Set for a mentor SQL/Mongo challenge, which has no languages or test cases.
+  dbType?: "sql" | "mongodb"; schemaDefinition?: string
 }
 type Preview = { mode: "owner"; revoked: boolean; expired: boolean }
 type Result = { input?: string; expectedOutput?: string; actualOutput: string; stderr?: string; passed: boolean; verdict?: string; time?: number | null; memory?: number | null }
@@ -104,6 +107,7 @@ export default function ChallengePage() {
         if (!active) return
         setProblem(data.problem)
         setPreview(data.preview?.mode === "owner" ? data.preview : null)
+        if (data.problem.dbType) return
         const initialLanguage = data.problem.enabledLanguages?.[0] ?? data.problem.language ?? "python"
         setLanguage(initialLanguage)
         const saved = data.preview?.mode === "owner" ? null : localStorage.getItem(`tacet:draft:${data.problem._id}:${initialLanguage}`)
@@ -168,6 +172,7 @@ export default function ChallengePage() {
   ], [extensions])
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
   if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || CHALLENGE_UNAVAILABLE_MESSAGE}</p></main>
+  if (problem.dbType) return <DbChallengeView problem={problem as unknown as DbChallenge} preview={Boolean(preview)} />
   if (problem.locked && problem.timeLimit) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200">
     <h1 className="text-2xl font-bold">{problem.title}</h1>
     <p className="mt-2 text-sm text-zinc-400">

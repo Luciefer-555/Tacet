@@ -144,6 +144,51 @@ async function seedVerifiedUsers(connection: Connection) {
     updatedAt: now,
   });
 
+  // Mentor SQL challenge, reached only through its share code.
+  await dbProblems.insertOne({
+    _id: new mongoose.Types.ObjectId(e2eIds.mentorSqlChallenge),
+    title: 'E2E Mentor SQL Challenge',
+    description: 'Return the role of user 1.',
+    difficulty: 'Easy',
+    dbType: 'sql',
+    schemaDefinition: 'CREATE TABLE users (id INT, role TEXT); INSERT INTO users VALUES (1, \'engineer\');',
+    referenceQuery: 'SELECT role FROM users WHERE id = 1;',
+    expectedResult: [{ role: 'engineer' }],
+    resultComparisonMode: 'unordered',
+    status: 'open',
+    postedBy: userIds.mentor,
+    postedByRole: 'mentor',
+    problemType: 'class_assignment',
+    collegeId: 'E2E_TEST_COLLEGE',
+    shareCode: e2eIds.mentorSqlChallengeShareCode,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // Mentor Mongo challenge, reached only through its share code.
+  await dbProblems.insertOne({
+    _id: new mongoose.Types.ObjectId(e2eIds.mentorMongoChallenge),
+    title: 'E2E Mentor Mongo Challenge',
+    description: 'Find the engineer document.',
+    difficulty: 'Easy',
+    dbType: 'mongodb',
+    schemaDefinition: JSON.stringify([
+      { name: 'Asha', role: 'engineer' },
+      { name: 'Ravi', role: 'designer' },
+    ]),
+    referenceQuery: JSON.stringify({ role: 'engineer' }),
+    expectedResult: [{ name: 'Asha', role: 'engineer' }],
+    resultComparisonMode: 'unordered',
+    status: 'open',
+    postedBy: userIds.mentor,
+    postedByRole: 'mentor',
+    problemType: 'class_assignment',
+    collegeId: 'E2E_TEST_COLLEGE',
+    shareCode: e2eIds.mentorMongoChallengeShareCode,
+    createdAt: now,
+    updatedAt: now,
+  });
+
   // Open (public practice) problem - visible to all verified students
   const openProblemId = new mongoose.Types.ObjectId('650000000000000000000007');
   await problems.insertOne({

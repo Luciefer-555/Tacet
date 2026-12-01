@@ -335,6 +335,61 @@ test.describe('student journeys', () => {
     }
   });
 
+  test('student opens a shared SQL challenge, runs the query and submits it', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorSqlChallengeShareCode}`);
+    await loginThroughForm(page, e2eProfiles.student, false);
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorSqlChallengeShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Mentor SQL Challenge', exact: true })).toBeVisible();
+    await expect(page.getByText('Return the role of user 1.')).toBeVisible();
+    const editor = page.locator('.cm-content[contenteditable="true"]').first();
+    await editor.fill('SELECT role FROM users WHERE id = 1;');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(page.getByRole('cell', { name: 'engineer' })).toBeVisible();
+    const submitted = page.waitForResponse((response) => response.url().endsWith('/api/db-submissions/create') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    expect((await submitted).status()).toBe(201);
+    await expect(page.getByText('Your query matches the expected result.')).toBeVisible();
+    await shot(page, 'student', 'shared-sql-challenge-submitted');
+  });
+
+  test('student opens a shared Mongo challenge, unlocks it, submits a query and sees the result', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorMongoChallengeShareCode}`);
+    await loginThroughForm(page, e2eProfiles.studentRateLimit, false);
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorMongoChallengeShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Mentor Mongo Challenge', exact: true })).toBeVisible();
+
+    const student = await testConnection!.collection('users').findOne({ profileId: e2eProfiles.studentRateLimit });
+    assert.ok(student, 'the rate-limit-isolated e2e student fixture must exist');
+    const unlocked = await testConnection!.collection('problemunlocks').countDocuments({
+      userId: student._id,
+      problemId: new mongoose.Types.ObjectId(e2eIds.mentorMongoChallenge),
+      shareCode: e2eIds.mentorMongoChallengeShareCode,
+    });
+    expect(unlocked).toBe(1);
+
+    const editor = page.locator('.cm-content[contenteditable="true"]').first();
+    await editor.fill('{"role":"engineer"}');
+    const runResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/db-problems/${e2eIds.mentorMongoChallenge}/mongo-preview`) &&
+      response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const runResponse = await runResponsePromise;
+    expect(runResponse.status()).toBe(200);
+    await expect(page.getByRole('cell', { name: 'engineer', exact: true }).first()).toBeVisible();
+
+    const submitResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith('/api/db-submissions/create') && response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    const submitResponse = await submitResponsePromise;
+    expect(submitResponse.status()).toBe(201);
+    const submitBody = await submitResponse.json();
+    expect(submitBody.submission.passed).toBe(true);
+    await expect(page.getByText('Your query matches the expected result.', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'shared-mongo-challenge-submitted');
+  });
+
   test('timed shared challenge shows the server-backed countdown', async ({ page }) => {
     assert.ok(testConnection);
     const problemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);

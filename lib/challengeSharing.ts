@@ -97,3 +97,11 @@ export async function setShareExpiry(target: ShareTarget, expiresAt: Date | null
   await target.doc.save();
   return target.doc;
 }
+
+/** Fields a student or owner may see for a database challenge opened by code (never the answer). */
+const DB_CHALLENGE_FIELDS = 'title description difficulty dbType schemaDefinition status postedBy postedByRole problemType collegeId shareCode shareRevokedAt shareExpiresAt';
+
+/** An open mentor SQL/Mongo challenge by its share code, or null. */
+export async function findDbChallengeByCode(code: string) {
+  return DbProblem.findOne({ shareCode: code, postedByRole: 'mentor', status: 'open' }).select(DB_CHALLENGE_FIELDS).lean();
+}

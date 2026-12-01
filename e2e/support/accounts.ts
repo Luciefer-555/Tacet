@@ -24,6 +24,10 @@ export const e2eIds = {
   publicDatabaseProblem: '650000000000000000000005',
   openProblem: '650000000000000000000007',
   restrictedProblem: '650000000000000000000008',
+  mentorSqlChallenge: '650000000000000000000009',
+  mentorSqlChallengeShareCode: 'E2EDBSQ2',
+  mentorMongoChallenge: '650000000000000000000010',
+  mentorMongoChallengeShareCode: 'E2EMNGB2',
 } as const;
 import { assertTestMode } from '../../scripts/assert-test-mode.mjs';
 

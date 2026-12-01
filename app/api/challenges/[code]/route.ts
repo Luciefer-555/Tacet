@@ -10,6 +10,7 @@ import { canOpenShareCode, challengeViewerMode } from '@/lib/challengeAccessDeci
 import { Types } from 'mongoose';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { maxAttemptsFor } from '@/lib/submissionAttempts';
+import { findDbChallengeByCode } from '@/lib/challengeSharing';
 
 export const runtime = 'nodejs';
 
@@ -23,7 +24,9 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const { code: raw } = await context.params;
   const code = raw.trim().toUpperCase();
   if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) return challengeUnavailableResponse();
-  const problem = await Problem.findOne({ shareCode: code, problemFormat: 'coding', status: 'open' }).lean() as any;
+  // A code names a coding challenge or a mentor SQL/Mongo challenge (codes are unique across both).
+  const coding = await Problem.findOne({ shareCode: code, problemFormat: 'coding', status: 'open' }).lean() as any;
+  const problem = coding ?? await findDbChallengeByCode(code) as any;
   const now = new Date();
   if (!problem) return challengeUnavailableResponse();
   const owner = Types.ObjectId.isValid(session.userId) &&
@@ -59,6 +62,14 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     } catch (err: any) {
       if (err?.code !== 11000) throw err;
     }
+  }
+  if (!coding) {
+    // Database challenge: statement and schema only; the reference query and expected result never leave the server.
+    return NextResponse.json({ success: true, problem: {
+      _id: String(problem._id), title: problem.title, description: problem.description, difficulty: problem.difficulty,
+      problemFormat: problem.dbType, dbType: problem.dbType, schemaDefinition: problem.schemaDefinition,
+      locked: false, closed: false, visibility: 'restricted',
+    }, ...(viewerMode === 'owner-preview' ? { preview: { mode: 'owner', revoked, expired } } : {}) });
   }
   const enabledLanguages = enabledLanguagesFor(problem);
   const timeLimit = typeof problem.timeLimit === 'number' && problem.timeLimit > 0 ? problem.timeLimit : null;

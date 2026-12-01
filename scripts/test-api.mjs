@@ -1441,6 +1441,30 @@ async function run() {
       assert.equal((await seed()).status, 404, 'revoked code cuts access');
     });
 
+    await probe('a SQL/Mongo share code opens the challenge and unlocks it, without the answer', async () => {
+      const opener = await freshStudent('db-open', 34);
+      const dbId = await insertDbProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', collegeIds: null, problemType: 'class_assignment', shareCode: 'DBQPEN23' });
+      const open = (cookie) => fetch(apiOrigin + '/api/challenges/DBQPEN23', { headers: { Cookie: cookie } });
+      const response = await open(opener.cookie);
+      assert.equal(response.status, 200, 'DB challenge code returned HTTP ' + response.status);
+      const text = await response.text();
+      assert.ok(!text.includes('referenceQuery') && !text.includes('expectedResult') && !text.includes('Alpha"}]'), 'no answer in the response');
+      const { problem } = JSON.parse(text);
+      assert.equal(problem._id, dbId);
+      assert.equal(problem.problemFormat, 'mongodb');
+      assert.equal(problem.dbType, 'mongodb');
+      assert.ok(problem.schemaDefinition.length > 0);
+      assert.equal((await fetch(apiOrigin + '/api/db-problems/' + dbId + '/seed', { headers: { Cookie: opener.cookie } })).status, 200, 'opening the code unlocks the challenge');
+      const ownerView = await (await open(mentorCookie)).json();
+      assert.equal(ownerView.preview?.mode, 'owner');
+      assert.equal((await open(otherMentorCookie)).status, 404);
+      // Hiring-manager database problems are never opened by code, even with one stored.
+      await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode: 'DBHMQK23' });
+      assert.equal((await fetch(apiOrigin + '/api/challenges/DBHMQK23', { headers: { Cookie: opener.cookie } })).status, 404);
+      await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(dbId) }, { $set: { shareRevokedAt: new Date() } });
+      assert.equal((await open(opener.cookie)).status, 404, 'revoked code');
+    });
+
     await probe('M2: a timed challenge stays locked until the student starts it, and Run needs an active session', async () => {
       const locked = await freshStudent('locked', 24);
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'KQCKEDT2', timeLimit: 30 });
