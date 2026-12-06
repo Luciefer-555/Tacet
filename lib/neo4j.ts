@@ -12,7 +12,7 @@ const NEO4J_DATABASE = process.env.NEO4J_DATABASE ?? 'neo4j';
  * during API Route usage - mirrors the pattern used in lib/mongodb.ts.
  */
 declare global {
-  // eslint-disable-next-line no-var
+  // `var` is required here: global augmentation does not accept let or const.
   var _neo4jDriver: Driver | undefined;
 }
 

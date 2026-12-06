@@ -78,7 +78,7 @@ export async function POST(request: Request) {
       "Password reset email delivery failed."
     );
     return NextResponse.json(response);
-  } catch (error) {
+  } catch (_error) {
     console.error("Password reset request could not be processed.");
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }

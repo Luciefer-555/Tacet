@@ -49,7 +49,7 @@ const CardTemplate = forwardRef<CardTemplateRef, CardTemplateProps>(
             document.fonts.load(`normal 48px ${monoFont}`),
             document.fonts.load(`normal 22px ${monoFont}`),
           ]);
-        } catch (_) {}
+        } catch { /* font loading is best effort; fall through to the defaults */ }
         return { displayFont, sansFont, monoFont };
       }
       return {

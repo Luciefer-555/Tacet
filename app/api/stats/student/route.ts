@@ -3,9 +3,7 @@ import mongoose from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
 import User from '@/models/user';
-import Problem from '@/models/problem';
 import Submission from '@/models/submission';
-import DbProblem from '@/models/dbProblem';
 import DbSubmission from '@/models/dbSubmission';
 
 export const runtime = 'nodejs';

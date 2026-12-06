@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
 import { expect, test } from '@playwright/test';
 import { appOrigin } from './env';
@@ -89,6 +87,7 @@ async function createProblem(hm: { cookie: string; user: SeededUser }, problem: 
   return response;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- helper kept alongside createProblem for the database-challenge isolation cases
 async function createDbProblem(hm: { cookie: string; user: SeededUser }, problem: any) {
   const response = await fetch(`${appOrigin}/api/db-problems/create`, {
     method: 'POST',
@@ -870,7 +869,7 @@ test.describe('@smoke db-submissions/create: access denied, no DB write', () => 
       phone: '+15550000011',
       role: 'student',
       collegeId: 'CAMPUS_DEFAULT',
-      passwordHash: await bcrypt.hash(e2ePassword, 12),
+      passwordHash,
       emailVerified: true,
       joinedAt: new Date(),
     });

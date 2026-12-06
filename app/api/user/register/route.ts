@@ -20,7 +20,7 @@ async function generateUniqueProfileId(): Promise<string> {
   let attempts = 0;
 
   while (attempts < 10) {
-    // eslint-disable-next-line no-await-in-loop
+    // Awaits in sequence on purpose: bounded to 10 tries and each try depends on the last.
     const exists = await User.exists({ profileId });
     if (!exists) {
       return profileId;

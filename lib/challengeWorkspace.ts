@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto';
 import ProblemUnlock from '@/models/problemUnlock';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
-import { generateShareCode } from '@/lib/shareCode';
 import { canSubmitToProblem } from '@/lib/access';
-import { enabledLanguagesFor } from '@/lib/challengeLanguages';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
 import { challengeRateLimitConfig } from '@/lib/challengeRateLimitConfig';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';

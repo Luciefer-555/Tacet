@@ -61,7 +61,7 @@ export default function LanyardWithControls({
   const [cardVariant, setCardVariant] = useState<CardVariant>(defaultVariant);
   const [appliedVariant, setAppliedVariant] = useState<CardVariant>(defaultVariant);
   const [cardTextureUrl, setCardTextureUrl] = useState<string | undefined>(undefined);
-  const [textureKey, setTextureKey] = useState(0);
+  const [, setTextureKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
   const cardTemplateRef = useRef<CardTemplateRef>(null);

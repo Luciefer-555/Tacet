@@ -51,7 +51,7 @@ async function simulateMountVerifySession(cookie: string | null) {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) clientData = JSON.parse(raw);
-      } catch {}
+      } catch { /* no usable stored client data; fall back to the server copy */ }
 
       const mergedUser = {
         ...clientData,
@@ -82,7 +82,8 @@ async function runStep3() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ profileId: 'syncin@VFYHM', password: process.env.TEST_ACCOUNT_PASSWORD_3 }),
   });
-  const hmCookie = hmLogin.headers.get('set-cookie')?.split(';')[0]!;
+  const hmCookie = hmLogin.headers.get('set-cookie')?.split(';')[0];
+  if (!hmCookie) throw new Error('Hiring-manager login returned no session cookie.');
   console.log('   Logged in. Cookie:', hmCookie.substring(0, 30) + '...');
 
   // Set initial localStorage upon login
@@ -134,7 +135,8 @@ async function runStep3() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ profileId: 'syncin@VFYSTUDENT', password: process.env.TEST_ACCOUNT_PASSWORD_3 }),
   });
-  const stuCookie = stuLogin.headers.get('set-cookie')?.split(';')[0]!;
+  const stuCookie = stuLogin.headers.get('set-cookie')?.split(';')[0];
+  if (!stuCookie) throw new Error('Student login returned no session cookie.');
   localStorage.setItem(
     STORAGE_KEY,
     JSON.stringify({

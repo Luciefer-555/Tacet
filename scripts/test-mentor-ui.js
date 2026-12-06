@@ -40,7 +40,7 @@ async function run() {
     console.log('Clicked "skip" on Hero Splash.');
     // Wait for the exit animation to finish (600ms defined in the code)
     await page.waitForTimeout(1000);
-  } catch (e) {
+  } catch {
     console.log('No hero splash skip button found or it timed out. Continuing...');
   }
 

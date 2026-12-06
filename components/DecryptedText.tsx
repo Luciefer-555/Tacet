@@ -22,7 +22,7 @@ interface DecryptedTextProps extends HTMLMotionProps<'span'> {
 export default function DecryptedText({
                                           text,
                                           speed = 50,
-                                          delay = 0,
+                                          delay: _delay = 0,
                                           maxIterations = 10,
                                           sequential = false,
                                           revealDirection = 'start',

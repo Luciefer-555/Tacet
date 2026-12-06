@@ -1,4 +1,4 @@
-/* eslint-disable react/no-unknown-property */
+// React Three Fiber elements take props the React DOM typings do not know about.
 'use client';
 import {useEffect, useRef, useState, Suspense} from 'react';
 import {Canvas, extend, useFrame} from '@react-three/fiber';
@@ -23,13 +23,16 @@ const cardGLB = '/card.glb';
 
 extend({MeshLineGeometry, MeshLineMaterial});
 
+// Augmenting JSX.IntrinsicElements is only expressible as a namespace.
 declare global {
+  /* eslint-disable-next-line @typescript-eslint/no-namespace */
   namespace JSX {
     interface IntrinsicElements {
       meshLineGeometry: any;
       meshLineMaterial: any;
     }
   }
+  /* eslint-disable-next-line @typescript-eslint/no-namespace */
   namespace React.JSX {
     interface IntrinsicElements {
       meshLineGeometry: any;

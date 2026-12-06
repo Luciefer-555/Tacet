@@ -19,7 +19,6 @@ const TS = Date.now();
 const HM_EMAIL = `coding_hm_${TS}@acme.com`;
 const SA_EMAIL = `coding_sa_${TS}@test.edu`;
 const SB_EMAIL = `coding_sb_${TS}@test.edu`;
-const TEST_PASSWORD = process.env.TEST_ACCOUNT_PASSWORD_2;
 const COMPANY_ID = 'COMP_CODING_TEST';
 
 async function req(method, path, body, cookies) {

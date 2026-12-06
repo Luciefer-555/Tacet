@@ -14,7 +14,7 @@ async function tryResolve(basePath, specifier) {
     try {
       await access(fullPath);
       return pathToFileURL(fullPath).href;
-    } catch {}
+    } catch { /* not resolvable at this candidate path; try the next one */ }
   }
   return null;
 }

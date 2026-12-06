@@ -27,9 +27,6 @@ const textOnlySchema = z.object({
   content: z.string().trim().min(1, 'Submission content cannot be empty'),
 });
 
-import { executeSnippet } from '@/lib/codeExecutor';
-import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
-import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
 import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';

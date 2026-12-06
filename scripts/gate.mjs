@@ -77,9 +77,6 @@ function getMongodCount() {
   }
 }
 
-function safeSlice(str, start, end) {
-  return (str || '').slice(start, end);
-}
 
 async function main() {
   const results = { tsc: null, unit: null, e2e: null };

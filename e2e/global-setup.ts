@@ -61,7 +61,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
 function portOwner(port: number): string {
   try {
     if (process.platform === 'win32') {
-      const command = `$listener = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($listener) { $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue; if ($owner) { \"$($owner.ProcessName) (PID $($owner.Id))\" } else { \"PID $($listener.OwningProcess)\" } }`;
+      const command = `$listener = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($listener) { $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue; if ($owner) { "$($owner.ProcessName) (PID $($owner.Id))" } else { "PID $($listener.OwningProcess)" } }`;
       return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' }).trim() || 'process name unavailable';
     }
     const pid = execFileSync('lsof', ['-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim().split(/\s+/)[0];
@@ -96,9 +96,9 @@ function safeBuildOutput(output: string): string {
 async function killProcessTree(child: ChildProcess | undefined): Promise<void> {
   if (!child?.pid) return;
   if (process.platform === 'win32') {
-    try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+    try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* the process may already be gone */ }
   } else {
-    try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+    try { process.kill(-child.pid, 'SIGTERM'); } catch { /* the process may already be gone */ }
   }
   if (child.exitCode !== null) return;
   await new Promise<void>((resolve) => {
@@ -154,7 +154,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       const instance = mongo?.instanceInfo?.instance;
       for (const child of [instance?.mongodProcess, instance?.killerProcess]) {
         if (child?.pid) {
-          try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+          try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* the process may already be gone */ }
         }
       }
     }

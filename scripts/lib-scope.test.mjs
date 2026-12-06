@@ -4,7 +4,6 @@ import { Types } from 'mongoose';
 import { problemsVisibleTo, dbProblemsVisibleTo, submissionsVisibleTo, dbSubmissionsVisibleTo } from '../lib/scope.ts';
 
 const VALID_OID = '507f1f77bcf86cd799439011';
-const VALID_OID_2 = '507f1f77bcf86cd799439012';
 
 const mockUser = (overrides = {}) => ({
   userId: new Types.ObjectId(VALID_OID),

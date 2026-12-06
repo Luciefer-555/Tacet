@@ -228,7 +228,7 @@ export async function runSeedOpenProblems(argv = process.argv) {
   const results = { created: 0, updated: 0, skipped: 0 };
   const failedSyncs = [];
 
-  for (const { filePath, validated, normalizedUrl } of prepared) {
+  for (const { validated, normalizedUrl } of prepared) {
     if (!apply) {
       printDryRun(validated, normalizedUrl);
       results.skipped += 1;

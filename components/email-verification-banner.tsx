@@ -24,7 +24,7 @@ export default function EmailVerificationBanner() {
 
   useEffect(() => {
     if (!cooldownUntil) return
-    let timer: number | undefined
+    let timer: number | undefined = undefined
     const update = () => {
       const remaining = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000))
       setSecondsLeft(remaining)

@@ -435,7 +435,7 @@ test('ranking sync stub throws - submission saved, no crash', async () => {
   // Call the throwing stub - it should not crash the submission flow
   try {
     await throwingStub();
-  } catch (err) {
+  } catch {
     // Expected - stub throws
   }
   assert.ok(stubCalled, 'throwing stub was called');

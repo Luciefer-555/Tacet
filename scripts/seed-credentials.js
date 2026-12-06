@@ -12,7 +12,6 @@ async function run() {
   if (!uri || /^mongodb\+srv:\/\//i.test(uri)) throw new Error('Test seeding requires a local MongoDB URI, never Atlas.');
   await mongoose.connect(uri);
   const db = mongoose.connection.db;
-  const hash = await bcrypt.hash('TestPassword123!', 12);
 
   const accounts = [
     {

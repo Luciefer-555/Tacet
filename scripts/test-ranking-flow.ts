@@ -128,7 +128,7 @@ async function main() {
   const neo4jSession = (await import('../lib/neo4j')).getNeo4jSession();
   try {
     await neo4jSession.run('MATCH (s:Submission)-[:FOR]->(p:Problem {id: $problemId}) DETACH DELETE s', { problemId });
-  } catch(e) { } finally { await neo4jSession.close(); }
+  } catch { /* cleanup is best effort: Neo4j may be unavailable */ } finally { await neo4jSession.close(); }
   await mongoose.default.disconnect();
   console.log('✓ Cleaned up test data.\n');
 }

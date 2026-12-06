@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react"
 import { useAuth } from "@/app/providers"
-import { Award, Code2, Download, Flame, Database, ArrowUpRight, CheckCircle2 } from "lucide-react"
+import { Award, Code2, Download, Flame, Database } from "lucide-react"
 
 interface StudentStats {
   totalSubmissions: number
@@ -109,7 +109,7 @@ export default function WrappedDashboard() {
           document.fonts.load(`bold 26px ${sansFont}`),
           document.fonts.load(`14px ${monoFont}`),
         ])
-      } catch (_) {}
+      } catch { /* font loading is best effort; the canvas falls back to system fonts */ }
     }
 
     const canvas = document.createElement("canvas")

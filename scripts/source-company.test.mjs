@@ -74,7 +74,6 @@ test('seed a problem with source company "Acme"', async () => {
     NEO4J_PASSWORD: 'test',
   };
 
-  let threw = false;
   try {
     execFileSync('node', [
       '--import', './scripts/register-loader.mjs',
@@ -85,7 +84,6 @@ test('seed a problem with source company "Acme"', async () => {
       '--apply',
     ], { env: seedEnv, encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024 });
   } catch (err) {
-    threw = true;
     const message = err.message ?? '';
     const stderr = err.stderr ?? '';
     if (!stderr.includes('Graph sync failed') && !message.includes('Graph sync failed')) {

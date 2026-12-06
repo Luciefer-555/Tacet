@@ -164,7 +164,7 @@ async function waitForApp() {
         appReady = true;
         return;
       }
-    } catch {}
+    } catch { /* the server is not up yet; retry after the delay below */ }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`Next dev server did not become ready within 90 seconds. ${startupOutput.slice(-2500)}`);
@@ -173,9 +173,9 @@ async function waitForApp() {
 async function stopServer() {
   if (!server?.pid || server.exitCode !== null) return;
   if (process.platform === 'win32') {
-    try { execFileSync('taskkill.exe', ['/PID', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+    try { execFileSync('taskkill.exe', ['/PID', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* the process may already have exited */ }
   } else {
-    try { process.kill(-server.pid, 'SIGTERM'); } catch {}
+    try { process.kill(-server.pid, 'SIGTERM'); } catch { /* the process group may already be gone */ }
   }
   await new Promise((resolve) => {
     if (server.exitCode !== null) return resolve();

@@ -1,13 +1,11 @@
 require('dotenv').config({ path: '.env.local' });
 const { chromium } = require('playwright');
 const path = require('path');
-const fs = require('fs');
 
 const OUT_DIR = 'C:\\Users\\saipr\\.gemini\\antigravity\\brain\\735bff2b-4d58-4c97-9999-82abb403c846';
 const BASE_URL = 'http://localhost:3000';
 const TS = Date.now();
 const STUDENT_EMAIL = `verify_student_${TS}@test.edu`;
-const TEST_PASSWORD = process.env.TEST_ACCOUNT_PASSWORD_1;
 
 async function skipHeroSplash(page) {
   try {
@@ -16,7 +14,7 @@ async function skipHeroSplash(page) {
     await skipLocator.click();
     console.log('Clicked "skip" on Hero Splash.');
     await page.waitForTimeout(1000);
-  } catch (e) {
+  } catch {
     console.log('No hero splash found or it already dismissed.');
   }
 }

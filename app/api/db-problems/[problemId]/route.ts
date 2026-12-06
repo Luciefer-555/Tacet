@@ -69,7 +69,6 @@ export async function GET(
     return NextResponse.json(body, { status });
   }
 
-  const isPoster = problem.postedBy?.toString() === session.userId;
 
   // Student: problem statement only — NEVER expectedResult or referenceQuery
   if (session.role === 'student') {
@@ -97,7 +96,8 @@ export async function GET(
     });
   }
 
-  // Owning hiring manager / mentor / admin gets expectedResult and referenceQuery
+  // Everyone canViewProblem allowed and who is not a student gets expectedResult and
+  // referenceQuery: the owning mentor, a hiring manager at the owning company, or an admin.
   return NextResponse.json({
     success: true,
     problem: {

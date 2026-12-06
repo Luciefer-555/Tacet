@@ -156,7 +156,6 @@ test('4) graph sync failure: prints failed titles, exits non-zero, retries on re
 });
 
 test('f) non-test database confirmation: confirmDatabaseName throws on wrong answer', async () => {
-  const readline = await import('node:readline/promises');
   // We can't easily mock readline.createInterface (read-only), so test the logic
   // by verifying confirmDatabaseName exists and throws on mismatch
   const { confirmDatabaseName } = await import('./index.mjs');

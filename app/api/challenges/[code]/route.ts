@@ -109,7 +109,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
     starterCode: locked ? {} : problem.starterCode ?? {},
     testCases: locked ? [] : (problem.testCases ?? []).filter((tc: any) => !tc.hidden).map(({ input, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { input, hidden } : ({ input, expectedOutput, hidden })),
-    functionTestCases: locked ? [] : (problem.functionTestCases ?? []).filter((tc: any) => !tc.hidden).map(({ inputs, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { inputs, hidden } : ({ inputs, hidden })),
+    functionTestCases: locked ? [] : (problem.functionTestCases ?? []).filter((tc: any) => !tc.hidden).map(({ inputs, expectedOutput: _expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { inputs, hidden } : ({ inputs, hidden })),
   };
   return NextResponse.json({ success: true, problem: detail, ...(viewerMode === 'owner-preview' ? {
     preview: { mode: 'owner', revoked, expired },

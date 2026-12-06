@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(genericResponse);
-  } catch (error) {
+  } catch (_error) {
     console.error("Credential recovery request could not be processed.");
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }

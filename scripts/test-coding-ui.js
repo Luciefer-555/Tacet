@@ -10,7 +10,6 @@ const TS = Date.now();
 
 const HM_EMAIL = `ui_hm_${TS}@acme.com`;
 const STUDENT_EMAIL = `ui_student_${TS}@test.edu`;
-const TEST_PASSWORD = process.env.TEST_ACCOUNT_PASSWORD_2;
 
 async function setupAccounts() {
   const client = await MongoClient.connect(MONGODB_URI);
@@ -63,7 +62,7 @@ async function skipHeroSplash(page) {
     await skipLocator.click();
     console.log('Clicked "skip" on Hero Splash.');
     await page.waitForTimeout(1000);
-  } catch (e) {
+  } catch {
     console.log('No hero splash found or it already dismissed.');
   }
 }

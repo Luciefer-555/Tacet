@@ -4,7 +4,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import os from 'node:os';
 import mongoose from 'mongoose';
 import { normalizeSourceUrl } from './schema.mjs';
-import { runSeedOpenProblems, refuseFile, checkExampleFlag, confirmDatabaseName } from './index.mjs';
+import { runSeedOpenProblems, confirmDatabaseName } from './index.mjs';
 
 // Set Neo4j env so graphSync module imports without crashing
 process.env.NEO4J_URI = 'bolt://127.0.0.1:1';
@@ -95,14 +95,12 @@ test('b) dry-run on problems/open/_example.json: refused', async () => {
 
 test('c) --apply: creates 1 problem', async () => {
   const file = await writeTempFile('valid.json', validProblem);
-  let threw = false;
   try {
     const result = await runSeedOpenProblems(['node', 'index.mjs', '--file=' + file, '--allow', '--apply']);
     assert.equal(result.created, 1);
     assert.equal(result.updated, 0);
   } catch (err) {
     // Graph sync may fail without Neo4j - that's expected, Mongo write still succeeded
-    threw = true;
     assert.ok(err.message.includes('Graph sync failed'), 'Unexpected error: ' + err.message);
   }
 
@@ -121,13 +119,11 @@ test('c) --apply: creates 1 problem', async () => {
 
 test('d) --apply again: created 0, updated 1, exactly 1 document', async () => {
   const file = await writeTempFile('valid.json', validProblem);
-  let threw = false;
   try {
     const result = await runSeedOpenProblems(['node', 'index.mjs', '--file=' + file, '--allow', '--apply']);
     assert.equal(result.created, 0);
     assert.equal(result.updated, 1);
   } catch (err) {
-    threw = true;
     assert.ok(err.message.includes('Graph sync failed'));
   }
 
@@ -163,7 +159,7 @@ test('e) two files same normalised sourceUrl: whole run aborts, nothing written'
 });
 
 test('f) non-test database name without typed confirmation: refused', async () => {
-  const file = await writeTempFile('valid.json', validProblem);
+  await writeTempFile('valid.json', validProblem); // the refusal happens before any file is read
   const origEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
 

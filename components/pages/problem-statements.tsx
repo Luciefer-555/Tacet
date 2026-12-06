@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/app/providers"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -22,25 +22,15 @@ import {
   AlertCircle,
   CheckCircle2,
   Sparkles,
-  ChevronDown,
-  ChevronUp,
   Code,
   Trash2,
-  Eye,
-  EyeOff,
   Database,
   Building2,
   Globe,
   Copy,
   Check,
-  ExternalLink,
   ArrowUpRight,
-  QrCode,
-  Clock,
-  Users,
   Timer,
-  UserCheck,
-  UserX,
   ChevronRight,
 } from "lucide-react"
 import CodeMirror from "@uiw/react-codemirror"
@@ -2379,6 +2369,7 @@ function MyProblemsList({
 // HIRING MANAGER — Variant generator (P3)
 // ═══════════════════════════════════════════════════════════════════════════
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- not mounted yet. This is the UI half of the AI variant generator that app/api/problems/create-with-variants already serves; keep it until the per-student seeded-variant work wires it up.
 function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; isMentor?: boolean }) {
   const [rawBrief, setRawBrief] = useState("")
   const [variantCount, setVariantCount] = useState(3)
@@ -2688,7 +2679,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
       .then((json) => { if (json?.job?.status === "running") void pollRankJob(json.job.jobId) })
       .catch(() => {})
     return () => { if (pollRef.current) pollRef.current.cancelled = true }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // Intentionally keyed on problemId only: re-running on the callbacks would refetch on every render.
   }, [problemId])
 
   // The server returns one page of the ranked list (pass rate, then AI score, then earliest)
@@ -2965,7 +2956,7 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
   useEffect(() => {
     loadSubmissions()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // Intentionally keyed on problemId only: re-running on the callbacks would refetch on every render.
   }, [problemId])
 
   async function loadSubmissions() {
@@ -3240,7 +3231,7 @@ function HiringManagerView({ role }: { role?: string }) {
           </div>
 
           <UnifiedAddProblemForm
-            onCreated={(newId) => {
+            onCreated={() => {
               bump()
             }}
             onInspectProblem={(newId) => {

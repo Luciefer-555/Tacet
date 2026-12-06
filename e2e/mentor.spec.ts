@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
 import { request, type APIRequestContext, type APIResponse, type Locator, type Page } from '@playwright/test';

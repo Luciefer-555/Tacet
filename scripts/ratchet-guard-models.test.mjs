@@ -1,9 +1,7 @@
 import test from 'node:test';
-import assert from 'node:assert/strict';
 import { findModelImports } from './guardModels.cjs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
-const API_ROOT = join(process.cwd(), 'app', 'api');
 
 // Files that legitimately import models directly (write paths, must always be allowed)
 const PERMANENT = [
@@ -39,11 +37,8 @@ const GRANDFATHERED = [
 ];
 
 test('ratchet guard: no new direct model imports in app/api', () => {
-  const apiRoot = join(process.cwd(), 'app', 'api');
   const found = findModelImports(resolve(process.cwd(), 'app', 'api'));
   
-  const PERMANENT_SET = new Set(PERMANENT);
-  const GRANDFATHERED_SET = new Set(GRANDFATHERED);
   const ALLOWED = new Set([...PERMANENT, ...GRANDFATHERED]);
   
   // (1) any found file not in PERMANENT or GRANDFATHERED -> fail

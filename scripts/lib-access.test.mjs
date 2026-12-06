@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Types } from 'mongoose';
-import { canViewProblem, canSubmitToProblem, canViewSubmission, canViewLeaderboard } from '../lib/access.ts';
+import { canViewProblem, canViewSubmission, canViewLeaderboard } from '../lib/access.ts';
 
 const VALID_OID = '507f1f77bcf86cd799439011';
 const VALID_OID_2 = '507f1f77bcf86cd799439012';

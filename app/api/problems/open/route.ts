@@ -4,7 +4,7 @@ import Problem from '@/models/problem';
 import Submission from '@/models/submission';
 import Company from '@/models/company';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { studentEmailVerificationGate, EMAIL_VERIFICATION_REQUIRED_CODE } from '@/lib/emailVerificationGate';
+import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
 export const runtime = 'nodejs';
 
