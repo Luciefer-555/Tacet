@@ -1,7 +1,7 @@
 # MEMORY — TACET
 
 **Purpose:** Dense, day-one facts for any new agent or session.
-**Last updated:** 2026-11-28
+**Last updated:** 2026-12-06
 **Read this when:** at the start of every session.
 
 > **Agents: append here whenever you learn something durable** (a gotcha, a working command, a decision that matters). Keep this file under 150 lines. Never write secrets here.
@@ -52,6 +52,11 @@ TACET (formerly SyncIn → SEBBY → Rhiley/TACET) is a Next.js + MongoDB + Neo4
 21. **Codex's sandbox has no outbound DNS for the Mongo SRV lookup.** It cannot verify MongoDB connectivity from this environment.
 22. **The old `uploads/` ignore pattern hid `app/uploads/` from search and commits.** The repository now uses `/uploads/` for the runtime upload root, while `app/uploads/[...path]/route.ts` remains tracked and must stay included.
 23. **Code runs now pass explicit Judge0 CPU, wall-time, memory, process, file-size and `enable_network: false` limits.** Verify production's Judge0 server-side max settings and network-isolation config before launch; request fields alone do not prove a hosted instance is configured safely.
+24. **The e2e suite enforces the challenge rate limiter on purpose** (`CHALLENGE_RATE_LIMIT_USER_MAX=5`, 15-minute window, set in `e2e/global-setup.ts`), and every student test signs in as the same seeded student. `e2e/student.spec.ts` opens ten share codes, so the budget ran out part-way through the file and whichever test came next got the 429 page. That was the "flaky e2e test". `resetChallengeLookupLimits` in `e2e/support/seed.ts` clears only the `challenge:` keys in a `beforeEach`; `screenshots.spec.ts` still has to exhaust the limit itself to assert the 429 page.
+25. **Next appends its generated type paths to whichever tsconfig it is given,** and `exclude` does not stop it. The e2e build (`NEXT_DIST_DIR=.next-e2e`) therefore wrote `.next-e2e/types/**` into the shared `tsconfig.json`, and a stale e2e build then broke `tsc --noEmit` for the whole repo with `TS2307` on deleted routes. `next.config.js` now points the e2e build at `tsconfig.e2e.json`. A running `next dev` still appends `.next/dev/dev/types/**` to `tsconfig.json`; that one is harmless churn, not a gate failure.
+26. **ESLint was reporting 19,745 problems because `.next-e2e/**` was not ignored**; only 459 were real. `npm run lint` is now a usable gate: 0 errors. `no-explicit-any` is a warning (270 left) held down by `scripts/ratchet-guard-any.test.mjs`, which fails if the count grows.
+27. **`VariantGeneratorForm` in `components/pages/problem-statements.tsx` is complete but not mounted,** and `app/api/problems/create-with-variants/route.ts` already serves it. It is the UI half of the AI variant generator — groundwork for per-student seeded variants. Do not delete it as dead code.
+28. **`scripts/` holds one-off debug scratch** (`test-webgl.js`, `test-gltf.js`, `parse-mp4.js`, `find-imgs.js`, `inspect-dom.js`, `test-chrome.js`, `debug-context.js`, `run-tests.mjs` — which documents that it cannot do its job). They lint clean now but are deletion candidates; ask before removing.
 
 ## Commands that work
 ```
