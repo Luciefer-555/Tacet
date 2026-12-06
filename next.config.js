@@ -16,12 +16,22 @@ if (!fs.existsSync(fontPath)) {
   }
 } else if (fs.existsSync(fallbackMarker) && fs.statSync(fontPath).size > 50000) {
   // If a real melodrame.ttf was provided (> 50KB), remove the fallback marker
-  try { fs.unlinkSync(fallbackMarker); } catch (_) {}
+  try { fs.unlinkSync(fallbackMarker); } catch { /* the marker may already be gone; nothing to clean up */ }
 }
+
+const e2eDistDir = process.env.NEXT_DIST_DIR === '.next-e2e';
 
 const nextConfig = {
   reactStrictMode: true,
   distDir: process.env.NEXT_DIST_DIR || '.next',
+  typescript: {
+    // Next appends its generated type paths to whichever tsconfig it is given.
+    // Pointed at the shared tsconfig.json, the e2e build added .next-e2e entries
+    // there, so a stale e2e build then broke `tsc --noEmit` for the whole repo
+    // with TS2307 on routes that no longer exist. The e2e build gets its own file
+    // to patch instead.
+    ...(e2eDistDir ? { tsconfigPath: 'tsconfig.e2e.json' } : {}),
+  },
   images: {
     domains: ['images.unsplash.com', 'source.unsplash.com'],
   },
