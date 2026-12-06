@@ -224,6 +224,23 @@ async function seedVerifiedUsers(connection: Connection) {
   });
 }
 
+/**
+ * The suite enforces the challenge limiter on purpose (global-setup sets
+ * CHALLENGE_RATE_LIMIT_USER_MAX to 5 over a 15-minute window), and every student
+ * test signs in as the same seeded student. A spec that opens more than five
+ * share codes therefore spends the whole budget part-way through the file, and
+ * whichever test comes next gets the 429 page instead of the challenge — which
+ * is what looked like a flaky test.
+ *
+ * Only the `challenge:` keys are cleared, so the login-lockout tests and the one
+ * that asserts the "Too many attempts" page still have to earn their own limit.
+ */
+export async function resetChallengeLookupLimits(connection: Connection): Promise<void> {
+  await connection
+    .collection<{ _id: string }>('recoveryratelimits')
+    .deleteMany({ _id: { $regex: '^challenge:' } });
+}
+
 export async function resetAndSeedE2eDatabase(connection: Connection): Promise<void> {
   const collections = await connection.db!.listCollections().toArray();
   await Promise.all(collections.map(({ name }) => connection.collection(name).deleteMany({})));

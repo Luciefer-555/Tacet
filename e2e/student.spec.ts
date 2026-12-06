@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
-import { resetAndSeedE2eDatabase } from './support/seed';
+import { resetAndSeedE2eDatabase, resetChallengeLookupLimits } from './support/seed';
 
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 let testConnection: Connection | undefined;
@@ -23,6 +23,12 @@ test.describe('student journeys', () => {
     await resetAndSeedE2eDatabase(testConnection);
     const user = await testConnection.collection('users').findOne({ profileId: e2eProfiles.student });
     assert.ok(user, 'Global setup must seed the student account.');
+  });
+
+  // Every test starts with the full share-code lookup budget; see
+  // resetChallengeLookupLimits for why this is not optional.
+  test.beforeEach(async () => {
+    if (testConnection) await resetChallengeLookupLimits(testConnection);
   });
 
   test.afterAll(async () => {
