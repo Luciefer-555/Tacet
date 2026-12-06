@@ -74,11 +74,11 @@ The brief said to work autonomously and write decisions down. These are the call
 
 ## Bugs and gaps found
 
-1. **ESLint does not ignore `.next-e2e/`.** `eslint.config.mjs` ignores `node_modules/**`, `.next/**` and `out/**`, but not `.next-e2e/**`, the e2e build output. So `npm run lint` reports **19,745 problems when only 459 are real source problems** — 19,012 come from generated files (15,364 of them `no-unused-expressions` in minified output). This makes the linter useless as a gate. *Fix: add `.next-e2e/**` to the ignore list.*
+1. **Fixed (commit below).** **ESLint does not ignore `.next-e2e/`.** `eslint.config.mjs` ignores `node_modules/**`, `.next/**` and `out/**`, but not `.next-e2e/**`, the e2e build output. So `npm run lint` reports **19,745 problems when only 459 are real source problems** — 19,012 come from generated files (15,364 of them `no-unused-expressions` in minified output). This makes the linter useless as a gate. *Fix: add `.next-e2e/**` to the ignore list.*
 
 2. **459 real lint problems in source**, mostly `@typescript-eslint/no-unused-vars` and `no-explicit-any`, spread across `app` (138), `scripts` (127), `components` (73), `lib` (63), `e2e` (42).
 
-3. **Stale generated route types break `tsc` after a branch switch.** `.next/dev/types/` and `.next-e2e/types/` keep `validator.ts` entries for deleted routes, so `npx tsc --noEmit` fails with `TS2307` on `app/api/classes/*` until those folders are deleted. After clearing them the typecheck is **clean (exit 0)**. *Fix: ensure generated type dirs are cleaned, or exclude them from the project tsconfig.*
+3. **Fixed (commit below).** **Stale generated route types break `tsc` after a branch switch.** `.next/dev/types/` and `.next-e2e/types/` keep `validator.ts` entries for deleted routes, so `npx tsc --noEmit` fails with `TS2307` on `app/api/classes/*` until those folders are deleted. After clearing them the typecheck is **clean (exit 0)**. *Fix: ensure generated type dirs are cleaned, or exclude them from the project tsconfig.*
 
 4. **No audit log of grading results**, which the pilot checklist requires: grading outcomes are written onto the submission and overwritten on re-grade, so there is no append-only trail.
 
@@ -101,8 +101,8 @@ In order. Each item: implement, write or update a test that fails without it, ru
 
 **Stage A — make the gates trustworthy**
 
-1. Ignore `.next-e2e/**` in ESLint so the linter gates on real problems. *Files: `eslint.config.mjs`. Test: lint reports hundreds, not tens of thousands.*
-2. Keep `tsc` stable across branch switches by excluding generated type dirs. *Files: `tsconfig.json`. Test: `tsc --noEmit` clean straight after a branch switch.*
+1. [x] Ignore `.next-e2e/**` in ESLint so the linter gates on real problems. *Files: `eslint.config.mjs`. Test: lint reports hundreds, not tens of thousands.* — **Done:** lint now reports 459 problems (454 errors, 5 warnings), down from 19,745.
+2. [x] Keep `tsc` stable across branch switches by excluding generated type dirs. *Files: `tsconfig.json`. Test: `tsc --noEmit` clean straight after a branch switch.* — **Done:** `include` no longer pulls in `.next-e2e` generated types (and no longer repeats `.next/types`), `exclude` now lists `.next-e2e`; `scripts/lint-ts-config-guard.test.mjs` fails if either regresses.
 3. Clear the real source lint problems in `lib/` and `app/` (the security-critical paths) and isolate the flaky e2e test. *Test: lint clean for those folders; the flaky test passes 3 runs.*
 
 **Stage B — close the core pilot gaps**
