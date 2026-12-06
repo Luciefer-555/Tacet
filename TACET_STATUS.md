@@ -1,0 +1,142 @@
+# TACET status
+
+Audit of `feat/pilot-roadmap` at `cdd25bb`, 6 December 2026.
+
+Goal: pilot-ready for one SVCE department before New Year 2027, then the new features in spec order.
+
+## Summary
+
+**Done:** The core pilot path works end to end. A mentor creates a restricted challenge, verifies it against a reference solution, shares an 8-character code, and sees a ranked list with a per-test breakdown. Students solve in a sandboxed workspace in Python, Java, C or C++, and SQL/Mongo challenges work through the same share code.
+
+**Biggest gaps for the pilot:** no pilot problem set (0 of 8–10 problems authored), no student portfolio or GitHub push, no audit log of grading results, and no security headers. Rust is not wired.
+
+**New features:** 1 of 8 is partly built (hints: flag only). Similarity flagging exists only as a phrase in an LLM prompt, not as real comparison. The other six are absent.
+
+**Blocked / needs your decision:** see [Decisions I made](#decisions-i-made) — in particular, I branched from `feat/mentor-pilot`, not `feat/challenge-workspace`, and I set aside a stale staged changeset.
+
+**Demo path:** see [Running the demo](#running-the-demo) at the bottom.
+
+## Decisions I made
+
+The brief said to work autonomously and write decisions down. These are the calls I made.
+
+1. **Branched from `feat/mentor-pilot`, not `feat/challenge-workspace`.** The brief named `feat/challenge-workspace` as current, but that branch is 18 commits behind. `feat/mentor-pilot` carries the merged pilot work (challenge editing, reference verification, scheduling, CSV export, SQL/Mongo share codes). Branching from the named branch would have discarded all of it. `feat/pilot-roadmap` starts at `cdd25bb`.
+
+2. **Set aside a stale staged changeset.** The worktree held 76 staged files that restored the deleted Classes feature and reverted `docs/MEMORY.md` from 2026-12-01 back to 2026-09-21 — undoing the deliberate class-removal sequence (`c23b3d4`..`cdd25bb`). It looked like an accidental restore, not intended work. Rather than discard it I committed it to branch **`wip/preserved-index-2026-12-06`** (commit `d275528`). Nothing is lost; cherry-pick from there if any of it was wanted.
+
+3. **Stack note.** The brief describes a FastAPI backend. In fact the app's API is Next.js route handlers under `app/api/` (46 routes); FastAPI is only the separate ranking service in `ranking-service/`. The audit reflects the code.
+
+## Checklist
+
+### Core pilot
+
+- [x] **Role-based auth — Done.** `lib/auth.ts` `requireAuth(roles)`, `lib/access.ts` (pure decisions), `lib/scope.ts` (ownership filters). 36 of 46 routes call `requireAuth`; the 10 that do not are deliberately public (`healthcheck`, `login`, `logout`, `register`, `me`, `verify-email`, `forgot-password`, `reset-password`, two `recover-credentials` routes). A ratchet test (`scripts/ratchet-guard-models.test.mjs`) keeps new routes out of models directly.
+
+- [x] **Mentor creates a restricted challenge and shares a code — Done.** `app/api/problems/create/route.ts`, `app/api/problems/[id]/share/route.ts`, `lib/challengeSharing.ts`. Code is 8 characters from an unambiguous alphabet, unique across coding and database problems. Create, regenerate, revoke, set expiry. Students open it at `app/challenge/[code]/page.tsx`.
+
+- [x] **Mentor role trimmed for the pilot — Done.** `PILOT_MODE` flag surfaces through `/api/user/profile` into `AuthContext.pilotMode`. In pilot mode `components/pages/problem-statements.tsx` hides class assignment, the Classes tab and AI variants, and renames mentor copy to "Challenge" (commit `ee7bde6`).
+
+- [x] **HackerRank-style workspace — Done.** `app/challenge/[code]/page.tsx`: statement left, CodeMirror editor right, test-case/result panel bottom right, language dropdown top. Resizable panels, fullscreen, and a separate phone layout.
+
+- [ ] **Pilot languages — Partial.** `lib/challengeLanguages.ts` supports exactly `['java','c','cpp','python']`. SQL and MongoDB exist as their own problem types with their own grading (`lib/dbSandbox.ts`). **Rust is not wired** — missing from the supported list, from Judge0 language-id mapping, and from the starter-code defaults.
+
+- [x] **Judge0 grading with hidden tests and limits — Done.** `lib/codeExecutor.ts` sets `enable_network: false` (line 44) plus explicit per-submission CPU and memory limits. Hidden cases are `select: false` and run only on submit. `lib/executionSlots.ts` bounds concurrency and returns 503 when the pool is full.
+
+- [x] **Ranking agents and ranked list — Done.** `ranking-service/agents.py` builds `TechnicalEvaluator`, `BusinessImpactEvaluator`, `OriginalityChecker`, `RankingJudge` and an `Orchestrator`, run as background `RankJob`s. The mentor sees the ranked list with per-test breakdown in `SubmissionsPanel`, plus a CSV export (`lib/rankedExport.ts`).
+
+- [x] **Student sees only their own work — Done.** `app/api/submissions/mine/route.ts` filters on `studentId: session.userId`; `canViewSubmission` in `lib/access.ts` gates cross-user reads. Denials are a generic 404 so IDs cannot be probed. An API probe asserts students never receive `aiRationale`.
+
+- [ ] **Student portfolio with optional GitHub push — Missing.** No portfolio page, no GitHub integration, no model field. Nothing in `app/`, `components/`, `lib/` or `models/` mentions either.
+
+- [x] **Per-problem visibility — Done.** Three modes exist: `visibility: 'open'` (public practice, verified students), `visibility: 'restricted'` + `collegeIds` (specific colleges, company problems), and `visibility: 'restricted'` + `shareCode` (link/code holders only). Decided in `lib/access.ts` `canViewProblem` / `canSubmitToProblem` / `canUseDbProblem`.
+
+- [ ] **Pilot problem set of 8–10 problems — Missing.** `scripts/seed-open-problems/` is an importer and schema validator with **no problem content bundled** (0 titles found). No AI, cybersecurity, SQL, MongoDB, Rust or Python problems are authored for the pilot.
+
+- [ ] **Security — Partial.** In place: login throttling per account and IP (`app/api/user/login/route.ts`), challenge-code lookup rate limiting (`lib/challengeWorkspace.ts`), recovery-code locking (`models/recoveryRateLimit.ts`), Judge0 concurrency bounds, secrets gitignored with only `.env.example` tracked, and `lib/env.ts` throwing on missing production variables with no hardcoded fallback. **Missing:** no audit log of grading results (no audit model); no CORS or security headers (no `middleware.ts`, no `headers()` in `next.config.js`); no JWT refresh (cookie `maxAge` is a flat 7 days); Zod validation on only 13 of 46 routes; no per-user rate limit on Run/Submit (only a global concurrency pool).
+
+### New features
+
+- [ ] **1. Per-student seeded variants — Partial.** `models/problem.ts` has a `variants[]` array and `app/api/problems/create-with-variants/route.ts` generates them with a `VariantGeneratorAgent`. But variants are authored up front and shared, **not seeded per student**: no `hash(studentID + challengeID)`, no slot templates with ranges, no per-seed dataset generator, no per-seed hidden tests.
+
+- [ ] **2. Similarity flagging — Missing.** The only trace is a phrase inside an LLM prompt (`ranking-service/agents.py:265`, "suspiciously similar to another submission") asking one agent to judge a single submission. There is no pairwise comparison between submissions, no AST or token normalisation, no embeddings, and no side-by-side mentor view.
+
+- [ ] **3. Explain-your-code — Missing.** No question generation, no answer capture, no scoring.
+
+- [ ] **4. AI-assisted round with prompt logging — Missing.** No assistant, no prompt log, no three-stage flow.
+
+- [ ] **5. Prompt-injection security challenge — Missing.** No chatbot sandbox, no attack or harden stages.
+
+- [ ] **6. Practice-mode hint bulb — Partial.** `hintsEnabled` exists on `models/problem.ts` (line 52/149, default false) and is plumbed through create, edit and the challenge API. **No hint content, no tiers, no timing, no UI, no record of hints used.** It is a flag with nothing behind it.
+
+- [ ] **7. Skill profile — Partial.** `app/api/stats/student/route.ts` aggregates a student's skills from their profile plus `requiredSkills` on solved problems. **Missing:** no radar visualisation, no per-area breakdown across the nine named areas, and no company-side filtering by strength.
+
+- [ ] **8. Let's Play Pac-Man (AI debate round) — Missing.** No agents, no router, no judge, no feature flag.
+
+## Bugs and gaps found
+
+1. **ESLint does not ignore `.next-e2e/`.** `eslint.config.mjs` ignores `node_modules/**`, `.next/**` and `out/**`, but not `.next-e2e/**`, the e2e build output. So `npm run lint` reports **19,745 problems when only 459 are real source problems** — 19,012 come from generated files (15,364 of them `no-unused-expressions` in minified output). This makes the linter useless as a gate. *Fix: add `.next-e2e/**` to the ignore list.*
+
+2. **459 real lint problems in source**, mostly `@typescript-eslint/no-unused-vars` and `no-explicit-any`, spread across `app` (138), `scripts` (127), `components` (73), `lib` (63), `e2e` (42).
+
+3. **Stale generated route types break `tsc` after a branch switch.** `.next/dev/types/` and `.next-e2e/types/` keep `validator.ts` entries for deleted routes, so `npx tsc --noEmit` fails with `TS2307` on `app/api/classes/*` until those folders are deleted. After clearing them the typecheck is **clean (exit 0)**. *Fix: ensure generated type dirs are cleaned, or exclude them from the project tsconfig.*
+
+4. **No audit log of grading results**, which the pilot checklist requires: grading outcomes are written onto the submission and overwritten on re-grade, so there is no append-only trail.
+
+5. **No security headers and no CORS policy** (no `middleware.ts`, nothing in `next.config.js`).
+
+6. **A flaky e2e test.** During a screenshot run on 2 December, one of the 19 mentor/student tests failed and passed on re-run. Not yet isolated.
+
+### Test results at audit time
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | **Clean** (after clearing stale generated types) |
+| `npm run test:unit` | **189 / 189 pass** |
+| `npm run test:api` | **175 / 175 pass** |
+| `npm run lint` | 19,745 reported / **459 real** (see bug 1) |
+
+## Build plan
+
+In order. Each item: implement, write or update a test that fails without it, run the suite, check the demo path, tick it here, commit.
+
+**Stage A — make the gates trustworthy**
+
+1. Ignore `.next-e2e/**` in ESLint so the linter gates on real problems. *Files: `eslint.config.mjs`. Test: lint reports hundreds, not tens of thousands.*
+2. Keep `tsc` stable across branch switches by excluding generated type dirs. *Files: `tsconfig.json`. Test: `tsc --noEmit` clean straight after a branch switch.*
+3. Clear the real source lint problems in `lib/` and `app/` (the security-critical paths) and isolate the flaky e2e test. *Test: lint clean for those folders; the flaky test passes 3 runs.*
+
+**Stage B — close the core pilot gaps**
+
+4. Audit log of grading results: append-only record of every grade, who triggered it, and the test outcome. *Files: new `models/gradingAudit.ts`, `lib/submissionGrading.ts`. Test: a re-grade writes a second record and leaves the first.*
+5. Security headers and CORS lock-down. *Files: new `middleware.ts` or `next.config.js` `headers()`. Test: a request asserts the headers.*
+6. Zod validation on the remaining body-taking routes. *Files: `app/api/**`. Test: each rejects a malformed body with 400.*
+7. Per-user rate limit on Run and Submit, on top of the concurrency pool. *Files: `lib/challengeRateLimitConfig.ts`, the two routes. Test: the N+1st call in the window gets 429.*
+8. Rust support: add to `lib/challengeLanguages.ts`, the Judge0 language map and starter-code defaults. *Test: a Rust submission grades end to end against the fake Judge0.*
+9. Pilot problem set: author 8–10 problems across AI, cybersecurity, SQL, MongoDB, Rust and Python, no pure DSA, each with a reference solution and hidden tests. *Files: `scripts/seed-open-problems/`. Test: the seeder applies them and each reference solution passes its own tests.*
+10. Student portfolio with optional GitHub push, never auto-sent. *Files: new portfolio page and route, `models/user.ts`. Test: push is opt-in and a solution is never sent without an explicit action.*
+
+**Stage C — new features, in spec order**
+
+11. Per-student seeded variants (spec 1) — slot templates, `hash(studentID + challengeID)`, seeded datasets and hidden tests, ranked challenges only.
+12. Similarity flagging (spec 2) — normalised token/AST comparison within a challenge, mentor-only side-by-side, never an auto-reject.
+13. Explain-your-code (spec 3) — 2–3 questions from the student's own code, scored into the ranking.
+14. AI-assisted round (spec 4) — three stages with full prompt logging.
+15. Prompt-injection challenge (spec 5) — isolated sandbox, attack then harden.
+16. Hint bulb (spec 6) — practice mode only, tiered and timed, usage recorded, per-challenge opt-out.
+17. Skill profile (spec 7) — radar across the nine areas, company filtering by strength.
+18. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
+
+## Running the demo
+
+The path that must work at the end of every commit.
+
+1. Start the app: `npm run dev` (needs `.env.local`; this worktree has none — the `tacet-mentor-pilot` checkout does).
+2. Sign in as an approved mentor, go to **Problem Statements**.
+3. **+ Add Challenge** → Coding → fill in title, statement, a sample case and a hidden case.
+4. Paste a correct solution under **Verify tests before publishing** → **Verify tests** → all cases pass → **Publish Challenge**.
+5. **Share Link** → copy the 8-character code.
+6. In a second browser profile, sign in as a student → **Problem Statements** → paste the code into **Open a challenge link code** → **Open**.
+7. Write a solution → **Run** (sample cases) → **Submit** (all cases, hidden included).
+8. Back as the mentor: **Inspect Submissions** → **Rank submissions** → the ranked list shows the student with an AI score and a per-test breakdown.
+
+A picture-by-picture walkthrough of this path is published at https://claude.ai/artifact/PQPbsq1a1xttjRwXmsbLZu (private until shared).
