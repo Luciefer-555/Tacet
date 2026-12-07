@@ -1,7 +1,7 @@
 # MEMORY — TACET
 
 **Purpose:** Dense, day-one facts for any new agent or session.
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-07
 **Read this when:** at the start of every session.
 
 > **Agents: append here whenever you learn something durable** (a gotcha, a working command, a decision that matters). Keep this file under 150 lines. Never write secrets here.
@@ -118,7 +118,9 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 - **M6 (rest)** ranking batches are not chunked; one job sends every eligible submission and the service scores them sequentially (O(n²) prompt size with siblings). Fine for one department; chunk before larger cohorts.
 - **L2** legacy students with `emailVerified` unset can open open problems but not Run/Submit; the email-gate message mentions "account recovery". Open problems are not part of the pilot.
 - **L5** `problems/open` and `db-submissions/for-problem` are not paginated. DB problems are hidden in PILOT_MODE.
-- **L6** `problems/create` has no full Zod schema (bad timeLimit → 500); test cases and maxAttempts are validated. Mentor-only route.
+- **L6 (fixed Dec 2026)** `problems/create` validates `timeLimit` as a whole number of minutes from 1 to 1440; a bad value is a 400 naming the field instead of a failed write. It still has no single schema for the whole body — the scalars are checked field by field — but every field that reaches the document is now checked.
+- **29** Zod coverage is easy to misread. 23 of the 46 `app/api` routes read a body; several validate with a schema kept in `lib/` (`verifyTestsSchema`, `functionTestCasesSchema`, `referenceFieldsSchema`, `scheduleFieldsSchema`), so grepping for a zod import undercounts badly. `scripts/zod-body-validation.test.mjs` looks for a `safeParse` call instead, and is the ratchet that keeps new body-taking routes honest.
+- **30** `validateProblemCreateInput` must see the raw payload, not a parsed one: its job is to reject fields a client must not send (`visibility: 'open'`, `sourceUrl`, `hintsEnabled`), and a Zod object strips unknown keys before it could notice them. Both create routes call it first, then parse.
 - **L7** outside production, Judge0 falls back to the public ce.judge0.com with no token; set JUDGE0_URL on dev/staging hosts that hold real problems.
 - **npm audit** 7 moderate, all one dev-only ReDoS in minimatch via typescript-eslint; needs a lint-toolchain upgrade.
 
