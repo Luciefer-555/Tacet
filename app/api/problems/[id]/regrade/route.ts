@@ -33,7 +33,7 @@ export async function POST(
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
-    const result = await regradeStaleSubmissions(problem);
+    const result = await regradeStaleSubmissions(problem, { userId: session.userId, role: session.role });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
     console.error('Error re-grading submissions:', error);

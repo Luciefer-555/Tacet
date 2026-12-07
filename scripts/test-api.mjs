@@ -1641,6 +1641,71 @@ async function run() {
       assert.equal(stored.gradedTestsVersion, 1);
     });
 
+    await probe('every grade is recorded in an append-only audit log, and a re-grade adds to it', async () => {
+      const audited = await freshStudent('audit', 31);
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUDITQN2' });
+      await unlockStudent(audited, problemId, 'AUDITQN2');
+      const problemObjectId = new mongoose.Types.ObjectId(problemId);
+      const auditsFor = () => seedConnection.db.collection('gradingaudits')
+        .find({ problemId: problemObjectId }).sort({ gradedAt: 1 }).toArray();
+
+      assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: audited.cookie })).status, 201);
+
+      const afterSubmit = await auditsFor();
+      assert.equal(afterSubmit.length, 1, 'submitting writes one audit record');
+      const first = afterSubmit[0];
+      assert.equal(first.trigger, 'student_submit');
+      assert.equal(first.triggeredBy.toString(), audited.me.userId, 'the student is recorded as the actor');
+      assert.equal(first.triggeredByRole, 'student');
+      assert.equal(first.studentId.toString(), audited.me.userId);
+      assert.equal(first.submissionKind, 'coding');
+      assert.equal(first.passRate, 1);
+      assert.equal(first.passedCases, 2);
+      assert.equal(first.totalCases, 2);
+      assert.equal(first.testsVersion, 0, 'records which version of the tests produced the grade');
+      assert.equal(first.attemptNo, 1);
+      assert.ok(first.gradedAt instanceof Date);
+      assert.equal(first.verdicts.length, 2);
+      assert.deepEqual(Object.keys(first.verdicts[0]).sort(), ['hidden', 'index', 'passed', 'verdict']);
+
+      // Answer keys must never live in the audit log (AGENTS.md rule 4).
+      const serialised = JSON.stringify(afterSubmit);
+      for (const leak of ['expectedOutput', 'actualOutput', 'visible output', 'hidden output', 'PASS_ALL']) {
+        assert.ok(!serialised.includes(leak), 'audit log must not contain ' + leak);
+      }
+
+      const edited = await jsonRequest('/api/problems/' + problemId, {
+        testCases: [
+          { input: 'visible input', expectedOutput: 'visible output', hidden: false },
+          { input: 'new hidden input', expectedOutput: 'new expected output', hidden: true },
+        ],
+      }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(edited.status, 200);
+      let remaining = 1;
+      for (let i = 0; i < 5 && remaining > 0; i++) {
+        const regrade = await fetch(apiOrigin + '/api/problems/' + problemId + '/regrade', { method: 'POST', headers: { Cookie: mentorCookie } });
+        assert.equal(regrade.status, 200, 'regrade returned HTTP ' + regrade.status);
+        remaining = (await regrade.json()).remaining;
+      }
+      assert.equal(remaining, 0);
+
+      const afterRegrade = await auditsFor();
+      assert.equal(afterRegrade.length, 2, 'the re-grade appends a second record');
+      assert.deepEqual(
+        { id: afterRegrade[0]._id.toString(), passRate: afterRegrade[0].passRate, trigger: afterRegrade[0].trigger },
+        { id: first._id.toString(), passRate: 1, trigger: 'student_submit' },
+        'the original record is left exactly as it was',
+      );
+      const second = afterRegrade[1];
+      assert.equal(second.trigger, 'mentor_regrade');
+      assert.equal(second.triggeredBy.toString(), mentorId.toString(), 'the mentor who re-graded is recorded');
+      assert.equal(second.triggeredByRole, 'mentor');
+      assert.equal(second.studentId.toString(), audited.me.userId, 'the record still names whose work was graded');
+      assert.equal(second.passRate, 0.5);
+      assert.equal(second.testsVersion, 1);
+      assert.equal(second.submissionId.toString(), afterRegrade[0].submissionId.toString(), 'both records point at the same submission');
+    });
+
     // The fake Judge0 echoes stdin for PASS_ALL code it has no fixture output for.
     const echoCases = [
       { input: 'alpha', expectedOutput: 'alpha', hidden: false },

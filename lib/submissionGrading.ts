@@ -12,6 +12,7 @@ import { verdictFor, type Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
+import { recordGrade } from '@/lib/gradingAudit';
 import { buildAttemptPushUpdate, maxAttemptsFor, statusForPassRate, type NewAttempt } from '@/lib/submissionAttempts';
 
 export const AUTO_PROMOTION_MESSAGE =
@@ -175,6 +176,27 @@ export async function gradeAndCreateCodingSubmission({
     attemptNo = Array.isArray(updated.attempts) ? updated.attempts.length : 1;
     improved = new Date(updated.submittedAt).getTime() === now.getTime();
   }
+
+  // Every grade is recorded, improved or not: the point of the log is that a
+  // company can see each grade this work was given, not only the best one. The
+  // actor is the student in both paths — Submit is their own request, and
+  // auto-submission grades their own saved draft on their behalf.
+  await recordGrade({
+    submissionId: submission._id,
+    submissionKind: 'coding',
+    problemId,
+    studentId,
+    trigger: autoPromoted ? 'auto_promotion' : 'student_submit',
+    triggeredBy: studentId,
+    triggeredByRole: 'student',
+    attemptNo,
+    testsVersion: problem.testsVersion ?? 0,
+    language: submittedLanguage,
+    passedCases,
+    totalCases,
+    passRate: correctnessScore,
+    cases: testResults,
+  });
 
   if (improved) {
     // Async Neo4j graph sync (best effort)

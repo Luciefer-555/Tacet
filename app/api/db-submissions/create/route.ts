@@ -10,6 +10,7 @@ import { gradeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
 import { canUseDbProblem, toAccessProblem, type AccessUser } from '@/lib/access';
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { scheduleRefusal } from '@/lib/challengeSchedule';
+import { recordGrade } from '@/lib/gradingAudit';
 
 export const runtime = 'nodejs';
 
@@ -145,6 +146,24 @@ export async function POST(req: Request) {
     }
     throw err;
   }
+
+  // A query challenge is one pass/fail case, so the audit record holds one verdict.
+  await recordGrade({
+    submissionId: newSubmission._id,
+    submissionKind: 'database',
+    problemId: problem._id,
+    studentId: session.userId,
+    trigger: 'student_submit',
+    triggeredBy: session.userId,
+    triggeredByRole: session.role,
+    attemptNo: 1,
+    testsVersion: problem.testsVersion ?? 0,
+    language: problem.dbType,
+    passedCases: gradeResult.passed ? 1 : 0,
+    totalCases: 1,
+    passRate: gradeResult.passed ? 1 : 0,
+    cases: [{ hidden: false, passed: gradeResult.passed, verdict: gradeResult.passed ? 'passed' : 'wrong_answer' }],
+  });
 
   return NextResponse.json(
     {

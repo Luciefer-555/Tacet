@@ -5,6 +5,7 @@ import Submission from '@/models/submission';
 import type { AccessUser } from '@/lib/access';
 import { ownedProblemFilter } from '@/lib/scope';
 import { gradeCodeAgainstProblem } from '@/lib/submissionGrading';
+import { recordGrade } from '@/lib/gradingAudit';
 import { acquireJudge0Slot } from '@/lib/executionSlots';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
@@ -97,8 +98,16 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
  * re-graded with the current tests and the best attempt recomputed. A submission
  * that was ranked keeps its AI score but is marked rankStale and returns to the
  * ranking queue. Callers repeat until nothing remains.
+ *
+ * `actor` is the owner who asked for the re-grade. It is required rather than
+ * inferred, because the grading audit log has to name who changed a student's
+ * grade, and the owner is not the student.
  */
-export async function regradeStaleSubmissions(problem: any, budgetMs = 15_000) {
+export async function regradeStaleSubmissions(
+  problem: any,
+  actor: { userId: string; role: string },
+  budgetMs = 15_000,
+) {
   const version = problem.testsVersion ?? 0;
   const deadline = Date.now() + budgetMs;
   let regraded = 0;
@@ -155,8 +164,30 @@ export async function regradeStaleSubmissions(problem: any, budgetMs = 15_000) {
           },
         },
       );
-      if (written.modifiedCount === 1) regraded += 1;
-      else await release();
+      if (written.modifiedCount === 1) {
+        regraded += 1;
+        // Appended, so the grade this replaced stays readable. The record names the
+        // owner who re-graded, not the student whose work it is.
+        const passedCases = best.testResults.filter((result: { passed?: boolean }) => result.passed).length;
+        await recordGrade({
+          submissionId: claimed._id,
+          submissionKind: 'coding',
+          problemId: problem._id,
+          studentId: claimed.studentId,
+          trigger: 'mentor_regrade',
+          triggeredBy: actor.userId,
+          triggeredByRole: actor.role,
+          attemptNo: best.attemptNo ?? null,
+          testsVersion: version,
+          language: best.language,
+          passedCases,
+          totalCases: best.testResults.length,
+          passRate: best.passRate,
+          cases: best.testResults,
+        });
+      } else {
+        await release();
+      }
     } catch (error) {
       await release();
       throw error;
