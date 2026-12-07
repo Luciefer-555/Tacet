@@ -182,3 +182,17 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
   - Two deliberate behaviour changes, both toward telling the author what is wrong rather than guessing: `variantCount` outside 1–5 is a 400 instead of being clamped (the form already limits the input to that range), and `problems/create` rejects a `timeLimit` that is not a whole number of minutes from 1 to 1440 instead of writing `NaN` and failing with a 500 (gotcha L6).
   - `company/onboard` now normalises a bare host to `https://`, so what people type in that field keeps working while a `javascript:` scheme does not.
   - A new route that reads a body fails the guard until it has a schema. If one ever genuinely has no JSON object to validate, it goes in `NO_SCHEMA_NEEDED` with a reason.
+
+## D-33 A per-user budget on everything that executes, with authoring kept separate
+- **Date:** Dec 2026
+- **Decision:** Every route that reaches Judge0 or the SQL/Mongo sandbox takes a per-user rate limit, enforced by `scripts/execution-rate-limit-guard.test.mjs`. Student Run and Submit keep their existing budgets (`allowRunAttempt`, `allowSubmissionAttempt`); a Mongo preview counts as a Run and a database submission counts as a Submit. Authoring-side verification — `problems/create` and `db-problems/create` running the author's own reference solution or query — takes a **new, separate** `authoring` budget (`allowAuthoringAttempt`, 40 per user per 5 minutes by default).
+- **Why:**
+  - The audit said there was "no per-user rate limit on Run/Submit". That was wrong: both have had one. The real gap was everything else that executes — the Mongo preview, database submission, and both create routes had none at all.
+  - The Judge0 slot pool and the sandbox bound how much runs *at once*. Neither bounds how often one account can ask. A student holding down Preview can keep the pool saturated, and every other student in the lab sees 503s in the middle of a timed test. The pool works as designed and the pilot still falls over.
+  - Authoring gets its own budget rather than sharing Run because a mentor publishing six challenges in a sitting is ordinary work, while a student firing six Runs a second is not. Sharing one budget would mean either throttling authors or loosening the limit that protects a live test.
+- **Consequences:**
+  - `RATE_LIMITER_NAMES` gains `authoring`, so a test can enforce it without enforcing Run, and vice versa — asserted in `scripts/execution-limits.test.mjs`.
+  - Configurable through `AUTHORING_RATE_LIMIT_WINDOW_MS` / `_USER_MAX` / `_IP_MAX`; a nonsense value falls back to the default rather than removing the limit.
+  - The database submission limit is checked **before** the duplicate-submission lookup, so a flood cannot be used to probe who has already submitted.
+  - The guard also fails if its own `EXECUTES` patterns match nothing, so a rename cannot leave it silently checking an empty set.
+  - These limiters are off under test unless the harness allowlists them, which is exactly why the guard exists: a missing call is otherwise invisible in a green suite.
