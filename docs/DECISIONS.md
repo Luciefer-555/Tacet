@@ -147,3 +147,14 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Decision:** Route student and generated-reference code through Judge0 only, disable network on every job, and request fixed CPU, wall-time, memory, process, file-size, and output limits.
 - **Why:** The app previously relied on runner defaults and allowed an optional Piston path without a common network-isolation contract.
 - **Consequences:** Production must use a controlled Judge0 instance with server-side maximums configured and verified; public Judge0 remains a development fallback, not a production isolation guarantee.
+
+## D-30 Grading is recorded in an append-only audit log
+- **Date:** Dec 2026
+- **Decision:** Every path that gives a student's work a grade writes a record through `recordGrade` (`lib/gradingAudit.ts`) into `models/gradingAudit.ts`: Submit, auto-submission of a dropped connection, a mentor re-grade after editing tests, and SQL/Mongo submission. Records are appended, never updated or deleted, so a re-grade leaves the grade it replaced readable. Each record names the submission, the problem, the student, the trigger, the account that caused the grade, the tests version it was computed against, the pass counts and a per-case verdict.
+- **Why:** A company's trust in a ranking rests on the grade behind it. Grading outcomes were written onto the submission and overwritten on re-grade, so there was no way to show what a submission scored, when, against which tests, or who changed it.
+- **Consequences:**
+  - The log deliberately stores **no** test inputs, expected outputs, actual outputs or student code. It would otherwise become a second home for answer keys, which must stay `select: false` on the problem. The verdicts say which case passed, never what the case was.
+  - Append-only is not enforced by MongoDB. `scripts/append-only-audit.test.mjs` fails if any code path calls a mutating method on the model or reaches the `gradingaudits` collection directly, and fails if an answer-key field is added to the schema.
+  - A failed audit write **does not fail the grade.** The submission is already saved, and rejecting a student's correct answer over an audit hiccup would be worse than a gap in the log. The failure is logged with the submission id so a missing record can be traced; it is never swallowed silently. If the pilot needs a stronger guarantee, the write has to move into a transaction with the submission write.
+  - A re-grade re-grades every stored attempt but records **one** audit entry, for the best attempt — the grade the submission then carries and the one ranking uses. `attemptNo` says which. Per-attempt history is not in the log.
+  - `regradeStaleSubmissions` now requires the owner who asked for the re-grade. It is passed in rather than inferred, because the log has to name who changed a student's grade and that is not the student.

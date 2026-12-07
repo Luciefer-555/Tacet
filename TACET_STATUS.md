@@ -88,7 +88,7 @@ The brief said to work autonomously and write decisions down. These are the call
 
 3. **Fixed (commit below).** **Stale generated route types break `tsc` after a branch switch.** `.next/dev/types/` and `.next-e2e/types/` keep `validator.ts` entries for deleted routes, so `npx tsc --noEmit` fails with `TS2307` on `app/api/classes/*` until those folders are deleted. After clearing them the typecheck is **clean (exit 0)**. *Fix: ensure generated type dirs are cleaned, or exclude them from the project tsconfig.*
 
-4. **No audit log of grading results**, which the pilot checklist requires: grading outcomes are written onto the submission and overwritten on re-grade, so there is no append-only trail.
+4. **Fixed.** **No audit log of grading results.** All four grading paths now append to `gradingaudits` through `recordGrade`: Submit, auto-submission, mentor re-grade and SQL/Mongo submit. See D-30 in `docs/DECISIONS.md` for what the log deliberately leaves out and why a failed audit write does not fail the grade.
 
 5. **No security headers and no CORS policy** (no `middleware.ts`, nothing in `next.config.js`).
 
@@ -118,7 +118,7 @@ In order. Each item: implement, write or update a test that fails without it, ru
 
 **Stage B — close the core pilot gaps**
 
-4. Audit log of grading results: append-only record of every grade, who triggered it, and the test outcome. *Files: new `models/gradingAudit.ts`, `lib/submissionGrading.ts`. Test: a re-grade writes a second record and leaves the first.*
+4. [x] Audit log of grading results: append-only record of every grade, who triggered it, and the test outcome. *Files: new `models/gradingAudit.ts`, `lib/submissionGrading.ts`. Test: a re-grade writes a second record and leaves the first.* — **Done:** `models/gradingAudit.ts` + `lib/gradingAudit.ts`, wired into all four grading paths. Each record holds the trigger, the account responsible, the tests version, pass counts and per-case verdicts — and no inputs, expected outputs or student code, so it never becomes a second home for answer keys. Two guards: the API test asserts a re-grade appends a second record and leaves the first untouched, and `scripts/append-only-audit.test.mjs` fails if anything mutates a record or adds an answer-key field to the schema. Both were seen to fail before the change.
 5. Security headers and CORS lock-down. *Files: new `middleware.ts` or `next.config.js` `headers()`. Test: a request asserts the headers.*
 6. Zod validation on the remaining body-taking routes. *Files: `app/api/**`. Test: each rejects a malformed body with 400.*
 7. Per-user rate limit on Run and Submit, on top of the concurrency pool. *Files: `lib/challengeRateLimitConfig.ts`, the two routes. Test: the N+1st call in the window gets 429.*
