@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import path from 'path';
 import fs from 'fs/promises';
 import { connectToDatabase } from '@/lib/mongodb';
@@ -12,6 +13,48 @@ const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'company-logos');
 const ALLOWED_IMAGE_TYPES: string[] = ALLOWED_UPLOAD_EXTENSIONS.filter((ext) => ['png', 'jpg', 'jpeg', 'webp'].includes(ext));
 const MAX_LOGO_SIZE_BYTES = 5 * 1024 * 1024; // 5MB limit
 const MAX_MULTIPART_SIZE_BYTES = MAX_LOGO_SIZE_BYTES + 64 * 1024;
+
+/**
+ * The text fields of the multipart form. The logo itself is checked separately,
+ * by extension and by file signature.
+ *
+ * `website` is stored and later rendered as a link, so it is normalised to an
+ * http(s) URL rather than kept as free text: `javascript:` in that field would
+ * otherwise be stored cross-site scripting. A bare host such as example.com is
+ * still accepted, so the form does not start rejecting what people type.
+ * Both optional fields are capped, because nothing else bounds what reaches the
+ * company document.
+ */
+const onboardSchema = z.object({
+  name: z.string().trim().min(1, 'Company name is required.').max(120, 'Company name is too long.'),
+  website: z
+    .string()
+    .trim()
+    .max(200, 'Website URL is too long.')
+    .transform((value) => (value === '' ? null : value))
+    .refine((value) => {
+      if (value === null) return true;
+      try {
+        const url = new URL(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) ? value : `https://${value}`);
+        return url.protocol === 'http:' || url.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    }, 'Website must be a valid http or https URL.')
+    .transform((value) => {
+      if (value === null) return null;
+      return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) ? value : `https://${value}`;
+    })
+    .nullable()
+    .optional(),
+  description: z
+    .string()
+    .trim()
+    .max(2000, 'Description is too long.')
+    .transform((value) => (value === '' ? null : value))
+    .nullable()
+    .optional(),
+});
 
 export async function POST(req: Request) {
   let session;
@@ -43,17 +86,26 @@ export async function POST(req: Request) {
   }
 
   const formData = await req.formData();
-  const name = formData.get('name');
-  const website = formData.get('website');
-  const description = formData.get('description');
   const logoFile = formData.get('logo') as File | null;
 
-  if (!name || typeof name !== 'string' || !name.trim()) {
+  // Only strings are read out of the form: a File in a text field is rejected
+  // rather than stringified into the company record.
+  const textField = (key: string) => {
+    const value = formData.get(key);
+    return typeof value === 'string' ? value : undefined;
+  };
+  const parsed = onboardSchema.safeParse({
+    name: textField('name'),
+    website: textField('website'),
+    description: textField('description'),
+  });
+  if (!parsed.success) {
     return NextResponse.json(
-      { success: false, error: 'Company name is required.' },
+      { success: false, error: parsed.error.issues[0]?.message ?? 'Company name is required.' },
       { status: 400 }
     );
   }
+  const { name, website, description } = parsed.data;
 
   if (!logoFile) {
     return NextResponse.json(
@@ -97,10 +149,10 @@ export async function POST(req: Request) {
     { companyId: session.companyId },
     {
       companyId: session.companyId,
-      name: name.trim(),
+      name,
       logoUrl,
-      website: typeof website === 'string' && website.trim() ? website.trim() : null,
-      description: typeof description === 'string' && description.trim() ? description.trim() : null,
+      website: website ?? null,
+      description: description ?? null,
       createdBy: session.userId,
       createdAt: new Date(),
     },

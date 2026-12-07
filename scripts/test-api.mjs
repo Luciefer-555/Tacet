@@ -867,6 +867,43 @@ async function run() {
       await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
     });
 
+    await probe('a malformed body is refused with 400, not acted on', async () => {
+      // One case per shape a client can get wrong: an unknown action, a field of
+      // the wrong type, an expiry in the past, and a body that is not an object.
+      const share = (body) => jsonRequest(`/api/problems/${sharedChallengeId}/share`, body, { method: 'PATCH', cookie: mentorCookie });
+
+      const unknownAction = await share({ action: 'delete-everything' });
+      assert.equal(unknownAction.status, 400, 'an action this route does not offer must be refused');
+      assert.equal((await unknownAction.json()).code, 'INVALID_ACTION');
+
+      const wrongType = await share({ action: 'expiry', expiresAt: 12345 });
+      assert.equal(wrongType.status, 400, 'a number is not an expiry');
+
+      const pastExpiry = await share({ action: 'expiry', expiresAt: new Date(Date.now() - 60_000).toISOString() });
+      assert.equal(pastExpiry.status, 400, 'an expiry in the past would lock a class out silently');
+      assert.equal((await pastExpiry.json()).code, 'INVALID_EXPIRY');
+
+      const missingExpiry = await share({ action: 'expiry' });
+      assert.equal(missingExpiry.status, 400, 'the expiry action needs a value');
+      assert.equal((await missingExpiry.json()).code, 'INVALID_EXPIRY', 'a missing expiry is an expiry problem, not an unknown action');
+
+      const notAnObject = await share(['revoke']);
+      assert.equal(notAnObject.status, 400, 'an array is not a share action');
+
+      // The code is untouched: nothing above was applied.
+      const stillThere = await fetch(`${apiOrigin}/api/problems/${sharedChallengeId}/share`, { headers: { Cookie: mentorCookie } });
+      assert.equal(stillThere.status, 200);
+      const info = await stillThere.json();
+      assert.equal(info.revokedAt, null, 'a rejected request must not have revoked the code');
+      assert.equal(info.expiresAt, null, 'a rejected expiry must not have been stored');
+
+      // The same rule on a route that filters by id: a non-ObjectId must not
+      // reach Mongoose, where a CastError would surface as a 500.
+      const badId = await jsonRequest('/api/test-sessions/auto-promote', { problemId: 'not-an-object-id' }, { cookie: mentorCookie });
+      assert.equal(badId.status, 400, 'an unparseable id is a bad request, not a server error');
+      assert.match((await badId.json()).error, /problemId/i, 'the error has to name the field that was wrong');
+    });
+
     await probe('revoking a code cuts off prior unlock access', async () => {
       await seedConnection.db.collection('testsessions').insertOne({
         problemId: new mongoose.Types.ObjectId(sharedChallengeId), studentId: new mongoose.Types.ObjectId(revokedStudent.me.userId),
@@ -1747,6 +1784,20 @@ async function run() {
       assert.equal(failing.allPassed, false);
       assert.deepEqual(failing.results.map((result) => result.passed), [true, true, false]);
       assert.equal((await verify({ gradingMode: 'stdin_stdout', testCases: echoCases, referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }, attemptsStudent.cookie)).status, 403);
+    });
+
+    await probe('a bad timeLimit is a 400, not a failed write', async () => {
+      // Gotcha L6: timeLimit reached the Problem document as Number(value), so
+      // 'thirty' became NaN and the write failed with a 500 that told the author
+      // nothing. Each of these is a shape the create form can produce.
+      const create = (body) => jsonRequest('/api/problems/create', body, { cookie: mentorCookie });
+      for (const timeLimit of ['thirty', 0, -5, 2.5, 100000, null]) {
+        const response = await create({ ...codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }), timeLimit });
+        assert.notEqual(response.status, 500, `timeLimit ${JSON.stringify(timeLimit)} must not reach the database`);
+        if (timeLimit !== null) {
+          assert.equal(response.status, 400, `timeLimit ${JSON.stringify(timeLimit)} should be refused`);
+        }
+      }
     });
 
     await probe('publishing a coding challenge requires a reference solution that passes every case; students never see it', async () => {

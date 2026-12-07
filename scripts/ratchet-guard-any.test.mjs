@@ -34,7 +34,7 @@ const BASELINE = {
   'app/api/submissions/mine/route.ts': 1,
   'app/api/submissions/rank/[problemId]/route.ts': 3,
   'app/api/submissions/run/route.ts': 29,
-  'app/api/test-sessions/auto-promote/route.ts': 4,
+  'app/api/test-sessions/auto-promote/route.ts': 3,
   'app/api/test-sessions/draft/route.ts': 2,
   'app/api/test-sessions/start/route.ts': 4,
   'app/api/user/login/route.ts': 3,

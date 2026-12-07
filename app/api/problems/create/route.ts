@@ -149,6 +149,24 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: scheduleResult.success ? SCHEDULE_ORDER_ERROR : 'opensAt and closesAt must be ISO date-times.' }, { status: 400 });
   }
 
+  // Timed-test length in minutes. Validated here because it reaches the Problem
+  // document as a Number: a non-numeric value used to become NaN and fail the
+  // write with a 500 instead of telling the author what was wrong. The ceiling is
+  // a day, which is far longer than any pilot test and still finite.
+  const timeLimitResult = z
+    .number()
+    .int('timeLimit must be a whole number of minutes.')
+    .min(1, 'timeLimit must be at least 1 minute.')
+    .max(1440, 'timeLimit cannot exceed 1440 minutes.')
+    .optional()
+    .safeParse(body.timeLimit ?? undefined);
+  if (!timeLimitResult.success) {
+    return NextResponse.json(
+      { success: false, error: timeLimitResult.error.issues[0]?.message ?? 'timeLimit must be a whole number of minutes.' },
+      { status: 400 }
+    );
+  }
+
   // Resubmission cap for coding challenges (timed tests are always one attempt).
   const maxAttemptsResult = z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional().safeParse(body.maxAttempts ?? undefined);
   if (!maxAttemptsResult.success) {
@@ -187,7 +205,7 @@ export async function POST(req: Request) {
       companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
       collegeIds: session.role === 'hiring_manager' ? body.collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
-      timeLimit: sanitized.timeLimit ? Number(sanitized.timeLimit) : undefined,
+      timeLimit: timeLimitResult.data,
       maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? DEFAULT_MAX_ATTEMPTS) : undefined,
       referenceSolution: verifiedReference?.referenceSolution,
       referenceLanguage: verifiedReference?.referenceLanguage,
