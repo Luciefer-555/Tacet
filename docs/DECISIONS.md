@@ -158,3 +158,16 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
   - A failed audit write **does not fail the grade.** The submission is already saved, and rejecting a student's correct answer over an audit hiccup would be worse than a gap in the log. The failure is logged with the submission id so a missing record can be traced; it is never swallowed silently. If the pilot needs a stronger guarantee, the write has to move into a transaction with the submission write.
   - A re-grade re-grades every stored attempt but records **one** audit entry, for the best attempt — the grade the submission then carries and the one ranking uses. `attemptNo` says which. Per-attempt history is not in the log.
   - `regradeStaleSubmissions` now requires the owner who asked for the re-grade. It is passed in rather than inferred, because the log has to name who changed a student's grade and that is not the student.
+
+## D-31 Security headers on every route; no CORS; CSP behind a flag
+- **Date:** Dec 2026
+- **Decision:** `next.config.js` applies `securityHeaders()` from `lib/securityHeaders.cjs` to `/:path*` — pages and API alike. The baseline is unconditional: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `X-DNS-Prefetch-Control: off` and a `Permissions-Policy` that denies camera, microphone, geolocation, payment, USB and magnetometer. HSTS is added in production only. The Content-Security-Policy is **off unless `TACET_CSP=on`**.
+- **Why:**
+  - `X-Frame-Options: DENY` matters specifically for the pilot: a share link that can be framed can be overlaid to trick a student into submitting or a mentor into revoking.
+  - **No CORS header is set anywhere, deliberately.** Sessions ride an httpOnly `SameSite=Lax` cookie, so a cross-origin page cannot read an API response without an `Access-Control-Allow-Origin` the browser never receives. Adding one would hand any site the ability to read a student's submissions. "CORS locked down" is satisfied by setting nothing, not by adding a permissive header.
+  - The CSP is flagged because Next's App Router inlines its bootstrap and flight data, so a correct policy needs either `'unsafe-inline'` for scripts or nonce middleware on every request. A wrong CSP breaks the demo path silently, which the brief says to put behind a flag that is off by default.
+- **Consequences:**
+  - HSTS outside production would pin a browser to https for the whole of localhost, including other projects on the same port, so it is gated on `NODE_ENV`.
+  - The flagged policy allows `'wasm-unsafe-eval'` because SQL Run compiles sql.js in the browser, and `'unsafe-eval'` in development only, for the dev server's HMR client. Its `img-src` lists the two Unsplash hosts that `next.config.js` already allows for `next/image`; those two lists have to be changed together.
+  - Before the pilot: turn `TACET_CSP=on` in staging, watch the console for violations, then decide whether to pay for nonce middleware. Until that happens the app ships with no CSP, which is the honest state.
+  - Two tests: `scripts/security-headers.test.mjs` checks the policy and the environment gating as a pure function, and the API suite asserts the headers arrive on a real response and that no `Access-Control-Allow-*` header is present.
