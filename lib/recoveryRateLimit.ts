@@ -152,6 +152,31 @@ export async function allowRunAttempt(userId: string, request: Request): Promise
   return userAllowed && ipAllowed;
 }
 
+/**
+ * Authoring limits (AUTHORING_RATE_LIMIT_*). A mentor verifying a reference
+ * solution or a reference query runs real code in the sandbox, so it needs a
+ * ceiling; but publishing six challenges in a sitting is normal work, so the
+ * budget is larger and the window longer than a student's Run.
+ */
+export function authoringRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    windowMs: positive(env, 'AUTHORING_RATE_LIMIT_WINDOW_MS', 5 * 60 * 1000),
+    userMax: positive(env, 'AUTHORING_RATE_LIMIT_USER_MAX', 40),
+    ipMax: positive(env, 'AUTHORING_RATE_LIMIT_IP_MAX', 400),
+  };
+}
+
+/** For a mentor's or hiring manager's own executions while writing a challenge. */
+export async function allowAuthoringAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('authoring')) return true;
+  const { windowMs, userMax, ipMax } = authoringRateLimitConfig(process.env);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`authoring:user:${digest(userId)}`, userMax, windowMs, windowMs),
+    consume(`authoring:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('recovery')) return true;
 

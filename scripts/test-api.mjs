@@ -1501,6 +1501,27 @@ async function run() {
       assert.equal((await fetch(apiOrigin + '/api/problems/' + hmDb + '/share', { headers: { Cookie: hmOne.cookie } })).status, 404);
     });
 
+    await probe('a Mongo preview spends the Run budget, and a database submit spends the Submit budget', async () => {
+      // The sandbox bounds how much runs at once; it does not bound how often one
+      // account can ask. Before this, a student holding down Preview could keep
+      // the sandbox busy for a whole lab with nothing to stop them.
+      const previewer = await freshStudent('db-run-quota', 61);
+      const dbId = await insertDbProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', collegeIds: null, problemType: 'mentor_challenge', shareCode: 'DBRUNQ23' });
+      await unlockStudent(previewer, dbId, 'DBRUNQ23');
+      const query = JSON.stringify([{ $match: { score: { $gt: 0 } } }, { $project: { _id: 0, name: 1 } }]);
+      const preview = () => jsonRequest('/api/db-problems/' + dbId + '/mongo-preview', { query }, { cookie: previewer.cookie });
+
+      // RUN_RATE_LIMIT_USER_MAX is 5 in this harness.
+      for (let i = 0; i < 5; i++) {
+        assert.notEqual((await preview()).status, 429, 'preview ' + (i + 1) + ' must be within the budget');
+      }
+      assert.equal((await preview()).status, 429, 'the sixth preview must be refused');
+
+      // Submit has its own budget, so the spent previews must not block it.
+      const submit = await jsonRequest('/api/db-submissions/create', { problemId: dbId, query }, { cookie: previewer.cookie });
+      assert.ok(submit.status === 200 || submit.status === 201, 'submit after the preview limit returned HTTP ' + submit.status);
+    });
+
     await probe('mentor SQL/Mongo challenge needs its share code: view, seed, preview and submit', async () => {
       const dbStudent = await freshStudent('db-share', 33);
       const dbId = await insertDbProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', collegeIds: null, problemType: 'mentor_challenge', shareCode: 'DBSHRQ23' });

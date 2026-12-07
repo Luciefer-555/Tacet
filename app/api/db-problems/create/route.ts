@@ -5,6 +5,7 @@ import DbProblem from '@/models/dbProblem';
 import Company from '@/models/company';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
+import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateSeedDefinition } from '@/lib/datasetValidation';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
@@ -92,6 +93,14 @@ export async function POST(req: Request) {
 
   if (!['ordered', 'unordered'].includes(resultComparisonMode)) {
     return NextResponse.json({ success: false, error: 'resultComparisonMode must be "ordered" or "unordered".' }, { status: 400 });
+  }
+
+  // Verifying the reference query runs it in the sandbox, so it takes the
+  // authoring budget. That budget is separate from a student's Run so a mentor
+  // publishing several challenges in a sitting never eats into what students
+  // need during a test.
+  if (!await allowAuthoringAttempt(session.userId, req)) {
+    return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
   }
 
   // Cross-verify reference query against schemaDefinition live

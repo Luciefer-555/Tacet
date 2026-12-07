@@ -12,6 +12,7 @@ import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAtte
 import { functionTestCasesSchema, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
 import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { executionBusyResponse } from '@/lib/executionSlots';
+import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
@@ -130,6 +131,12 @@ export async function POST(req: Request) {
       : normalizedEnabledLanguages!.includes(referenceResult.data.referenceLanguage));
     if (!referenceResult.success || !referenceLanguageOk) {
       return NextResponse.json({ success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED }, { status: 400 });
+    }
+    // Verifying the reference solution runs it on Judge0, so publishing takes the
+    // authoring budget — separate from a student's Run, so a mentor publishing
+    // several challenges never eats into what students need during a test.
+    if (!await allowAuthoringAttempt(session.userId, req)) {
+      return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
     }
     const verification = await verifyReferenceSolution(
       { gradingMode: body.gradingMode, testCases: body.testCases, functionTestCases: body.functionTestCases, functionName: body.functionName, parameters: body.parameters, returnType: body.returnType },

@@ -11,6 +11,7 @@ import { canUseDbProblem, toAccessProblem, type AccessUser } from '@/lib/access'
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { scheduleRefusal } from '@/lib/challengeSchedule';
 import { recordGrade } from '@/lib/gradingAudit';
+import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
 
@@ -76,6 +77,13 @@ export async function POST(req: Request) {
 
   const outsideWindow = scheduleRefusal(problem, 'submit');
   if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
+
+  // A submission grades a query in the sandbox, so it takes the same per-user
+  // budget as a code Submit. Checked before the duplicate lookup so a flood
+  // cannot be used to probe who has already submitted.
+  if (!await allowSubmissionAttempt(session.userId, req)) {
+    return NextResponse.json({ success: false, error: 'Too many submissions. Try again shortly.' }, { status: 429 });
+  }
 
   // Prevent duplicate submissions by the same student
   const existingSubmission = await DbSubmission.findOne({ problemId, studentId: session.userId });

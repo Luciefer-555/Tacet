@@ -8,6 +8,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { canUseDbProblem, DB_PROBLEM_ACCESS_FIELDS, toAccessProblem, type AccessUser } from '@/lib/access';
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { gradeMongoQuery } from '@/lib/dbSandbox';
+import { allowRunAttempt } from '@/lib/recoveryRateLimit';
 import { scheduleRefusal } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
@@ -46,6 +47,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ problem
 
   const outsideWindow = scheduleRefusal(problem, 'run');
   if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
+
+  // A preview runs a query in the sandbox, so it takes the same per-user budget
+  // as Run. The sandbox bounds how much runs at once; nothing else bounds how
+  // often one student can ask, and a held-down preview would starve the lab.
+  if (!await allowRunAttempt(session.userId, req)) {
+    return NextResponse.json({ success: false, results: [], error: 'Too many previews. Try again shortly.' }, { status: 429 });
+  }
 
   try {
     const result = await gradeMongoQuery({ schemaDefinition: problem.schemaDefinition, studentQuery: parsed.data.query });
