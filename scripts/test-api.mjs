@@ -412,6 +412,26 @@ async function run() {
     await waitForApp();
     console.log('Test app ready at 127.0.0.1:3100; MongoDB databases are isolated in-memory test databases.');
 
+    await probe('security headers reach a real response, and nothing is opened up cross-origin', async () => {
+      for (const route of ['/api/healthcheck', '/']) {
+        const response = await fetch(`${apiOrigin}${route}`, { signal: AbortSignal.timeout(12_000) });
+        const header = (name) => response.headers.get(name);
+        assert.equal(header('x-content-type-options'), 'nosniff', route + ' is missing nosniff');
+        assert.equal(header('x-frame-options'), 'DENY', route + ' can be framed');
+        assert.equal(header('referrer-policy'), 'strict-origin-when-cross-origin', route);
+        assert.equal(header('cross-origin-opener-policy'), 'same-origin', route);
+        assert.match(header('permissions-policy') ?? '', /camera=\(\)/, route);
+        // The API is same-origin only; a CORS header would let any site read it.
+        for (const cors of ['access-control-allow-origin', 'access-control-allow-credentials']) {
+          assert.equal(header(cors), null, route + ' must not send ' + cors);
+        }
+        // The suite runs the dev server, so HSTS must not appear over plain HTTP.
+        assert.equal(header('strict-transport-security'), null, route + ' sent HSTS outside production');
+        // The policy is behind TACET_CSP, which the harness does not set.
+        assert.equal(header('content-security-policy'), null, route + ' sent a CSP without the flag');
+      }
+    });
+
     const routeFiles = await walk(path.join(root, 'app', 'api'));
     const specs = [];
     for (const file of routeFiles) specs.push(...routeSpecs(file, await readFile(file, 'utf8')));

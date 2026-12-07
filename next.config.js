@@ -19,6 +19,8 @@ if (!fs.existsSync(fontPath)) {
   try { fs.unlinkSync(fallbackMarker); } catch { /* the marker may already be gone; nothing to clean up */ }
 }
 
+const { securityHeaders } = require('./lib/securityHeaders.cjs');
+
 const e2eDistDir = process.env.NEXT_DIST_DIR === '.next-e2e';
 
 const nextConfig = {
@@ -37,6 +39,11 @@ const nextConfig = {
   },
   experimental: {
     agentUpgrade: 'security',
+  },
+  // Every route, pages and API alike. No CORS header is set anywhere: the API is
+  // same-origin only. See lib/securityHeaders.cjs.
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders(process.env) }];
   },
   // Add any other Next.js config options here
 };
