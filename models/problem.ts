@@ -66,6 +66,10 @@ export interface ProblemDocument extends Document {
   rubric?: string;
   datasetSummary?: string;
   variants: ProblemVariant[];
+  seededVariants?: {
+    enabled: boolean;
+    slots: Array<{ name: string; type: 'int' | 'choice'; min?: number; max?: number; step?: number; options?: string[] }>;
+  };
   createdAt: Date;
 }
 
@@ -170,6 +174,38 @@ const ProblemSchema = new Schema<ProblemDocument>(
     referenceSolution: {
       type: String,
       select: false,
+    },
+    /**
+     * Per-student seeded variants (spec 1). Off unless a mentor switches it on,
+     * so no existing challenge changes. `slots` is validated by
+     * `validateSlotSpec` in lib/seededVariants.ts before it is written, and
+     * `assertAuthorable` in lib/variantInstances.ts refuses a challenge whose
+     * placeholders and slots disagree.
+     */
+    seededVariants: {
+      type: new Schema(
+        {
+          enabled: { type: Boolean, default: false },
+          slots: {
+            type: [
+              new Schema(
+                {
+                  name: { type: String, required: true },
+                  type: { type: String, required: true, enum: ['int', 'choice'] },
+                  min: { type: Number },
+                  max: { type: Number },
+                  step: { type: Number },
+                  options: { type: [String], default: undefined },
+                },
+                { _id: false },
+              ),
+            ],
+            default: [],
+          },
+        },
+        { _id: false },
+      ),
+      default: () => ({ enabled: false, slots: [] }),
     },
     // Language of a mentor-pasted reference solution (verify-tests). Never sent to students.
     referenceLanguage: {
