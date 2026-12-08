@@ -140,3 +140,5 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 42. **A share code uses a reduced alphabet.** `/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/` — no I, L, O, 0 or 1. A fixture code containing one of those is a 404 from `/api/challenges/<code>`, not a bad test.
 43. **The fake Judge0 in `scripts/test-api.mjs` echoes stdin** for source containing `PASS_ALL` with no fixture output. That makes it the right stand-in for a seeded-variant probe: the expected output of a case is whatever that student's own input was.
 44. **`registerAndLogin` in `scripts/test-api.mjs` returns `{ cookie, me, email, password, profileId }`** — no user id field. Query seeded collections by `problemId` and match on a returned field instead of reconstructing the student's ObjectId.
+45. **Anything that executes code goes through `acquireJudge0Slot`**, including work that is not a student submission. Building a seeded variant runs the reference solution once per case, so it takes a slot and answers the same `EXECUTION_BUSY` 503; a unit test for such a path must inject a free-slot stub or it will hang on `executionslots.findOneAndUpdate` with no database.
+

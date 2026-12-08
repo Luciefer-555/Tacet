@@ -273,3 +273,5 @@ Consequences, each chosen deliberately:
 
 `gradeCodeAgainstProblem` was not changed. It reads `description` and `testCases`, so handing it the student's materialized problem view grades the variant without the grader knowing variants exist.
 
+Building a variant executes the reference solution once per test case, so it takes one of the shared Judge0 slots (`acquireJudge0Slot`) and answers the same `EXECUTION_BUSY` 503 as Run and Submit when none is free. A cohort opening a challenge in the same minute would otherwise run past the execution cap every other path respects. Reading a stored variant back takes no slot and executes nothing.
+

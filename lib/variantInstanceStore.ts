@@ -16,6 +16,7 @@ import { Types } from 'mongoose';
 import Problem from '@/models/problem';
 import VariantInstance from '@/models/variantInstance';
 import { executeSnippet } from './codeExecutor';
+import { acquireJudge0Slot } from './executionSlots';
 import { seededVariantsActive } from './seededVariants';
 import { buildVariantForStudent, variantProblemView, type BuiltVariant } from './variantInstances';
 
@@ -27,8 +28,24 @@ type Executor = (
 
 const DUPLICATE_KEY = 11000;
 
+/**
+ * No shared Judge0 slot was free. Routes turn this into the same 503 that Run
+ * and Submit answer with, so building a variant cannot run past the execution
+ * cap every other path respects.
+ */
+export class ExecutionBusyError extends Error {
+  readonly code = 'EXECUTION_BUSY';
+
+  constructor() {
+    super('The code runner is busy. Try again in a few seconds.');
+    this.name = 'ExecutionBusyError';
+  }
+}
+
 /** The shape a route needs to hand over: a loaded problem, however it was selected. */
 export type StudentVariantProblem = Parameters<typeof buildVariantForStudent>[0];
+
+type SlotAcquirer = () => Promise<(() => Promise<void>) | null>;
 
 /** Only what grading and the statement view need. */
 const INSTANCE_FIELDS = 'seed slotValues description +testCases';
@@ -75,7 +92,8 @@ export async function getOrCreateVariantInstance(
   {
     model = VariantInstance as unknown as VariantModel,
     execute = executeSnippet,
-  }: { model?: VariantModel; execute?: Executor } = {}
+    acquireSlot = acquireJudge0Slot,
+  }: { model?: VariantModel; execute?: Executor; acquireSlot?: SlotAcquirer } = {}
 ): Promise<BuiltVariant | null> {
   if (!seededVariantsActive(problem)) return null;
 
@@ -84,7 +102,17 @@ export async function getOrCreateVariantInstance(
   const existing = toInstance(await model.findOne(filter).select(INSTANCE_FIELDS));
   if (existing) return existing;
 
-  const built = await buildVariantForStudent(problem, studentId, { execute });
+  // One execution per test case, so it goes through the same shared slot as
+  // Run and Submit. A cohort opening a challenge together would otherwise run
+  // past the cap every other path respects.
+  const releaseSlot = await acquireSlot();
+  if (!releaseSlot) throw new ExecutionBusyError();
+  let built: BuiltVariant;
+  try {
+    built = await buildVariantForStudent(problem, studentId, { execute });
+  } finally {
+    await releaseSlot();
+  }
 
   try {
     await model.create({ ...filter, ...built });
@@ -131,10 +159,12 @@ export async function loadStudentVariantProblem<T extends Parameters<typeof buil
   {
     model = VariantInstance as unknown as VariantModel,
     execute = executeSnippet,
+    acquireSlot = acquireJudge0Slot,
     loadReference = loadReferenceFields,
   }: {
     model?: VariantModel;
     execute?: Executor;
+    acquireSlot?: SlotAcquirer;
     loadReference?: (problemId: unknown) => Promise<{ referenceSolution?: string | null; referenceLanguage?: string | null }>;
   } = {}
 ): Promise<T> {
@@ -144,7 +174,7 @@ export async function loadStudentVariantProblem<T extends Parameters<typeof buil
     ? problem
     : { ...problem, ...(await loadReference(problem._id)) };
 
-  const instance = await getOrCreateVariantInstance(withReference, studentId, { model, execute });
+  const instance = await getOrCreateVariantInstance(withReference, studentId, { model, execute, acquireSlot });
   if (!instance) return problem;
   return variantProblemView(problem, instance) as T;
 }

@@ -10,7 +10,7 @@ import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
-import { loadStudentVariantProblem } from '@/lib/variantInstanceStore';
+import { ExecutionBusyError, loadStudentVariantProblem } from '@/lib/variantInstanceStore';
 
 export async function GET(
   _req: Request,
@@ -63,7 +63,23 @@ export async function GET(
     // A seeded challenge is rewritten to this student's own variant: their
     // numbers in the statement and in every input. Other challenges and other
     // roles are handed back untouched.
-    const forStudent = session.role === 'student' ? await loadStudentVariantProblem(p, session.userId) : p;
+    let forStudent = p;
+    if (session.role === 'student') {
+      try {
+        forStudent = await loadStudentVariantProblem(p, session.userId);
+      } catch (error) {
+        // A first open builds the variant, which executes the reference
+        // solution. With no shared slot free the student is asked to retry
+        // rather than being shown a statement with placeholders in it.
+        if (error instanceof ExecutionBusyError) {
+          return NextResponse.json(
+            { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' },
+            { status: 503, headers: { 'Retry-After': '5' } },
+          );
+        }
+        throw error;
+      }
+    }
 
     // Students only see non-hidden test cases
     const testCases = session.role === 'student'

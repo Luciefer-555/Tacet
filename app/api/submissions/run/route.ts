@@ -14,7 +14,7 @@ import { verdictFor } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
-import { loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
+import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { allowRunAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
@@ -111,7 +111,15 @@ export async function POST(req: Request) {
   // On a seeded challenge, Run executes against this student's own numbers.
   // Their variant is built here if this is their first open, so Run and Submit
   // can never disagree about what the inputs are.
-  const forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+  let forStudent: StudentVariantProblem;
+  try {
+    forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+  } catch (error) {
+    // Building a variant executes the reference solution, so it takes a shared
+    // slot and answers the same 503 as Run itself when none is free.
+    if (error instanceof ExecutionBusyError) return executionBusyResponse();
+    throw error;
+  }
 
   const isFunctionSignature = (problem as any).gradingMode === 'function_signature';
   const language = requestedLanguage || (problem as any).language || enabledLanguagesFor(problem)[0] || 'python';

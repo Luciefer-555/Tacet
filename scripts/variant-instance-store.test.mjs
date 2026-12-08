@@ -27,6 +27,9 @@ const problem = (overrides = {}) => ({
 
 const execute = async (language, code, stdin) => ({ output: `ran:${stdin.trim()}`, statusId: 3 });
 
+/** A shared Judge0 slot that is always free. The real one needs a database. */
+const freeSlot = async () => async () => {};
+
 /** A stand-in for the Mongoose model, with one row at most. */
 function fakeModel({ stored = null, failCreateWith = null } = {}) {
   const calls = { findOne: 0, create: 0 };
@@ -61,6 +64,7 @@ test('a stored variant is read back without executing anything', async () => {
   let executed = 0;
   const instance = await getOrCreateVariantInstance(problem(), STUDENT, {
     model,
+    acquireSlot: freeSlot,
     execute: async (...args) => {
       executed += 1;
       return execute(...args);
@@ -74,7 +78,7 @@ test('a stored variant is read back without executing anything', async () => {
 
 test('a first open builds the variant and stores it', async () => {
   const model = fakeModel();
-  const instance = await getOrCreateVariantInstance(problem(), STUDENT, { model, execute });
+  const instance = await getOrCreateVariantInstance(problem(), STUDENT, { model, execute, acquireSlot: freeSlot });
 
   assert.equal(model.calls.create, 1);
   assert.match(instance.testCases[0].expectedOutput, /^ran:\d+$/);
@@ -89,7 +93,7 @@ test('two requests racing on the first open settle on one stored variant', async
     testCases: [{ input: '7\n', expectedOutput: 'ran:7', hidden: false }],
   };
   const model = fakeModel({ failCreateWith: { row: winner } });
-  const instance = await getOrCreateVariantInstance(problem(), STUDENT, { model, execute });
+  const instance = await getOrCreateVariantInstance(problem(), STUDENT, { model, execute, acquireSlot: freeSlot });
 
   assert.equal(instance.description, 'Allow 7 requests.', 'the row that won the unique index is the one in force');
   assert.equal(model.calls.findOne, 2, 'a duplicate key means re-read, not fail');
@@ -100,7 +104,7 @@ test('a problem without seeded variants gets no instance at all', async () => {
   const instance = await getOrCreateVariantInstance(
     problem({ seededVariants: { enabled: false, slots: [] } }),
     STUDENT,
-    { model, execute },
+    { model, execute, acquireSlot: freeSlot },
   );
 
   assert.equal(instance, null);
@@ -110,7 +114,7 @@ test('a problem without seeded variants gets no instance at all', async () => {
 
 test('a student gets the problem rewritten to their own variant', async () => {
   const model = fakeModel();
-  const view = await loadStudentVariantProblem(problem(), STUDENT, { model, execute });
+  const view = await loadStudentVariantProblem(problem(), STUDENT, { model, execute, acquireSlot: freeSlot });
 
   assert.notEqual(view.description, 'Allow {{window}} requests.');
   assert.doesNotMatch(JSON.stringify(view.testCases), /\{\{/);
@@ -121,7 +125,7 @@ test('a student gets the problem rewritten to their own variant', async () => {
 test('a problem without seeded variants is handed back exactly as it came', async () => {
   const model = fakeModel();
   const original = problem({ seededVariants: { enabled: false, slots: [] } });
-  const view = await loadStudentVariantProblem(original, STUDENT, { model, execute });
+  const view = await loadStudentVariantProblem(original, STUDENT, { model, execute, acquireSlot: freeSlot });
 
   assert.equal(view, original, 'no copy, no rewrite');
 });
@@ -135,6 +139,7 @@ test('the reference solution is fetched when the caller did not select it', asyn
     {
       model,
       execute,
+      acquireSlot: freeSlot,
       loadReference: async () => {
         loaded += 1;
         return { referenceSolution: 'print(input())', referenceLanguage: 'python' };
@@ -144,4 +149,55 @@ test('the reference solution is fetched when the caller did not select it', asyn
 
   assert.equal(loaded, 1, 'referenceSolution is select: false, so it has to be asked for');
   assert.match(view.testCases[0].expectedOutput, /^ran:\d+$/);
+});
+
+test('building a variant takes a shared Judge0 slot, and releases it', async () => {
+  // Spec 1 executes the reference solution once per case. Without a slot a
+  // cohort opening a challenge at the same moment would run past the shared
+  // execution cap that every other path respects.
+  const model = fakeModel();
+  let released = 0;
+  const acquireSlot = async () => async () => {
+    released += 1;
+  };
+  await getOrCreateVariantInstance(problem(), STUDENT, { model, execute, acquireSlot });
+  assert.equal(released, 1, 'the slot must be released even on the happy path');
+});
+
+test('a build with no slot free is refused, and nothing is executed or stored', async () => {
+  const model = fakeModel();
+  let executed = 0;
+  await assert.rejects(
+    () => getOrCreateVariantInstance(problem(), STUDENT, {
+      model,
+      execute: async (...args) => {
+        executed += 1;
+        return execute(...args);
+      },
+      acquireSlot: async () => null,
+    }),
+    (error) => error.code === 'EXECUTION_BUSY',
+  );
+  assert.equal(executed, 0);
+  assert.equal(model.calls.create, 0);
+});
+
+test('a stored variant needs no slot at all', async () => {
+  const stored = {
+    seed: 'abc',
+    slotValues: { window: 4 },
+    description: 'Allow 4 requests.',
+    testCases: [{ input: '4\n', expectedOutput: 'ran:4', hidden: false }],
+  };
+  const model = fakeModel({ stored });
+  let acquired = 0;
+  await getOrCreateVariantInstance(problem(), STUDENT, {
+    model,
+    execute,
+    acquireSlot: async () => {
+      acquired += 1;
+      return async () => {};
+    },
+  });
+  assert.equal(acquired, 0, 'reading back a variant executes nothing');
 });

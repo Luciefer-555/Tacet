@@ -33,7 +33,7 @@ import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
-import { loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
+import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
@@ -308,7 +308,13 @@ export async function POST(req: Request) {
       // inputs they were shown, and the expected outputs the reference solution
       // printed on those inputs. Built before the slot is taken, so a first
       // open does not hold one while it executes.
-      const forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+      let forStudent: StudentVariantProblem;
+      try {
+        forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+      } catch (error) {
+        if (error instanceof ExecutionBusyError) return executionBusyResponse();
+        throw error;
+      }
 
       const releaseSlot = await acquireJudge0Slot();
       if (!releaseSlot) return executionBusyResponse();
