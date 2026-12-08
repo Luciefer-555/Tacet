@@ -26,7 +26,7 @@ export async function GET() {
     const scope = await getStudentProblemScope(session.userId, session.collegeId, session.emailVerified);
     const [standardProblems, dbProblems] = await Promise.all([
       Problem.find(scope).select('title problemFormat companyId createdAt visibility sourceUrl sourceLicence').sort({ createdAt: -1 }).lean(),
-      DbProblem.find(scope).select('title dbType companyId createdAt').sort({ createdAt: -1 }).lean(),
+      DbProblem.find(scope).select('title dbType companyId createdAt visibility').sort({ createdAt: -1 }).lean(),
     ]);
     const companyIds = [...standardProblems, ...dbProblems].map((problem) => problem.companyId).filter(Boolean);
     const companies = await Company.find({ companyId: { $in: companyIds } }).select('companyId name').lean();
@@ -48,7 +48,9 @@ export async function GET() {
         format: problem.dbType === 'sql' ? 'sql' : 'mongodb',
         companyName: problem.companyId ? companyNames.get(problem.companyId) ?? null : null,
         postedAt: problem.createdAt,
-        visibility: 'restricted',
+        // Database problems can be open practice too since item 9b; a hardcoded
+        // 'restricted' here labelled every one of them wrongly in the student list.
+        visibility: problem.visibility || 'restricted',
         sourceUrl: null,
         sourceLicence: null,
       })),

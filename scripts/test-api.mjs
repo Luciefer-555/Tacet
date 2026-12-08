@@ -1219,6 +1219,68 @@ async function run() {
       assert.ok(!text.includes('aiFlags'), 'agent flags must not reach students');
     });
 
+    // Set inside the probe below, once that student has been verified.
+    let verifiedDbStudentCookie;
+
+    await probe('an open database problem reaches a verified student; a restricted one stays a 404', async () => {
+      const insertDbProblem = async (overrides) => {
+        const doc = {
+          title: 'Rows', description: 'Count them.', difficulty: 'Easy', dbType: 'sql',
+          schemaDefinition: 'CREATE TABLE t (a INT);', referenceQuery: 'SELECT a FROM t;',
+          expectedResult: [{ a: 1 }], resultComparisonMode: 'unordered', status: 'open',
+          problemType: 'company', postedBy: new mongoose.Types.ObjectId(), postedByRole: 'admin',
+          collegeIds: [], collegeId: null, createdAt: new Date(), updatedAt: new Date(),
+          ...overrides,
+        };
+        const { insertedId } = await seedConnection.db.collection('dbproblems').insertOne(doc);
+        return insertedId.toString();
+      };
+
+      const openId = await insertDbProblem({ visibility: 'open' });
+      const restrictedId = await insertDbProblem({ visibility: 'restricted', postedByRole: 'hiring_manager', companyId: 'COMP_HIDDEN' });
+      const legacyId = await insertDbProblem({ visibility: undefined, postedByRole: 'hiring_manager', companyId: 'COMP_HIDDEN' });
+
+      // Unverified first: this student registered without verifying, and open
+      // practice is for verified students only.
+      const unverified = await fetch(apiOrigin + '/api/db-problems/' + openId, { headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(unverified.status, 403, 'an unverified student must not reach open practice');
+      assert.equal((await unverified.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+
+      // Now verify them, in the database and in the session, as the app would.
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(attemptsStudent.me.userId) },
+        { $set: { emailVerified: true } },
+      );
+      verifiedDbStudentCookie = await signedSessionCookie({
+        userId: attemptsStudent.me.userId, profileId: attemptsStudent.me.profileId,
+        username: attemptsStudent.me.username, role: 'student', emailVerified: true, collegeId: 'COLLEGE_TEST',
+      });
+      const read = (id) => fetch(apiOrigin + '/api/db-problems/' + id, { headers: { Cookie: verifiedDbStudentCookie } });
+
+      const openResponse = await read(openId);
+      assert.equal(openResponse.status, 200, 'a verified student should reach an open practice database problem');
+      const body = await openResponse.json();
+      assert.equal(body.problem.dbType, 'sql');
+      const text = JSON.stringify(body);
+      assert.ok(!text.includes('referenceQuery') && !text.includes('expectedResult'), 'the answer key reached a student');
+
+      assert.equal((await read(restrictedId)).status, 404, 'a restricted database problem must stay hidden');
+      assert.equal((await read(legacyId)).status, 404, 'a database problem stored before visibility existed must stay hidden');
+    });
+
+    await probe('an open database problem is listed to the student with its real visibility', async () => {
+      const response = await fetch(apiOrigin + '/api/problems', { headers: { Cookie: verifiedDbStudentCookie } });
+      assert.equal(response.status, 200);
+      const { problems } = await response.json();
+      const listed = problems.filter((problem) => problem.format === 'sql');
+      assert.ok(listed.length > 0, 'the open SQL problem should be listed');
+      assert.ok(listed.some((problem) => problem.visibility === 'open'), 'its visibility must not be reported as restricted');
+      assert.ok(
+        !problems.some((problem) => problem.title === 'Rows' && problem.visibility === 'restricted'),
+        'a restricted database problem must not appear in a student list at all'
+      );
+    });
+
     await probe('portfolio starts off and empty, and refuses to export until the student opts in', async () => {
       const read = async () => {
         const response = await fetch(apiOrigin + '/api/user/portfolio', { headers: { Cookie: attemptsStudent.cookie } });

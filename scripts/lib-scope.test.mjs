@@ -110,9 +110,10 @@ test('dbProblemsVisibleTo - student sees restricted db problems only with non-em
   const result = dbProblemsVisibleTo(user);
   const scopes = result.filter.$or;
   assert.ok(scopes.length > 0);
-  const scope = scopes[0];
-  // Should have $and with collegeIds condition requiring non-empty match
-  assert.ok('$and' in scope);
+  // A verified student is also offered open practice problems (item 9b), so pick
+  // the restricted scope by shape rather than by position.
+  const scope = scopes.find((candidate) => '$and' in candidate);
+  assert.ok(scope, 'the restricted scope should remain');
   const andConditions = scope.$and;
   const collegeIdsCondition = andConditions.find(c => 'collegeIds' in c);
   assert.ok(collegeIdsCondition);

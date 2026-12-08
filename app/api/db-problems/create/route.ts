@@ -152,6 +152,10 @@ export async function POST(req: Request) {
     expectedResult,
     resultComparisonMode,
     status: 'open',
+    // Public practice is the seeder's business, never a client's: written
+    // literally here so no future field spread can carry 'open' in from a
+    // request body. The coding create route does the same.
+    visibility: 'restricted',
     postedBy: session.userId,
     postedByRole: session.role,
     problemType: session.role === 'mentor' ? 'mentor_challenge' : problemType,

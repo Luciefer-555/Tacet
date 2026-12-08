@@ -1,0 +1,15 @@
+{
+  "difficulty": "Medium",
+  "problemFormat": "database",
+  "sourceCompany": "TACET",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z",
+  "title": "Find the signups that never got started",
+  "statement": "A growth team wants the accounts that signed up and then did nothing. An\naccount counts as started if it produced at least one event within seven days\nof signing up, counting the signup day itself as day 0 and day 7 as still\ninside the window. An event before the signup date does not count.\n\nTables:\n\n- `users(id, email, signed_up_on)` — `signed_up_on` is a `YYYY-MM-DD` date.\n- `events(id, user_id, kind, happened_on)` — `happened_on` is a `YYYY-MM-DD` date.\n\nReturn one column, `email`, holding the address of every account that never\nstarted, ordered by `email` ascending. An account with no events at all never\nstarted.\n",
+  "dbType": "sql",
+  "schemaDefinition": "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL, signed_up_on TEXT NOT NULL);\nCREATE TABLE events (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, happened_on TEXT NOT NULL);\nINSERT INTO users (id, email, signed_up_on) VALUES\n  (1, 'ana@example.com', '2026-11-01'),\n  (2, 'ben@example.com', '2026-11-02'),\n  (3, 'cleo@example.com', '2026-11-03'),\n  (4, 'dev@example.com', '2026-11-04'),\n  (5, 'eve@example.com', '2026-11-05');\nINSERT INTO events (id, user_id, kind, happened_on) VALUES\n  (1, 1, 'solve', '2026-11-02'),\n  (2, 1, 'solve', '2026-11-09'),\n  (3, 2, 'login', '2026-11-20'),\n  (4, 4, 'login', '2026-11-05'),\n  (5, 5, 'solve', '2026-11-12'),\n  (6, 2, 'login', '2026-11-01');\n",
+  "referenceQuery": "SELECT u.email AS email\nFROM users u\nWHERE NOT EXISTS (\n  SELECT 1 FROM events e\n  WHERE e.user_id = u.id\n    AND julianday(e.happened_on) - julianday(u.signed_up_on) BETWEEN 0 AND 7\n)\nORDER BY u.email;\n",
+  "resultComparisonMode": "ordered",
+  "expectedRowCount": 2,
+  "sourceUrl": "https://syncin.vercel.app/problems/open/sql-stalled-signups"
+}

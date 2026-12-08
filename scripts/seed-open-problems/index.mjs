@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import mongoose from 'mongoose';
 import { OpenProblemInputSchema, normalizeSourceUrl } from './schema.mjs';
 import { verifySeedReference } from './verifyReference.mjs';
+import { verifyDbSeedReference } from './verifyDbReference.mjs';
 import { validateSeedTarget } from '../seed-guard.mjs';
 import { assertMongoUriSafeForTests } from '../../lib/mongoSafety.ts';
 import { DEFAULT_HINT_TIER_WAIT_SECONDS } from '../../lib/problemDefaults.ts';
@@ -40,25 +41,38 @@ function checkExampleFlag(parsed) {
 }
 
 function printDryRun(validated, normalizedUrl) {
-  const visibleCases = validated.testCases.filter((tc) => !tc.hidden);
-  const hiddenCases = validated.testCases.filter((tc) => tc.hidden);
   console.log('DRY-RUN: would create/update open problem:');
   console.log(`  title: ${validated.title}`);
   console.log(`  statement: ${validated.statement}`);
   console.log(`  difficulty: ${validated.difficulty}`);
   console.log(`  problemFormat: ${validated.problemFormat}`);
-  console.log(`  visible test cases: ${visibleCases.length}`);
-  console.log(`  hidden test cases: ${hiddenCases.length} (not printed)`);
-  console.log(`  starter code languages: ${Object.keys(validated.starterCode).join(', ')}`);
-  // The solution itself is never printed; it is an answer key.
-  console.log(`  reference solution: ${validated.referenceSolution ? `present, in ${validated.referenceLanguage}` : 'none'}`);
+  if (validated.problemFormat === 'database') {
+    // Neither the reference query nor the rows it returns are printed: both are
+    // the answer key for a database problem.
+    console.log(`  dbType: ${validated.dbType}`);
+    console.log(`  collection: ${validated.dbType === 'sql' ? 'dbproblems (SQL)' : 'dbproblems (MongoDB)'}`);
+    console.log(`  expected rows: ${validated.expectedRowCount}`);
+    console.log(`  comparison: ${validated.resultComparisonMode ?? 'unordered'}`);
+    console.log(`  reference query: present, not printed`);
+  } else {
+    const visibleCases = validated.testCases.filter((tc) => !tc.hidden);
+    const hiddenCases = validated.testCases.filter((tc) => tc.hidden);
+    console.log(`  visible test cases: ${visibleCases.length}`);
+    console.log(`  hidden test cases: ${hiddenCases.length} (not printed)`);
+    console.log(`  starter code languages: ${Object.keys(validated.starterCode).join(', ')}`);
+    // The solution itself is never printed; it is an answer key.
+    console.log(`  reference solution: ${validated.referenceSolution ? `present, in ${validated.referenceLanguage}` : 'none'}`);
+  }
   console.log(`  sourceCompany: ${validated.sourceCompany}`);
   console.log(`  sourceUrl: ${normalizedUrl}`);
   console.log(`  sourceLicence: ${validated.sourceLicence}`);
   console.log(`  sourceFetchedAt: ${validated.sourceFetchedAt}`);
   console.log(`  visibility: open`);
-  console.log(`  hintsEnabled: true`);
-  console.log(`  hintTierWaitSeconds: ${JSON.stringify(DEFAULT_HINT_TIER_WAIT_SECONDS)}`);
+  if (validated.problemFormat !== 'database') {
+    // Tiered hints are a coding-challenge feature; DbProblem has no such fields.
+    console.log(`  hintsEnabled: true`);
+    console.log(`  hintTierWaitSeconds: ${JSON.stringify(DEFAULT_HINT_TIER_WAIT_SECONDS)}`);
+  }
   console.log(`  owner: ${SYSTEM_PROFILE_ID} (system service, no login)`);
   console.log('No database connection was made.');
 }
@@ -97,7 +111,55 @@ async function findSystemOwner(connection) {
   return owner;
 }
 
-async function upsertProblem(connection, validated, normalizedUrl, ownerId, isApply) {
+/**
+ * Write a SQL or MongoDB problem to `dbproblems`. `expectedResult` is the rows
+ * the reference query actually returned during verification — never a value
+ * read from the file — and it is stored select:false, like the reference query
+ * itself, so only grading paths can read either.
+ */
+async function upsertDbProblem(connection, validated, normalizedUrl, ownerId, verification) {
+  const collection = connection.collection('dbproblems');
+  const existing = await collection.findOne({ sourceUrl: normalizedUrl });
+
+  const problemDoc = {
+    title: validated.title,
+    description: validated.statement,
+    difficulty: validated.difficulty,
+    dbType: validated.dbType,
+    schemaDefinition: validated.schemaDefinition,
+    referenceQuery: validated.referenceQuery,
+    expectedResult: verification.expectedResult,
+    resultComparisonMode: validated.resultComparisonMode ?? 'unordered',
+    status: 'open',
+    // Open practice, posted by the system owner: the same shape the student
+    // listing filter looks for (lib/studentProblemVisibility.ts).
+    visibility: 'open',
+    problemType: 'company',
+    postedBy: ownerId,
+    postedByRole: 'admin',
+    sourceUrl: normalizedUrl,
+    sourceLicence: validated.sourceLicence,
+    sourceFetchedAt: new Date(validated.sourceFetchedAt),
+    sourceCompany: validated.sourceCompany,
+    collegeIds: [],
+    collegeId: null,
+    updatedAt: new Date(),
+  };
+
+  if (existing) {
+    await collection.updateOne({ _id: existing._id }, { $set: problemDoc });
+    return { action: 'updated', id: String(existing._id), graphSyncFailed: false, graphSyncError: null, title: validated.title };
+  }
+
+  const result = await collection.insertOne({ ...problemDoc, createdAt: new Date() });
+  return { action: 'created', id: String(result.insertedId), graphSyncFailed: false, graphSyncError: null, title: validated.title };
+}
+
+async function upsertProblem(connection, validated, normalizedUrl, ownerId, isApply, verification) {
+  if (validated.problemFormat === 'database') {
+    return upsertDbProblem(connection, validated, normalizedUrl, ownerId, verification ?? { expectedResult: null });
+  }
+
   const existing = await connection.collection('problems').findOne({ sourceUrl: normalizedUrl });
 
   // CHALLENGE_LANGUAGES is the only list; a local copy here silently dropped
@@ -192,6 +254,13 @@ async function upsertProblem(connection, validated, normalizedUrl, ownerId, isAp
  */
 export function describeVerification(verification) {
   if (verification.unverifiable) return `UNVERIFIED — ${verification.reason}`;
+  // A database problem has a row count instead of test cases; the rows themselves
+  // are the answer key and stay out of the log (AGENTS rule 4).
+  if (!Array.isArray(verification.results)) {
+    return verification.verified
+      ? `runs and returns ${verification.rowCount} row(s), as the statement says`
+      : `FAILS — ${verification.reason}`;
+  }
   if (verification.verified) return `passes all ${verification.results.length} cases`;
   const failed = verification.results.filter((result) => !result.passed).map((result) => result.index);
   return `FAILS cases ${failed.join(', ')}`;
@@ -202,7 +271,8 @@ export function assertVerifiedBeforeApply(filePath, verification) {
   if (verification.verified) return;
   throw new Error(
     `Refusing to apply "${filePath}": ${describeVerification(verification)}.\n` +
-      'Fix the tests or the reference solution, or set JUDGE0_URL so the language can be executed. ' +
+      'Fix the tests or the reference solution, or set JUDGE0_URL (a coding problem) or ' +
+      'SANDBOX_MONGODB_URI (a MongoDB problem) so it can be executed. ' +
       'An unverified answer key marks correct students wrong, and nobody finds out until the ranking is already published.',
   );
 }
@@ -217,7 +287,7 @@ export async function confirmDatabaseName(databaseName, input = process.stdin) {
   }
 }
 
-export { refuseFile, checkExampleFlag, parseArgs, printDryRun, upsertProblem, findSystemOwner };
+export { refuseFile, checkExampleFlag, parseArgs, printDryRun, upsertProblem, upsertDbProblem, findSystemOwner };
 
 export async function runSeedOpenProblems(argv = process.argv) {
   const { files, apply } = parseArgs(argv);
@@ -250,15 +320,23 @@ export async function runSeedOpenProblems(argv = process.argv) {
     // A problem whose answer key is wrong marks correct students down.
     const verification = validated.problemFormat === 'coding'
       ? await verifySeedReference(validated)
-      : { verified: true, unverifiable: false, reason: null, results: [] };
+      : validated.problemFormat === 'database'
+        ? await verifyDbSeedReference(validated)
+        : { verified: true, unverifiable: false, reason: null, results: [] };
 
     prepared.push({ filePath, validated, normalizedUrl, verification });
 
-    const visibleCount = validated.testCases.filter((tc) => !tc.hidden).length;
-    const hiddenCount = validated.testCases.filter((tc) => tc.hidden).length;
     console.log(`File: ${filePath}`);
     console.log(`  title: ${validated.title}`);
-    console.log(`  visible test cases: ${visibleCount}, hidden test cases: ${hiddenCount}`);
+    if (validated.problemFormat === 'database') {
+      // Row contents stay out of the log: the expected result is the answer key
+      // for a database problem, exactly as a hidden case is for a coding one.
+      console.log(`  ${validated.dbType} problem, ${validated.expectedRowCount} expected row(s)`);
+    } else {
+      const visibleCount = validated.testCases.filter((tc) => !tc.hidden).length;
+      const hiddenCount = validated.testCases.filter((tc) => tc.hidden).length;
+      console.log(`  visible test cases: ${visibleCount}, hidden test cases: ${hiddenCount}`);
+    }
     console.log(`  normalized sourceUrl: ${normalizedUrl}`);
     console.log(`  reference solution: ${describeVerification(verification)}`);
   }
@@ -295,7 +373,7 @@ export async function runSeedOpenProblems(argv = process.argv) {
     const connection = await mongoose.createConnection(uri).asPromise();
     try {
       const owner = await findSystemOwner(connection);
-      const result = await upsertProblem(connection, validated, normalizedUrl, owner._id, true);
+      const result = await upsertProblem(connection, validated, normalizedUrl, owner._id, true, verification);
       results[result.action] += 1;
       if (result.graphSyncFailed) {
         failedSyncs.push({ title: result.title, error: result.graphSyncError.message });

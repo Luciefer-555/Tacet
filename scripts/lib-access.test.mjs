@@ -30,6 +30,15 @@ const mockProblem = (overrides = {}) => ({
   ...overrides,
 });
 
+/**
+ * A real public practice problem has no share code: the create route forces
+ * visibility 'restricted' for anything a client posts, and the seeder sets no
+ * share code. An 'open' flag on a share-coded problem is not public practice,
+ * so `isPublicPracticeProblem` deliberately does not treat it as one.
+ */
+const openPracticeProblem = (overrides = {}) =>
+  mockProblem({ visibility: 'open', shareCode: undefined, ...overrides });
+
 const mockSubmission = (overrides = {}) => ({
   _id: new Types.ObjectId(VALID_OID_3),
   studentId: new Types.ObjectId(VALID_OID_3),
@@ -53,14 +62,14 @@ test('canViewProblem - owner sees their problem', () => {
 
 test('canViewProblem - verified student sees open problem', () => {
   const user = mockUser({ emailVerified: true });
-  const problem = mockProblem({ visibility: 'open' });
+  const problem = openPracticeProblem();
   const result = canViewProblem(user, problem);
   assert.equal(result.allowed, true);
 });
 
 test('canViewProblem - unverified student cannot see open problem', () => {
   const user = mockUser({ emailVerified: false });
-  const problem = mockProblem({ visibility: 'open' });
+  const problem = openPracticeProblem();
   const result = canViewProblem(user, problem);
   assert.equal(result.allowed, false);
   assert.equal(result.status, 403);
@@ -199,7 +208,7 @@ test('canViewProblem - student cannot see mentor challenge from another college'
 test('canViewSubmission - student sees own submission', () => {
   const user = mockUser();
   const submission = mockSubmission({ studentId: user.userId });
-  const problem = mockProblem({ visibility: 'open' });
+  const problem = openPracticeProblem();
   const result = canViewSubmission(user, submission, problem);
   assert.equal(result.allowed, true);
 });
@@ -207,7 +216,7 @@ test('canViewSubmission - student sees own submission', () => {
 test('canViewSubmission - student cannot see other student submission', () => {
   const user = mockUser();
   const submission = mockSubmission({ studentId: new Types.ObjectId() });
-  const problem = mockProblem({ visibility: 'open' });
+  const problem = openPracticeProblem();
   const result = canViewSubmission(user, submission, problem);
   assert.equal(result.allowed, false);
   assert.equal(result.status, 404);
@@ -232,14 +241,14 @@ test('canViewSubmission - hiring manager cannot see other company submission', (
 
 test('canViewLeaderboard - same as canViewProblem for open problem', () => {
   const user = mockUser({ emailVerified: true });
-  const problem = mockProblem({ visibility: 'open' });
+  const problem = openPracticeProblem();
   const result = canViewLeaderboard(user, problem);
   assert.equal(result.allowed, true);
 });
 
 test('canViewLeaderboard - unverified student cannot see open problem leaderboard', () => {
   const user = mockUser({ emailVerified: false });
-  const problem = mockProblem({ visibility: 'open' });
+  const problem = openPracticeProblem();
   const result = canViewLeaderboard(user, problem);
   assert.equal(result.allowed, false);
   assert.equal(result.status, 403);

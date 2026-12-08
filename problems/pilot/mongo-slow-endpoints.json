@@ -1,0 +1,15 @@
+{
+  "difficulty": "Medium",
+  "problemFormat": "database",
+  "sourceCompany": "TACET",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z",
+  "title": "Name the endpoints that are actually slow",
+  "statement": "An on-call engineer wants the endpoints worth looking at, not a list of every\nroute that was once slow.\n\nEach document in the collection is one request: `{ endpoint, ms, status }`,\nwhere `ms` is how long the request took.\n\nConsider only endpoints with at least three requests. For those, take the mean\nof `ms`, rounded to a whole number, and keep the endpoints whose mean is above\n200. Return one document per endpoint, with `_id` holding the endpoint and\n`avg_ms` holding the rounded mean, sorted by `avg_ms` descending.\n\nAnswer with a JSON aggregation pipeline.\n",
+  "dbType": "mongodb",
+  "schemaDefinition": "[\n  {\n    \"endpoint\": \"/api/run\",\n    \"ms\": 400,\n    \"status\": 200\n  },\n  {\n    \"endpoint\": \"/api/run\",\n    \"ms\": 500,\n    \"status\": 200\n  },\n  {\n    \"endpoint\": \"/api/run\",\n    \"ms\": 300,\n    \"status\": 503\n  },\n  {\n    \"endpoint\": \"/api/submit\",\n    \"ms\": 100,\n    \"status\": 201\n  },\n  {\n    \"endpoint\": \"/api/submit\",\n    \"ms\": 120,\n    \"status\": 201\n  },\n  {\n    \"endpoint\": \"/api/submit\",\n    \"ms\": 80,\n    \"status\": 201\n  },\n  {\n    \"endpoint\": \"/api/submit\",\n    \"ms\": 100,\n    \"status\": 409\n  },\n  {\n    \"endpoint\": \"/api/login\",\n    \"ms\": 250,\n    \"status\": 200\n  },\n  {\n    \"endpoint\": \"/api/login\",\n    \"ms\": 350,\n    \"status\": 401\n  },\n  {\n    \"endpoint\": \"/api/rank\",\n    \"ms\": 900,\n    \"status\": 200\n  },\n  {\n    \"endpoint\": \"/api/rank\",\n    \"ms\": 700,\n    \"status\": 200\n  },\n  {\n    \"endpoint\": \"/api/rank\",\n    \"ms\": 800,\n    \"status\": 200\n  },\n  {\n    \"endpoint\": \"/api/rank\",\n    \"ms\": 1000,\n    \"status\": 200\n  }\n]",
+  "referenceQuery": "[\n  {\n    \"$group\": {\n      \"_id\": \"$endpoint\",\n      \"requests\": {\n        \"$sum\": 1\n      },\n      \"avg_ms\": {\n        \"$avg\": \"$ms\"\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"requests\": {\n        \"$gte\": 3\n      }\n    }\n  },\n  {\n    \"$project\": {\n      \"_id\": 1,\n      \"avg_ms\": {\n        \"$round\": [\n          \"$avg_ms\",\n          0\n        ]\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"avg_ms\": {\n        \"$gt\": 200\n      }\n    }\n  },\n  {\n    \"$sort\": {\n      \"avg_ms\": -1\n    }\n  }\n]",
+  "resultComparisonMode": "ordered",
+  "expectedRowCount": 2,
+  "sourceUrl": "https://syncin.vercel.app/problems/open/mongo-slow-endpoints"
+}

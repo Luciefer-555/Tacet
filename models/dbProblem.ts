@@ -1,4 +1,7 @@
-import mongoose, { Schema, model, models } from 'mongoose';
+// Named `model`/`models` imports from mongoose are a CommonJS interop hole: they
+// throw "does not provide an export named 'models'" when a unit test imports this
+// file as ESM. Reach through the default export, as models/problem.ts does.
+import mongoose, { Schema } from 'mongoose';
 
 export interface IDbProblem {
   _id: mongoose.Types.ObjectId;
@@ -12,7 +15,20 @@ export interface IDbProblem {
   resultComparisonMode: 'ordered' | 'unordered';
   status: 'open' | 'closed';
   postedBy: mongoose.Types.ObjectId;
-  postedByRole: 'hiring_manager' | 'mentor';
+  postedByRole: 'hiring_manager' | 'mentor' | 'admin';
+  /**
+   * 'open' is public practice: any verified student may use it (item 9b).
+   * 'restricted' is the original behaviour — college targeting for a company
+   * problem, a share code for a mentor's challenge. Default, so no stored
+   * problem becomes more visible than it was.
+   */
+  visibility?: 'open' | 'restricted';
+  // Provenance, same fields and meaning as on Problem. `sourceUrl` is also the
+  // seeder's idempotency key, so re-running it updates rather than duplicates.
+  sourceUrl?: string | null;
+  sourceLicence?: string | null;
+  sourceFetchedAt?: Date | null;
+  sourceCompany?: string | null;
   problemType: 'company' | 'mentor_challenge';
   companyId?: string;
   collegeIds?: string[];
@@ -79,9 +95,21 @@ const DbProblemSchema = new Schema<IDbProblem>(
     },
     postedByRole: {
       type: String,
-      enum: ['hiring_manager', 'mentor'],
+      // 'admin' is the system owner, which is what the seeder posts open
+      // practice problems as. Students and mentors cannot reach that path.
+      enum: ['hiring_manager', 'mentor', 'admin'],
       default: 'hiring_manager',
     },
+    visibility: {
+      type: String,
+      enum: ['open', 'restricted'],
+      default: 'restricted',
+      index: true,
+    },
+    sourceUrl: { type: String, trim: true, default: null },
+    sourceLicence: { type: String, trim: true, default: null },
+    sourceFetchedAt: { type: Date, default: null },
+    sourceCompany: { type: String, trim: true, default: null },
     problemType: {
       type: String,
       enum: ['company', 'mentor_challenge'],
@@ -113,4 +141,4 @@ const DbProblemSchema = new Schema<IDbProblem>(
 );
 DbProblemSchema.index({ shareCode: 1 }, { unique: true, sparse: true });
 
-export default models.DbProblem || model<IDbProblem>('DbProblem', DbProblemSchema);
+export default mongoose.models.DbProblem || mongoose.model<IDbProblem>('DbProblem', DbProblemSchema);

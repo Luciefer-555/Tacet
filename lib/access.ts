@@ -50,6 +50,22 @@ export interface AccessResult {
 }
 
 /**
+ * Public practice means `visibility: 'open'` AND nothing that says the problem
+ * is really for a chosen audience. A share code or a mentor challenge is given
+ * to specific students by its owner, so an 'open' flag on one must never stand
+ * in for that unlock: the open branch runs before the share-code rule, and
+ * without this check a single mislabelled field would publish a mentor's
+ * challenge to every verified student on the platform.
+ */
+export function isPublicPracticeProblem(problem: AccessProblem): boolean {
+  if (problem.visibility !== 'open') return false;
+  if (problem.problemType === 'mentor_challenge') return false;
+  if (problem.postedByRole === 'mentor') return false;
+  if (problem.shareCode) return false;
+  return true;
+}
+
+/**
  * Check if a user can VIEW a problem (read its details).
  * Returns 404-style denial (not 403) to avoid confirming existence.
  */
@@ -64,7 +80,7 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
   if (isOwner) return { allowed: true };
 
   // Open (public practice) problems: verified students only
-  if (problem.visibility === 'open') {
+  if (isPublicPracticeProblem(problem)) {
     if (user.role === 'student') {
       if (user.emailVerified !== true) {
         return {
@@ -153,8 +169,10 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
  * Missing, undefined or EMPTY collegeIds on a company/DbProblem means NOT visible to students.
  */
 function checkStudentRestrictedAccess(user: AccessUser, problem: AccessProblem): AccessResult {
-  // Open problems already handled above
-  if (problem.visibility === 'open') {
+  // Public practice problems are already handled above. An 'open' flag on a
+  // share-coded or mentor-owned problem is not public practice, so it falls
+  // through to the college and share-code rules rather than passing here.
+  if (isPublicPracticeProblem(problem)) {
     return { allowed: true };
   }
 
@@ -194,7 +212,7 @@ export async function canSubmitToProblem(
   }
   const studentId = user.userId.toString();
 
-  if (problem.visibility === 'open') {
+  if (isPublicPracticeProblem(problem)) {
     return isOpenProblemAccessible(user.emailVerified)
       ? { allowed: true }
       : { allowed: false, status: 404, reason: 'unverified_student_open_problem' };
