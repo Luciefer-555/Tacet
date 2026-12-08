@@ -2074,6 +2074,111 @@ async function run() {
       assert.equal(off.status, 200, 'turning seeded variants off must always be allowed');
     });
 
+    await probe('similarity flagging lists pairs for the owner only, shows both programs, and rejects nothing', async () => {
+      // Spec 2. Two students submit the same program with different names and
+      // comments; a third submits something else.
+      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+      const otherChallengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
+
+      const copied = [
+        'def solve(limit):',
+        '    total = 0',
+        '    for value in range(limit):',
+        '        total += value * 2 + 1',
+        '    return total',
+        'print(solve(int(input())))',
+      ].join(String.fromCharCode(10));
+      const renamed = [
+        '# my own work',
+        'def go(n):',
+        '    acc = 0',
+        '    for x in range(n):',
+        '        acc += x * 2 + 1',
+        '    return acc',
+        'print(go(int(input())))',
+      ].join(String.fromCharCode(10));
+      const unrelated = [
+        'import sys',
+        'parts = sys.stdin.read().split()',
+        'print(max(int(part) for part in parts) - min(int(part) for part in parts))',
+      ].join(String.fromCharCode(10));
+
+      const studentIds = [];
+      const submissionIds = [];
+      for (const [index, code] of [copied, renamed, unrelated].entries()) {
+        const studentOid = new mongoose.Types.ObjectId();
+        studentIds.push(studentOid);
+        await seedConnection.db.collection('users').insertOne({
+          _id: studentOid, username: 'Similarity student ' + index, profileId: 'tacet@SIMILAR' + index,
+          collegeId: 'COLLEGE_TEST', collegeName: 'Test College', email: `similar-${index}-${runId}@student.example.edu`,
+          phone: randomPhone(80 + index), skills: [], role: 'student', joinedAt: new Date(), emailVerified: true, loggedOutAt: null,
+        });
+        const submissionOid = new mongoose.Types.ObjectId();
+        submissionIds.push(submissionOid);
+        await seedConnection.db.collection('submissions').insertOne({
+          _id: submissionOid,
+          problemId: new mongoose.Types.ObjectId(challengeId),
+          studentId: studentOid,
+          code, language: 'python', correctnessScore: 1, status: 'passed',
+          testResults: [], attempts: [], submittedAt: new Date(),
+        });
+      }
+
+      const url = '/api/problems/' + challengeId + '/similarity';
+      assert.equal((await fetch(apiOrigin + url, { headers: { Cookie: student.cookie } })).status, 403, 'students have no business here');
+      assert.equal(
+        (await fetch(apiOrigin + url, { headers: { Cookie: otherMentorCookie } })).status,
+        404,
+        'a mentor who does not own the challenge gets the same 404 as an unknown id',
+      );
+
+      const report = await fetch(apiOrigin + url, { headers: { Cookie: mentorCookie } });
+      assert.equal(report.status, 200, 'similarity returned HTTP ' + report.status);
+      const body = await report.json();
+      assert.equal(body.comparedSubmissions, 3);
+      assert.equal(body.findings.length, 1, 'only the copied pair is worth a look');
+      const finding = body.findings[0];
+      assert.ok(finding.similarityPercent >= 60, 'a rename must not hide a copy; got ' + finding.similarityPercent);
+      assert.deepEqual(
+        finding.students.map((entry) => entry.name).sort(),
+        ['Similarity student 0', 'Similarity student 1'],
+      );
+      assert.doesNotMatch(JSON.stringify(body), /def solve|def go/, 'the list carries no code');
+      // Never an auto-reject: the submissions are untouched.
+      for (const submissionId of submissionIds) {
+        const stored = await seedConnection.db.collection('submissions').findOne({ _id: submissionId });
+        assert.equal(stored.status, 'passed', 'a similarity finding must not change a submission');
+        assert.equal(stored.correctnessScore, 1);
+      }
+
+      const pair = finding.submissionIds.join(',');
+      const side = await fetch(apiOrigin + url + '?pair=' + pair, { headers: { Cookie: mentorCookie } });
+      assert.equal(side.status, 200, 'side-by-side returned HTTP ' + side.status);
+      const sideBody = await side.json();
+      assert.equal(sideBody.submissions.length, 2);
+      assert.ok(sideBody.submissions.some((entry) => entry.code.includes('def solve')), 'the owner reads both programs');
+      assert.equal(
+        (await fetch(apiOrigin + url + '?pair=' + pair, { headers: { Cookie: otherMentorCookie } })).status,
+        404,
+      );
+
+      // A submission from another challenge cannot be read through this route.
+      const foreignOid = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('submissions').insertOne({
+        _id: foreignOid, problemId: new mongoose.Types.ObjectId(otherChallengeId), studentId: studentIds[0],
+        code: copied, language: 'python', correctnessScore: 1, status: 'passed', testResults: [], attempts: [], submittedAt: new Date(),
+      });
+      assert.equal(
+        (await fetch(apiOrigin + url + '?pair=' + submissionIds[0] + ',' + foreignOid, { headers: { Cookie: mentorCookie } })).status,
+        404,
+        'both ids must belong to the challenge the owner asked about',
+      );
+      for (const bad of ['', 'not-an-id', String(submissionIds[0]), submissionIds.join(',')]) {
+        const response = await fetch(apiOrigin + url + '?pair=' + bad, { headers: { Cookie: mentorCookie } });
+        assert.equal(response.status, 404, 'pair "' + bad + '" should be a 404');
+      }
+    });
+
     await probe('a bad timeLimit is a 400, not a failed write', async () => {
       // Gotcha L6: timeLimit reached the Problem document as Number(value), so
       // 'thirty' became NaN and the write failed with a 500 that told the author

@@ -275,3 +275,13 @@ Consequences, each chosen deliberately:
 
 Building a variant executes the reference solution once per test case, so it takes one of the shared Judge0 slots (`acquireJudge0Slot`) and answers the same `EXECUTION_BUSY` 503 as Run and Submit when none is free. A cohort opening a challenge in the same minute would otherwise run past the execution cap every other path respects. Reading a stored variant back takes no slot and executes nothing.
 
+## D-39 — Similarity is compared on structure, and is never an input to anything
+
+Spec 2 asks for similarity flagging with a mentor-only side-by-side view and **never** an auto-reject. Two decisions follow from that.
+
+**Structure, not names.** The first attempt kept identifiers as written, on the theory that canonicalising them would flag every correct answer to a small exercise. Measured, that was backwards: a renamed, reformatted, re-commented copy of the same program scored 0.09 — the comparison saw two unrelated programs. So `lib/codeSimilarity.ts` strips comments and string contents, maps every name the student chose to `ID` and every literal number to `N`, and compares 9-token k-grams (longer than a plain-token comparison would need, because structural runs repeat). False positives on small exercises are handled instead by refusing to report programs with fewer than 8 distinct k-grams, by the 0.6 threshold, and by the finding being advisory.
+
+**Nothing can act on a finding.** A finding holds two student names, a percentage and two submission ids. No verdict, no status, no penalty, no code — there is deliberately no field another code path could branch on, and no write anywhere in `lib/similarityStore.ts`. The two programs are a second, deliberate request (`?pair=`), owner-only, which re-checks that both submissions belong to the challenge asked about. The mentor-facing wording says the same thing: "This flags pairs for you to read; it never rejects a submission or changes a score."
+
+One finding per pair of *students*, not per pair of submissions: a student who submitted three times is one person, and three rows about them would bury the pair that matters. Cross-language pairs are not compared, because the same text in two languages is not evidence of anything. The comparison is quadratic, so it is capped at 300 submissions per request.
+

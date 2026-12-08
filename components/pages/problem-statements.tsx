@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/app/providers"
 import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage } from "@/lib/challengeLanguages"
+import { SimilarityPanel } from "@/components/pages/similarity-panel"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -2825,6 +2826,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
         </Button>
         </div>
       </div>
+
+      {/* Spec 2: pairs worth a second look, on request. Read-only by design. */}
+      {submissions.some((sub) => sub.language != null) && <SimilarityPanel problemId={problemId} />}
 
       {submissions.length === 0 ? (
         <div className="text-center py-8">
