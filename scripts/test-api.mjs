@@ -1044,6 +1044,49 @@ async function run() {
       assert.deepEqual(await revoked.json(), await expired.json());
     });
 
+    await probe('a submission runs and grades end to end in every language, Rust included', async () => {
+      // Run per language, not Rust alone: a shared-plumbing failure then shows up
+      // as every language failing, so a green Python row says the fault is Rust's.
+      const cases = [
+        { language: 'rust', code: 'fn main() {} // PASS_ALL', judge0Id: 73, share: 'RUSTQ123', phone: 62 },
+        { language: 'python', code: 'print(1) # PASS_ALL', judge0Id: 71, share: 'PYQUOT23', phone: 63 },
+      ];
+
+      for (const { language, code, judge0Id, share, phone } of cases) {
+        const solver = await registerAndLogin({ role: 'student', email: language + '-solver-' + runId + '@student.example.edu', phone: randomPhone(phone) });
+        const problemId = await insertCodingChallenge({
+          postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST',
+          shareCode: share, title: language + ' challenge', enabledLanguages: [language],
+        });
+        await seedConnection.db.collection('problemunlocks').insertOne({
+          userId: new mongoose.Types.ObjectId(solver.me.userId), problemId: new mongoose.Types.ObjectId(problemId),
+          unlockedAt: new Date(), shareCode: share,
+        });
+
+        const before = judge0Requests.length;
+        const run = await jsonRequest('/api/submissions/run', { problemId, code, language }, { cookie: solver.cookie });
+        assert.equal(run.status, 200, language + ' run returned HTTP ' + run.status);
+        // Without an entry in JUDGE0_LANGUAGE_IDS the route accepts the submission
+        // and then sends Judge0 an undefined language.
+        assert.equal(judge0Requests[before]?.language_id, judge0Id, language + ' must reach Judge0 as language ' + judge0Id);
+
+        const submit = await jsonRequest('/api/submissions/create', { problemId, code, language }, { cookie: solver.cookie });
+        assert.equal(submit.status, 201, language + ' submit returned HTTP ' + submit.status);
+        const stored = await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId) });
+        assert.equal(stored.language, language, 'the graded submission records the language it ran as');
+        assert.equal(stored.status, 'submitted', 'a passing ' + language + ' submission is rankable');
+        // correctnessScore is the top-level mirror of the best attempt's passRate.
+        assert.equal(stored.correctnessScore, 1, 'every case passed for ' + language);
+        assert.equal(stored.attempts?.[0]?.passRate, 1, 'the attempt records the same pass rate');
+
+        // A language the challenge does not offer is still refused.
+        const other = language === 'rust' ? 'python' : 'rust';
+        const wrongLanguage = await jsonRequest('/api/submissions/run', { problemId, code, language: other }, { cookie: solver.cookie });
+        assert.equal(wrongLanguage.status, 400, other + ' must not run on a ' + language + '-only challenge');
+        assert.equal((await wrongLanguage.json()).code, 'LANGUAGE_NOT_ENABLED');
+      }
+    });
+
     await probe('disabled languages are rejected by run and submit', async () => {
       await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(sharedChallengeId) }, { $set: { shareExpiresAt: null } });
       const unlock = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: student.cookie } });

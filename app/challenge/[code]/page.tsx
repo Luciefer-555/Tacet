@@ -7,6 +7,7 @@ import { EditorView } from "@codemirror/view"
 import { java } from "@codemirror/lang-java"
 import { python } from "@codemirror/lang-python"
 import { cpp } from "@codemirror/lang-cpp"
+import { rust } from "@codemirror/lang-rust"
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
 import { TimedTestController } from "@/components/timed-test-controller"
 import { ChallengeTestPanel } from "@/components/challenge-test-panel"
@@ -49,6 +50,7 @@ const fallbackStarter: Record<string, string> = {
   java: "public class Main {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}\n",
   c: "#include <stdio.h>\n\nint main(void) {\n    // Write your solution here\n    return 0;\n}\n",
   cpp: "#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
+  rust: "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    // Write your solution here\n}\n",
 }
 
 export default function ChallengePage() {
@@ -184,7 +186,18 @@ export default function ChallengePage() {
   submitRef.current = submit
   const autoSubmit = useCallback(() => { void submitRef.current() }, [])
 
-  const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : language === "c" || language === "cpp" ? [cpp()] : [], [language])
+  // One entry per CHALLENGE_LANGUAGES value. A language with no mode here still
+  // runs and grades; it is only edited without highlighting.
+  const extensions = useMemo(() => {
+    switch (language) {
+      case "python": return [python()]
+      case "java": return [java()]
+      case "c":
+      case "cpp": return [cpp()]
+      case "rust": return [rust()]
+      default: return []
+    }
+  }, [language])
   const editorExtensions = useMemo(() => [
     ...extensions,
     EditorView.contentAttributes.of({ "aria-label": "Challenge code editor" }),

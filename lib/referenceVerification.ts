@@ -2,13 +2,12 @@ import { z } from 'zod';
 import { gradeCodeAgainstProblem } from '@/lib/submissionGrading';
 import { acquireJudge0Slot } from '@/lib/executionSlots';
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
-
-const languages = ['python', 'java', 'c', 'cpp'] as const;
+import { CHALLENGE_LANGUAGES } from '@/lib/challengeLanguages';
 
 /** The mentor's reference solution. Stored select:false; never sent to students. */
 export const referenceFieldsSchema = z.object({
   referenceSolution: z.string().min(1).max(64 * 1024),
-  referenceLanguage: z.enum(languages),
+  referenceLanguage: z.enum(CHALLENGE_LANGUAGES),
 });
 
 /** Body of POST /api/problems/verify-tests: the draft's tests and reference solution. */

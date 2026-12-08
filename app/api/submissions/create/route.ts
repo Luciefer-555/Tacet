@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readJson, readBoundedBody } from '@/lib/http';
 import { z } from 'zod';
+import { CHALLENGE_LANGUAGES, LANGUAGE_ERROR } from '@/lib/challengeLanguages';
 import { Types } from 'mongoose';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -39,7 +40,7 @@ import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
-  language: z.enum(['python', 'java', 'c', 'cpp'], { error: 'Language must be python, java, c, or cpp.' }).optional(),
+  language: z.enum(CHALLENGE_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
 });
 const MAX_SUBMISSION_BODY_BYTES = 512 * 1024;
 

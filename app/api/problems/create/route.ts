@@ -13,6 +13,7 @@ import { functionTestCasesSchema, stdinTestCasesSchema, TEST_CASES_ERROR } from 
 import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { executionBusyResponse } from '@/lib/executionSlots';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
+import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '@/lib/challengeLanguages';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
@@ -77,13 +78,10 @@ export async function POST(req: Request) {
   let normalizedEnabledLanguages: string[] | undefined;
   let verifiedReference: { referenceSolution: string; referenceLanguage: string } | undefined;
   if (problemFormat === 'coding') {
-    if (!body.language || !['python', 'java', 'c', 'cpp'].includes(body.language)) {
-      return NextResponse.json(
-        { success: false, error: 'Coding problems require language to be "python", "java", "c", or "cpp".' },
-        { status: 400 }
-      );
+    if (!isChallengeLanguage(body.language)) {
+      return NextResponse.json({ success: false, error: LANGUAGE_ERROR }, { status: 400 });
     }
-    const supportedLanguages = ['java', 'c', 'cpp', 'python'];
+    const supportedLanguages = CHALLENGE_LANGUAGE_VALUES;
     if (body.enabledLanguages !== undefined && (!Array.isArray(body.enabledLanguages) || body.enabledLanguages.length === 0)) {
       return NextResponse.json({ success: false, error: 'Choose one or more supported coding languages.' }, { status: 400 });
     }

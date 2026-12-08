@@ -1,4 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from 'mongoose';
+import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
 
 export interface RequiredSkill {
   name: string;
@@ -133,7 +134,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     }],
     language: {
       type: String,
-      enum: ['python', 'java', 'c', 'cpp'],
+      enum: CHALLENGE_LANGUAGE_VALUES,
       default: null,
     },
     visibility: {
@@ -151,7 +152,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     shareCode: { type: String, trim: true, uppercase: true },
     shareExpiresAt: { type: Date, default: null },
     shareRevokedAt: { type: Date, default: null },
-    enabledLanguages: { type: [String], enum: ['python', 'java', 'c', 'cpp'], default: undefined },
+    enabledLanguages: { type: [String], enum: CHALLENGE_LANGUAGE_VALUES, default: undefined },
     starterCode: { type: Schema.Types.Mixed, default: {} },
     testCases: {
       type: [
@@ -173,7 +174,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     // Language of a mentor-pasted reference solution (verify-tests). Never sent to students.
     referenceLanguage: {
       type: String,
-      enum: ['python', 'java', 'c', 'cpp', null],
+      enum: [...CHALLENGE_LANGUAGE_VALUES, null],
       default: null,
       select: false,
     },

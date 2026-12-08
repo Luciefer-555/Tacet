@@ -61,11 +61,17 @@ function boundedOutput(value: unknown): string {
     : output;
 }
 
+/**
+ * Judge0 CE language ids. Every language in CHALLENGE_LANGUAGES needs one here or
+ * a submission is accepted and then cannot run; scripts/challenge-languages.test.mjs
+ * checks both directions.
+ */
 export const JUDGE0_LANGUAGE_IDS: Record<string, number> = {
-  python: 71,
-  java: 62,
-  c: 50,
-  cpp: 54,
+  python: 71, // Python 3.8.1
+  java: 62, // OpenJDK 13.0.1
+  c: 50, // GCC 9.2.0
+  cpp: 54, // G++ 9.2.0
+  rust: 73, // Rust 1.40.0
 };
 
 export async function executeSnippet(

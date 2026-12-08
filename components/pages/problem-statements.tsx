@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/app/providers"
+import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage } from "@/lib/challengeLanguages"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -1006,8 +1007,8 @@ function UnifiedAddProblemForm({
   useEffect(() => { if (pilotMentor) setProblemType("coding") }, [pilotMentor])
 
   // Coding problem fields
-  const [codingLanguage, setCodingLanguage] = useState<"java" | "python" | "c" | "cpp">("java")
-  const [enabledLanguages, setEnabledLanguages] = useState<Array<"java" | "python" | "c" | "cpp">>(["java"])
+  const [codingLanguage, setCodingLanguage] = useState<ChallengeLanguage>("java")
+  const [enabledLanguages, setEnabledLanguages] = useState<ChallengeLanguage[]>(["java"])
   const [starterCode, setStarterCode] = useState<Record<string, string>>({ ...BOILERPLATES })
   const [gradingMode, setGradingMode] = useState<"function_signature" | "stdin_stdout">("function_signature")
   const [functionName, setFunctionName] = useState("isMirrorSequence")
@@ -1605,10 +1606,9 @@ function UnifiedAddProblemForm({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-white border border-[#E8E2D9] text-[#1A1A1A]">
-                    <SelectItem value="java">Java (15+)</SelectItem>
-                    <SelectItem value="python">Python (3.10+)</SelectItem>
-                    <SelectItem value="c">C (GCC 9.2+)</SelectItem>
-                    <SelectItem value="cpp">C++ (GCC 9.2+)</SelectItem>
+                    {CHALLENGE_LANGUAGES.map((lang) => (
+                      <SelectItem key={lang} value={lang}>{CHALLENGE_LANGUAGE_LABELS[lang]}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -1673,7 +1673,7 @@ function UnifiedAddProblemForm({
             <div className="space-y-3 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4">
               <Label className="text-sm font-medium text-[#1A1A1A]">Enabled languages for this challenge</Label>
               <div className="flex flex-wrap gap-4">
-                {(["java", "c", "cpp", "python"] as const).map((lang) => <label key={lang} className="flex items-center gap-2 text-sm text-[#1A1A1A]">
+                {CHALLENGE_LANGUAGES.map((lang) => <label key={lang} className="flex items-center gap-2 text-sm text-[#1A1A1A]">
                   <input type="checkbox" checked={enabledLanguages.includes(lang)} disabled={(gradingMode === "function_signature" && lang !== "java") || (enabledLanguages.length === 1 && enabledLanguages.includes(lang))} onChange={(event) => setEnabledLanguages((current) => event.target.checked ? [...current, lang] : current.filter((value) => value !== lang))} />
                   {lang.toUpperCase()}
                 </label>)}
@@ -2511,10 +2511,9 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
               onChange={(e) => setCodingLanguage(e.target.value)}
               className="w-full rounded-md border border-[#E8E2D9] bg-white px-3 py-2 text-xs text-[#1A1A1A] font-sans focus:border-black"
             >
-              <option value="python">Python (3.10+)</option>
-              <option value="java">Java (15+)</option>
-              <option value="c">C (GCC 9.2+)</option>
-              <option value="cpp">C++ (GCC 9.2+)</option>
+              {CHALLENGE_LANGUAGES.map((lang) => (
+                <option key={lang} value={lang}>{CHALLENGE_LANGUAGE_LABELS[lang]}</option>
+              ))}
             </select>
           </div>
         )}

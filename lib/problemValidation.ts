@@ -1,3 +1,4 @@
+import type { ChallengeLanguage } from '@/lib/challengeLanguages';
 
 export interface ProblemCreateInput {
   role: 'student' | 'hiring_manager' | 'mentor' | 'admin';
@@ -10,7 +11,7 @@ export interface ProblemCreateInput {
   companyId?: string;
   collegeIds?: string[];
   collegeId?: string;
-  language?: 'python' | 'java' | 'c' | 'cpp';
+  language?: ChallengeLanguage;
   gradingMode?: 'stdin_stdout' | 'function_signature';
   functionName?: string;
   parameters?: { name: string; type: string }[];

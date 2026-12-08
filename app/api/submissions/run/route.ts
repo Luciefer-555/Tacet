@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
 import { Types } from 'mongoose';
 import { z } from 'zod';
+import { CHALLENGE_LANGUAGES } from '@/lib/challengeLanguages';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
@@ -22,7 +23,7 @@ export const runtime = 'nodejs';
 const runSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
-  language: z.enum(['python', 'java', 'c', 'cpp']).optional(),
+  language: z.enum(CHALLENGE_LANGUAGES).optional(),
   customInput: z.string().max(32 * 1024, 'Custom input exceeds the 32 KB limit.').optional(),
 });
 

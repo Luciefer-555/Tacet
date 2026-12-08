@@ -5,6 +5,7 @@ import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
 import { resetAndSeedE2eDatabase } from './support/seed';
+import { CHALLENGE_LANGUAGE_LABELS } from '@/lib/challengeLanguages';
 
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 let testConnection: Connection | undefined;
@@ -278,7 +279,7 @@ test.describe('mentor journeys', () => {
       const codingTitle = `E2E Mentor Coding ${randomUUID().slice(0, 6)}`;
       await action(page, 'coding-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(codingTitle));
       await action(page, 'coding-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read five integers and print their sum.'));
-      await selectRadixOption(page, form, 'Target Language', 'Python (3.10+)', 'coding-language-picker');
+      await selectRadixOption(page, form, 'Target Language', CHALLENGE_LANGUAGE_LABELS.python, 'coding-language-picker');
       await form.locator('textarea[placeholder="e.g. 6"]').first().fill('3');
       await verifyReferenceSolution(form);
 
@@ -474,7 +475,7 @@ test.describe('mentor journeys', () => {
     const title = 'E2E Pilot Flow ' + randomUUID().slice(0, 6);
     await form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(title);
     await form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read two integers and print their sum.');
-    await selectRadixOption(page, form, 'Target Language', 'Python (3.10+)', 'pilot-language-picker');
+    await selectRadixOption(page, form, 'Target Language', CHALLENGE_LANGUAGE_LABELS.python, 'pilot-language-picker');
     // The e2e code runner prints 3 for every program, so both cases expect 3.
     await form.locator('textarea[placeholder^="e.g. 5"]').first().fill('1 2');
     await form.locator('textarea[placeholder="e.g. 6"]').first().fill('3');

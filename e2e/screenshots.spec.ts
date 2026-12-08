@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { resetAndSeedE2eDatabase } from './support/seed';
+import { CHALLENGE_LANGUAGE_LABELS } from '@/lib/challengeLanguages';
 
 const screenshotDir = path.join(process.cwd(), 'screenshots');
 const isolatedMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -72,7 +73,7 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
   const languageTrigger = languageField.locator('button[data-slot="select-trigger"]');
   await languageTrigger.focus();
   await languageTrigger.press('Enter');
-  await page.getByRole('option', { name: 'Python (3.10+)', exact: true }).click();
+  await page.getByRole('option', { name: CHALLENGE_LANGUAGE_LABELS.python, exact: true }).click();
   const pythonLabel = form.locator('label').filter({ hasText: /^PYTHON$/ }).locator('input[type="checkbox"]');
   await pythonLabel.check();
   await form.getByLabel('python starter code').fill('import sys\n\n# Write a solution here');
