@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { getOrCreateVariantInstance } from '../lib/variantInstanceStore.ts';
+import { getOrCreateVariantInstance, loadStudentVariantProblem } from '../lib/variantInstanceStore.ts';
 
 /**
  * A student's variant is built once and then read back. Two requests racing on
@@ -106,4 +106,42 @@ test('a problem without seeded variants gets no instance at all', async () => {
   assert.equal(instance, null);
   assert.equal(model.calls.findOne, 0, 'nothing to look up when the challenge does not vary');
   assert.equal(model.calls.create, 0);
+});
+
+test('a student gets the problem rewritten to their own variant', async () => {
+  const model = fakeModel();
+  const view = await loadStudentVariantProblem(problem(), STUDENT, { model, execute });
+
+  assert.notEqual(view.description, 'Allow {{window}} requests.');
+  assert.doesNotMatch(JSON.stringify(view.testCases), /\{\{/);
+  assert.equal(view.problemFormat, 'coding', 'everything else about the problem is unchanged');
+  assert.match(view.testCases[0].expectedOutput, /^ran:\d+$/);
+});
+
+test('a problem without seeded variants is handed back exactly as it came', async () => {
+  const model = fakeModel();
+  const original = problem({ seededVariants: { enabled: false, slots: [] } });
+  const view = await loadStudentVariantProblem(original, STUDENT, { model, execute });
+
+  assert.equal(view, original, 'no copy, no rewrite');
+});
+
+test('the reference solution is fetched when the caller did not select it', async () => {
+  const model = fakeModel();
+  let loaded = 0;
+  const view = await loadStudentVariantProblem(
+    problem({ referenceSolution: undefined, referenceLanguage: undefined }),
+    STUDENT,
+    {
+      model,
+      execute,
+      loadReference: async () => {
+        loaded += 1;
+        return { referenceSolution: 'print(input())', referenceLanguage: 'python' };
+      },
+    },
+  );
+
+  assert.equal(loaded, 1, 'referenceSolution is select: false, so it has to be asked for');
+  assert.match(view.testCases[0].expectedOutput, /^ran:\d+$/);
 });

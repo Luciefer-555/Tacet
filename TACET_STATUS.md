@@ -174,7 +174,13 @@ In order. Each item: implement, write or update a test that fails without it, ru
 
 **Stage C — new features, in spec order**
 
-11. Per-student seeded variants (spec 1) — slot templates, `hash(studentID + challengeID)`, seeded datasets and hidden tests, ranked challenges only.
+11. ~~Per-student seeded variants (spec 1) — slot templates, `hash(studentID + challengeID)`, seeded datasets and hidden tests, ranked challenges only.~~ **Done** (`196ced4`, and the route wiring on top of it).
+
+   A ranked challenge declares named slots and writes `{{window}}` into its statement and its test case inputs. Each student's values come from `hash(studentId + challengeId)`, so two students get the same task with different numbers, deterministically. Off by default, never for open practice problems or function-signature grading, so no existing challenge changes.
+
+   An expected output is only ever what the reference solution printed on that student's own inputs — the stored `expectedOutput` of a seeded challenge is a template, and a template is not an answer (AGENTS rule 5). The variant is built once per student per challenge and stored with `testCases: select: false` (AGENTS rule 4); the unique index on `{ problemId, studentId }` settles a race on a first open. An owner's edit to the statement, the inputs or the slot spec drops every stored variant, and each is rebuilt on the student's next open.
+
+   Tests, seen red first: `scripts/seeded-variants.test.mjs` (15), `scripts/variant-instances.test.mjs` (8), `scripts/variant-instance-store.test.mjs` (7), `scripts/seeded-variant-authoring.test.mjs` (6), plus one end-to-end API probe (two students, different numbers, no placeholder reaching a student, hidden cases still hidden, the same numbers on reopen, graded at 100% against the reference run on those inputs, stored variants dropped by an edit).
 12. Similarity flagging (spec 2) — normalised token/AST comparison within a challenge, mentor-only side-by-side, never an auto-reject.
 13. Explain-your-code (spec 3) — 2–3 questions from the student's own code, scored into the ranking.
 14. AI-assisted round (spec 4) — three stages with full prompt logging.

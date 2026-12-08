@@ -1985,6 +1985,95 @@ async function run() {
       assert.equal((await verify({ gradingMode: 'stdin_stdout', testCases: echoCases, referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }, attemptsStudent.cookie)).status, 403);
     });
 
+    await probe('a seeded challenge gives each student their own numbers, graded against the reference run on those numbers', async () => {
+      // Spec 1. The fake Judge0 echoes stdin for PASS_ALL code, so the expected
+      // output of a case is whatever that student's own input was.
+      const created = await jsonRequest(
+        '/api/problems/create',
+        codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }),
+        { cookie: mentorCookie },
+      );
+      assert.equal(created.status, 201, 'create returned HTTP ' + created.status);
+      const problemId = (await created.json()).problem._id;
+      const patch = (body) => jsonRequest('/api/problems/' + problemId, body, { method: 'PATCH', cookie: mentorCookie });
+
+      const slots = [{ name: 'window', type: 'int', min: 100, max: 999 }];
+      const templated = {
+        description: 'Echo {{window}}.',
+        testCases: [
+          { input: '{{window}}', expectedOutput: 'filled in by execution', hidden: false },
+          { input: '{{window}}', expectedOutput: 'filled in by execution', hidden: true },
+        ],
+      };
+
+      // A placeholder with no slot behind it would leave a student unable to
+      // open the challenge, so it is refused while the owner is still editing.
+      const typo = await patch({ ...templated, description: 'Echo {{windwo}}.', seededVariants: { enabled: true, slots } });
+      assert.equal(typo.status, 400, 'a typo in a placeholder must be refused');
+      assert.match((await typo.json()).error, /windwo/);
+
+      const bad = await patch({ seededVariants: { enabled: true, slots: [{ name: 'Window', type: 'int', min: 1, max: 9 }] } });
+      assert.equal(bad.status, 400, 'an invalid slot name must be refused');
+
+      const on = await patch({ ...templated, seededVariants: { enabled: true, slots } });
+      assert.equal(on.status, 200, 'turning seeded variants on returned HTTP ' + on.status);
+
+      await seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(problemId) },
+        { $set: { shareCode: 'SEEDVAR9' } },
+      );
+
+      const studentA = await freshStudent('variant-a', 70);
+      const studentB = await freshStudent('variant-b', 71);
+      const open = (student) => fetch(apiOrigin + '/api/problems/' + problemId, { headers: { Cookie: student.cookie } });
+      // A restricted mentor challenge is reached through its share code.
+      for (const student of [studentA, studentB]) {
+        const unlock = await fetch(apiOrigin + '/api/challenges/SEEDVAR9', { headers: { Cookie: student.cookie } });
+        assert.equal(unlock.status, 200, 'share-code unlock returned HTTP ' + unlock.status);
+      }
+
+      const viewA = await (await open(studentA)).json();
+      const viewB = await (await open(studentB)).json();
+      assert.equal(viewA.success, true, 'student A could not open the challenge');
+      assert.doesNotMatch(JSON.stringify(viewA.problem), /\{\{/, 'no placeholder may reach a student');
+      assert.notEqual(viewA.problem.description, viewB.problem.description, 'two students must not get the same numbers');
+      assert.equal(viewA.problem.testCases.length, 1, 'hidden cases stay hidden in a variant');
+
+      // Reopening gives the same numbers: the variant is stored, not redrawn.
+      assert.equal((await (await open(studentA)).json()).problem.description, viewA.problem.description);
+
+      const own = viewA.problem.description.match(/Echo (\d+)\./)[1];
+      assert.equal(viewA.problem.testCases[0].input, own, 'the visible case uses the number this student was given');
+
+      const submit = await jsonRequest(
+        '/api/submissions/create',
+        { problemId, code: 'print(input()) # PASS_ALL', language: 'python' },
+        { cookie: studentA.cookie },
+      );
+      assert.equal(submit.status, 201, 'submit returned HTTP ' + submit.status);
+      const graded = await submit.json();
+      assert.equal(graded.correctnessScore, 1, 'the reference run on the inputs this student was given is what they are graded against');
+      assert.equal(graded.totalCases, 2, 'hidden cases are graded too');
+
+      const instances = await seedConnection.db.collection('variantinstances')
+        .find({ problemId: new mongoose.Types.ObjectId(problemId) }).toArray();
+      assert.equal(instances.length, 2, 'one stored variant per student who opened the challenge');
+      const instance = instances.find((row) => row.description === viewA.problem.description);
+      assert.ok(instance, 'the variant is stored');
+      assert.equal(instance.testCases.every((testCase) => testCase.expectedOutput.length > 0), true, 'every expected output came from execution');
+
+      // Changing the statement changes what students were given, so every
+      // stored variant goes and is rebuilt on the next open.
+      const edited = await patch({ description: 'Print {{window}}.' });
+      assert.equal(edited.status, 200, 'edit returned HTTP ' + edited.status);
+      assert.ok((await edited.json()).variantsDropped >= 1, 'stored variants must be dropped when the statement changes');
+      const reopened = await (await open(studentA)).json();
+      assert.match(reopened.problem.description, /^Print \d+\.$/);
+
+      const off = await patch({ seededVariants: { enabled: false, slots: [] } });
+      assert.equal(off.status, 200, 'turning seeded variants off must always be allowed');
+    });
+
     await probe('a bad timeLimit is a 400, not a failed write', async () => {
       // Gotcha L6: timeLimit reached the Problem document as Number(value), so
       // 'thirty' became NaN and the write failed with a 500 that told the author

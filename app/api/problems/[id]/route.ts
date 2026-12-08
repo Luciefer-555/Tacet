@@ -10,6 +10,7 @@ import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
+import { loadStudentVariantProblem } from '@/lib/variantInstanceStore';
 
 export async function GET(
   _req: Request,
@@ -59,9 +60,14 @@ export async function GET(
       }
     }
 
+    // A seeded challenge is rewritten to this student's own variant: their
+    // numbers in the statement and in every input. Other challenges and other
+    // roles are handed back untouched.
+    const forStudent = session.role === 'student' ? await loadStudentVariantProblem(p, session.userId) : p;
+
     // Students only see non-hidden test cases
     const testCases = session.role === 'student'
-      ? (p.testCases ?? []).filter((tc: any) => !tc.hidden)
+      ? (forStudent.testCases ?? []).filter((tc: any) => !tc.hidden)
       : p.testCases ?? [];
 
     return NextResponse.json({
@@ -69,7 +75,7 @@ export async function GET(
       problem: {
         _id: p._id,
         title: p.title,
-        description: p.description,
+        description: forStudent.description,
         difficulty: p.difficulty,
         status: p.status,
         visibility: p.visibility ?? 'restricted',
@@ -150,6 +156,7 @@ export async function PATCH(
       success: true,
       testsChanged: result.testsChanged,
       staleSubmissions: result.staleSubmissions,
+      variantsDropped: result.variantsDropped,
       problem: { _id: String(result.problem._id), title: result.problem.title, testsVersion: result.problem.testsVersion ?? 0 },
     });
   } catch (error) {

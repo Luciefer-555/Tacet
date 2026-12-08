@@ -13,10 +13,11 @@
 
 import { Types } from 'mongoose';
 
+import Problem from '@/models/problem';
 import VariantInstance from '@/models/variantInstance';
 import { executeSnippet } from './codeExecutor';
 import { seededVariantsActive } from './seededVariants';
-import { buildVariantForStudent, type BuiltVariant } from './variantInstances';
+import { buildVariantForStudent, variantProblemView, type BuiltVariant } from './variantInstances';
 
 type Executor = (
   language: string,
@@ -25,6 +26,9 @@ type Executor = (
 ) => Promise<{ output: string; statusId: number | null }>;
 
 const DUPLICATE_KEY = 11000;
+
+/** The shape a route needs to hand over: a loaded problem, however it was selected. */
+export type StudentVariantProblem = Parameters<typeof buildVariantForStudent>[0];
 
 /** Only what grading and the statement view need. */
 const INSTANCE_FIELDS = 'seed slotValues description +testCases';
@@ -93,4 +97,65 @@ export async function getOrCreateVariantInstance(
     if (!winner) throw error;
     return winner;
   }
+}
+
+/**
+ * The reference solution and its language. They are `select: false` on the
+ * Problem model, so a caller that loaded the problem for a student does not
+ * have them and they have to be asked for separately. Never returned to a
+ * client: they are read only to produce the student's expected outputs.
+ */
+async function loadReferenceFields(problemId: unknown): Promise<{
+  referenceSolution?: string | null;
+  referenceLanguage?: string | null;
+}> {
+  const row = (await Problem.findById(String(problemId))
+    .select('+referenceSolution +referenceLanguage')
+    .lean()) as { referenceSolution?: string | null; referenceLanguage?: string | null } | null;
+  return {
+    referenceSolution: row?.referenceSolution ?? null,
+    referenceLanguage: row?.referenceLanguage ?? null,
+  };
+}
+
+/**
+ * The problem as this student should see and be graded on. For a seeded
+ * challenge that is their own variant: their numbers in the statement and in
+ * every test case input, with the expected outputs the reference solution
+ * printed on those inputs. For every other challenge it is the problem itself,
+ * unchanged and uncopied, so nothing about the existing paths moves.
+ */
+export async function loadStudentVariantProblem<T extends Parameters<typeof buildVariantForStudent>[0]>(
+  problem: T,
+  studentId: string,
+  {
+    model = VariantInstance as unknown as VariantModel,
+    execute = executeSnippet,
+    loadReference = loadReferenceFields,
+  }: {
+    model?: VariantModel;
+    execute?: Executor;
+    loadReference?: (problemId: unknown) => Promise<{ referenceSolution?: string | null; referenceLanguage?: string | null }>;
+  } = {}
+): Promise<T> {
+  if (!seededVariantsActive(problem)) return problem;
+
+  const withReference = problem.referenceSolution
+    ? problem
+    : { ...problem, ...(await loadReference(problem._id)) };
+
+  const instance = await getOrCreateVariantInstance(withReference, studentId, { model, execute });
+  if (!instance) return problem;
+  return variantProblemView(problem, instance) as T;
+}
+
+/**
+ * Drop every stored variant of a challenge. Called when an owner's edit changes
+ * the statement, the test case inputs or the slot spec: the stored instances
+ * then describe a challenge that no longer exists, and each student's variant is
+ * rebuilt on their next open.
+ */
+export async function dropVariantInstances(problemId: unknown): Promise<number> {
+  const result = await VariantInstance.deleteMany({ problemId: toObjectId(problemId) });
+  return result?.deletedCount ?? 0;
 }

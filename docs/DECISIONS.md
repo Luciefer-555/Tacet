@@ -255,3 +255,21 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
   - Neither the reference query nor the rows it returns appear in the seeder's log or dry-run output. For a database problem those are the answer key, exactly as a hidden case is for a coding one (AGENTS rule 4).
   - Two unrelated interop fixes were needed to get here: `models/dbProblem.ts` imported `model`/`models` by name from mongoose, which throws when a unit test imports it as ESM, and `lib/dbSandbox.ts` imported the `Connection` *type* as a value, which breaks under `--experimental-strip-types`. Both now match `models/problem.ts`.
   - Four problems authored: `sql-stalled-signups`, `sql-refund-rate-by-plan`, `mongo-slow-endpoints`, `mongo-duplicate-contacts`. All four were executed and all four returned the hand-derived row count.
+
+## D-38 — A student's expected output is what the reference solution printed on that student's own numbers
+
+Per-student seeded variants (spec 1) let a ranked challenge write `{{window}}` into its statement and its test case inputs, with each student's values drawn from `hash(studentId + challengeId)`.
+
+That makes the challenge's stored `expectedOutput` a template, and a template is not an answer. So nothing derives an expected output from the file: `lib/seededVariants.ts` is pure and deliberately clears every `expectedOutput` to the empty string, and `lib/variantInstances.ts` executes the challenge's own reference solution once per case on the student's substituted input and stores what it printed. A run that does not finish cleanly, or that prints nothing at all, is refused rather than stored — with no output every wrong answer would look right. This is the same rule as D-35's seeder gate (AGENTS rule 5).
+
+Consequences, each chosen deliberately:
+
+- **A seeded challenge needs a reference solution.** Without one there is no way to know the expected output for a student's numbers, so authoring refuses it.
+- **The whole-challenge reference check is skipped for a seeded challenge.** Running the reference against template expected outputs would always fail. Each student's variant is verified by execution when it is built instead.
+- **Variants are stored, not recomputed.** A student reopening the challenge must see the same numbers and be graded against the same expectations, and the reference should run once per student rather than once per request. The unique index on `{ problemId, studentId }` is the arbiter: a request that loses the race on a first open re-reads instead of failing.
+- **The stored cases are `select: false`.** They hold the expected outputs of hidden cases, which is answer-key material (AGENTS rule 4).
+- **An owner's edit to the statement, the inputs or the slot spec drops every stored variant.** Otherwise a student would keep being graded against numbers drawn from a challenge that no longer exists.
+- **Ranked challenges only, and off by default.** An open practice problem is published material, so a variant there would buy nothing, and function-signature cases are typed values rather than templated text.
+
+`gradeCodeAgainstProblem` was not changed. It reads `description` and `testCases`, so handing it the student's materialized problem view grades the variant without the grader knowing variants exist.
+

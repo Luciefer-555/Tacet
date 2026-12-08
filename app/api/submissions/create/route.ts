@@ -33,6 +33,7 @@ import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
+import { loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
@@ -303,12 +304,18 @@ export async function POST(req: Request) {
         );
       }
 
+      // On a seeded challenge the student is graded on their own variant: the
+      // inputs they were shown, and the expected outputs the reference solution
+      // printed on those inputs. Built before the slot is taken, so a first
+      // open does not hold one while it executes.
+      const forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+
       const releaseSlot = await acquireJudge0Slot();
       if (!releaseSlot) return executionBusyResponse();
       let gradedResult;
       try {
         gradedResult = await gradeAndCreateCodingSubmission({
-          problem,
+          problem: forStudent,
           studentId: session.userId,
           code: submittedCode,
           language: submittedLanguage,

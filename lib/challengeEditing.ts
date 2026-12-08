@@ -12,6 +12,13 @@ import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/su
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
 import { REFERENCE_FAILED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
+import {
+  seededVariantsEditSchema,
+  skipsReferenceVerification,
+  variantEditRefusal,
+  variantsInvalidatedBy,
+} from '@/lib/seededVariantAuthoring';
+import { dropVariantInstances } from '@/lib/variantInstanceStore';
 
 /** Fields a challenge owner may change after publishing. Unknown fields are rejected. */
 export const challengeEditSchema = z.object({
@@ -23,6 +30,7 @@ export const challengeEditSchema = z.object({
   maxAttempts: z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional(),
   opensAt: scheduleFieldsSchema.shape.opensAt,
   closesAt: scheduleFieldsSchema.shape.closesAt,
+  seededVariants: seededVariantsEditSchema.optional(),
 }).strict().refine((edit) => Object.keys(edit).length > 0, 'Nothing to change.');
 
 export type ChallengeEdit = z.infer<typeof challengeEditSchema>;
@@ -61,7 +69,17 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   if (scheduleOutOfOrder(opensAt, closesAt)) {
     return { refused: true, status: 400, body: { success: false, error: SCHEDULE_ORDER_ERROR } } as EditRefusal;
   }
-  if ((edit.testCases || edit.functionTestCases) && problem.referenceSolution) {
+  // Refused while the owner is still editing, because every one of these
+  // failures would otherwise surface as a student unable to open the challenge.
+  const variantRefusal = variantEditRefusal(problem, edit);
+  if (variantRefusal) {
+    return { refused: true, status: variantRefusal.status, body: variantRefusal.body } as EditRefusal;
+  }
+
+  // On a seeded challenge the stored expected outputs are templates, so running
+  // the reference against them would always fail. Each student's variant is
+  // verified by execution when it is built instead.
+  if ((edit.testCases || edit.functionTestCases) && problem.referenceSolution && !skipsReferenceVerification(problem, edit)) {
     const verification = await verifyReferenceSolution(
       { ...problem, ...(edit.testCases ? { testCases: edit.testCases } : {}), ...(edit.functionTestCases ? { functionTestCases: edit.functionTestCases } : {}) },
       problem.referenceSolution,
@@ -76,7 +94,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   }
 
   const set: Record<string, unknown> = {};
-  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts'] as const) {
+  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants'] as const) {
     if (edit[key] !== undefined) set[key] = edit[key];
   }
   for (const key of ['opensAt', 'closesAt'] as const) {
@@ -88,8 +106,12 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     { $set: set, ...(testsChanged ? { $inc: { testsVersion: 1 } } : {}) },
     { new: true },
   ).lean() as any;
+  // Stored variants describe the statement, inputs and slots they were built
+  // from. Once any of those change they describe a challenge that no longer
+  // exists, so they go and are rebuilt on each student's next open.
+  const variantsDropped = variantsInvalidatedBy(problem, edit) ? await dropVariantInstances(problem._id) : 0;
   const staleSubmissions = updated ? await Submission.countDocuments(staleSubmissionFilter(updated)) : 0;
-  return { refused: false as const, problem: updated, testsChanged, staleSubmissions };
+  return { refused: false as const, problem: updated, testsChanged, staleSubmissions, variantsDropped };
 }
 
 /**
