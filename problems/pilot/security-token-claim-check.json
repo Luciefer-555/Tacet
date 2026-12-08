@@ -1,0 +1,32 @@
+{
+  "title": "Accept or reject signed token records",
+  "statement": "An API gateway checks a batch of signed token records before it lets any of them\nthrough. An allowlist of algorithms is the point: a token that names its own\nalgorithm can name `none`.\n\nInput\n\n- Line 1: the current time, as whole seconds since the epoch.\n- Every remaining line is one token record: four fields separated by `|` - id,\n  algorithm, expiry as whole seconds since the epoch, and audience.\n\nPrint one line per record, in the order given.\n\n- `<id> ACCEPT` when every check passes.\n- `<id> REJECT <reason>` otherwise, naming the first check that fails, in this\n  order:\n  1. `alg` - the algorithm is not exactly `RS256` or exactly `ES256`. Nothing else\n     passes, `none` and `HS256` included, whatever its letter case.\n  2. `expired` - the expiry is not strictly after the current time.\n  3. `aud` - the audience is not exactly `tacet`.\n",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "1700000000\nt1|RS256|1700000060|tacet\nt2|HS256|1700000060|tacet\nt3|ES256|1699999999|tacet\nt4|RS256|1700000060|other\n",
+      "expectedOutput": "t1 ACCEPT\nt2 REJECT alg\nt3 REJECT expired\nt4 REJECT aud",
+      "hidden": false
+    },
+    {
+      "input": "1700000000\nh1|none|1700000060|tacet\nh2|RS256|1700000000|tacet\nh3|ES256|1700000060|Tacet\nh4|rs256|1700000060|tacet\n",
+      "expectedOutput": "h1 REJECT alg\nh2 REJECT expired\nh3 REJECT aud\nh4 REJECT alg",
+      "hidden": true
+    },
+    {
+      "input": "0\nz1|ES256|1|tacet\n",
+      "expectedOutput": "z1 ACCEPT",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import sys\n\n\ndef main():\n    data = sys.stdin.read()\n    # Write your solution here\n\n\nmain()\n"
+  },
+  "referenceSolution": "import sys\n\nALLOWED_ALGORITHMS = (\"RS256\", \"ES256\")\nEXPECTED_AUDIENCE = \"tacet\"\n\n\ndef main():\n    lines = sys.stdin.read().split(\"\\n\")\n    while lines and lines[-1].strip() == \"\":\n        lines.pop()\n    if not lines:\n        return\n\n    now = int(lines[0].strip())\n    for line in lines[1:]:\n        if not line.strip():\n            continue\n        token_id, algorithm, expiry, audience = line.split(\"|\")\n        if algorithm not in ALLOWED_ALGORITHMS:\n            print(f\"{token_id} REJECT alg\")\n        elif int(expiry) <= now:\n            print(f\"{token_id} REJECT expired\")\n        elif audience != EXPECTED_AUDIENCE:\n            print(f\"{token_id} REJECT aud\")\n        else:\n            print(f\"{token_id} ACCEPT\")\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/security-token-claim-check",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z"
+}

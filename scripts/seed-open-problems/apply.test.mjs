@@ -22,20 +22,22 @@ test('b) dry-run on _example.json: refused by example flag', () => {
 });
 
 test('schema: rejects missing title', () => {
-  const result = OpenProblemInputSchema.safeParse({ statement: 's', difficulty: 'Easy', problemFormat: 'coding', testCases: [{ input: 'x', expectedOutput: 'y', hidden: false }], starterCode: { python: 'p' }, sourceCompany: 'C', sourceUrl: 'https://e.com/p', sourceLicence: 'MIT', sourceFetchedAt: '2026-01-01T00:00:00Z' });
+  const result = OpenProblemInputSchema.safeParse({ statement: 's', difficulty: 'Easy', problemFormat: 'coding', testCases: [{ input: 'x', expectedOutput: 'y', hidden: false }, { input: 'h', expectedOutput: 'i', hidden: true }], starterCode: { python: 'p' }, referenceSolution: 'print(1)', referenceLanguage: 'python', sourceCompany: 'C', sourceUrl: 'https://e.com/p', sourceLicence: 'MIT', sourceFetchedAt: '2026-01-01T00:00:00Z' });
   assert.equal(result.success, false);
 });
 
 test('schema: rejects non-https sourceUrl', () => {
-  const result = OpenProblemInputSchema.safeParse({ title: 't', statement: 's', difficulty: 'Easy', problemFormat: 'coding', testCases: [{ input: 'x', expectedOutput: 'y', hidden: false }], starterCode: { python: 'p' }, sourceCompany: 'C', sourceUrl: 'http://e.com/p', sourceLicence: 'MIT', sourceFetchedAt: '2026-01-01T00:00:00Z' });
+  const result = OpenProblemInputSchema.safeParse({ title: 't', statement: 's', difficulty: 'Easy', problemFormat: 'coding', testCases: [{ input: 'x', expectedOutput: 'y', hidden: false }, { input: 'h', expectedOutput: 'i', hidden: true }], starterCode: { python: 'p' }, referenceSolution: 'print(1)', referenceLanguage: 'python', sourceCompany: 'C', sourceUrl: 'http://e.com/p', sourceLicence: 'MIT', sourceFetchedAt: '2026-01-01T00:00:00Z' });
   assert.equal(result.success, false);
 });
 
 test('schema: accepts valid file', () => {
   const result = OpenProblemInputSchema.safeParse({
     title: 'Reverse a String', statement: 'Reverse string', difficulty: 'Easy', problemFormat: 'coding',
-    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }],
+    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }, { input: 'world', expectedOutput: 'dlrow', hidden: true }],
     starterCode: { python: 'def solve(s): return s[::-1]' },
+    referenceSolution: 'import sys\nprint(sys.stdin.read().strip()[::-1])\n',
+    referenceLanguage: 'python',
     sourceCompany: 'Acme', sourceUrl: 'https://example.com/problems/reverse-string',
     sourceLicence: 'MIT', sourceFetchedAt: '2026-01-15T00:00:00Z',
   });
@@ -60,8 +62,10 @@ test('c) upsertProblem creates with visibility open', async () => {
   const ownerId = 'owner-id';
   const validated = OpenProblemInputSchema.parse({
     title: 'Reverse a String', statement: 'Reverse string', difficulty: 'Easy', problemFormat: 'coding',
-    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }],
+    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }, { input: 'world', expectedOutput: 'dlrow', hidden: true }],
     starterCode: { python: 'def solve(s): return s[::-1]' },
+    referenceSolution: 'import sys\nprint(sys.stdin.read().strip()[::-1])\n',
+    referenceLanguage: 'python',
     sourceCompany: 'Acme', sourceUrl: 'https://example.com/problems/reverse-string',
     sourceLicence: 'MIT', sourceFetchedAt: '2026-01-15T00:00:00Z',
   });
@@ -73,7 +77,9 @@ test('c) upsertProblem creates with visibility open', async () => {
   assert.ok(insert);
   assert.equal(insert.insert.visibility, 'open');
   assert.equal(insert.insert.sourceLicence, 'MIT');
-  assert.equal(insert.insert.referenceSolution, undefined);
+  // The reference solution is written through, select:false on the model.
+  assert.equal(insert.insert.referenceSolution, validated.referenceSolution);
+  assert.equal(insert.insert.referenceLanguage, 'python');
   assert.deepEqual(insert.insert.hintTierWaitSeconds, [30, 60, 120]);
 });
 
@@ -94,8 +100,10 @@ test('d) upsertProblem updates on second call (same sourceUrl)', async () => {
   const ownerId = 'owner-id';
   const validated = OpenProblemInputSchema.parse({
     title: 'Reverse a String', statement: 'Reverse string', difficulty: 'Easy', problemFormat: 'coding',
-    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }],
+    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }, { input: 'world', expectedOutput: 'dlrow', hidden: true }],
     starterCode: { python: 'def solve(s): return s[::-1]' },
+    referenceSolution: 'import sys\nprint(sys.stdin.read().strip()[::-1])\n',
+    referenceLanguage: 'python',
     sourceCompany: 'Acme', sourceUrl: 'https://example.com/problems/reverse-string',
     sourceLicence: 'MIT', sourceFetchedAt: '2026-01-15T00:00:00Z',
   });
@@ -138,8 +146,10 @@ test('4) graph sync failure: prints failed titles, exits non-zero, retries on re
   const ownerId = 'owner-id';
   const validated = OpenProblemInputSchema.parse({
     title: 'Reverse a String', statement: 'Reverse string', difficulty: 'Easy', problemFormat: 'coding',
-    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }],
+    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }, { input: 'world', expectedOutput: 'dlrow', hidden: true }],
     starterCode: { python: 'def solve(s): return s[::-1]' },
+    referenceSolution: 'import sys\nprint(sys.stdin.read().strip()[::-1])\n',
+    referenceLanguage: 'python',
     sourceCompany: 'Acme', sourceUrl: 'https://example.com/problems/reverse-string',
     sourceLicence: 'MIT', sourceFetchedAt: '2026-01-15T00:00:00Z',
   });

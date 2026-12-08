@@ -2,9 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import mongoose from 'mongoose';
 import { OpenProblemInputSchema, normalizeSourceUrl } from './schema.mjs';
+import { verifySeedReference } from './verifyReference.mjs';
 import { validateSeedTarget } from '../seed-guard.mjs';
 import { assertMongoUriSafeForTests } from '../../lib/mongoSafety.ts';
 import { DEFAULT_HINT_TIER_WAIT_SECONDS } from '../../lib/problemDefaults.ts';
+import { CHALLENGE_LANGUAGES } from '../../lib/challengeLanguages.ts';
 
 const SYSTEM_PROFILE_ID = 'tacet@system';
 
@@ -48,6 +50,8 @@ function printDryRun(validated, normalizedUrl) {
   console.log(`  visible test cases: ${visibleCases.length}`);
   console.log(`  hidden test cases: ${hiddenCases.length} (not printed)`);
   console.log(`  starter code languages: ${Object.keys(validated.starterCode).join(', ')}`);
+  // The solution itself is never printed; it is an answer key.
+  console.log(`  reference solution: ${validated.referenceSolution ? `present, in ${validated.referenceLanguage}` : 'none'}`);
   console.log(`  sourceCompany: ${validated.sourceCompany}`);
   console.log(`  sourceUrl: ${normalizedUrl}`);
   console.log(`  sourceLicence: ${validated.sourceLicence}`);
@@ -96,7 +100,9 @@ async function findSystemOwner(connection) {
 async function upsertProblem(connection, validated, normalizedUrl, ownerId, isApply) {
   const existing = await connection.collection('problems').findOne({ sourceUrl: normalizedUrl });
 
-  const starterCodeLangs = Object.keys(validated.starterCode).filter((l) => ['python','java','c','cpp'].includes(l));
+  // CHALLENGE_LANGUAGES is the only list; a local copy here silently dropped
+  // every starter template in a language added later (Rust, most recently).
+  const starterCodeLangs = Object.keys(validated.starterCode).filter((l) => CHALLENGE_LANGUAGES.includes(l));
   const problemDoc = {
     title: validated.title,
     description: validated.statement,
@@ -116,6 +122,9 @@ async function upsertProblem(connection, validated, normalizedUrl, ownerId, isAp
     enabledLanguages: starterCodeLangs.length ? starterCodeLangs : ['python'],
     testCases: validated.testCases,
     starterCode: validated.starterCode,
+    // Stored select:false on the model; only grading paths read it.
+    referenceSolution: validated.referenceSolution,
+    referenceLanguage: validated.referenceLanguage ?? null,
     postedBy: ownerId,
     postedByRole: 'admin',
     requiredSkills: [],
@@ -177,6 +186,27 @@ async function upsertProblem(connection, validated, normalizedUrl, ownerId, isAp
   return { action: 'created', id: String(result.insertedId), graphSyncFailed, graphSyncError, title: validated.title };
 }
 
+/**
+ * A one-line verdict for the console. Hidden cases are named by index only: a
+ * seed log that prints hidden expected outputs is an answer key (AGENTS rule 4).
+ */
+export function describeVerification(verification) {
+  if (verification.unverifiable) return `UNVERIFIED — ${verification.reason}`;
+  if (verification.verified) return `passes all ${verification.results.length} cases`;
+  const failed = verification.results.filter((result) => !result.passed).map((result) => result.index);
+  return `FAILS cases ${failed.join(', ')}`;
+}
+
+/** Nothing unverified reaches the database, whatever the reason it is unverified. */
+export function assertVerifiedBeforeApply(filePath, verification) {
+  if (verification.verified) return;
+  throw new Error(
+    `Refusing to apply "${filePath}": ${describeVerification(verification)}.\n` +
+      'Fix the tests or the reference solution, or set JUDGE0_URL so the language can be executed. ' +
+      'An unverified answer key marks correct students wrong, and nobody finds out until the ranking is already published.',
+  );
+}
+
 export async function confirmDatabaseName(databaseName, input = process.stdin) {
   const readline = await import('node:readline/promises');
   const rl = readline.createInterface({ input, output: process.stdout });
@@ -193,7 +223,7 @@ export async function runSeedOpenProblems(argv = process.argv) {
   const { files, apply } = parseArgs(argv);
 
   if (files.length === 0) {
-    throw new Error('Usage: node scripts/seed-open-problems/index.mjs --file problems/open/<name>.json [--apply]');
+    throw new Error('Usage: node scripts/seed-open-problems/index.mjs --file problems/pilot/<name>.json [--apply]');
   }
 
   // Pass 1: read, validate, normalize all files; check for duplicate sourceUrls before any write
@@ -215,7 +245,14 @@ export async function runSeedOpenProblems(argv = process.argv) {
     }
     seenUrls.set(normalizedUrl, filePath);
 
-    prepared.push({ filePath, validated, normalizedUrl });
+    // AGENTS rule 5: the stated expected output is not evidence. Run the
+    // reference solution against every case, here, before anything is written.
+    // A problem whose answer key is wrong marks correct students down.
+    const verification = validated.problemFormat === 'coding'
+      ? await verifySeedReference(validated)
+      : { verified: true, unverifiable: false, reason: null, results: [] };
+
+    prepared.push({ filePath, validated, normalizedUrl, verification });
 
     const visibleCount = validated.testCases.filter((tc) => !tc.hidden).length;
     const hiddenCount = validated.testCases.filter((tc) => tc.hidden).length;
@@ -223,17 +260,20 @@ export async function runSeedOpenProblems(argv = process.argv) {
     console.log(`  title: ${validated.title}`);
     console.log(`  visible test cases: ${visibleCount}, hidden test cases: ${hiddenCount}`);
     console.log(`  normalized sourceUrl: ${normalizedUrl}`);
+    console.log(`  reference solution: ${describeVerification(verification)}`);
   }
 
   const results = { created: 0, updated: 0, skipped: 0 };
   const failedSyncs = [];
 
-  for (const { validated, normalizedUrl } of prepared) {
+  for (const { filePath, validated, normalizedUrl, verification } of prepared) {
     if (!apply) {
       printDryRun(validated, normalizedUrl);
       results.skipped += 1;
       continue;
     }
+
+    assertVerifiedBeforeApply(filePath, verification);
 
     // --apply path: database safety
     const { databaseName } = validateSeedTarget({ argv, env: process.env });

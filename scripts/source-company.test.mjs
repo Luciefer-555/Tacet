@@ -37,8 +37,14 @@ test.before(async () => {
     statement: 'Reverse a string.',
     difficulty: 'Easy',
     problemFormat: 'coding',
-    testCases: [{ input: 'hello', expectedOutput: 'olleh', hidden: false }],
+    testCases: [
+      { input: 'hello', expectedOutput: 'olleh', hidden: false },
+      { input: 'world', expectedOutput: 'dlrow', hidden: true },
+    ],
     starterCode: { python: 'def solve(s):\n    return s[::-1]\n' },
+    // The seeder executes this before it writes anything; see D-35.
+    referenceSolution: 'import sys\nprint(sys.stdin.read().strip()[::-1])\n',
+    referenceLanguage: 'python',
     sourceCompany: 'Acme',
     sourceUrl: 'https://example.com/problems/acme',
     sourceLicence: 'MIT',

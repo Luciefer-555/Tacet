@@ -1,0 +1,37 @@
+{
+  "title": "Lay out a retry schedule under a deadline",
+  "statement": "A worker retries a failed job with exponential backoff. A schedule that ignores\nthe deadline keeps a queue busy on work nobody is waiting for any more.\n\nInput: one line with four whole numbers, separated by whitespace - the base wait,\nthe cap, the deadline, and the maximum number of attempts. Every one except the\nattempt count is in seconds.\n\nThe first attempt happens at second 0. The wait after the k-th attempt is the\nsmaller of `base * 2^(k-1)` and `cap`.\n\nPrint the second at which each attempt happens, one per line, in order, while both\nhold:\n\n- no more than the maximum number of attempts have happened;\n- the attempt's second is no later than the deadline.\n\nStop at the first attempt that would fall after the deadline, and do not print it.\n",
+  "difficulty": "Easy",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "1 8 20 6\n",
+      "expectedOutput": "0\n1\n3\n7\n15",
+      "hidden": false
+    },
+    {
+      "input": "10 3 10 4\n",
+      "expectedOutput": "0\n3\n6\n9",
+      "hidden": true
+    },
+    {
+      "input": "1 1 0 3\n",
+      "expectedOutput": "0",
+      "hidden": true
+    },
+    {
+      "input": "5 1000 100 3\n",
+      "expectedOutput": "0\n5\n15",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import sys\n\n\ndef main():\n    data = sys.stdin.read()\n    # Write your solution here\n\n\nmain()\n"
+  },
+  "referenceSolution": "import sys\n\n\ndef main():\n    base, cap, deadline, max_attempts = (int(value) for value in sys.stdin.read().split())\n\n    moment = 0\n    wait = min(base, cap)\n    for _attempt in range(max_attempts):\n        if moment > deadline:\n            return\n        print(moment)\n        moment += wait\n        wait = min(wait * 2, cap)\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/python-retry-backoff-schedule",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z"
+}

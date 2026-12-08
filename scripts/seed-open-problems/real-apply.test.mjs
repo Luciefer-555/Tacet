@@ -56,6 +56,8 @@ const validProblem = {
     { input: 'world', expectedOutput: 'dlrow', hidden: true },
   ],
   starterCode: { python: 'def solve(s):\n    return s[::-1]\n' },
+  referenceSolution: 'import sys\nprint(sys.stdin.read().strip()[::-1])\n',
+  referenceLanguage: 'python',
   sourceCompany: 'Acme Corp',
   sourceUrl: 'https://example.com/problems/reverse-string',
   sourceLicence: 'MIT',
@@ -113,7 +115,10 @@ test('c) --apply: creates 1 problem', async () => {
   assert.equal(problem.sourceLicence, 'MIT');
   assert.ok(problem.hintsEnabled);
   assert.deepEqual(problem.hintTierWaitSeconds, [30, 60, 120]);
-  assert.equal(problem.referenceSolution, undefined);
+  // The reference solution is stored (select:false on the model, so only
+  // grading paths read it) and the seeder executed it before this write.
+  assert.equal(problem.referenceSolution, validProblem.referenceSolution);
+  assert.equal(problem.referenceLanguage, 'python');
   await mongoose.disconnect();
 });
 

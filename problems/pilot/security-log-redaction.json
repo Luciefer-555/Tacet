@@ -1,0 +1,37 @@
+{
+  "title": "Redact secrets from log lines",
+  "statement": "A log shipper must not carry credentials or personal addresses off the box. The\norder the rules run in matters: a bearer token that looks like an API key must be\nredacted once, as a bearer token.\n\nInput: every line is one log line.\n\nRewrite each line by applying these rules in this order, then print it.\n\n1. `Bearer ` followed by one or more characters that are not whitespace becomes\n   `Bearer [REDACTED]`.\n2. An API key - the three characters `sk-` followed by eight or more characters\n   that are each a letter or a digit - becomes `[REDACTED]`.\n3. An email address - one or more characters from letters, digits, dot,\n   underscore, plus and hyphen, then `@`, then a host of letters, digits, dots and\n   hyphens that contains at least one dot - keeps its host: everything before the\n   `@` becomes `***`.\n\nPrint one line of output for every line of input, in order. A line with nothing to\nredact is printed unchanged.\n",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "GET /api/me auth=Bearer eyJhbGciOi.payload.sig status=200\nmentor saiprajwal@svce.ac.in published a challenge\nkey rotated from sk-abc12345defg to sk-zzz99999aaaa\nnothing to hide here\n",
+      "expectedOutput": "GET /api/me auth=Bearer [REDACTED] status=200\nmentor ***@svce.ac.in published a challenge\nkey rotated from [REDACTED] to [REDACTED]\nnothing to hide here",
+      "hidden": false
+    },
+    {
+      "input": "short key sk-abc1234 left alone\nAuthorization: Bearer abc.def.ghi\nreply to dev+alerts@tacet.example.com now\n",
+      "expectedOutput": "short key sk-abc1234 left alone\nAuthorization: Bearer [REDACTED]\nreply to ***@tacet.example.com now",
+      "hidden": true
+    },
+    {
+      "input": "Bearer sk-abcdefgh12345678\n",
+      "expectedOutput": "Bearer [REDACTED]",
+      "hidden": true
+    },
+    {
+      "input": "no secrets at all\n",
+      "expectedOutput": "no secrets at all",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import sys\n\n\ndef main():\n    data = sys.stdin.read()\n    # Write your solution here\n\n\nmain()\n"
+  },
+  "referenceSolution": "import re\nimport sys\n\nBEARER = re.compile(r\"Bearer \\S+\")\nAPI_KEY = re.compile(r\"sk-[A-Za-z0-9]{8,}\")\nEMAIL = re.compile(r\"[A-Za-z0-9._+-]+@([A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)\")\n\n\ndef main():\n    lines = sys.stdin.read().split(\"\\n\")\n    while lines and lines[-1] == \"\":\n        lines.pop()\n\n    for line in lines:\n        redacted = BEARER.sub(\"Bearer [REDACTED]\", line)\n        redacted = API_KEY.sub(\"[REDACTED]\", redacted)\n        redacted = EMAIL.sub(lambda match: \"***@\" + match.group(1), redacted)\n        print(redacted)\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/security-log-redaction",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z"
+}
