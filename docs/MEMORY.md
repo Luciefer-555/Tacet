@@ -1,7 +1,7 @@
 # MEMORY — TACET
 
 **Purpose:** Dense, day-one facts for any new agent or session.
-**Last updated:** 2026-12-07
+**Last updated:** 2026-12-08
 **Read this when:** at the start of every session.
 
 > **Agents: append here whenever you learn something durable** (a gotcha, a working command, a decision that matters). Keep this file under 150 lines. Never write secrets here.
@@ -122,6 +122,8 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 - **29** Zod coverage is easy to misread. 23 of the 46 `app/api` routes read a body; several validate with a schema kept in `lib/` (`verifyTestsSchema`, `functionTestCasesSchema`, `referenceFieldsSchema`, `scheduleFieldsSchema`), so grepping for a zod import undercounts badly. `scripts/zod-body-validation.test.mjs` looks for a `safeParse` call instead, and is the ratchet that keeps new body-taking routes honest.
 - **30** `validateProblemCreateInput` must see the raw payload, not a parsed one: its job is to reject fields a client must not send (`visibility: 'open'`, `sourceUrl`, `hintsEnabled`), and a Zod object strips unknown keys before it could notice them. Both create routes call it first, then parse.
 - **31** The Judge0 slot pool and the SQL/Mongo sandbox bound concurrency, not frequency. Every executing route therefore also needs a per-user limiter; `scripts/execution-rate-limit-guard.test.mjs` enforces it. There are three budgets: `run` (Run and Mongo preview), `submission` (Submit and database submit) and `authoring` (a mentor verifying their own reference solution or query, 40 per 5 min). Limiters are off under test unless the harness allowlists them, so a missing call is invisible in a green suite — that is what the guard is for.
+- **32** `lib/challengeLanguages.ts` is the only declaration of the supported challenge languages; `scripts/challenge-languages.test.mjs` fails if a second copy appears. Adding one means: `CHALLENGE_LANGUAGES`, a Judge0 id in `lib/codeExecutor.ts`, a label, a starter template in `app/challenge/[code]/page.tsx`, and optionally a CodeMirror mode. Function-signature grading is Java-only (`buildJavaHarness`).
+- **33** Submission pass rates live in two places: `attempts[].passRate` per try, and top-level `correctnessScore` mirroring the best one. There is no top-level `passRate`; asserting on it reads undefined and the test fails for the wrong reason.
 - **L7** outside production, Judge0 falls back to the public ce.judge0.com with no token; set JUDGE0_URL on dev/staging hosts that hold real problems.
 - **npm audit** 7 moderate, all one dev-only ReDoS in minimatch via typescript-eslint; needs a lint-toolchain upgrade.
 

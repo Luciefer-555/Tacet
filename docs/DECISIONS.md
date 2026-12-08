@@ -196,3 +196,17 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
   - The database submission limit is checked **before** the duplicate-submission lookup, so a flood cannot be used to probe who has already submitted.
   - The guard also fails if its own `EXECUTES` patterns match nothing, so a rename cannot leave it silently checking an empty set.
   - These limiters are off under test unless the harness allowlists them, which is exactly why the guard exists: a missing call is otherwise invisible in a green suite.
+
+## D-34 One list of challenge languages; Rust added for stdin/stdout challenges
+- **Date:** Dec 2026
+- **Decision:** `lib/challengeLanguages.ts` is the only place the supported languages are declared. Everything — both models' Mongoose enums, the create/run/submit routes, `referenceVerification`, `testSessionInput`, `problemValidation` and the UI pickers — imports from it. Rust is added there, with Judge0 id 73, a starter template and `@codemirror/lang-rust` highlighting. `FUNCTION_GRADING_LANGUAGES` is a separate, narrower list holding only Java.
+- **Why:**
+  - The list was copied into ten files. Adding a language meant finding all ten, and any missed copy is a real defect, not untidiness: a route that accepts `rust` while a model enum rejects it turns a valid submission into a write failure.
+  - Function-signature grading was already Java-only — `buildJavaHarness` in `lib/submissionGrading.ts` emits Java and the call site passes `'java'` literally. Rust therefore covers stdin/stdout challenges. Naming that in a constant beats leaving it implied by a hardcoded string.
+- **Consequences:**
+  - `scripts/challenge-languages.test.mjs` fails if any file outside `lib/challengeLanguages.ts` declares its own list of three or more languages, so the single copy stays single.
+  - It also checks both directions of the Judge0 map: a language with no id would be accepted and then fail to run, and an id with no language behind it is dead configuration that looks like support.
+  - A new dependency was added for highlighting, with approval. A language with no CodeMirror mode still runs and grades; it is only edited without highlighting.
+  - The API probe asserts the `language_id` that actually reached Judge0 rather than only the HTTP status, because the test double ignores the language and would pass regardless.
+  - Adding the next language is now one line in `CHALLENGE_LANGUAGES` plus a Judge0 id, a label, a starter template and, optionally, an editor mode — and the test says so by failing until each exists.
+  - **The labels were wrong and are now corrected.** The pickers said "Python (3.10+)" and "Java (15+)", but Judge0 runs Python 3.8.1 and OpenJDK 13.0.1. A student picking Python on the strength of that label and writing a `match` statement would get a compile error with no hint why. Labels now name the version that actually grades: Python 3.8+, Java (OpenJDK 13+), C and C++ (GCC 9.2+), Rust 1.40+. Two e2e specs asserted the old text; they now read `CHALLENGE_LANGUAGE_LABELS` instead of repeating it, so a label change cannot break them again.
