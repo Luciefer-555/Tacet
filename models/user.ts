@@ -25,7 +25,26 @@ export interface UserDocument extends Document {
   approvedAt?: Date;
   emailVerificationTokenIssuedAt?: Date | null;
   loggedOutAt?: Date | null;
+  portfolio?: {
+    enabled: boolean;
+    headline: string;
+    includedSubmissionIds: Types.ObjectId[];
+  };
 }
+
+/**
+ * Portfolio opt-in. Off, empty and headline-less until the student themselves
+ * changes it: a solution is in the export only because its id is listed here.
+ * See lib/portfolio.ts.
+ */
+const PortfolioSchema = new Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    headline: { type: String, default: '', maxlength: 160 },
+    includedSubmissionIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Submission' }], default: [] },
+  },
+  { _id: false }
+);
 
 const UserSchema = new Schema<UserDocument>(
   {
@@ -76,6 +95,10 @@ const UserSchema = new Schema<UserDocument>(
     loggedOutAt: {
       type: Date,
       default: null,
+    },
+    portfolio: {
+      type: PortfolioSchema,
+      default: () => ({ enabled: false, headline: '', includedSubmissionIds: [] }),
     },
   },
   {

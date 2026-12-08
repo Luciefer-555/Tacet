@@ -8,7 +8,7 @@ Goal: pilot-ready for one SVCE department before New Year 2027, then the new fea
 
 **Done:** The core pilot path works end to end. A mentor creates a restricted challenge, verifies it against a reference solution, shares an 8-character code, and sees a ranked list with a per-test breakdown. Students solve in a sandboxed workspace in Python, Java, C or C++, and SQL/Mongo challenges work through the same share code.
 
-**Biggest gaps for the pilot:** no pilot problem set (0 of 8–10 problems authored) and no student portfolio or GitHub push. Rust is wired. The grading audit log and the security headers are now in place.
+**Biggest gaps for the pilot:** none of the original three remain. The pilot problem set is authored (item 9, eight problems; the two Rust ones await a reachable Judge0), the student portfolio ships as a download (item 10), and Rust is wired. The grading audit log and the security headers are now in place.
 
 **New features:** 1 of 8 is partly built (hints: flag only). Similarity flagging exists only as a phrase in an LLM prompt, not as real comparison. The other six are absent.
 
@@ -46,7 +46,7 @@ The brief said to work autonomously and write decisions down. These are the call
 
 - [x] **Student sees only their own work — Done.** `app/api/submissions/mine/route.ts` filters on `studentId: session.userId`; `canViewSubmission` in `lib/access.ts` gates cross-user reads. Denials are a generic 404 so IDs cannot be probed. An API probe asserts students never receive `aiRationale`.
 
-- [ ] **Student portfolio with optional GitHub push — Missing.** No portfolio page, no GitHub integration, no model field. Nothing in `app/`, `components/`, `lib/` or `models/` mentions either.
+- [x] **Student portfolio with optional GitHub push — Done as an export (item 10).** `app/portfolio` with `components/pages/portfolio.tsx`, `GET`/`PATCH /api/user/portfolio`, `POST /api/user/portfolio/export`, and a `portfolio` subdocument on `models/user.ts`. The student downloads a ready-to-push repository; TACET stores no GitHub credential and sends a solution nowhere. One-click push is post-pilot (D-36).
 
 - [x] **Per-problem visibility — Done.** Three modes exist: `visibility: 'open'` (public practice, verified students), `visibility: 'restricted'` + `collegeIds` (specific colleges, company problems), and `visibility: 'restricted'` + `shareCode` (link/code holders only). Decided in `lib/access.ts` `canViewProblem` / `canSubmitToProblem` / `canUseDbProblem`.
 
@@ -150,7 +150,17 @@ In order. Each item: implement, write or update a test that fails without it, ru
    The schema now also requires a `referenceLanguage` that is one of the problem's own starter languages and at least one hidden case: a reference in a language students are not offered proves nothing, and with every case visible the statement is the answer key. Found and fixed on the way: the seeder carried its own copy of the language list (`['python','java','c','cpp']`), so it silently dropped a Rust starter template — D-34's guard only scans `.ts`/`.tsx`, which is why that copy survived. See D-35.
    Tests, seen red first: `scripts/seed-open-problems/reference-verification.test.mjs` (11 cases — the schema rules, the grader-identical output comparison, a reference run against hidden cases, a wrong answer key reported without leaking the hidden case's content, an unrunnable language reported as unverifiable rather than passed, the apply-time refusal, and the pilot set itself parsing and passing).
 9b. SQL and MongoDB pilot problems. *Files: `models/dbProblem.ts`, `lib/access.ts`, a new seeder path.* Split out of item 9 deliberately: `DbProblem` has no `visibility` field and its `postedByRole` enum is `['hiring_manager','mentor']`, so there is no such thing as an open practice database problem and the system owner cannot post one. Adding that means a model change plus access scoping, not an authoring task, and doing it carelessly would touch authorization. The pilot is not blocked meanwhile: a mentor can already author and share SQL and Mongo challenges through `POST /api/db-problems/create`.
-10. Student portfolio with optional GitHub push, never auto-sent. *Files: new portfolio page and route, `models/user.ts`. Test: push is opt-in and a solution is never sent without an explicit action.*
+10. [x] **Student portfolio — Done.** *Files: `lib/portfolio.ts`, `lib/zipWriter.ts`, `lib/portfolioStore.ts`, `app/api/user/portfolio/route.ts`, `app/api/user/portfolio/export/route.ts`, `app/portfolio/page.tsx`, `components/pages/portfolio.tsx`, `models/user.ts`.*
+
+   **Export only, no stored GitHub credential.** `POST /api/user/portfolio/export` builds a zip that is already a git repository — a README, a `.gitignore` and one folder per solution — and returns it as an attachment. The student runs `git init` and pushes it themselves. Nothing leaves the server except that download, and no portfolio file may contact the network: a test fails if one gains `fetch`, `axios`, `node:https` or a `github.com` reference.
+
+   **Opt-in twice over.** `portfolio.enabled` defaults to `false` and `includedSubmissionIds` starts empty; an export needs both the switch on and at least one solution chosen, or it is a 400. A submission id the student does not own is dropped rather than trusted, so naming another student's id returns an empty list, not their code. The routes import no model — every query lives in `lib/portfolioStore.ts`, scoped to `session.userId`.
+
+   **The archive carries only the student's own work.** The README is ours: challenge name, language, percentage of tests passed, tries, date. The problem statement belongs to its author and is never copied in; hidden cases appear nowhere, and a test asserts that. A mentor's title goes through `markdownCell` so a pipe or bracket cannot break the table. `lib/zipWriter.ts` writes the archive with Node's own `zlib` — no new dependency — deterministically, with the UTF-8 name flag set and `..` or absolute entry paths refused; the output was opened with Windows `Expand-Archive`, not just with our own reader.
+
+   Tests, seen red first: `scripts/portfolio.test.mjs` (15 cases — archive round-trip and determinism, traversal refusal, eligibility, the opt-in gate, the item cap, language file names, README content and markdown escaping, `.gitignore`, the bundle layout, an empty export, hidden content never reaching the archive, and the two no-egress guards) plus four API probes in `scripts/test-api.mjs` (off and empty by default, export refused until something is chosen, the zip carrying only the chosen solution, a foreign submission id dropped, and both routes student-only). `POST /api/user/portfolio/export` on a GET-discovered route also picks up the suite's automatic 401 check.
+
+   **Post-pilot:** one-click push with a short-lived OAuth token, never stored. See D-36.
 
 **Stage C — new features, in spec order**
 

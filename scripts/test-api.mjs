@@ -1219,6 +1219,79 @@ async function run() {
       assert.ok(!text.includes('aiFlags'), 'agent flags must not reach students');
     });
 
+    await probe('portfolio starts off and empty, and refuses to export until the student opts in', async () => {
+      const read = async () => {
+        const response = await fetch(apiOrigin + '/api/user/portfolio', { headers: { Cookie: attemptsStudent.cookie } });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const initial = await read();
+      assert.equal(initial.portfolio.enabled, false, 'portfolio must default to off');
+      assert.deepEqual(initial.portfolio.includedSubmissionIds, [], 'nothing is included by default');
+      assert.ok(initial.candidates.length > 0, 'graded coding submissions should be offered');
+
+      // Off: no export, whatever is listed.
+      const offExport = await fetch(apiOrigin + '/api/user/portfolio/export', { method: 'POST', headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(offExport.status, 400);
+
+      // On but nothing chosen: still no export. This is the never-auto-sent rule.
+      const enable = await fetch(apiOrigin + '/api/user/portfolio', {
+        method: 'PATCH', headers: { Cookie: attemptsStudent.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      });
+      assert.equal(enable.status, 200);
+      const emptyExport = await fetch(apiOrigin + '/api/user/portfolio/export', { method: 'POST', headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(emptyExport.status, 400);
+      assert.match((await emptyExport.json()).error, /at least one/i);
+    });
+
+    await probe('portfolio export returns a zip of only the opted-in solutions', async () => {
+      const listed = await (await fetch(apiOrigin + '/api/user/portfolio', { headers: { Cookie: attemptsStudent.cookie } })).json();
+      const chosen = listed.candidates[0].submissionId;
+      const saved = await fetch(apiOrigin + '/api/user/portfolio', {
+        method: 'PATCH', headers: { Cookie: attemptsStudent.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true, headline: 'Backend work', includedSubmissionIds: [chosen] }),
+      });
+      assert.equal(saved.status, 200);
+      assert.deepEqual((await saved.json()).portfolio.includedSubmissionIds, [chosen]);
+
+      const response = await fetch(apiOrigin + '/api/user/portfolio/export', { method: 'POST', headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'application/zip');
+      assert.match(response.headers.get('content-disposition') ?? '', /attachment; filename="tacet-portfolio-.+\.zip"/);
+      assert.equal(response.headers.get('x-portfolio-items'), '1', 'only the chosen solution is exported');
+      const archive = Buffer.from(await response.arrayBuffer());
+      assert.equal(archive.readUInt32LE(0), 0x04034b50, 'response is not a zip');
+      const names = archive.toString('latin1');
+      assert.ok(names.includes('README.md') && names.includes('.gitignore'), 'archive is missing its repo files');
+      assert.ok(!names.includes('hidden input') && !names.includes('hidden output'), 'hidden case content reached the archive');
+    });
+
+    await probe('a student cannot add a submission that is not theirs', async () => {
+      const foreignId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('submissions').insertOne({
+        _id: foreignId, problemId: new mongoose.Types.ObjectId(), studentId: new mongoose.Types.ObjectId(),
+        code: 'someone else code', language: 'python', testResults: [], correctnessScore: 1,
+        status: 'submitted', submittedAt: new Date(),
+      });
+      const response = await fetch(apiOrigin + '/api/user/portfolio', {
+        method: 'PATCH', headers: { Cookie: attemptsStudent.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ includedSubmissionIds: [foreignId.toString()] }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual((await response.json()).portfolio.includedSubmissionIds, [], 'a foreign submission id must be dropped');
+    });
+
+    await probe('portfolio routes are student-only', async () => {
+      for (const route of ['/api/user/portfolio', '/api/user/portfolio/export']) {
+        const response = await fetch(apiOrigin + route, {
+          method: route.endsWith('export') ? 'POST' : 'GET',
+          headers: { Cookie: mentorCookie },
+        });
+        assert.equal(response.status, 403, route + ' should refuse a mentor');
+      }
+    });
+
     await probe('ranking includes partial passes, skips 0%, persists flags, and marks better resubmits stale', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RANKSTAT', maxAttempts: 2 });
       await unlockFor(problemId, 'RANKSTAT');
