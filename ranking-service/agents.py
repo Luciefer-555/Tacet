@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import threading
 
 import httpx
@@ -14,6 +15,40 @@ from openai import OpenAI
 from nim_transport import RateLimitedTransport, nim_http_client, rate_limit_settings
 
 load_dotenv()
+
+
+def ensure_utf8_stream(stream) -> None:
+    """Make one text stream able to carry any character a model sends.
+
+    Model replies contain characters a Windows console's default code page
+    cannot encode - NIM returns U+202F (a narrow no-break space) inside figures
+    like "0.42 s" - and AutoGen prints every agent reply to stdout. On a cp1252
+    console that print raised UnicodeEncodeError from inside score_submission
+    and lost the whole ranking.
+
+    Setting PYTHONIOENCODING on whoever happens to start the service is not a
+    fix: it would leave the crash one forgotten environment variable away. So
+    the service repairs its own streams at import: UTF-8 where the stream can
+    be reconfigured, and failing that an encoder that replaces what it cannot
+    represent. A mangled character in a log is not worth a lost ranking.
+    """
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(encoding="utf-8", errors="replace")
+        return
+    except Exception:
+        pass
+    try:
+        # A stream that will not change encoding can at least stop raising.
+        reconfigure(errors="replace")
+    except Exception:
+        pass
+
+
+ensure_utf8_stream(sys.stdout)
+ensure_utf8_stream(sys.stderr)
 
 NVIDIA_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
@@ -291,9 +326,15 @@ PANELS = {
 
 def ranking_panel() -> dict:
     """The configured panel (RANKING_PANEL). An unknown value falls back to the
-    one in use rather than to an empty panel."""
+    default rather than to an empty panel.
+
+    The default is lean (D-47): measured against the calibration set, the full
+    panel's three evaluators did not separate submissions the single technical
+    evaluator separated, at twice the model calls. Full stays available by env
+    for anyone who wants to compare.
+    """
     name = (os.environ.get("RANKING_PANEL") or "").strip().lower()
-    return PANELS.get(name, PANELS["full"])
+    return PANELS.get(name, PANELS["lean"])
 
 
 def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: Optional[dict] = None):
@@ -481,7 +522,14 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     )
     manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=config)
 
-    user_proxy.initiate_chat(manager, message=context)
+    # silent=True: the panel's traffic carries student code and model replies,
+    # so printing it to the service's stdout both fills the container log with
+    # someone's submission and, on a console that cannot encode a character the
+    # model used, used to raise from here and lose the ranking. The streams are
+    # repaired as well, for anything else that prints.
+    ensure_utf8_stream(sys.stdout)
+    ensure_utf8_stream(sys.stderr)
+    user_proxy.initiate_chat(manager, message=context, silent=True)
 
     last_judge_message = None
     for msg in reversed(groupchat.messages):

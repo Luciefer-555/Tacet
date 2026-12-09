@@ -477,12 +477,15 @@ test('student edits profile and logs out', async ({ page }) => {
     await expect(page.getByRole('heading', { name: 'Skill profile', exact: true })).toBeVisible();
     await expect(page.getByText('Built only from graded work on TACET', { exact: false })).toBeVisible();
 
-    // A fresh student has no axis with three solves, so no number is shown.
-    await expect(page.getByText('Not enough data yet', { exact: false }).first()).toBeVisible();
+    // MongoDB: an axis this suite never gives work to, whichever order the
+    // tests run in, so it must read as missing evidence and not as a low score.
+    const mongoAxis = page.getByRole('button', { name: /^MongoDB/ });
+    await expect(mongoAxis).toBeVisible();
+    await expect(mongoAxis.getByText('Not enough data yet', { exact: false })).toBeVisible();
     await expect(page.getByText('Your profile is private unless you turn it on', { exact: false })).toBeVisible();
 
     // Every axis opens to the work behind it, even when that work is empty.
-    await page.getByRole('button', { name: 'Python' }).click();
+    await mongoAxis.click();
     await expect(page.getByText('No graded work on this axis yet', { exact: false })).toBeVisible();
     await expect(page.getByRole('checkbox', { name: 'Hide this axis from companies' })).toBeVisible();
 
