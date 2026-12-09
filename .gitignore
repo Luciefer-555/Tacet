@@ -33,6 +33,7 @@ next-env.d.ts
 
 # local ranking runtime and cache
 ranking-service/venv/
+ranking-service/.venv*/
 ranking-service/.cache/
 **/__pycache__/
 *.py[cod]

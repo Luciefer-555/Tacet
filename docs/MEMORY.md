@@ -142,9 +142,17 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 44. **`registerAndLogin` in `scripts/test-api.mjs` returns `{ cookie, me, email, password, profileId }`** — no user id field. Query seeded collections by `problemId` and match on a returned field instead of reconstructing the student's ObjectId.
 45. **Anything that executes code goes through `acquireJudge0Slot`**, including work that is not a student submission. Building a seeded variant runs the reference solution once per case, so it takes a slot and answers the same `EXECUTION_BUSY` 503; a unit test for such a path must inject a free-slot stub or it will hang on `executionslots.findOneAndUpdate` with no database.
 46. **Keeping identifiers in a similarity comparison defeats it.** Measured on a renamed, reformatted copy: 0.09 with names kept, near 1 with names canonicalised to `ID`. Any plagiarism-style comparison has to be structural (`lib/codeSimilarity.ts`).
-47. **The ranking service's python suite cannot run on this machine.** `requirements.txt` pins `pyautogen==0.2.35`, which has no distribution for the installed Python 3.13, so `agents.py` fails to import and all three test files fail at collection. `pytest` and `httpx` from `requirements-dev.txt` do install. Treat any change under `ranking-service/` as unverified here.
+47. **The ranking service runs on Python 3.12, not on the system 3.13.** `pyautogen==0.2.35` has no distribution for 3.13, which is what made the suite look unrunnable. On 3.12 every pin in `requirements.txt` and `requirements-dev.txt` installs unchanged:
+
+    ```powershell
+    cd ranking-service
+    uv venv --python 3.12 .venv312
+    uv pip install --python .venv312/Scripts/python.exe -r requirements.txt -r requirements-dev.txt
+    ```
+
+    The suite then needs `NODE_ENV=test`: `tests/test_rank_jobs.py` and `tests/test_security.py` raise `RuntimeError("Ranking test fixtures are available only when NODE_ENV=test.")` at import time otherwise, which reads as a collection error. With it set, 19 tests pass. No dependency change was needed.
 48. **A share code uses no I, L, O, 0 or 1** (gotcha 42): `EXPLAIN2` and `SEEDVAR1` are both invalid. Check a fixture code against the alphabet before blaming the route.
 49. **Adding a ranked-export column breaks three expectations**, not one: `scripts/ranked-export.test.mjs`, the CSV probe in `scripts/test-api.mjs`, and the header assertion in `e2e/mentor.spec.ts`.
 50. **The assistant has a test seam, `NVIDIA_NIM_URL`.** `scripts/test-api.mjs` points it at the fake Judge0 server's `/nim/` route, which records what was sent. In production a non-HTTPS override is ignored. There is no stub for `askNim` itself: the probe exercises the real client against a local endpoint.
 51. **`aiRound.enabled` and `seededVariants.enabled` are both off by default** and both gate whole routes. A new per-challenge mode belongs on the Problem as a flag, not inferred from the presence of data.
-
+52. **A live NIM call needs `NVIDIA_API_KEY` in `ranking-service/.env` or the environment.** There is no env file in this worktree, so `agents.score_submission` fails inside the OpenAI client with `OpenAIError: Missing credentials`, not with a configuration error of ours: `agents.py` reads the key with `os.environ.get` and passes `None` straight through, against AGENTS rule 7.
