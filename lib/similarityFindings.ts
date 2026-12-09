@@ -46,3 +46,24 @@ export function namedFindings(pairs: SimilarityPair[], students: StudentRecord[]
     submissionIds: pair.submissionIds,
   }));
 }
+
+/**
+ * How many flagged pairs each submission appears in (spec 2, reviewer list).
+ *
+ * A count, and nothing else. It is not a verdict, it is not a score, and no
+ * other code path may read it: the ranked list sorts on the correctness tier
+ * and the panel score, and neither this function's output nor its existence
+ * reaches that ordering. A reviewer sees "this one shares work with two others"
+ * and decides for themselves whether to read them.
+ */
+export function flagCountsBySubmission(findings: SimilarityFinding[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const finding of findings ?? []) {
+    for (const submissionId of finding.submissionIds ?? []) {
+      const id = String(submissionId);
+      if (!id) continue;
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+  }
+  return counts;
+}

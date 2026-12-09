@@ -47,3 +47,42 @@ test('the comparison is capped, because it is quadratic', () => {
 test('no submissions means no findings, not an error', () => {
   assert.deepEqual(namedFindings([], []), []);
 });
+
+test('flag counts say how many pairs a submission is in, and nothing more', async () => {
+  const { flagCountsBySubmission } = await import('../lib/similarityFindings.ts');
+  const findings = [
+    { similarityPercent: 97, students: [], submissionIds: ['a', 'b'] },
+    { similarityPercent: 91, students: [], submissionIds: ['a', 'c'] },
+  ];
+  const counts = flagCountsBySubmission(findings);
+  assert.deepEqual(counts, { a: 2, b: 1, c: 1 });
+  // A submission in no pair is absent rather than zero, so the UI shows no
+  // indicator at all instead of "0 similar".
+  assert.equal('d' in counts, false);
+  assert.deepEqual(flagCountsBySubmission([]), {});
+  assert.deepEqual(flagCountsBySubmission(undefined), {});
+});
+
+test('flag counts carry no score, verdict or ordering', async () => {
+  const { flagCountsBySubmission } = await import('../lib/similarityFindings.ts');
+  const counts = flagCountsBySubmission([
+    { similarityPercent: 99, students: [{ id: 's1', name: 'A', college: null }], submissionIds: ['a', 'b'] },
+  ]);
+  // Only counts come out: no percentages, names or judgements to act on.
+  assert.deepEqual(Object.values(counts), [1, 1]);
+  assert.ok(Object.values(counts).every((value) => typeof value === 'number'));
+
+  // And the ranked order is computed from the tier and the panel alone, so a
+  // flagged submission cannot be pushed down by being flagged.
+  const { finalRankingOrder } = await import('../lib/correctnessTier.ts');
+  const rows = [
+    { _id: 'a', correctnessScore: 1, aiScore: 90 },
+    { _id: 'b', correctnessScore: 1, aiScore: 80 },
+  ];
+  assert.deepEqual(finalRankingOrder(rows).map((row) => row._id), ['a', 'b']);
+  assert.deepEqual(
+    finalRankingOrder(rows.map((row) => ({ ...row, similarityFlags: counts[row._id] }))).map((row) => row._id),
+    ['a', 'b'],
+    'the same order with flags attached',
+  );
+});

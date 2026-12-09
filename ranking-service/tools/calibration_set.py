@@ -263,3 +263,59 @@ def _ranks(values: List[float]) -> List[float]:
             ranks[order[index]] = shared
         position = end + 1
     return ranks
+
+
+# The correctness tiers, mirroring lib/correctnessTier.ts. The pass rate decides
+# the tier and the panel only orders submissions inside one, because the panel
+# scored a 1-of-5 crasher above a 3-of-5 off-by-one and a company reading that
+# list would have interviewed the wrong student.
+CORRECTNESS_TIERS = [
+    (4, 1.0),
+    (3, 0.8),
+    (2, 0.5),
+    (1, 0.000001),
+    (0, 0.0),
+]
+
+
+def pass_rate_of(submission: Dict) -> float:
+    results = submission["testResults"]
+    if not results:
+        return 0.0
+    return sum(1 for result in results if result["passed"]) / len(results)
+
+
+def tier_of_pass_rate(pass_rate: float | None) -> int:
+    if pass_rate is None:
+        return 0
+    rate = min(1.0, max(0.0, pass_rate))
+    for rank, minimum in CORRECTNESS_TIERS:
+        if rate >= minimum:
+            return rank
+    return 0
+
+
+def final_ordering(scores: Dict[str, float | None]) -> List[str]:
+    """The ordering the product shows: correctness tier first, AI score within a
+    tier, and an unscored submission at the back of its own tier."""
+    def key(submission_id: str):
+        entry = BY_ID[submission_id]
+        score = scores.get(submission_id)
+        return (
+            -tier_of_pass_rate(pass_rate_of(entry["submission"])),
+            0 if isinstance(score, (int, float)) else 1,
+            -(score if isinstance(score, (int, float)) else 0),
+            submission_id,
+        )
+
+    return sorted(scores.keys(), key=key)
+
+
+def final_ordering_spearman(scores: Dict[str, float | None]) -> float:
+    """How well the tiered ordering agrees with EXPECTED_ORDER."""
+    ordering = final_ordering(scores)
+    ranks = expected_ranks()
+    return spearman(
+        [ranks[submission_id] for submission_id in ordering],
+        [float(index + 1) for index in range(len(ordering))],
+    )

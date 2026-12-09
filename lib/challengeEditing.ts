@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { tierOfPassRate } from '@/lib/correctnessTier';
 import { Types } from 'mongoose';
 import Problem from '@/models/problem';
 import Submission from '@/models/submission';
@@ -207,6 +208,7 @@ export async function regradeStaleSubmissions(
             language: best.language,
             testResults: best.testResults,
             correctnessScore: best.passRate,
+            correctnessTier: tierOfPassRate(best.passRate),
             correctnessGatePassed: best.passRate === 1,
             status: statusForPassRate(best.passRate),
             submittedAt: best.createdAt,

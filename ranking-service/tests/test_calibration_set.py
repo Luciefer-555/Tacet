@@ -68,3 +68,85 @@ def test_spearman_is_a_rank_correlation_not_a_value_one():
     # Monotone but wildly non-linear scores still correlate perfectly: the
     # question is the order, never the distance.
     assert spearman([1, 2, 3, 4], [1, 2, 3, 4000]) == pytest.approx(1.0)
+
+
+def test_the_pass_rates_match_the_sandbox_results_each_submission_carries():
+    from calibration_set import BY_ID, pass_rate_of
+
+    assert pass_rate_of(BY_ID["01-correct-and-fast"]["submission"]) == 1.0
+    assert pass_rate_of(BY_ID["06-off-by-one"]["submission"]) == pytest.approx(0.6)
+    assert pass_rate_of(BY_ID["08-crashes-on-empty-input"]["submission"]) == pytest.approx(0.2)
+    assert pass_rate_of(BY_ID["10-nearly-empty"]["submission"]) == 0.0
+
+
+def test_the_crasher_ranks_below_the_off_by_one_however_the_panel_scored_them():
+    """The measured failure: the lean panel gave the 1-of-5 crasher 74 and the
+    3-of-5 off-by-one 65. Ordering by the panel puts the crasher first, which is
+    exactly the mistake the correctness tier exists to prevent."""
+    from calibration_set import final_ordering, tier_of_pass_rate
+
+    lean_scores = {
+        "06-off-by-one": 65,
+        "08-crashes-on-empty-input": 74,
+    }
+    assert tier_of_pass_rate(0.6) > tier_of_pass_rate(0.2)
+    ordering = final_ordering(lean_scores)
+    assert ordering == ["06-off-by-one", "08-crashes-on-empty-input"]
+
+
+def test_the_ai_score_still_orders_within_one_tier():
+    from calibration_set import final_ordering
+
+    # All five of these pass every test, so the panel is what separates them.
+    scores = {
+        "01-correct-and-fast": 95,
+        "02-correct-fast-no-structure": 100,
+        "03-correct-sorted": 82,
+        "04-correct-but-quadratic": 37,
+        "05-correct-copied-verbatim": 95,
+    }
+    ordering = final_ordering(scores)
+    assert ordering[0] == "02-correct-fast-no-structure"
+    assert ordering[-1] == "04-correct-but-quadratic"
+
+
+def test_the_tiered_ordering_beats_ordering_by_the_panel_alone():
+    """Measured lean scores, 2026-12-09. The number this asserts is the point of
+    the change: correctness-first agrees with the written order better than the
+    panel does on its own."""
+    from calibration_set import EXPECTED_ORDER, expected_ranks, final_ordering_spearman, spearman
+
+    lean = {
+        "01-correct-and-fast": 95,
+        "02-correct-fast-no-structure": 100,
+        "03-correct-sorted": 82,
+        "04-correct-but-quadratic": 37,
+        "05-correct-copied-verbatim": 95,
+        "06-off-by-one": 65,
+        "07-counts-all-not-distinct": 52,
+        "08-crashes-on-empty-input": 74,
+        "09-hardcoded-answer": 9,
+        "10-nearly-empty": 10,
+    }
+    ranks = expected_ranks()
+    panel_only = spearman(
+        [ranks[submission_id] for submission_id in EXPECTED_ORDER],
+        [-float(lean[submission_id]) for submission_id in EXPECTED_ORDER],
+    )
+    tiered = final_ordering_spearman(lean)
+
+    assert tiered > panel_only, f"tiered {tiered:.3f} must beat panel-only {panel_only:.3f}"
+    assert tiered == pytest.approx(0.939, abs=0.01)
+
+
+def test_an_unscored_submission_waits_at_the_back_of_its_own_tier():
+    from calibration_set import final_ordering
+
+    ordering = final_ordering({
+        "01-correct-and-fast": None,
+        "02-correct-fast-no-structure": 50,
+        "06-off-by-one": 99,
+    })
+    # Both all-pass submissions come first, the unscored one behind the scored
+    # one, and the off-by-one last whatever its 99 says.
+    assert ordering == ["02-correct-fast-no-structure", "01-correct-and-fast", "06-off-by-one"]

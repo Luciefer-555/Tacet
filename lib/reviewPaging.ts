@@ -19,4 +19,4 @@ export function parseReviewPage(searchParams: URLSearchParams): { page: number; 
 
 /** Fields a reviewer's ranked list row needs; code, results and attempts load on demand. */
 export const REVIEW_ROW_FIELDS =
-  '_id studentId language fileType status correctnessScore correctnessGatePassed aiScore explainScore aiRationale aiFlags rankStale rankingStatus submittedAt autoPromoted';
+  '_id studentId language fileType status correctnessScore correctnessTier correctnessGatePassed aiScore explainScore aiRationale aiFlags rankStale rankingStatus submittedAt autoPromoted';

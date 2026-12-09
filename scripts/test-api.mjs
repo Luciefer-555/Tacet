@@ -1592,6 +1592,80 @@ async function run() {
       });
     });
 
+    await probe('the ranked list puts correctness first, hides raw AI scores from the student, and shows the owner a similarity count', async () => {
+      const problemId = await insertCodingChallenge({
+        postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId,
+        collegeId: 'COLLEGE_TEST', title: 'Tiered ranking', shareCode: 'TIERRNK2',
+      });
+      const problemOid = new mongoose.Types.ObjectId(problemId);
+
+      // The measured failure: the lean panel scored a submission that passes 1
+      // of 5 tests (74) above one that passes 3 of 5 (65).
+      const crasher = new mongoose.Types.ObjectId();
+      const offByOne = new mongoose.Types.ObjectId();
+      const perfect = new mongoose.Types.ObjectId();
+      const rows = [
+        { _id: perfect, rate: 1, ai: 55, code: 'print(len(set(input().split())))' },
+        { _id: offByOne, rate: 0.6, ai: 65, code: 'print(len(set(input().split()[:-1])))' },
+        { _id: crasher, rate: 0.2, ai: 74, code: 'print(len(set(input().split()[:-1])))' },
+      ];
+      for (const row of rows) {
+        await seedConnection.db.collection('submissions').insertOne({
+          _id: row._id,
+          problemId: problemOid, studentId: new mongoose.Types.ObjectId(),
+          code: row.code, language: 'python', status: 'scored',
+          correctnessScore: row.rate,
+          // The crasher is stored WITHOUT a tier on purpose: a row written
+          // before the field existed must still sort by what it passed.
+          ...(row.rate > 0.5 ? { correctnessTier: row.rate >= 1 ? 4 : 2 } : {}),
+          aiScore: row.ai, aiRationale: 'panel notes', aiFlags: ['low_originality'],
+          testResults: [], attempts: [], submittedAt: new Date('2026-12-01T10:00:00Z'), createdAt: new Date(),
+        });
+      }
+
+      const list = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: verifiedHmCookie } })).json();
+      assert.equal(list.success, true);
+      const order = list.submissions.map((row) => String(row._id));
+      assert.deepEqual(
+        order,
+        [String(perfect), String(offByOne), String(crasher)],
+        'the sandbox decides the tier; a 74 from the panel cannot lift a 1-of-5 submission over a 3-of-5 one',
+      );
+      assert.equal(list.submissions[0].rank, 1);
+      // The owner does see the raw score: it is their working note.
+      assert.equal(list.submissions[1].aiScore, 65);
+
+      // And the owner sees the similarity count: a count, never a verdict.
+      const counts = await fetch(`${apiOrigin}/api/problems/${problemId}/similarity?counts=1`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(counts.status, 200);
+      const countsBody = await counts.json();
+      assert.equal(typeof countsBody.counts, 'object');
+      assert.equal(countsBody.counts[String(offByOne)], 1, 'the two identical programs are one flagged pair');
+      assert.equal(countsBody.counts[String(crasher)], 1);
+      assert.equal(countsBody.counts[String(perfect)], undefined, 'an unflagged submission is absent, not zero');
+      assert.equal(countsBody.findings, undefined, 'the counts view carries no names and no percentages');
+
+      // Another company cannot read either the list or the counts.
+      assert.equal((await fetch(`${apiOrigin}/api/problems/${problemId}/similarity?counts=1`, { headers: { Cookie: hmTwo.cookie } })).status, 404);
+
+      // The student sees their own work as a tier and a band, never a raw score.
+      const studentId = new mongoose.Types.ObjectId(verifiedStudent.me.userId);
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: problemOid, studentId, code: 'print(1)', language: 'python', status: 'scored',
+        correctnessScore: 0.6, correctnessTier: 2, aiScore: 65, aiRationale: 'panel notes', aiFlags: ['slow'],
+        testResults: [], attempts: [], submittedAt: new Date('2026-12-02T10:00:00Z'), createdAt: new Date(),
+      });
+      const mine = await (await fetch(`${apiOrigin}/api/submissions/mine`, { headers: { Cookie: verifiedStudent.cookie } })).json();
+      const ownRow = (mine.submissions ?? []).find((row) => String(row.problemId?._id ?? row.problemId) === problemId);
+      assert.ok(ownRow, 'the student sees their own submission');
+      assert.equal(ownRow.aiScore, undefined, 'a raw panel score never reaches a student');
+      assert.equal(ownRow.aiRationale, undefined);
+      assert.equal(ownRow.aiFlags, undefined, 'and no similarity flag either');
+      assert.equal(ownRow.aiScoreBand, '60-69');
+      assert.match(ownRow.correctnessTierLabel, /tests/i);
+      assert.equal(ownRow.correctnessScore, 0.6, 'their own pass rate is their own result');
+    });
+
     await probe('mentor problem list counts submissions per problem', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'CQUNTS23' });
       await unlockFor(problemId, 'CQUNTS23');

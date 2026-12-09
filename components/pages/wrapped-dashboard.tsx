@@ -8,8 +8,8 @@ interface StudentStats {
   totalSubmissions: number
   problemsAttempted: number
   scoredSubmissions: number
-  avgAiScore: number
-  highestScoring: { score: number; problemTitle: string; submittedAt: string } | null
+  avgAiScoreBand: string | null
+  highestScoring: { band: string | null; problemTitle: string; submittedAt: string } | null
   dbSubmissionsTotal?: number
   dbSubmissionsPassed?: number
   topSkills: string[]
@@ -156,7 +156,7 @@ export default function WrappedDashboard() {
       stat1Label = "Total Submissions"
       stat1Val = String(studentStats.totalSubmissions)
       stat2Label = "Avg AI Score"
-      stat2Val = `${studentStats.avgAiScore}/100`
+      stat2Val = studentStats.avgAiScoreBand ?? "not scored yet"
       personaText = studentStats.persona.label
     } else if (role === "mentor" && mentorStats) {
       stat1Label = "Challenges Posted"
@@ -301,7 +301,7 @@ export default function WrappedDashboard() {
                 <div>
                   <p className="text-xs text-[#78716C] uppercase font-semibold">Avg AI Score</p>
                   <p className="font-mono text-2xl sm:text-3xl font-bold text-[#3F3FF3] mt-0.5">
-                    {studentStats.avgAiScore}
+                    {studentStats.avgAiScoreBand ?? "—"}
                   </p>
                 </div>
               </div>
@@ -390,7 +390,7 @@ export default function WrappedDashboard() {
                 </div>
                 {studentStats.highestScoring && (
                   <span className="rounded-full bg-[#3F3FF3]/10 text-[#3F3FF3] px-3 py-1 font-mono text-xs font-bold">
-                    {studentStats.highestScoring.score} / 100
+                    {studentStats.highestScoring.band ?? "—"}
                   </span>
                 )}
               </div>

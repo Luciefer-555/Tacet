@@ -85,6 +85,13 @@ const SubmissionSchema = new Schema(
       type: Number,
       default: null,
     },
+    // The tier the pass rate falls in (lib/correctnessTier). Stored because the
+    // ranked list is paginated in the database and its first sort key has to be
+    // something the database can sort and index.
+    correctnessTier: {
+      type: Number,
+      default: null,
+    },
     correctnessGatePassed: {
       type: Boolean,
       default: null,
@@ -178,6 +185,6 @@ SubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
 // The ranking drain asks for queued submissions whose wait has passed.
 SubmissionSchema.index({ rankingStatus: 1, rankingRetryAt: 1 });
 // Ranked list order: pass rate, then AI score, then earliest best attempt.
-SubmissionSchema.index({ problemId: 1, correctnessScore: -1, aiScore: -1, submittedAt: 1 });
+SubmissionSchema.index({ problemId: 1, correctnessTier: -1, aiScore: -1, submittedAt: 1 });
 
 export default models.Submission || model('Submission', SubmissionSchema);

@@ -87,6 +87,9 @@ type Submission = {
   rankingStatus?: string
   attempts?: ReviewAttempt[]
   studentId?: { _id?: string; username?: string; email?: string; collegeName?: string } | string
+  aiScoreBand?: string | null
+  correctnessTier?: number | null
+  correctnessTierLabel?: string | null
   autoPromoted?: boolean
   autoPromotionReason?: string
 }
@@ -137,6 +140,39 @@ function ScoreBadge({ score }: { score: number }) {
   return (
     <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${color}`}>
       {score.toFixed(0)} pts
+    </span>
+  )
+}
+
+/**
+ * What a student or a company sees in place of the panel's raw score: the
+ * correctness tier, which the sandbox proved, and a band of ten. Three
+ * identical panel runs moved individual scores by several points without
+ * changing the order, so the extra digits were never real.
+ */
+function BandBadge({ band, tier }: { band?: string | null; tier?: string | null }) {
+  if (!band && !tier) return null
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-[#E8E2D9] bg-[#FAF7F2] px-2.5 py-0.5 text-xs font-semibold text-[#57534E]">
+      {tier ? <span>{tier}</span> : null}
+      {band ? <span className="text-[#78716C]">AI {band}</span> : null}
+    </span>
+  )
+}
+
+/**
+ * Owner-only, count-only: how many flagged pairs this submission is in. Never a
+ * verdict, never shown to a student or a company, and nothing in the ranking
+ * reads it (lib/correctnessTier decides the order).
+ */
+function SimilarityIndicator({ count }: { count?: number }) {
+  if (!count) return null
+  return (
+    <span
+      title="Shares work with other submissions. Read them side by side before drawing any conclusion."
+      className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800"
+    >
+      {count === 1 ? "1 similar submission" : `${count} similar submissions`}
     </span>
   )
 }
@@ -776,8 +812,8 @@ function StudentView() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {sub.status === "scored" && sub.aiScore != null && (
-                      <ScoreBadge score={sub.aiScore} />
+                    {sub.status === "scored" && (
+                      <BandBadge band={sub.aiScoreBand} tier={sub.correctnessTierLabel} />
                     )}
                     {sub.correctnessGatePassed !== null && sub.correctnessGatePassed !== undefined && (
                       <Badge className={`text-xs border ${sub.correctnessGatePassed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"}`}>
@@ -2676,6 +2712,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   // Which student's skill profile is open, by submission id. The profile is
   // fetched per student and the server decides whether this reviewer may see it.
   const [profileFor, setProfileFor] = useState<string | null>(null)
+  // Owner-only similarity counts, fetched once per problem: the comparison is
+  // quadratic, so it is not part of the paginated list query.
+  const [similarityCounts, setSimilarityCounts] = useState<Record<string, number>>({})
   const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
   const [details, setDetails] = useState<Record<string, { status: "loading" | "error" | "ready"; submission?: Submission }>>({})
   const pollRef = useRef<{ cancelled: boolean } | null>(null)
@@ -2708,10 +2747,27 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
       const json = await fetchPage(1)
       setSubmissions(json.submissions ?? [])
       setPaging({ page: 1, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
+      void loadSimilarityCounts()
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : "Unknown error")
     } finally {
       setLoading(false)
+    }
+  }
+
+  /**
+   * The owner-only similarity counts. Fetched once per problem rather than with
+   * each page, because the comparison is quadratic; a failure here leaves the
+   * list exactly as it was, since the indicator is an aid and not a result.
+   */
+  async function loadSimilarityCounts() {
+    try {
+      const res = await fetch(`/api/problems/${problemId}/similarity?counts=1`)
+      if (!res.ok) return
+      const json = await res.json()
+      setSimilarityCounts(json.counts ?? {})
+    } catch {
+      // Ignored on purpose: no indicator is better than a broken list.
     }
   }
 
@@ -2906,6 +2962,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {sub.aiScore != null && <ScoreBadge score={sub.aiScore} />}
+                    <SimilarityIndicator count={similarityCounts[sub._id]} />
                     {sub.correctnessGatePassed !== null && sub.correctnessGatePassed !== undefined && (
                       <Badge className={`text-xs border ${sub.correctnessGatePassed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"}`}>
                         {sub.correctnessScore !== undefined ? `${Math.round(sub.correctnessScore * 100)}% tests` : sub.correctnessGatePassed ? "✓ gate" : "✗ gate"}
