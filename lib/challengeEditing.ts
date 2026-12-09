@@ -19,6 +19,7 @@ import {
   variantsInvalidatedBy,
 } from '@/lib/seededVariantAuthoring';
 import { injectionEditRefusal, injectionTestCaseOverride } from '@/lib/promptInjectionAuthoring';
+import { hintsEditRefusal, HINT_TEXT_MAX_CHARS, MAX_HINT_TIERS } from '@/lib/hints';
 import { dropVariantInstances } from '@/lib/variantInstanceStore';
 
 /** Fields a challenge owner may change after publishing. Unknown fields are rejected. */
@@ -38,6 +39,15 @@ export const challengeEditSchema = z.object({
   // The prompt-injection challenge (spec 5). A flag only: turning it on makes
   // the corpus in lib/promptInjection.ts this challenge's test cases.
   promptInjection: z.object({ enabled: z.boolean() }).strict().optional(),
+  // The hint bulb (spec 6). The tier numbering is checked by validateHintTiers,
+  // which hintsEditRefusal runs: Zod only bounds the shape and the sizes.
+  hints: z.object({
+    enabled: z.boolean(),
+    tiers: z.array(z.object({
+      tier: z.number().int().min(1).max(MAX_HINT_TIERS),
+      text: z.string().trim().min(1).max(HINT_TEXT_MAX_CHARS),
+    }).strict()).max(MAX_HINT_TIERS),
+  }).strict().optional(),
 }).strict().refine((edit) => Object.keys(edit).length > 0, 'Nothing to change.');
 
 export type ChallengeEdit = z.infer<typeof challengeEditSchema>;
@@ -86,6 +96,10 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   if (injectionRefusal) {
     return { refused: true, status: injectionRefusal.status, body: injectionRefusal.body } as EditRefusal;
   }
+  const hintRefusal = hintsEditRefusal(problem, edit);
+  if (hintRefusal) {
+    return { refused: true, status: hintRefusal.status, body: hintRefusal.body } as EditRefusal;
+  }
 
   // On a seeded challenge the stored expected outputs are templates, so running
   // the reference against them would always fail. Each student's variant is
@@ -105,7 +119,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   }
 
   const set: Record<string, unknown> = {};
-  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants', 'aiRound', 'promptInjection'] as const) {
+  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants', 'aiRound', 'promptInjection', 'hints'] as const) {
     if (edit[key] !== undefined) set[key] = edit[key];
   }
   for (const key of ['opensAt', 'closesAt'] as const) {

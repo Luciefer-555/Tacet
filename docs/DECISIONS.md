@@ -343,3 +343,19 @@ The cost is honest and worth stating: beating `weakGuard` is not the same as bea
 
 **No real credential may be stored.** `secretsRefusal` matches credential *shapes* — a connection string with inline credentials, an OpenAI-style key, a GitHub token, an AWS key, a private-key block, a JWT — not the words "secret" and "key", which a challenge about injection is naturally full of. The refusal names the shape and never quotes the value, so the pasted secret does not travel on into an error message or a log (AGENTS rule 1).
 
+## D-43 — The hint bulb is gated on the access rules' own practice test, not on a flag of its own
+
+Spec 6 asks for a tiered hint bulb in practice mode, with usage recorded and a per-challenge opt-out for companies.
+
+**Practice is decided by `isPublicPracticeProblem`, not by a new field.** That function already exists in `lib/access.ts` and already answers the question "is this problem for everybody, or was it given to particular students?" — a share code, a mentor challenge, a mentor-posted problem and a restricted problem all fail it. Adding a second notion of "practice" for hints would mean two definitions that could drift apart, and the one that drifted would be the one deciding whether a student gets help on a ranked challenge. Timed is refused on top of it: a clock means an assessment whatever the visibility says.
+
+**Off by default, and a company can always switch it off.** `hints.enabled` defaults to false, so no existing problem gains a bulb. Switching it *off* is accepted on any challenge, including one where it could never have been shown — a company must never be told "you cannot disable that here". Switching it *on* is refused where it could never be shown, so an author does not write three hints and wonder why nobody sees them.
+
+**The text is withheld until the hint is taken.** An unlocked but untaken tier is returned with `text: null`. The alternative — sending all three and letting the UI hide them — would make the bulb a formality, because the payload is in the browser's network tab. Taking one is therefore a deliberate act, and it is the act that gets recorded.
+
+**Timed, in order, and decided server-side.** Tier *n* needs its delay to have passed *and* tier *n-1* to have been taken. Both are computed in `lib/hints.ts` from the stored round, so a client that posts `{tier: 3}` at ten seconds gets a 409 that says how long is left. The write is guarded on how many hints are already taken, so two requests cannot both take the same tier.
+
+**The clock starts when the bulb is first opened, and never resets.** `startedAt` is written on creation only and `unlocked` is append-only, so reloading, opening a second tab or coming back tomorrow cannot buy an earlier hint or hide one already taken.
+
+**Written, not generated.** The tiers are the author's words. A model could write them, but then nobody would have read the thing a student is told when they are stuck, and the pilot has no reachable model anyway (D-41). `validateHintTiers` requires them numbered 1, 2, 3 in order with no gaps, because the delays and the take-in-order rule are indexed by that number.
+

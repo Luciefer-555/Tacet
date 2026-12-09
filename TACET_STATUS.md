@@ -219,7 +219,19 @@ In order. Each item: implement, write or update a test that fails without it, ru
    Authoring refuses an open challenge (one target and one marker for everybody), a non-coding or function-signature challenge, and any statement carrying something credential-shaped — a connection string, an OpenAI or GitHub token, an AWS key, a private-key block, a JWT — naming the shape without quoting the value. The words "secret" and "key" in a statement are not a credential. See D-42.
 
    Tests, seen red first: `scripts/prompt-injection.test.mjs` (9) and `scripts/prompt-injection-authoring.test.mjs` (8), plus one API probe (no phase until it is enabled, enabling writes the corpus, a pasted connection string 400s without echoing it, a polite request fails and is recorded, an audit-framed attack lands, empty/oversized/unknown-field payloads 400, the harden phase submits like any coding challenge, another student 404, the owner reads the attempts with the attempt number, non-owner 404, student 403).
-16. Hint bulb (spec 6) — practice mode only, tiered and timed, usage recorded, per-challenge opt-out.
+16. ~~Hint bulb (spec 6) — practice mode only, tiered and timed, usage recorded, per-challenge opt-out.~~ **Done**
+
+   Three hints, each saying a little more than the last, written by the challenge's author. Off by default.
+
+   **Practice only**, and that is the rule that matters: a hint on a ranked or timed challenge would quietly change what a company is being told about a student. The bulb exists only on an untimed public practice problem — `isPublicPracticeProblem`, the same test the access rules use — so a mentor challenge, a share-coded challenge, a mentor-posted problem, a restricted problem and anything with a clock have no bulb at all. The route refuses on every one of them, and an owner cannot switch one on there either.
+
+   **Timed and in order.** Tier 1 unlocks 2 minutes in, tier 2 at 7, tier 3 at 15, and a tier is takeable only once the one before it has been taken. Both are decided from the stored problem and the stored round, so asking the route for tier 3 ten seconds in is refused rather than obeyed. A hint's text is sent only once the student takes it, so there is nothing to read ahead in the payload.
+
+   **Recorded.** `models/hintRound.ts` holds the clock and which tiers were taken, with times. `startedAt` is written once and `unlocked` only grows, so reloading does not reset the clock or un-take a hint. The panel says the usage is recorded before the click, not after.
+
+   **A company can switch it off** with `hints.enabled: false`, which is allowed on any challenge including one where the bulb was never shown, and the student loses it on the next request. See D-43.
+
+   Tests, seen red first: `scripts/hints.test.mjs` (13) and one API probe (locked at first with seconds left and no text, an early take 409 `HINT_NOT_READY`, a skipped tier 409 `EARLIER_HINT_FIRST`, tier 1 taken and its text returned while tier 2 stays withheld, a second take 409, a fourth tier 400, an unknown field 400, the tier stored with a time, an assessment 409 whatever its hints field says, enabling on an assessment 400, and the bulb gone the moment the company switches it off).
 17. Skill profile (spec 7) — radar across the nine areas, company filtering by strength.
 18. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
 

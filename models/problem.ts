@@ -72,6 +72,7 @@ export interface ProblemDocument extends Document {
   };
   aiRound?: { enabled: boolean };
   promptInjection?: { enabled: boolean };
+  hints?: { enabled: boolean; tiers: Array<{ tier: number; text: string }> };
   createdAt: Date;
 }
 
@@ -227,6 +228,25 @@ const ProblemSchema = new Schema<ProblemDocument>(
     promptInjection: {
       type: new Schema({ enabled: { type: Boolean, default: false } }, { _id: false }),
       default: () => ({ enabled: false }),
+    },
+    /**
+     * The hint bulb (spec 6). Off by default, and only ever shown on an untimed
+     * public practice problem — the company that owns a challenge can switch it
+     * off at any time, which is what `enabled: false` is for. The tiers are
+     * written by the author; validated by `validateHintTiers` in lib/hints.ts.
+     */
+    hints: {
+      type: new Schema(
+        {
+          enabled: { type: Boolean, default: false },
+          tiers: {
+            type: [new Schema({ tier: { type: Number, required: true, min: 1, max: 3 }, text: { type: String, required: true } }, { _id: false })],
+            default: [],
+          },
+        },
+        { _id: false },
+      ),
+      default: () => ({ enabled: false, tiers: [] }),
     },
     // Language of a mentor-pasted reference solution (verify-tests). Never sent to students.
     referenceLanguage: {

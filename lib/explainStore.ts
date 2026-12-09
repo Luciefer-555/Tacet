@@ -53,6 +53,13 @@ export interface StudentAccessibleProblem {
   testCases?: Array<{ input?: string; expectedOutput?: string; hidden?: boolean }>;
   aiRound?: { enabled?: boolean } | null;
   promptInjection?: { enabled?: boolean } | null;
+  hints?: { enabled?: boolean; tiers?: Array<{ tier: number; text: string }> } | null;
+  timeLimit?: number | null;
+  visibility?: 'open' | 'restricted';
+  problemType?: 'company' | 'mentor_challenge';
+  postedByRole?: 'mentor' | 'hiring_manager';
+  shareCode?: string;
+  postedBy?: unknown;
 }
 
 export async function problemForStudent(

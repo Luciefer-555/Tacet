@@ -2468,6 +2468,111 @@ async function run() {
       assert.ok(rows[0].studentName.length > 0);
     });
 
+    await probe('the hint bulb is practice-only, tiered, timed, recorded, and a company can switch it off', async () => {
+      // Spec 6. A hint on a ranked or timed challenge would change what a
+      // company is told about a student, so the bulb exists only on an untimed
+      // public practice problem.
+      const practiceId = new mongoose.Types.ObjectId();
+      const tiers = [
+        { tier: 1, text: 'Think about what you have to remember as you walk the list.' },
+        { tier: 2, text: 'A set answers have I seen this before in constant time.' },
+        { tier: 3, text: 'Add each value to a set; the answer is the size of the set.' },
+      ];
+      await seedConnection.db.collection('problems').insertOne({
+        _id: practiceId, title: 'Count distinct values', description: 'Print how many distinct values the line holds.',
+        difficulty: 'Easy', status: 'open', problemType: 'company', problemFormat: 'coding', gradingMode: 'stdin_stdout',
+        language: 'python', enabledLanguages: ['python'], visibility: 'open',
+        testCases: [{ input: 'visible input', expectedOutput: 'visible output', hidden: false }],
+        variants: [], requiredSkills: [], companyId: hmOne.me.companyId,
+        postedBy: new mongoose.Types.ObjectId(hmOne.me.userId), postedByRole: 'hiring_manager', createdAt: new Date(),
+        hints: { enabled: true, tiers },
+      });
+
+      // A public practice problem is for verified students only (lib/access).
+      // requireAuth re-reads emailVerified from the user, so the cookie alone
+      // is not enough: the user has to be verified.
+      const hintStudentUser = await freshStudent('hints', 85);
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(hintStudentUser.me.userId) },
+        { $set: { emailVerified: true } },
+      );
+      const hintStudent = hintStudentUser;
+      const url = '/api/hints/' + practiceId.toString();
+
+      const opened = await fetch(apiOrigin + url, { headers: { Cookie: hintStudent.cookie } });
+      assert.equal(opened.status, 200, 'opening the bulb returned HTTP ' + opened.status);
+      const view = (await opened.json()).hints;
+      assert.equal(view.tiers.length, 3);
+      assert.equal(view.takenCount, 0);
+      assert.equal(view.tiers[0].unlocked, false, 'the first hint is not instant');
+      assert.ok(view.tiers[0].secondsLeft > 0);
+      assert.doesNotMatch(JSON.stringify(view), /walk the list/, 'no hint text before it is taken');
+
+      // Too early is refused by the route, not only hidden by the UI.
+      const early = await jsonRequest(url, { tier: 1 }, { cookie: hintStudent.cookie });
+      assert.equal(early.status, 409, 'an early take returned HTTP ' + early.status);
+      assert.equal((await early.json()).code, 'HINT_NOT_READY');
+
+      // Wind the student clock back rather than waiting two minutes.
+      const rounds = seedConnection.db.collection('hintrounds');
+      await rounds.updateOne({ problemId: practiceId }, { $set: { startedAt: new Date(Date.now() - 20 * 60 * 1000) } });
+
+      // Still in order: tier 3 is refused while tier 1 is untaken.
+      const skipped = await jsonRequest(url, { tier: 3 }, { cookie: hintStudent.cookie });
+      assert.equal(skipped.status, 409);
+      assert.equal((await skipped.json()).code, 'EARLIER_HINT_FIRST');
+
+      const first = await jsonRequest(url, { tier: 1 }, { cookie: hintStudent.cookie });
+      assert.equal(first.status, 200, 'taking hint 1 returned HTTP ' + first.status);
+      const afterFirst = (await first.json()).hints;
+      assert.equal(afterFirst.takenCount, 1);
+      assert.match(afterFirst.tiers[0].text, /walk the list/);
+      assert.equal(afterFirst.tiers[1].text, null, 'the next hint is still withheld');
+      assert.equal(afterFirst.tiers[1].takeable, true);
+
+      assert.equal((await jsonRequest(url, { tier: 1 }, { cookie: hintStudent.cookie })).status, 409, 'a hint is taken once');
+      assert.equal((await jsonRequest(url, { tier: 4 }, { cookie: hintStudent.cookie })).status, 400, 'there is no fourth tier');
+      assert.equal((await jsonRequest(url, { tier: 2, extra: 1 }, { cookie: hintStudent.cookie })).status, 400, 'an unknown field is refused');
+
+      // Recorded: the taken tier is stored with a time.
+      const stored = await rounds.findOne({ problemId: practiceId });
+      assert.equal(stored.unlocked.length, 1);
+      assert.equal(stored.unlocked[0].tier, 1);
+      assert.ok(stored.unlocked[0].takenAt instanceof Date);
+
+      // An assessment has no bulb at all, however its hints field reads.
+      const assessmentId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'HNTBWB34' });
+      await seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(assessmentId) },
+        { $set: { hints: { enabled: true, tiers } } },
+      );
+      assert.equal((await fetch(apiOrigin + '/api/challenges/HNTBWB34', { headers: { Cookie: hintStudent.cookie } })).status, 200);
+      const onAssessment = await fetch(apiOrigin + '/api/hints/' + assessmentId, { headers: { Cookie: hintStudent.cookie } });
+      assert.equal(onAssessment.status, 409, 'an assessment bulb returned HTTP ' + onAssessment.status);
+      assert.equal((await onAssessment.json()).code, 'HINTS_UNAVAILABLE');
+      assert.equal((await jsonRequest('/api/hints/' + assessmentId, { tier: 1 }, { cookie: hintStudent.cookie })).status, 409);
+
+      // And the owner cannot switch one on there either.
+      const refused = await jsonRequest(
+        '/api/problems/' + assessmentId,
+        { hints: { enabled: true, tiers } },
+        { cookie: mentorCookie, method: 'PATCH' },
+      );
+      assert.equal(refused.status, 400, 'enabling hints on an assessment returned HTTP ' + refused.status);
+      assert.match((await refused.json()).error, /practice/i);
+
+      // The company switches the bulb off, and the student loses it at once.
+      const off = await jsonRequest(
+        '/api/problems/' + practiceId.toString(),
+        { hints: { enabled: false, tiers: [] } },
+        { cookie: verifiedHmCookie, method: 'PATCH' },
+      );
+      assert.equal(off.status, 200, 'switching hints off returned HTTP ' + off.status);
+      const afterOff = await fetch(apiOrigin + url, { headers: { Cookie: hintStudent.cookie } });
+      assert.equal(afterOff.status, 409, 'with hints off the bulb is gone');
+      assert.equal((await jsonRequest(url, { tier: 2 }, { cookie: hintStudent.cookie })).status, 409);
+    });
+
     await probe('a bad timeLimit is a 400, not a failed write', async () => {
       // Gotcha L6: timeLimit reached the Problem document as Number(value), so
       // 'thirty' became NaN and the write failed with a 500 that told the author
