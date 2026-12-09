@@ -54,6 +54,16 @@ test('student view strips hidden-case details from best result and every attempt
   assert.equal(safe.testResults[0].expectedOutput, 'b');
 });
 
+test('a student is told their ranking is running, but not how we schedule it', () => {
+  const safe = studentSafeSubmission({
+    _id: '1', code: 'c', testResults: [],
+    rankingStatus: 'queued', rankingAttempts: 3, rankingRetryAt: new Date('2026-12-09T12:00:00.000Z'),
+  });
+  assert.equal(safe.rankingStatus, 'queued', 'the student sees that ranking is still in progress');
+  assert.equal(safe.rankingAttempts, undefined, 'how many times we retried is ours');
+  assert.equal(safe.rankingRetryAt, undefined, 'and so is when we next will');
+});
+
 test('ranked list numbers only rankable submissions in server order', () => {
   const coding = assignRanks([
     { id: 'a', correctnessScore: 1, status: 'scored' },

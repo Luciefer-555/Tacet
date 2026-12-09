@@ -1459,6 +1459,44 @@ async function run() {
       assert.equal((await storedSubmission(problemId)).status, 'scored');
     });
 
+    await probe('every submission carries its own ranking status, and a lost job requeues it rather than losing it', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RNKSTA34' });
+      await unlockFor(problemId, 'RNKSTA34');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const rankUrl = apiOrigin + '/api/submissions/rank/' + problemId;
+
+      // Grading already happened synchronously, so before any ranking the
+      // student has a pass rate but no ranking status yet.
+      assert.equal((await storedSubmission(problemId)).rankingStatus, 'unranked');
+
+      const started = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(started.status, 202);
+      assert.equal((await storedSubmission(problemId)).rankingStatus, 'ranking', 'the student is told ranking is in progress');
+
+      fakeRankJobs.clear(); // the ranking service restarted and lost the job
+      await fetch(rankUrl, { headers: { Cookie: mentorCookie } });
+      const requeued = await storedSubmission(problemId);
+      assert.equal(requeued.rankingStatus, 'queued', 'a lost job never loses the submission');
+      assert.equal(requeued.rankingAttempts, 1);
+      assert.ok(requeued.rankingRetryAt instanceof Date, 'and it carries the wait before the next try');
+
+      // A reviewer pressing Rank again does not have to wait out that backoff.
+      const retry = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(retry.status, 202);
+      const retryJob = (await retry.json()).job;
+      await fetch(rankUrl + '?jobId=' + retryJob.jobId, { headers: { Cookie: mentorCookie } });
+      const ranked = await storedSubmission(problemId);
+      assert.equal(ranked.rankingStatus, 'ranked');
+      assert.equal(ranked.rankingRetryAt, null);
+
+      // The student sees the status, never our scheduling.
+      const mine = await (await fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: attemptsStudent.cookie } })).json();
+      const row = (mine.submissions ?? []).find((submission) => String(submission.problemId?._id ?? submission.problemId) === problemId);
+      assert.equal(row.rankingStatus, 'ranked');
+      assert.equal(row.rankingAttempts, undefined);
+      assert.equal(row.rankingRetryAt, undefined);
+    });
+
     await probe('mentor problem list counts submissions per problem', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'CQUNTS23' });
       await unlockFor(problemId, 'CQUNTS23');

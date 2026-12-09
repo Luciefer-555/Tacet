@@ -5,6 +5,7 @@ import { useAuth } from "@/app/providers"
 import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage } from "@/lib/challengeLanguages"
 import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
+import { isRankingInProgress } from "@/lib/rankingQueue"
 import { InjectionAttemptsPanel } from "@/components/pages/injection-attempts-panel"
 import { SimilarityPanel } from "@/components/pages/similarity-panel"
 import { Button } from "@/components/ui/button"
@@ -82,6 +83,7 @@ type Submission = {
   flags?: string[]
   aiFlags?: string[]
   rankStale?: boolean
+  rankingStatus?: string
   attempts?: ReviewAttempt[]
   studentId?: { username?: string; email?: string; collegeName?: string } | string
   autoPromoted?: boolean
@@ -2802,6 +2804,21 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   return (
     <div className="pt-3 space-y-4">
       {rankStatus && <StatusBanner kind={rankStatus.kind}>{rankStatus.message}</StatusBanner>}
+      {/* Grading is synchronous, so a pass rate is already shown; only the AI
+          pass can still be running, and the reviewer is told so rather than
+          reading a blank AI score as a verdict. */}
+      {submissions.some((sub) => isRankingInProgress(sub.rankingStatus)) && (
+        <StatusBanner kind="info">
+          Ranking in progress for {submissions.filter((sub) => isRankingInProgress(sub.rankingStatus)).length} submission(s).
+          Pass rates are final; AI scores appear as each one finishes.
+        </StatusBanner>
+      )}
+      {submissions.some((sub) => sub.rankingStatus === 'failed') && (
+        <StatusBanner kind="warning">
+          Ranking could not be completed for {submissions.filter((sub) => sub.rankingStatus === 'failed').length} submission(s).
+          Click Rank submissions to try again; nothing was lost.
+        </StatusBanner>
+      )}
       {submissions.some((sub) => sub.rankStale) && (
         <StatusBanner kind="warning">Re-rank needed: {submissions.filter((sub) => sub.rankStale).length} student(s) improved after ranking. Click Rank submissions to update AI scores.</StatusBanner>
       )}

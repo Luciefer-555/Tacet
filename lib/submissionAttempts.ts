@@ -128,7 +128,12 @@ export function studentSafeTestResults(results: unknown): GradedTestResult[] {
  * reviewer-only (the rationale is written with classmates' code in the prompt).
  */
 export function studentSafeSubmission<T extends Record<string, any>>(submission: T) {
-  const { attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale, ...rest } = submission;
+  // rankingStatus stays: a student is told their ranking is still running.
+  // The attempt count and the retry time are our scheduling, not theirs.
+  const {
+    attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale,
+    rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt, ...rest
+  } = submission;
   return {
     ...rest,
     testResults: studentSafeTestResults(testResults),

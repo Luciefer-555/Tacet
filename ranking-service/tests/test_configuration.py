@@ -61,6 +61,24 @@ def test_the_service_refuses_to_start_without_a_key(without_key):
     assert "NVIDIA_API_KEY" in str(raised.value)
 
 
+def test_every_model_path_shares_one_rate_limited_client(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-only-value")
+    first = agents.nim_shared_transport()
+    assert agents.nim_shared_transport() is first, "the limit is service-wide, so the transport is shared"
+
+    config = agents.nvidia_llm_config()
+    entry = config["config_list"][0]
+    assert entry["http_client"] is agents.nim_shared_client(), "AutoGen must call through the limiter"
+    assert entry["api_key"] == "test-only-value"
+
+
+def test_the_shared_transport_counts_model_calls(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-only-value")
+    transport = agents.nim_shared_transport()
+    transport.reset_counters()
+    assert transport.calls_made == 0
+
+
 def test_the_service_starts_when_the_key_is_configured(monkeypatch):
     monkeypatch.setenv("NVIDIA_API_KEY", "test-only-value")
     monkeypatch.setenv("RANKING_SERVICE_SECRET", "test-only-ranking-secret")

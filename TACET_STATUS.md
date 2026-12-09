@@ -232,8 +232,22 @@ In order. Each item: implement, write or update a test that fails without it, ru
    **A company can switch it off** with `hints.enabled: false`, which is allowed on any challenge including one where the bulb was never shown, and the student loses it on the next request. See D-43.
 
    Tests, seen red first: `scripts/hints.test.mjs` (13) and one API probe (locked at first with seconds left and no text, an early take 409 `HINT_NOT_READY`, a skipped tier 409 `EARLIER_HINT_FIRST`, tier 1 taken and its text returned while tier 2 stays withheld, a second take 409, a fourth tier 400, an unknown field 400, the tier stored with a time, an assessment 409 whatever its hints field says, enabling on an assessment 400, and the bulb gone the moment the company switches it off).
-17. Skill profile (spec 7) — radar across the nine areas, company filtering by strength.
-18. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
+17. ~~Ranking load (replaces spec 7's slot, by your instruction)~~ — **done.** AI ranking is a queue, the NIM rate limit is enforced in the transport, and the cost of the panel is measured.
+
+   **Grading stays synchronous; ranking is a queue.** A student still gets their pass rate from Judge0 the moment they submit. Each submission now carries `rankingStatus` — `unranked`, `queued`, `ranking`, `ranked`, `failed` — in `models/submission.ts`, with `rankingAttempts` and `rankingRetryAt` beside it (indexed, for the drain). `lib/rankingQueue.ts` holds the transitions; `lib/rankingJobs.ts` drives them from the job it already ran.
+
+   **Both sides are told the same thing.** The reviewer sees "Ranking in progress for N submission(s). Pass rates are final; AI scores appear as each one finishes." in `components/pages/problem-statements.tsx`; the student sees the same sentence under their submission in `app/challenge/[code]/page.tsx`. `studentSafeSubmission` passes `rankingStatus` on and strips `rankingAttempts` and `rankingRetryAt` — the retry schedule is ours.
+
+   **Nothing is lost.** Every failure path requeues the job's submissions with a growing wait (30 s, 2 min, 10 min, 30 min) and an attempt count, up to `MAX_RANKING_ATTEMPTS` (5). A reviewer pressing Rank ignores that backoff and picks up the given-up ones too.
+
+   **The rate limit is enforced under every model call.** `ranking-service/nim_transport.py` is the httpx transport the OpenAI client and every AutoGen agent share: ~40 requests a minute (`NIM_RATE_LIMIT_PER_MINUTE`), a concurrency cap of 4 (`NIM_MAX_CONCURRENCY`), and 429 retries with exponential backoff honouring `Retry-After` (`NIM_MAX_RETRIES`). Out of retries, the 429 comes back as a response so the work is requeued rather than thrown away.
+
+   **Cost, measured.** 4 model calls per submission today; 2 under the lean panel (`RANKING_PANEL=lean`, technical + judge, 3 rounds). 10 versus 20 submissions a minute at the limit. **The default is unchanged** pending your decision and a live score comparison. `ranking-service/tools/measure_model_calls.py` reproduces it with a fake client.
+
+   Tests, seen red first: `scripts/ranking-queue.test.mjs` (10), `ranking-service/tests/test_nim_transport.py` (10, including 100 submissions × 4 calls draining without breaking any 60-second window), `ranking-service/tests/test_panel.py` (5), one API probe (unranked before, `ranking` during, requeued with an attempt and a wait when the service loses the job, `ranked` after a reviewer retry, and the student shown the status but not the schedule), plus one in `scripts/submission-attempts.test.mjs`.
+
+18. Skill profile (spec 7) — radar across the nine areas, company filtering by strength.
+19. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
 
 ## Running the demo
 

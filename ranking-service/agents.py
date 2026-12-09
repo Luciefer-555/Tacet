@@ -1,5 +1,8 @@
 import os
 import re
+import threading
+
+import httpx
 from typing import Optional
 import json
 import autogen
@@ -7,6 +10,8 @@ from dotenv import load_dotenv
 
 import requests
 from openai import OpenAI
+
+from nim_transport import RateLimitedTransport, nim_http_client, rate_limit_settings
 
 load_dotenv()
 
@@ -32,15 +37,52 @@ def require_nvidia_api_key() -> str:
     return key
 
 
+# One transport for the whole service, because the rate limit is the whole
+# service's. Built once, lazily, and shared by every model path: AutoGen's
+# agents through `http_client` in the config, and the direct OpenAI client in
+# generate_and_verify_test_cases.
+_NIM_TRANSPORT: Optional[RateLimitedTransport] = None
+_NIM_CLIENT = None
+# Reentrant: nim_shared_client() resolves the transport while holding it.
+_NIM_LOCK = threading.RLock()
+
+
+def nim_shared_transport() -> RateLimitedTransport:
+    """The service-wide rate limiter. Its counters say how many model calls were
+    made and how many came back 429."""
+    global _NIM_TRANSPORT
+    with _NIM_LOCK:
+        if _NIM_TRANSPORT is None:
+            settings = rate_limit_settings()
+            _NIM_TRANSPORT = RateLimitedTransport(
+                httpx.HTTPTransport(),
+                per_minute=settings["per_minute"],
+                max_concurrency=settings["max_concurrency"],
+                max_retries=settings["max_retries"],
+            )
+        return _NIM_TRANSPORT
+
+
+def nim_shared_client():
+    """The httpx client every model call goes through."""
+    global _NIM_CLIENT
+    with _NIM_LOCK:
+        if _NIM_CLIENT is None:
+            _NIM_CLIENT = nim_http_client(transport=nim_shared_transport())
+        return _NIM_CLIENT
+
+
 def nvidia_llm_config() -> dict:
     """The AutoGen config, built per call so the key is read when it is used and
-    a service started without one fails with ConfigurationError."""
+    a service started without one fails with ConfigurationError. The client is
+    the shared one, so every agent's call is paced and 429-aware."""
     return {
         "config_list": [
             {
                 "model": NVIDIA_MODEL,
                 "base_url": NVIDIA_BASE_URL,
                 "api_key": require_nvidia_api_key(),
+                "http_client": nim_shared_client(),
             }
         ],
         "temperature": 0.2,
@@ -142,7 +184,7 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
     4. If execution fails, attempts regeneration of the input once; drops and logs if it fails again.
     5. Returns verified test cases and the reference solution string.
     """
-    client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=require_nvidia_api_key())
+    client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=require_nvidia_api_key(), http_client=nim_shared_client())
     model_name = NVIDIA_MODEL
 
     system_prompt = (
@@ -236,10 +278,29 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
     return verified_cases, reference_solution
 
 
-def build_agents(is_coding: bool = False, config: Optional[dict] = None):
+# How many agents speak, and for how many rounds. Each evaluator and the judge
+# is one model call per round, so the panel is what the ranking costs. "full" is
+# what has been in use; "lean" is the cheaper shape, measured in
+# tools/measure_model_calls.py and not the default until it has been compared on
+# real scores.
+PANELS = {
+    "full": {"name": "full", "evaluators": ["technical", "business", "originality"], "max_round": 6},
+    "lean": {"name": "lean", "evaluators": ["technical"], "max_round": 3},
+}
+
+
+def ranking_panel() -> dict:
+    """The configured panel (RANKING_PANEL). An unknown value falls back to the
+    one in use rather than to an empty panel."""
+    name = (os.environ.get("RANKING_PANEL") or "").strip().lower()
+    return PANELS.get(name, PANELS["full"])
+
+
+def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: Optional[dict] = None):
     # Resolved here rather than at import, so a missing key is a
     # ConfigurationError naming the variable (AGENTS rule 7).
     config = config or nvidia_llm_config()
+    panel = panel or ranking_panel()
     if is_coding:
         tech_sys_msg = (
             "You evaluate a CODING submission where correctness is already verified — "
@@ -322,7 +383,14 @@ def build_agents(is_coding: bool = False, config: Optional[dict] = None):
         code_execution_config=False,
     )
 
-    return technical_evaluator, business_evaluator, originality_checker, judge, user_proxy
+    by_name = {
+        "technical": technical_evaluator,
+        "business": business_evaluator,
+        "originality": originality_checker,
+    }
+    # The judge is never dropped: it is the agent that produces the score.
+    evaluators = [by_name[name] for name in panel["evaluators"] if name in by_name]
+    return evaluators, judge, user_proxy
 
 
 MAX_RANKED_CODE_CHARS = 64 * 1024
@@ -399,15 +467,16 @@ SIBLING SUBMISSIONS (for originality comparison):
 def score_submission(problem: dict, submission: dict, sibling_submissions: list) -> dict:
     is_coding = (problem.get("problemFormat") == "coding")
     config = nvidia_llm_config()
-    technical_evaluator, business_evaluator, originality_checker, judge, user_proxy = build_agents(
-        is_coding=is_coding, config=config
-    )
+    panel = ranking_panel()
+    evaluators, judge, user_proxy = build_agents(is_coding=is_coding, config=config, panel=panel)
     context = build_scoring_context(problem, submission, sibling_submissions)
 
+    # Each evaluator and the judge speaks once per round, so the panel's shape
+    # and max_round together are what one ranking costs in model calls.
     groupchat = autogen.GroupChat(
-        agents=[user_proxy, technical_evaluator, business_evaluator, originality_checker, judge],
+        agents=[user_proxy, *evaluators, judge],
         messages=[],
-        max_round=6,
+        max_round=panel["max_round"],
         speaker_selection_method="round_robin",
     )
     manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=config)

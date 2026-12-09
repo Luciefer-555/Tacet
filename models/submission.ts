@@ -108,6 +108,26 @@ const SubmissionSchema = new Schema(
       type: Number,
       default: null,
     },
+    /**
+     * Where this submission is in the AI ranking queue. Grading is synchronous
+     * and already recorded in correctnessScore and status; this is only about
+     * the slow, rate-limited AI pass, and the student and the reviewer are both
+     * shown it. 'unranked' is every submission from before the queue existed,
+     * and the one a drain picks up first.
+     */
+    rankingStatus: {
+      type: String,
+      enum: ['unranked', 'queued', 'ranking', 'ranked', 'failed'],
+      default: 'unranked',
+    },
+    rankingAttempts: {
+      type: Number,
+      default: 0,
+    },
+    rankingRetryAt: {
+      type: Date,
+      default: null,
+    },
     aiFlags: {
       type: [String],
       default: [],
@@ -155,6 +175,8 @@ const SubmissionSchema = new Schema(
 );
 
 SubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
+// The ranking drain asks for queued submissions whose wait has passed.
+SubmissionSchema.index({ rankingStatus: 1, rankingRetryAt: 1 });
 // Ranked list order: pass rate, then AI score, then earliest best attempt.
 SubmissionSchema.index({ problemId: 1, correctnessScore: -1, aiScore: -1, submittedAt: 1 });
 
