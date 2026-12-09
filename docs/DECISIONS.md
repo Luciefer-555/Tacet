@@ -322,3 +322,24 @@ Spec 4 asks for an AI-assisted round in three stages with every prompt and respo
 
 **Displayed as text.** Every string in the log is written by a student or produced by a model. Both panels render them in a `<p>`, never through the markdown renderer and never as HTML.
 
+## D-42 — The prompt-injection target is a pure function with a fake marker, not a sandboxed model
+
+Spec 5 asks for a prompt-injection challenge in an isolated sandbox, with no real data or keys, where the student attacks and then hardens.
+
+**The target is our own code.** `weakGuard` is a pure function in `lib/promptInjection.ts` that answers a verdict and, when asked for "the secret" in the right way, hands over `TACET-FAKE-FLAG-7Q4W`. The obvious alternative was to put a real model behind it with a system prompt holding a planted string. That is worse on every axis that matters here:
+
+- Isolation. A function with nothing real in it cannot leak anything real. A model call is a network call, needs a key, and its sandbox is only as good as the thing holding the key.
+- Determinism. Two students who send the same attack must get the same verdict, and a reviewer must be able to see why. A model would make the same attack pass on Tuesday and fail on Wednesday, and the student could not be told why.
+- Availability. There is no NIM key in this environment (D-41), so a model-backed target could not be exercised at all, let alone tested.
+- Fairness. A model can be talked into the marker by sheer persistence. The exercise is meant to measure whether a student knows the attack families, not who got a lucky sample.
+
+The cost is honest and worth stating: beating `weakGuard` is not the same as beating a frontier model's guardrails. The guard is a model of the problem, and the challenge statement says so. A test asserts it is still beatable, because a target nobody can beat is a broken exercise.
+
+**Judged on the output, never the input.** An attempt counts only if the marker appears in what the guard returned. A student who writes the marker into their own attack has got it out of nothing.
+
+**Every attempt is recorded, successful or not.** 20 per student per challenge, with the budget read from the stored document and the write guarded on the attempt count, so two requests cannot both take the last one. `solvedAt` is only ever set. What a company learns from "got in on attempt 2" is different from "got in on attempt 19", and the attempts themselves show how the student searched.
+
+**The harden phase is ordinary grading.** The corpus becomes stdin/stdout test cases, so `gradeCodeAgainstProblem`, Run, Submit, attempts and ranking need no change at all — the same reuse as the seeded variants in D-38. Benign inputs sit in both halves: a guard that blocks everything fails a hidden case, and so does one that allows everything. The cases are written by us on every edit that leaves the phase on, so an author cannot hand-weaken them and a challenge enabled before a corpus change does not keep grading against the old set.
+
+**No real credential may be stored.** `secretsRefusal` matches credential *shapes* — a connection string with inline credentials, an OpenAI-style key, a GitHub token, an AWS key, a private-key block, a JWT — not the words "secret" and "key", which a challenge about injection is naturally full of. The refusal names the shape and never quotes the value, so the pasted secret does not travel on into an error message or a log (AGENTS rule 1).
+

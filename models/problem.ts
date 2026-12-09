@@ -71,6 +71,7 @@ export interface ProblemDocument extends Document {
     slots: Array<{ name: string; type: 'int' | 'choice'; min?: number; max?: number; step?: number; options?: string[] }>;
   };
   aiRound?: { enabled: boolean };
+  promptInjection?: { enabled: boolean };
   createdAt: Date;
 }
 
@@ -214,6 +215,16 @@ const ProblemSchema = new Schema<ProblemDocument>(
      * round routes answer as though the round does not exist.
      */
     aiRound: {
+      type: new Schema({ enabled: { type: Boolean, default: false } }, { _id: false }),
+      default: () => ({ enabled: false }),
+    },
+    /**
+     * The prompt-injection challenge (spec 5). Off unless the owner switches it
+     * on. Turning it on replaces the challenge's test cases with the corpus in
+     * lib/promptInjection.ts, so the harden phase is graded by the ordinary
+     * coding path.
+     */
+    promptInjection: {
       type: new Schema({ enabled: { type: Boolean, default: false } }, { _id: false }),
       default: () => ({ enabled: false }),
     },

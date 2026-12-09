@@ -52,6 +52,7 @@ export interface StudentAccessibleProblem {
   language?: string | null;
   testCases?: Array<{ input?: string; expectedOutput?: string; hidden?: boolean }>;
   aiRound?: { enabled?: boolean } | null;
+  promptInjection?: { enabled?: boolean } | null;
 }
 
 export async function problemForStudent(

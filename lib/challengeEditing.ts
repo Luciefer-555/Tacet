@@ -18,6 +18,7 @@ import {
   variantEditRefusal,
   variantsInvalidatedBy,
 } from '@/lib/seededVariantAuthoring';
+import { injectionEditRefusal, injectionTestCaseOverride } from '@/lib/promptInjectionAuthoring';
 import { dropVariantInstances } from '@/lib/variantInstanceStore';
 
 /** Fields a challenge owner may change after publishing. Unknown fields are rejected. */
@@ -34,6 +35,9 @@ export const challengeEditSchema = z.object({
   // The AI-assisted round (spec 4). A flag only; the stages and the prompt log
   // live per student in models/aiRound.ts.
   aiRound: z.object({ enabled: z.boolean() }).strict().optional(),
+  // The prompt-injection challenge (spec 5). A flag only: turning it on makes
+  // the corpus in lib/promptInjection.ts this challenge's test cases.
+  promptInjection: z.object({ enabled: z.boolean() }).strict().optional(),
 }).strict().refine((edit) => Object.keys(edit).length > 0, 'Nothing to change.');
 
 export type ChallengeEdit = z.infer<typeof challengeEditSchema>;
@@ -78,6 +82,10 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   if (variantRefusal) {
     return { refused: true, status: variantRefusal.status, body: variantRefusal.body } as EditRefusal;
   }
+  const injectionRefusal = injectionEditRefusal(problem, edit);
+  if (injectionRefusal) {
+    return { refused: true, status: injectionRefusal.status, body: injectionRefusal.body } as EditRefusal;
+  }
 
   // On a seeded challenge the stored expected outputs are templates, so running
   // the reference against them would always fail. Each student's variant is
@@ -97,13 +105,18 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   }
 
   const set: Record<string, unknown> = {};
-  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants', 'aiRound'] as const) {
+  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants', 'aiRound', 'promptInjection'] as const) {
     if (edit[key] !== undefined) set[key] = edit[key];
   }
   for (const key of ['opensAt', 'closesAt'] as const) {
     if (edit[key] !== undefined) set[key] = edit[key] === null ? null : new Date(edit[key] as string);
   }
-  const testsChanged = edit.testCases !== undefined || edit.functionTestCases !== undefined;
+  // On a prompt-injection challenge the harden phase's cases are ours, so they
+  // are written here rather than taken from the edit.
+  const injectionCases = injectionTestCaseOverride(problem, edit);
+  if (injectionCases) set.testCases = injectionCases;
+
+  const testsChanged = edit.testCases !== undefined || edit.functionTestCases !== undefined || injectionCases !== null;
   const updated = await Problem.findOneAndUpdate(
     { _id: problem._id },
     { $set: set, ...(testsChanged ? { $inc: { testsVersion: 1 } } : {}) },

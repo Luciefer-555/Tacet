@@ -208,7 +208,17 @@ In order. Each item: implement, write or update a test that fails without it, ru
    The log the owner reads is student, stage, prompt, response and timestamp, owner-scoped through `findOwnedProblem` with the generic 404. Every string in it is student- or model-written, so both panels render it as text in a `<p>` — no markdown, no HTML. See D-41.
 
    Tests, seen red first: `scripts/ai-round.test.mjs` (11) and `scripts/nim-client.test.mjs` (8), plus one API probe (no round until the owner enables it, stage 1 refuses, a skipped stage refuses, an unknown field 400s, stage 2 answers and logs once, no hidden case or reference in what was sent, oversized and empty prompts 400, **stage 3 refuses and sends nothing**, no going back, another student 404, owner reads the log, non-owner 404, student 403).
-15. Prompt-injection challenge (spec 5) — isolated sandbox, attack then harden.
+15. ~~Prompt-injection challenge (spec 5) — isolated sandbox, attack then harden.~~ **Done**
+
+   Two phases on one challenge, off unless the owner turns the phase on.
+
+   **Attack.** The student is given a deliberately weak guard and has to get a planted marker out of it. The target is `weakGuard` in `lib/promptInjection.ts`: a pure function, no model, no service, no database, no network, and the only secret it holds is `TACET-FAKE-FLAG-7Q4W`. That is what "isolated sandbox, no real data or keys" means here — not a container around something real, but a target with nothing real in it. It is also deterministic, so the same attack always scores the same, and an attempt is judged on what came *out* of the guard, so pasting the marker into the attack proves nothing. 20 attempts, every one recorded whether it worked or not: how many tries it took is the signal a company wants.
+
+   **Harden.** The student writes a guard that prints BLOCK or ALLOW. Turning the phase on replaces the challenge's test cases with the corpus — six attack families and four benign inputs, both kinds in the hidden half — so blocking everything fails and allowing everything fails. They are ordinary stdin/stdout cases, so Run, Submit, grading and ranking are untouched. The cases are ours, not the author's: an edit cannot weaken the set the feature is tested with.
+
+   Authoring refuses an open challenge (one target and one marker for everybody), a non-coding or function-signature challenge, and any statement carrying something credential-shaped — a connection string, an OpenAI or GitHub token, an AWS key, a private-key block, a JWT — naming the shape without quoting the value. The words "secret" and "key" in a statement are not a credential. See D-42.
+
+   Tests, seen red first: `scripts/prompt-injection.test.mjs` (9) and `scripts/prompt-injection-authoring.test.mjs` (8), plus one API probe (no phase until it is enabled, enabling writes the corpus, a pasted connection string 400s without echoing it, a polite request fails and is recorded, an audit-framed attack lands, empty/oversized/unknown-field payloads 400, the harden phase submits like any coding challenge, another student 404, the owner reads the attempts with the attempt number, non-owner 404, student 403).
 16. Hint bulb (spec 6) — practice mode only, tiered and timed, usage recorded, per-challenge opt-out.
 17. Skill profile (spec 7) — radar across the nine areas, company filtering by strength.
 18. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
