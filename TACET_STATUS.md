@@ -246,8 +246,22 @@ In order. Each item: implement, write or update a test that fails without it, ru
 
    Tests, seen red first: `scripts/ranking-queue.test.mjs` (10), `ranking-service/tests/test_nim_transport.py` (10, including 100 submissions × 4 calls draining without breaking any 60-second window), `ranking-service/tests/test_panel.py` (5), one API probe (unranked before, `ranking` during, requeued with an attempt and a wait when the service loses the job, `ranked` after a reviewer retry, and the student shown the status but not the schedule), plus one in `scripts/submission-attempts.test.mjs`.
 
-18. Skill profile (spec 7) — radar across the nine areas, company filtering by strength.
-19. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
+18. ~~Deployment on one host~~ — **done.** `docker-compose.yml`, `Caddyfile`, `Dockerfile`, `ranking-service/Dockerfile`, `.env.example`, `DEPLOY.md` and `scripts/backup-mongo.sh`. **No server was touched**; these are the files a deploy would use.
+
+   **Caddy publishes the only ports** (80, 443) and terminates TLS for `tacet.co.in`. Three networks: `edge` (Caddy, app), `backend` (app, ranking service, Mongo, Neo4j, Judge0 — with egress, for NIM and email) and `sandbox` (`internal: true`: Judge0, its workers, Postgres, Redis). **Judge0 publishes nothing**, and the workers that run student code are on `sandbox` alone, so a submission has no route out.
+
+   **Pinned and persisted.** `ranking-service/Dockerfile` is `python:3.12-slim-bookworm` with one uvicorn worker (the rate limiter is per process). Named volumes for Mongo, Neo4j, Judge0's Postgres and Caddy's certificates. Every image carries a tag; none floats on `:latest`.
+
+   **`.env.example` holds every variable with no values**, including the new `TACET_DOMAIN`, `NIM_*`, `RANKING_PANEL`, `JUDGE0_*`, `MONGO_ROOT_*` and `BACKUP_*`.
+
+   **`DEPLOY.md`** walks a fresh Ubuntu 24.04 VM: DNS and firewall, Docker, the two cgroup kernel flags Judge0 needs, configuration, first start with a check that Judge0 does *not* answer from outside, promoting the first admin by hand, backups, updates, a troubleshooting table, and what this deployment deliberately does not do.
+
+   Tests, seen red first: `scripts/deployment.test.mjs` (14) over `lib/deploymentChecks.ts` — a published port on Judge0, Mongo, Neo4j, Postgres or Redis fails the suite (checked by adding one), as does a bind mount where a named volume belongs, a floating tag, a variable the compose file reads that the template lacks, or a filled-in secret in the committed template. No new dependency: the compose parser is ours.
+
+19. Mongo backups — **done** with item 18: `scripts/backup-mongo.sh` (dump from inside the container, password expanded by the container's shell, gzip archive, prune past `BACKUP_KEEP_DAYS`, loud failure on an empty archive) and the one-line cron in `DEPLOY.md` step 9.
+
+20. Skill profile (spec 7) — radar across the nine areas, company filtering by strength. **Post-pilot, by your instruction.**
+21. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
 
 ## Running the demo
 
