@@ -177,6 +177,29 @@ export async function allowAuthoringAttempt(userId: string, request: Request): P
   return userAllowed && ipAllowed;
 }
 
+/**
+ * Assistant limits (ASSISTANT_RATE_LIMIT_*). Every question to the assistant is
+ * a paid call to an outside service, so a student gets a modest budget per
+ * minute; the per-round cap in lib/aiRound.ts is the separate, absolute one.
+ */
+export function assistantRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    windowMs: positive(env, 'ASSISTANT_RATE_LIMIT_WINDOW_MS', 60 * 1000),
+    userMax: positive(env, 'ASSISTANT_RATE_LIMIT_USER_MAX', 4),
+    ipMax: positive(env, 'ASSISTANT_RATE_LIMIT_IP_MAX', 60),
+  };
+}
+
+export async function allowAssistantAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('assistant')) return true;
+  const { windowMs, userMax, ipMax } = assistantRateLimitConfig(process.env);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`assistant:user:${digest(userId)}`, userMax, windowMs, windowMs),
+    consume(`assistant:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('recovery')) return true;
 

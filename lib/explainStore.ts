@@ -40,12 +40,26 @@ export interface StudentExplainRound {
  * rather than inferred from the submission: a share unlock can be revoked and a
  * college can change after a student has submitted (AGENTS rule 3).
  */
+/**
+ * The fields a student-facing round reads off a problem it has access to. The
+ * answer key stays out of it: hidden expected outputs and the reference
+ * solution are `select: false` on the model and are never selected here.
+ */
+export interface StudentAccessibleProblem {
+  _id: unknown;
+  title?: string;
+  description?: string;
+  language?: string | null;
+  testCases?: Array<{ input?: string; expectedOutput?: string; hidden?: boolean }>;
+  aiRound?: { enabled?: boolean } | null;
+}
+
 export async function problemForStudent(
   problemId: string,
   session: { userId: string; collegeId?: string; emailVerified?: boolean }
-): Promise<{ _id: unknown } | null> {
+): Promise<StudentAccessibleProblem | null> {
   if (!Types.ObjectId.isValid(problemId)) return null;
-  const problem = (await Problem.findById(problemId).lean()) as { _id: unknown } | null;
+  const problem = (await Problem.findById(problemId).lean()) as StudentAccessibleProblem | null;
   if (!problem) return null;
   const allowed = await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified);
   return allowed ? problem : null;

@@ -70,6 +70,7 @@ export interface ProblemDocument extends Document {
     enabled: boolean;
     slots: Array<{ name: string; type: 'int' | 'choice'; min?: number; max?: number; step?: number; options?: string[] }>;
   };
+  aiRound?: { enabled: boolean };
   createdAt: Date;
 }
 
@@ -206,6 +207,15 @@ const ProblemSchema = new Schema<ProblemDocument>(
         { _id: false },
       ),
       default: () => ({ enabled: false, slots: [] }),
+    },
+    /**
+     * The AI-assisted round (spec 4). Off unless the challenge's owner switches
+     * it on, so no existing challenge gains an assistant. When it is off the
+     * round routes answer as though the round does not exist.
+     */
+    aiRound: {
+      type: new Schema({ enabled: { type: Boolean, default: false } }, { _id: false }),
+      default: () => ({ enabled: false }),
     },
     // Language of a mentor-pasted reference solution (verify-tests). Never sent to students.
     referenceLanguage: {

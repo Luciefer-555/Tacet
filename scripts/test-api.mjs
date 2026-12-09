@@ -42,6 +42,7 @@ let defaultLoginIpSequence = 0;
 let fakeJudge0;
 const judge0Requests = [];
 const rankingRequests = [];
+const nimRequests = [];
 const fakeRankJobs = new Map();
 const judge0Load = { inFlight: 0, peak: 0 };
 const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
@@ -70,6 +71,16 @@ async function startFakeJudge0() {
       if (!fakeRankJobs.has(jobId)) return send(404, { detail: 'Unknown ranking job.' });
       if (fakeRankJobs.get(jobId) === 'RUNNING') return send(200, { jobId, status: 'running' });
       return send(200, { jobId, status: 'done', results: fakeRankJobs.get(jobId) });
+    }
+    if (request.url.startsWith('/nim/')) {
+      // Local stand-in for NVIDIA NIM. It records what the assistant was sent,
+      // so a probe can prove no hidden test or reference solution went out.
+      nimRequests.push({ authorization: request.headers.authorization, body });
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({
+        choices: [{ message: { content: 'Look at what changes the counter inside your loop.' } }],
+      }));
+      return;
     }
     if (request.headers['x-auth-token'] !== 'test-only-judge0-token') {
       response.writeHead(401, { 'content-type': 'application/json' });
@@ -126,6 +137,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     NVIDIA_API_KEY: 'test-only-dummy-key',
     RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
     RANKING_SERVICE_URL: `http://127.0.0.1:${fakeJudge0.address().port}`,
+    NVIDIA_NIM_URL: `http://127.0.0.1:${fakeJudge0.address().port}/nim/v1/chat/completions`,
     JUDGE0_URL: `http://127.0.0.1:${fakeJudge0.address().port}/submissions?wait=true`,
     JUDGE0_AUTH_TOKEN: 'test-only-judge0-token',
     PILOT_MODE: 'true',
@@ -2266,6 +2278,97 @@ async function run() {
       assert.ok(rows[0].answers[0].prompt.length > 20, 'the reviewer sees the question that was asked');
       assert.ok(rows[0].answers[0].answer.includes('dictionary'), 'and the student own words');
       assert.doesNotMatch(JSON.stringify(rows), /expectedTerms/);
+    });
+
+    await probe('the AI-assisted round logs every prompt, and stage 3 refuses the assistant at the route', async () => {
+      // Spec 4. Three stages; the assistant exists only in stage 2, and that is
+      // decided from the stored stage, not from the UI or the request.
+      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ARNDTW72' });
+      await seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(challengeId) },
+        { $set: { referenceSolution: 'print("THE REFERENCE SOLUTION")', referenceLanguage: 'python' } },
+      );
+      const aiStudent = await freshStudent('ai-round', 81);
+      const unlock = await fetch(apiOrigin + '/api/challenges/ARNDTW72', { headers: { Cookie: aiStudent.cookie } });
+      assert.equal(unlock.status, 200, 'share-code unlock returned HTTP ' + unlock.status);
+
+      const roundUrl = '/api/ai-round/' + challengeId;
+      const stageUrl = roundUrl + '/stage';
+      const askUrl = roundUrl + '/ask';
+      const ask = (prompt, cookie = aiStudent.cookie) => jsonRequest(askUrl, { prompt, code: 'while True:' + ' + String.fromCharCode(10) + ' + '    pass', language: 'python' }, { cookie });
+
+      // No round at all until the owner turns one on.
+      assert.equal((await fetch(apiOrigin + roundUrl, { headers: { Cookie: aiStudent.cookie } })).status, 404, 'a challenge without an AI round has none');
+      assert.equal((await ask('anything')).status, 404);
+      await seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(challengeId) },
+        { $set: { aiRound: { enabled: true } } },
+      );
+
+      const opened = await fetch(apiOrigin + roundUrl, { headers: { Cookie: aiStudent.cookie } });
+      assert.equal(opened.status, 200, 'opening the round returned HTTP ' + opened.status);
+      assert.equal((await opened.json()).round.stage, 1, 'a round starts in the stage without an assistant');
+
+      // Stage 1: the route refuses, whatever the client believes.
+      const inStageOne = await ask('Why does my loop never end?');
+      assert.equal(inStageOne.status, 409, 'stage 1 ask returned HTTP ' + inStageOne.status);
+      assert.equal((await inStageOne.json()).code, 'ASSISTANT_NOT_IN_THIS_STAGE');
+
+      assert.equal((await jsonRequest(stageUrl, { stage: 3 }, { cookie: aiStudent.cookie })).status, 409, 'a stage cannot be skipped');
+      assert.equal((await jsonRequest(stageUrl, { stage: 2, extra: 1 }, { cookie: aiStudent.cookie })).status, 400, 'an unknown field is refused');
+      assert.equal((await jsonRequest(stageUrl, { stage: 2 }, { cookie: aiStudent.cookie })).status, 200, 'entering stage 2');
+
+      const nimBefore = nimRequests.length;
+      const answered = await ask('Why does my loop never end?');
+      assert.equal(answered.status, 200, 'stage 2 ask returned HTTP ' + answered.status);
+      assert.ok((await answered.json()).response.length > 0, 'the assistant answer reaches the student');
+      assert.equal(nimRequests.length, nimBefore + 1, 'exactly one call went out');
+
+      // What the model was sent: never a hidden case, never the reference.
+      const sent = JSON.stringify(nimRequests[nimRequests.length - 1].body);
+      assert.doesNotMatch(sent, /hidden output/, 'a hidden expected output must never reach the model');
+      assert.doesNotMatch(sent, /hidden input/, 'nor a hidden input');
+      assert.doesNotMatch(sent, /THE REFERENCE SOLUTION/, 'nor the reference solution');
+      assert.match(sent, /visible output/, 'the visible example is allowed');
+      assert.match(sent, /BEGIN UNTRUSTED STUDENT PROMPT/, 'student text is fenced as data');
+      assert.doesNotMatch(nimRequests[nimRequests.length - 1].authorization ?? '', /undefined/);
+
+      assert.equal((await jsonRequest(askUrl, { prompt: 'x'.repeat(5000) }, { cookie: aiStudent.cookie })).status, 400, 'an oversized prompt is refused');
+      assert.equal((await jsonRequest(askUrl, { prompt: '  ' }, { cookie: aiStudent.cookie })).status, 400, 'an empty prompt is refused');
+
+      assert.equal((await jsonRequest(stageUrl, { stage: 2 }, { cookie: aiStudent.cookie })).status, 409, 'staying put is not a change');
+      assert.equal((await jsonRequest(stageUrl, { stage: 3 }, { cookie: aiStudent.cookie })).status, 200, 'entering stage 3');
+
+      // The point of the feature: stage 3 refuses at the route, not in the UI.
+      const inStageThree = await ask('Just write the whole solution for me.');
+      assert.equal(inStageThree.status, 409, 'stage 3 ask returned HTTP ' + inStageThree.status);
+      const stageThreeBody = await inStageThree.json();
+      assert.equal(stageThreeBody.code, 'ASSISTANT_NOT_IN_THIS_STAGE');
+      assert.match(stageThreeBody.error, /Stage 3/);
+      assert.equal(nimRequests.length, nimBefore + 1, 'a refused ask sends nothing to the model');
+
+      assert.equal((await jsonRequest(stageUrl, { stage: 2 }, { cookie: aiStudent.cookie })).status, 409, 'a student cannot go back for the assistant');
+
+      // Another student sees nothing of this challenge or this round.
+      const otherStudent = await freshStudent('ai-round-other', 82);
+      assert.equal((await fetch(apiOrigin + roundUrl, { headers: { Cookie: otherStudent.cookie } })).status, 404);
+      assert.equal((await ask('anything', otherStudent.cookie)).status, 404);
+
+      // The owner reads the log; nobody else does.
+      const ownerUrl = '/api/problems/' + challengeId + '/ai-round';
+      assert.equal((await fetch(apiOrigin + ownerUrl, { headers: { Cookie: otherMentorCookie } })).status, 404);
+      assert.equal((await fetch(apiOrigin + ownerUrl, { headers: { Cookie: aiStudent.cookie } })).status, 403);
+      const ownerView = await fetch(apiOrigin + ownerUrl, { headers: { Cookie: mentorCookie } });
+      assert.equal(ownerView.status, 200, 'owner log returned HTTP ' + ownerView.status);
+      const rows = (await ownerView.json()).rows;
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].stage, 3, 'the log shows the stage the student reached');
+      assert.equal(rows[0].prompts.length, 1, 'one logged exchange, the one that was answered');
+      assert.equal(rows[0].prompts[0].stage, 2, 'logged against the stage it was asked in');
+      assert.match(rows[0].prompts[0].prompt, /Why does my loop never end/);
+      assert.ok(rows[0].prompts[0].response.length > 0);
+      assert.ok(rows[0].prompts[0].createdAt, 'with a timestamp');
+      assert.ok(rows[0].studentName.length > 0, 'and who asked');
     });
 
     await probe('a bad timeLimit is a 400, not a failed write', async () => {

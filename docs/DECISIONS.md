@@ -304,3 +304,21 @@ A program with fewer than two features worth asking about gets no questions at a
 
 **Post-pilot:** LLM-assisted scoring of the answers through the ranking service, once its suite can be run (its autogen pin needs to move, or the service needs to run on the Python it was pinned for).
 
+## D-41 — The AI-assisted round calls NIM directly, and stage 3 is a server rule
+
+Spec 4 asks for an AI-assisted round in three stages with every prompt and response logged for companies to read.
+
+**Directly to NIM, not through the ranking service.** `lib/nimClient.ts` is one function that posts to NVIDIA NIM's chat-completions endpoint. The ranking service was the obvious home for it and is the wrong one: it runs AutoGen group chats, its python suite cannot even be collected on this machine (D-40), and a student asking a tutor one question does not need a multi-agent pipeline between them and the model. A thin client is also the only version whose failure modes can be tested, which matters more here than reuse.
+
+**It fails closed.** No key, no network, an error status, an empty reply: the caller gets `AssistantUnavailableError`, the student is told the assistant is unavailable, and nothing is written to the log. A logged exchange therefore always means the model really answered — which is what makes the log worth showing a company. The service's own error body is never passed on: it can carry credential material and means nothing to a student. The key travels in the `Authorization` header and nowhere else, asserted in the test.
+
+**What the model may see is a whitelist, not a filter.** `buildAssistantMessages` constructs the prompt field by field from an explicit list: title, statement, at most two visible cases, the student's code, their question. Hidden cases, their expected outputs and the reference solution are not read on that path at all, so a field added to the Problem model later cannot leak into a prompt by default (AGENTS rule 4). Student-written text is fenced in `<<<BEGIN UNTRUSTED ...>>>` markers with marker-like text inside broken up, so a prompt cannot close its own fence and continue as an instruction.
+
+**Three caps, because one is not enough.** A per-student rate limit (`assistant`, 4 a minute) bounds the paid calls; a per-round ceiling of 12 questions bounds the whole exercise regardless of pace; `max_tokens` bounds each reply, and the stored reply is cut at 8000 characters. A 20-second timeout stops a hanging service from holding a route open.
+
+**Stage 3 is enforced on the server, and the stage only moves forward.** The ask route reads the stage stored for that student and refuses outside stage 2 — including the case where the student advances while the model is still answering, where the exchange belongs to neither stage and is dropped. `advanceStage` refuses a move backwards and a skipped stage. A UI toggle would be a suggestion: a student who could return to stage 2 after entering stage 3 could ask the assistant for exactly the work stage 3 exists to measure.
+
+**Off by default.** `aiRound.enabled` on the Problem, like `seededVariants`. With it off the round routes answer 404, so no existing challenge gains an assistant and the demo path is untouched.
+
+**Displayed as text.** Every string in the log is written by a student or produced by a model. Both panels render them in a `<p>`, never through the markdown renderer and never as HTML.
+

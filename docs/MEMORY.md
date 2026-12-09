@@ -145,4 +145,6 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 47. **The ranking service's python suite cannot run on this machine.** `requirements.txt` pins `pyautogen==0.2.35`, which has no distribution for the installed Python 3.13, so `agents.py` fails to import and all three test files fail at collection. `pytest` and `httpx` from `requirements-dev.txt` do install. Treat any change under `ranking-service/` as unverified here.
 48. **A share code uses no I, L, O, 0 or 1** (gotcha 42): `EXPLAIN2` and `SEEDVAR1` are both invalid. Check a fixture code against the alphabet before blaming the route.
 49. **Adding a ranked-export column breaks three expectations**, not one: `scripts/ranked-export.test.mjs`, the CSV probe in `scripts/test-api.mjs`, and the header assertion in `e2e/mentor.spec.ts`.
+50. **The assistant has a test seam, `NVIDIA_NIM_URL`.** `scripts/test-api.mjs` points it at the fake Judge0 server's `/nim/` route, which records what was sent. In production a non-HTTPS override is ignored. There is no stub for `askNim` itself: the probe exercises the real client against a local endpoint.
+51. **`aiRound.enabled` and `seededVariants.enabled` are both off by default** and both gate whole routes. A new per-challenge mode belongs on the Problem as a flag, not inferred from the presence of data.
 

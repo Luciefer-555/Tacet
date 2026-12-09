@@ -195,7 +195,19 @@ In order. Each item: implement, write or update a test that fails without it, ru
    Derived, not LLM-generated. The ranking service's LLM path cannot be exercised on this machine (`pyautogen==0.2.35` has no build for the installed Python 3.13), and a prose-grading prompt nobody has run is worse than a deterministic signal plus the reviewer's own eyes. The automatic score is the share of expected term groups an answer touches, with 0 for an answer too short to be an explanation or one that only copies the question back. It is a hint about which answers to read first, mirrored onto the submission as `explainScore` and shown in the ranked list and the CSV export, and it never touches `correctnessScore`, `status` or the ranked ordering. A student who never answered exports blank, not 0. See D-40.
 
    Tests, seen red first: `scripts/explain-your-code.test.mjs` (14) and two export cases, plus one API probe (unavailable before any submission, 2–3 questions after it, grading terms never sent to the student, the same questions on reopen, another student 404, mentor 403, empty and unknown-field payloads 400, scoring above zero, a second sitting 409, correctness untouched, the owner reading question and answer, non-owner 404).
-14. AI-assisted round (spec 4) — three stages with full prompt logging.
+14. ~~AI-assisted round (spec 4) — three stages with full prompt logging.~~ **Done**
+
+   Three stages, forward only: solve it alone, solve it with an assistant, then finish it with the assistant switched off. Off unless the challenge's owner turns it on, so no existing challenge gains an assistant.
+
+   Stage 3 is enforced at the route. The ask route reads the stage the database holds for that student and refuses outside stage 2 — in stage 1, in stage 3, and if the student advances while the model is answering. A student cannot return to stage 2 once stage 3 has started, and a stage cannot be skipped. The UI hides the box as a courtesy; the rule is in `lib/aiRoundStore.ts` and the probe calls the route directly during stage 3 to prove it.
+
+   The assistant is NVIDIA NIM, called directly from `lib/nimClient.ts` — no ranking service, no AutoGen. It fails closed: with no key, no network, an error status or an empty reply the student is told the assistant is unavailable and nothing is logged as though it had answered. The service's own error body is never passed on. Per-student rate limit (`ASSISTANT_RATE_LIMIT_*`, 4 a minute by default) on top of a hard 12 questions per round, 512 output tokens per request, and a 20-second timeout.
+
+   The model is sent the statement, at most two visible example cases, the student's own code and their question — built field by field from an explicit list, so a field added to the Problem model later cannot leak into a prompt. Hidden cases, their expected outputs and the reference solution are never read on that path, which the probe asserts against the recorded request body. Student text is fenced in `<<<BEGIN UNTRUSTED ...>>>` markers that it cannot close.
+
+   The log the owner reads is student, stage, prompt, response and timestamp, owner-scoped through `findOwnedProblem` with the generic 404. Every string in it is student- or model-written, so both panels render it as text in a `<p>` — no markdown, no HTML. See D-41.
+
+   Tests, seen red first: `scripts/ai-round.test.mjs` (11) and `scripts/nim-client.test.mjs` (8), plus one API probe (no round until the owner enables it, stage 1 refuses, a skipped stage refuses, an unknown field 400s, stage 2 answers and logs once, no hidden case or reference in what was sent, oversized and empty prompts 400, **stage 3 refuses and sends nothing**, no going back, another student 404, owner reads the log, non-owner 404, student 403).
 15. Prompt-injection challenge (spec 5) — isolated sandbox, attack then harden.
 16. Hint bulb (spec 6) — practice mode only, tiered and timed, usage recorded, per-challenge opt-out.
 17. Skill profile (spec 7) — radar across the nine areas, company filtering by strength.

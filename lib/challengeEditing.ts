@@ -31,6 +31,9 @@ export const challengeEditSchema = z.object({
   opensAt: scheduleFieldsSchema.shape.opensAt,
   closesAt: scheduleFieldsSchema.shape.closesAt,
   seededVariants: seededVariantsEditSchema.optional(),
+  // The AI-assisted round (spec 4). A flag only; the stages and the prompt log
+  // live per student in models/aiRound.ts.
+  aiRound: z.object({ enabled: z.boolean() }).strict().optional(),
 }).strict().refine((edit) => Object.keys(edit).length > 0, 'Nothing to change.');
 
 export type ChallengeEdit = z.infer<typeof challengeEditSchema>;
@@ -94,7 +97,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   }
 
   const set: Record<string, unknown> = {};
-  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants'] as const) {
+  for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants', 'aiRound'] as const) {
     if (edit[key] !== undefined) set[key] = edit[key];
   }
   for (const key of ['opensAt', 'closesAt'] as const) {

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/app/providers"
 import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage } from "@/lib/challengeLanguages"
 import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
+import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
 import { SimilarityPanel } from "@/components/pages/similarity-panel"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -2832,6 +2833,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
       {submissions.some((sub) => sub.language != null) && <SimilarityPanel problemId={problemId} />}
       {/* Spec 3: the students' own explanations of their own code. */}
       {submissions.some((sub) => sub.language != null) && <ExplainAnswersPanel problemId={problemId} />}
+      {submissions.some((sub) => sub.language != null) && <AiPromptLogPanel problemId={problemId} />}
 
       {submissions.length === 0 ? (
         <div className="text-center py-8">
