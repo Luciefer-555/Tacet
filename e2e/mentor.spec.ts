@@ -622,7 +622,7 @@ test.describe('mentor journeys', () => {
     expect(file.suggestedFilename()).toMatch(/^challenge-[0-9a-f]{24}-ranking\.csv$/);
     const csvPath = await file.path();
     const csv = (await import('node:fs')).readFileSync(csvPath, 'utf8');
-    expect(csv.split(/\r?\n/)[0]).toBe('Rank,Name,USN or email,Pass %,Attempts used,AI score,Flags,Last submitted');
+    expect(csv.split(/\r?\n/)[0]).toBe('Rank,Name,USN or email,Pass %,Attempts used,AI score,Explain score,Flags,Last submitted');
     expect(csv).toContain('E2E student');
   });
 });

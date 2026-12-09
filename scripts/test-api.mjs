@@ -2179,6 +2179,95 @@ async function run() {
       }
     });
 
+    await probe('explain-your-code asks about the student own code, scores once, and never changes a grade', async () => {
+      // Spec 3. The questions are derived from the submitted program, so they
+      // cannot be prepared in advance.
+      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'EXPQNAR2' });
+      const explainStudent = await freshStudent('explain', 75);
+      const unlock = await fetch(apiOrigin + '/api/challenges/EXPQNAR2', { headers: { Cookie: explainStudent.cookie } });
+      assert.equal(unlock.status, 200, 'share-code unlock returned HTTP ' + unlock.status);
+
+      const url = '/api/explain/' + challengeId;
+      const beforeSubmitting = await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } });
+      assert.equal(beforeSubmitting.status, 200);
+      assert.equal((await beforeSubmitting.json()).round.status, 'unavailable', 'nothing to ask about before any code is submitted');
+
+      const code = [
+        'def solve(rows):',
+        '    seen = {}',
+        '    total = 0',
+        '    for row in sorted(rows):',
+        '        if row in seen:',
+        '            continue',
+        '        seen[row] = 1',
+        '        total += 1',
+        '    return total',
+        'print(solve(input().split())) # PASS_ALL',
+      ].join(String.fromCharCode(10));
+      const submit = await jsonRequest('/api/submissions/create', { problemId: challengeId, code, language: 'python' }, { cookie: explainStudent.cookie });
+      assert.equal(submit.status, 201, 'submit returned HTTP ' + submit.status);
+
+      const opened = await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } });
+      assert.equal(opened.status, 200);
+      const round = (await opened.json()).round;
+      assert.equal(round.status, 'open');
+      assert.ok(round.questions.length >= 2 && round.questions.length <= 3, 'got ' + round.questions.length + ' questions');
+      assert.doesNotMatch(JSON.stringify(round), /expectedTerms/, 'the grading terms never reach the student');
+      for (const question of round.questions) {
+        assert.ok(question.line >= 1, 'a question names a line of their own code');
+      }
+      // Asking again returns the same questions, not a fresh draw.
+      const reopened = (await (await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } })).json()).round;
+      assert.deepEqual(reopened.questions, round.questions);
+
+      // Another student cannot read or answer this round.
+      const otherStudent = await freshStudent('explain-other', 76);
+      assert.equal((await fetch(apiOrigin + url, { headers: { Cookie: otherStudent.cookie } })).status, 404, 'a student with no access to the challenge gets a 404');
+      assert.equal((await fetch(apiOrigin + url, { headers: { Cookie: mentorCookie } })).status, 403, 'the questions are the student path, not the mentor one');
+
+      const answers = round.questions.map((question) => ({
+        questionId: question.id,
+        answer: 'The dictionary seen records every row I have already counted, so a duplicate row is skipped and total ends up holding the number of distinct rows after the loop finishes.',
+      }));
+      assert.equal((await jsonRequest(url, { answers: [] }, { cookie: explainStudent.cookie })).status, 400, 'no answers is a 400');
+      assert.equal(
+        (await jsonRequest(url, { answers, extra: 1 }, { cookie: explainStudent.cookie })).status,
+        400,
+        'an unknown field is refused',
+      );
+
+      const answered = await jsonRequest(url, { answers }, { cookie: explainStudent.cookie });
+      assert.equal(answered.status, 200, 'answering returned HTTP ' + answered.status);
+      const answeredBody = (await answered.json()).round;
+      assert.equal(answeredBody.status, 'answered');
+      assert.ok(answeredBody.score > 0, 'an answer that explains the code scores above zero');
+
+      // Once only: a second sitting after seeing a score would be a retry.
+      const again = await jsonRequest(url, { answers }, { cookie: explainStudent.cookie });
+      assert.equal(again.status, 409);
+      assert.equal((await again.json()).code, 'ALREADY_ANSWERED');
+
+      // Never changes a grade.
+      const storedSubmission = await seedConnection.db.collection('submissions').findOne({
+        problemId: new mongoose.Types.ObjectId(challengeId),
+      });
+      assert.equal(storedSubmission.correctnessScore, 1, 'the explain score must not touch correctness');
+      assert.equal(storedSubmission.explainScore, answeredBody.score, 'the score is mirrored for the ranked list');
+
+      // The owner reads the answers; nobody else does.
+      const ownerUrl = '/api/problems/' + challengeId + '/explain';
+      assert.equal((await fetch(apiOrigin + ownerUrl, { headers: { Cookie: otherMentorCookie } })).status, 404);
+      assert.equal((await fetch(apiOrigin + ownerUrl, { headers: { Cookie: explainStudent.cookie } })).status, 403);
+      const ownerView = await fetch(apiOrigin + ownerUrl, { headers: { Cookie: mentorCookie } });
+      assert.equal(ownerView.status, 200, 'owner view returned HTTP ' + ownerView.status);
+      const rows = (await ownerView.json()).rows;
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].answers.length, round.questions.length);
+      assert.ok(rows[0].answers[0].prompt.length > 20, 'the reviewer sees the question that was asked');
+      assert.ok(rows[0].answers[0].answer.includes('dictionary'), 'and the student own words');
+      assert.doesNotMatch(JSON.stringify(rows), /expectedTerms/);
+    });
+
     await probe('a bad timeLimit is a 400, not a failed write', async () => {
       // Gotcha L6: timeLimit reached the Problem document as Number(value), so
       // 'thirty' became NaN and the write failed with a 500 that told the author
@@ -2303,8 +2392,8 @@ async function run() {
       assert.match(response.headers.get('content-disposition') ?? '', /attachment; filename=".+\.csv"/);
       const csv = await response.text();
       const [header, row] = csv.trim().split(/\r?\n/);
-      assert.equal(header, 'Rank,Name,USN or email,Pass %,Attempts used,AI score,Flags,Last submitted');
-      const expectedRow = ['1', '"\'=HYPERLINK(""http://evil.example"")"', exporter.email, '50', '2', '77', 'similar-to-another', lastAt.toISOString()].join(',');
+      assert.equal(header, 'Rank,Name,USN or email,Pass %,Attempts used,AI score,Explain score,Flags,Last submitted');
+      const expectedRow = ['1', '"\'=HYPERLINK(""http://evil.example"")"', exporter.email, '50', '2', '77', '', 'similar-to-another', lastAt.toISOString()].join(',');
       assert.equal(row, expectedRow);
       for (const secret of ['SECRET_CODE_TEXT', 'HIDDEN_INPUT_TEXT', 'HIDDEN_EXPECTED_TEXT']) assert.ok(!csv.includes(secret), secret + ' must not be exported');
       assert.equal((await fetch(url, { headers: { Cookie: otherMentorCookie } })).status, 404);

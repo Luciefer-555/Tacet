@@ -98,6 +98,16 @@ const SubmissionSchema = new Schema(
       type: Number,
       default: null,
     },
+    /**
+     * Explain-your-code (spec 3), 0-100. A hint about which answers to read
+     * first, mirrored here so the ranked list and the CSV export need no second
+     * query per row. It never changes correctnessScore, status or the ranked
+     * ordering; see D-40.
+     */
+    explainScore: {
+      type: Number,
+      default: null,
+    },
     aiFlags: {
       type: [String],
       default: [],

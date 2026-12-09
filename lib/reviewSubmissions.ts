@@ -56,7 +56,7 @@ const MAX_EXPORT_ROWS = 5000;
  */
 export async function exportRankedRows(problem: { _id: unknown; problemFormat?: string }): Promise<RankedExportRow[]> {
   const rows = await Submission.find({ problemId: problem._id })
-    .select('studentId correctnessScore aiScore aiFlags status submittedAt attempts.createdAt')
+    .select('studentId correctnessScore aiScore explainScore aiFlags status submittedAt attempts.createdAt')
     .populate('studentId', 'username email')
     .sort(RANKED_LIST_SORT)
     .limit(MAX_EXPORT_ROWS)
@@ -72,6 +72,7 @@ export async function exportRankedRows(problem: { _id: unknown; problemFormat?: 
       passPercent: typeof row.correctnessScore === 'number' ? Math.round(row.correctnessScore * 100) : null,
       attemptsUsed: attemptsUsed(row),
       aiScore: typeof row.aiScore === 'number' ? row.aiScore : null,
+      explainScore: typeof row.explainScore === 'number' ? row.explainScore : null,
       flags: Array.isArray(row.aiFlags) ? row.aiFlags : [],
       lastSubmittedAt: times.length ? new Date(Math.max(...times)) : null,
     };
