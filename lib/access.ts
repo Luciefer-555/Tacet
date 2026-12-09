@@ -283,6 +283,57 @@ export function canViewLeaderboard(user: AccessUser, problem: AccessProblem): Ac
   // Same rules as viewing the problem
   return canViewProblem(user, problem);
 }
+/** What a skill-profile decision needs to know about the student. */
+export interface AccessSkillProfileSubject {
+  studentId: string;
+  /** The student turned their profile on for anyone who has the link. */
+  profilePublic?: boolean;
+  /** The student published their portfolio, which includes this profile. */
+  portfolioPublished?: boolean;
+  /** Companies whose challenges this student has submitted to. */
+  submittedCompanyIds?: string[];
+  /** Colleges whose mentors have set this student work. */
+  submittedCollegeIds?: string[];
+}
+
+/**
+ * Who may read a student's skill profile.
+ *
+ * Default private. The student always sees their own. A company sees one only
+ * when the student submitted to that company's challenge — the profile is
+ * evidence about work done for them — or when the student published it. A
+ * mentor sees the profile of a student who has done their college's work, so
+ * they can advise. Anyone else gets the same generic 404 the rest of the
+ * platform returns, so a profile's existence is not discoverable.
+ */
+export function canViewSkillProfile(user: AccessUser, subject: AccessSkillProfileSubject): AccessResult {
+  if (user.userId && subject.studentId && user.userId.toString() === subject.studentId.toString()) {
+    return { allowed: true, reason: 'own_profile' };
+  }
+
+  if (user.role === 'admin') return { allowed: true, reason: 'admin' };
+
+  const published = subject.profilePublic === true || subject.portfolioPublished === true;
+
+  if (user.role === 'hiring_manager') {
+    const worked = Boolean(user.companyId) && (subject.submittedCompanyIds ?? []).includes(user.companyId as string);
+    if (worked) return { allowed: true, reason: 'student_submitted_to_company' };
+    if (published) return { allowed: true, reason: 'student_published' };
+    return { allowed: false, status: 404, reason: 'hm_no_relationship' };
+  }
+
+  if (user.role === 'mentor') {
+    const taught = Boolean(user.collegeId) && (subject.submittedCollegeIds ?? []).includes(user.collegeId as string);
+    if (taught) return { allowed: true, reason: 'student_submitted_in_college' };
+    if (published) return { allowed: true, reason: 'student_published' };
+    return { allowed: false, status: 404, reason: 'mentor_no_relationship' };
+  }
+
+  // Another student, or anyone else: only what the student chose to publish.
+  if (published) return { allowed: true, reason: 'student_published' };
+  return { allowed: false, status: 404, reason: 'profile_private' };
+}
+
 /** Build the access view of a stored problem (Problem or DbProblem document) from its real fields. */
 export function toAccessProblem(doc: Record<string, any>): AccessProblem {
   return {

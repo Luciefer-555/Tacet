@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Types } from 'mongoose';
-import { canViewProblem, canViewSubmission, canViewLeaderboard } from '../lib/access.ts';
+import { canViewProblem, canViewSubmission, canViewLeaderboard, canViewSkillProfile } from '../lib/access.ts';
 
 const VALID_OID = '507f1f77bcf86cd799439011';
 const VALID_OID_2 = '507f1f77bcf86cd799439012';
@@ -252,4 +252,90 @@ test('canViewLeaderboard - unverified student cannot see open problem leaderboar
   const result = canViewLeaderboard(user, problem);
   assert.equal(result.allowed, false);
   assert.equal(result.status, 403);
+});
+
+// --- skill profile (spec 7) -------------------------------------------------
+// Default private, and a refusal is the same generic 404 as everything else, so
+// a private profile cannot be discovered by trying student ids.
+
+const STUDENT = '507f1f77bcf86cd799439021';
+
+const subject = (over = {}) => ({
+  studentId: STUDENT,
+  profilePublic: false,
+  portfolioPublished: false,
+  submittedCompanyIds: [],
+  submittedCollegeIds: [],
+  ...over,
+});
+
+test('a student always sees their own skill profile', () => {
+  const result = canViewSkillProfile({ userId: STUDENT, role: 'student' }, subject());
+  assert.equal(result.allowed, true);
+  assert.equal(result.reason, 'own_profile');
+});
+
+test('a private skill profile is a 404 for everyone else', () => {
+  for (const viewer of [
+    { userId: VALID_OID, role: 'student' },
+    { userId: VALID_OID, role: 'hiring_manager', companyId: 'COMPANY_A' },
+    { userId: VALID_OID, role: 'mentor', collegeId: 'COLLEGE_A' },
+  ]) {
+    const result = canViewSkillProfile(viewer, subject());
+    assert.equal(result.allowed, false, `${viewer.role} must not see a private profile`);
+    assert.equal(result.status, 404, 'never 403: a 403 would confirm the profile exists');
+  }
+});
+
+test('a company sees the profile of a student who did that company`s challenge', () => {
+  const allowed = canViewSkillProfile(
+    { userId: VALID_OID, role: 'hiring_manager', companyId: 'COMPANY_A' },
+    subject({ submittedCompanyIds: ['COMPANY_A'] }),
+  );
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.reason, 'student_submitted_to_company');
+
+  // Another company does not, however much they would like to.
+  const denied = canViewSkillProfile(
+    { userId: VALID_OID, role: 'hiring_manager', companyId: 'COMPANY_B' },
+    subject({ submittedCompanyIds: ['COMPANY_A'] }),
+  );
+  assert.equal(denied.allowed, false);
+  assert.equal(denied.status, 404);
+
+  // A hiring manager with no company at all is not a wildcard.
+  const noCompany = canViewSkillProfile(
+    { userId: VALID_OID, role: 'hiring_manager' },
+    subject({ submittedCompanyIds: ['COMPANY_A'] }),
+  );
+  assert.equal(noCompany.allowed, false);
+});
+
+test('a mentor sees the profile of a student who did their college`s work', () => {
+  const allowed = canViewSkillProfile(
+    { userId: VALID_OID, role: 'mentor', collegeId: 'COLLEGE_A' },
+    subject({ submittedCollegeIds: ['COLLEGE_A'] }),
+  );
+  assert.equal(allowed.allowed, true);
+
+  const otherCollege = canViewSkillProfile(
+    { userId: VALID_OID, role: 'mentor', collegeId: 'COLLEGE_B' },
+    subject({ submittedCollegeIds: ['COLLEGE_A'] }),
+  );
+  assert.equal(otherCollege.allowed, false);
+  assert.equal(otherCollege.status, 404);
+});
+
+test('what the student publishes, anyone may read', () => {
+  for (const published of [{ profilePublic: true }, { portfolioPublished: true }]) {
+    const result = canViewSkillProfile({ userId: VALID_OID, role: 'student' }, subject(published));
+    assert.equal(result.allowed, true);
+    assert.equal(result.reason, 'student_published');
+  }
+});
+
+test('an admin sees a profile, and the reason says so', () => {
+  const result = canViewSkillProfile({ userId: VALID_OID, role: 'admin' }, subject());
+  assert.equal(result.allowed, true);
+  assert.equal(result.reason, 'admin');
 });

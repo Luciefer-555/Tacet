@@ -260,8 +260,23 @@ In order. Each item: implement, write or update a test that fails without it, ru
 
 19. Mongo backups — **done** with item 18: `scripts/backup-mongo.sh` (dump from inside the container, password expanded by the container's shell, gzip archive, prune past `BACKUP_KEEP_DAYS`, loud failure on an empty archive) and the one-line cron in `DEPLOY.md` step 9.
 
-20. Skill profile (spec 7) — radar across the nine areas, company filtering by strength. **Post-pilot, by your instruction.**
-21. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above.
+20. ~~Skill profile (spec 7)~~ — **done.** A radar over nine axes, every point opening to the graded work behind it.
+
+   **Only graded work on TACET.** `lib/skillProfile.ts` derives an axis from the *problem*: the author's `skillTags` (fixed vocabulary: ai, security, sql, mongodb, rust, python) or, failing that, the problem's own language and whether it is a prompt-injection or AI-assisted challenge. Two cross-cutting axes — explaining code, and working with an assistant — come from `explainScore` and the AI round. A skill a student typed on their own account reaches nothing.
+
+   **Fair to the harder variant.** `relativeSolveScore` places a solve among the graded pass rates of its own problem, so the best solve of a hard problem outranks a middling solve of an easy one. One solver has no cohort, so the raw pass rate stands in rather than an invented percentile.
+
+   **Thin evidence says so.** Under three solves an axis has no score and reads "not enough data yet". The evidence list is still there: problem title, date, this solve's score, pass rate, and the number of solves.
+
+   **Flags and hints.** Similarity flags are never read when building a profile and are not in its payload. Hint counts are loaded only for the student themselves and stripped field by field for every other viewer.
+
+   **Server-computed, private by default.** `canViewSkillProfile` in `lib/access.ts` — the shared layer, no second check — lets through the student, an admin, a company whose challenge they submitted to, a mentor of their college, or anyone once they publish; every refusal is a generic 404. The publish switch reuses the existing portfolio opt-in, and `hiddenAxes` is how a student chooses what a company sees. Nothing about ability is stored: the radar is recomputed per read from two queries and one aggregate.
+
+   **UI.** `components/skill-profile-radar.tsx` (recharts, theme tokens) on the student's portfolio page and behind a "Skill profile" toggle on each reviewer row.
+
+   Tests, seen red first: `scripts/skill-profile.test.mjs` (12, mutation-checked — lowering the three-solve floor or dropping the viewer filter fails four of them), six new cases in `scripts/lib-access.test.mjs`, one API probe (private is a 404 for a stranger company, the company that set the work sees the same scores with no `hintsTaken` and no flags anywhere in the payload, a hidden axis disappears for them and stays for the student, an unknown axis is a 400), and one e2e at 390 px checking it renders, shows no score without evidence, opens an axis, and does not overflow the width.
+
+21. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above. **Not started, by your instruction.**
 
 ## Running the demo
 

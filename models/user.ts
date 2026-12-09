@@ -30,6 +30,10 @@ export interface UserDocument extends Document {
     headline: string;
     includedSubmissionIds: Types.ObjectId[];
   };
+  skillProfile?: {
+    public: boolean;
+    hiddenAxes: string[];
+  };
 }
 
 /**
@@ -37,6 +41,20 @@ export interface UserDocument extends Document {
  * changes it: a solution is in the export only because its id is listed here.
  * See lib/portfolio.ts.
  */
+/**
+ * The skill profile's visibility (spec 7). Private until the student says
+ * otherwise, and the axes they hide are hidden from everyone but them. The
+ * profile itself is computed from graded work on every read; nothing about a
+ * student's ability is stored here, only their choice about who sees it.
+ */
+const SkillProfileSchema = new Schema(
+  {
+    public: { type: Boolean, default: false },
+    hiddenAxes: { type: [String], default: [] },
+  },
+  { _id: false }
+);
+
 const PortfolioSchema = new Schema(
   {
     enabled: { type: Boolean, default: false },
@@ -99,6 +117,10 @@ const UserSchema = new Schema<UserDocument>(
     portfolio: {
       type: PortfolioSchema,
       default: () => ({ enabled: false, headline: '', includedSubmissionIds: [] }),
+    },
+    skillProfile: {
+      type: SkillProfileSchema,
+      default: () => ({ public: false, hiddenAxes: [] }),
     },
   },
   {

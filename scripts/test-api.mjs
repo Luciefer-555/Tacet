@@ -1497,6 +1497,101 @@ async function run() {
       assert.equal(row.rankingRetryAt, undefined);
     });
 
+    await probe('the skill profile is private, built only from graded work, and shows no hint use or flags to a company', async () => {
+      // A student of this probe's own, so the profile is exactly the work
+      // written here and not whatever earlier probes left behind.
+      const profileStudent = await registerAndLogin({
+        role: 'student', email: `profile-${runId}@student.example.edu`, phone: randomPhone(41),
+      });
+      const studentId = new mongoose.Types.ObjectId(profileStudent.me.userId);
+      const problemIds = [];
+      for (let index = 0; index < 3; index += 1) {
+        const problemId = await insertCodingChallenge({
+          postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId,
+          collegeId: 'COLLEGE_TEST', title: `Profile problem ${index + 1}`,
+        });
+        problemIds.push(problemId);
+        await seedConnection.db.collection('submissions').insertOne({
+          problemId: new mongoose.Types.ObjectId(problemId), studentId,
+          code: '# solution', language: 'python', status: 'scored',
+          correctnessScore: index === 0 ? 1 : 0.5, explainScore: 70,
+          aiFlags: ['low_originality'], testResults: [], attempts: [],
+          submittedAt: new Date('2026-11-0' + (index + 1) + 'T10:00:00Z'), createdAt: new Date(),
+        });
+        // A classmate's solve, so the cohort has someone to be relative to.
+        await seedConnection.db.collection('submissions').insertOne({
+          problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(),
+          code: '# other', language: 'python', status: 'scored', correctnessScore: 0.25,
+          aiFlags: [], testResults: [], attempts: [], submittedAt: new Date(), createdAt: new Date(),
+        });
+        await seedConnection.db.collection('hintrounds').insertOne({
+          problemId: new mongoose.Types.ObjectId(problemId), studentId,
+          startedAt: new Date('2026-11-01T09:00:00Z'), unlocked: [{ tier: 1, takenAt: new Date() }],
+        });
+      }
+
+      // The student's own view: a python score, their hint use, and no flags.
+      const own = await (await fetch(apiOrigin + '/api/user/skill-profile', { headers: { Cookie: profileStudent.cookie } })).json();
+      assert.equal(own.success, true);
+      assert.equal(own.isOwner, true);
+      const ownPython = own.profile.axes.find((axis) => axis.axis === 'python');
+      assert.equal(ownPython.enoughData, true, 'three solves is a score');
+      assert.equal(ownPython.solveCount, 3);
+      assert.ok(ownPython.score > 0);
+      assert.equal(ownPython.evidence.length, 3);
+      assert.ok(ownPython.evidence.every((row) => row.title && row.submittedAt), 'the evidence names the work and its date');
+      assert.equal(own.profile.hintsTakenTotal, 3, 'the student sees their own hint use');
+      assert.ok(!JSON.stringify(own).includes('low_originality'), 'similarity flags are not on a profile');
+
+      // An axis with nothing behind it says so rather than reading as zero.
+      const rust = own.profile.axes.find((axis) => axis.axis === 'rust');
+      assert.equal(rust.score, null);
+      assert.match(rust.message, /not enough data yet/i);
+
+      // A company whose challenge this student did sees the scores...
+      const company = await fetch(apiOrigin + '/api/skill-profile/' + studentId.toString(), { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(company.status, 200, 'the student did a challenge of this company');
+      const companyBody = await company.json();
+      assert.equal(companyBody.isOwner, false);
+      assert.equal(
+        companyBody.profile.axes.find((axis) => axis.axis === 'python').score,
+        ownPython.score,
+        'the same score the student sees',
+      );
+      // ...and none of what is the student's own business.
+      assert.equal(companyBody.profile.hintsTakenTotal, undefined);
+      assert.ok(!JSON.stringify(companyBody).includes('hintsTaken'), 'hint use never reaches a company');
+      assert.ok(!JSON.stringify(companyBody).includes('low_originality'));
+
+      // Another company, with no relationship to this student, gets a 404.
+      const stranger = await fetch(apiOrigin + '/api/skill-profile/' + studentId.toString(), { headers: { Cookie: hmTwo.cookie } });
+      assert.equal(stranger.status, 404, 'a private profile is not discoverable');
+
+      // The student hides an axis: gone for the company, still theirs to see.
+      const hide = await fetch(apiOrigin + '/api/user/skill-profile', {
+        method: 'PATCH', headers: { Cookie: profileStudent.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hiddenAxes: ['python'] }),
+      });
+      assert.equal(hide.status, 200);
+      const afterHide = await (await fetch(apiOrigin + '/api/skill-profile/' + studentId.toString(), { headers: { Cookie: verifiedHmCookie } })).json();
+      assert.equal(afterHide.profile.axes.find((axis) => axis.axis === 'python'), undefined, 'a hidden axis is gone for a company');
+      const ownAfterHide = await (await fetch(apiOrigin + '/api/user/skill-profile', { headers: { Cookie: profileStudent.cookie } })).json();
+      assert.equal(ownAfterHide.profile.axes.find((axis) => axis.axis === 'python').hidden, true, 'and still visible to the student');
+
+      // An axis that does not exist is refused rather than stored.
+      const bogus = await fetch(apiOrigin + '/api/user/skill-profile', {
+        method: 'PATCH', headers: { Cookie: profileStudent.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hiddenAxes: ['blockchain'] }),
+      });
+      assert.equal(bogus.status, 400);
+
+      // Clean up, so the hidden axis does not leak into another probe.
+      await fetch(apiOrigin + '/api/user/skill-profile', {
+        method: 'PATCH', headers: { Cookie: profileStudent.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hiddenAxes: [] }),
+      });
+    });
+
     await probe('mentor problem list counts submissions per problem', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'CQUNTS23' });
       await unlockFor(problemId, 'CQUNTS23');

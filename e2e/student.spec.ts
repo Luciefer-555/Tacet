@@ -463,6 +463,36 @@ test('student edits profile and logs out', async ({ page }) => {
     await shot(page, 'student', 'logged-out-home');
   });
 
+  test('the skill profile renders on a phone, private, with no score until there is evidence', async ({ page }) => {
+    await loginThroughForm(page);
+    // A phone, because that is where a student reads this.
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    const profileResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/user/skill-profile') && response.request().method() === 'GET',
+    );
+    await page.goto(`${appOrigin}/portfolio`);
+    expect((await profileResponse).status()).toBe(200);
+
+    await expect(page.getByRole('heading', { name: 'Skill profile', exact: true })).toBeVisible();
+    await expect(page.getByText('Built only from graded work on TACET', { exact: false })).toBeVisible();
+
+    // A fresh student has no axis with three solves, so no number is shown.
+    await expect(page.getByText('Not enough data yet', { exact: false }).first()).toBeVisible();
+    await expect(page.getByText('Your profile is private unless you turn it on', { exact: false })).toBeVisible();
+
+    // Every axis opens to the work behind it, even when that work is empty.
+    await page.getByRole('button', { name: 'Python' }).click();
+    await expect(page.getByText('No graded work on this axis yet', { exact: false })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Hide this axis from companies' })).toBeVisible();
+
+    // Nothing overflows the phone's width.
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    await shot(page, 'student', 'skill-profile-phone');
+  });
+
   test('student sees student surfaces and is denied mentor and hiring-manager APIs', async ({ page }) => {
     await loginThroughForm(page);
     await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();

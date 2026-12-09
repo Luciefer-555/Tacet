@@ -6,6 +6,7 @@ import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage 
 import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
 import { isRankingInProgress } from "@/lib/rankingQueue"
+import { SkillProfileRadar } from "@/components/skill-profile-radar"
 import { InjectionAttemptsPanel } from "@/components/pages/injection-attempts-panel"
 import { SimilarityPanel } from "@/components/pages/similarity-panel"
 import { Button } from "@/components/ui/button"
@@ -85,7 +86,7 @@ type Submission = {
   rankStale?: boolean
   rankingStatus?: string
   attempts?: ReviewAttempt[]
-  studentId?: { username?: string; email?: string; collegeName?: string } | string
+  studentId?: { _id?: string; username?: string; email?: string; collegeName?: string } | string
   autoPromoted?: boolean
   autoPromotionReason?: string
 }
@@ -2672,6 +2673,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [ranking, setRanking] = useState(false)
   const [rankStatus, setRankStatus] = useState<{ kind: "error" | "success" | "info"; message: string } | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  // Which student's skill profile is open, by submission id. The profile is
+  // fetched per student and the server decides whether this reviewer may see it.
+  const [profileFor, setProfileFor] = useState<string | null>(null)
   const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
   const [details, setDetails] = useState<Record<string, { status: "loading" | "error" | "ready"; submission?: Submission }>>({})
   const pollRef = useRef<{ cancelled: boolean } | null>(null)
@@ -2889,6 +2893,16 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                       )}
                     </div>
                     <p className="text-xs text-[#78716C] font-sans">{new Date(sub.submittedAt).toLocaleString()}</p>
+                    {typeof sub.studentId === "object" && sub.studentId?._id && (
+                      <button
+                        type="button"
+                        onClick={() => setProfileFor(profileFor === sub._id ? null : sub._id)}
+                        className="mt-1 text-xs font-sans text-[#3F3FF3] underline"
+                        aria-expanded={profileFor === sub._id}
+                      >
+                        {profileFor === sub._id ? "Hide skill profile" : "Skill profile"}
+                      </button>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {sub.aiScore != null && <ScoreBadge score={sub.aiScore} />}
@@ -2924,6 +2938,13 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                         {flag}
                       </Badge>
                     ))}
+                  </div>
+                )}
+                {profileFor === sub._id && typeof sub.studentId === "object" && sub.studentId?._id && (
+                  <div className="mt-3 rounded-lg border border-[#E8E2D9] bg-[#FAF7F2] p-3">
+                    {/* The server decides what a reviewer may see here: hint use
+                        and similarity flags are not in this payload at all. */}
+                    <SkillProfileRadar studentId={sub.studentId._id} />
                   </div>
                 )}
                 {sub.language != null && (

@@ -1,4 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from 'mongoose';
+import { TAGGABLE_AXES } from '@/lib/skillProfile';
 import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
 
 export interface RequiredSkill {
@@ -63,6 +64,8 @@ export interface ProblemDocument extends Document {
   postedBy: Types.ObjectId;
   postedByRole: string;
   requiredSkills: RequiredSkill[];
+  /** Axes of the skill profile this problem is evidence for (spec 7). */
+  skillTags?: string[];
   rubric?: string;
   datasetSummary?: string;
   variants: ProblemVariant[];
@@ -265,6 +268,17 @@ const ProblemSchema = new Schema<ProblemDocument>(
       enum: ['hiring_manager', 'mentor'],
     },
     requiredSkills: { type: [RequiredSkillSchema], default: [] },
+    /**
+     * Which skill-profile axes this problem is evidence for (spec 7). A fixed
+     * vocabulary, because an axis is only comparable across students if the
+     * tag means the same thing on every problem. Empty falls back to what the
+     * problem itself says — see axesForProblem in lib/skillProfile.ts.
+     */
+    skillTags: {
+      type: [String],
+      default: [],
+      enum: TAGGABLE_AXES,
+    },
     rubric: { type: String },
     datasetSummary: { type: String },
     variants: {

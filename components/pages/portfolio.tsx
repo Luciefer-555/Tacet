@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlertCircle, CheckCircle2, Download, FolderGit2 } from "lucide-react"
 import { PORTFOLIO_HEADLINE_MAX } from "@/lib/portfolio"
+import { SkillProfileRadar } from "@/components/skill-profile-radar"
 
 type Candidate = {
   submissionId: string
@@ -176,6 +177,12 @@ export default function PortfolioPage() {
           you — the push is yours to make.
         </p>
       </header>
+
+      {/* The profile is the other half of what a company reads: the portfolio
+          shows chosen work, this shows what the graded work adds up to. */}
+      <Card className="p-4">
+        <SkillProfileRadar />
+      </Card>
 
       {error && (
         <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">

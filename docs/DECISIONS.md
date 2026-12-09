@@ -382,3 +382,17 @@ Spec 6 asks for a tiered hint bulb in practice mode, with usage recorded and a p
 **Backups are a host script, and the dump is not the backup.** `scripts/backup-mongo.sh` dumps from inside the container with the password expanded by the container's shell — expanding it on the host would put it in that host's process list — writes a gzipped archive, prunes past `BACKUP_KEEP_DAYS`, and fails loudly on an empty archive. `DEPLOY.md` step 9 says in as many words that a dump on the same disk as the database is not a backup, and asks for one restore to be tried by hand.
 
 **Promoting the first admin has no script.** It is a single privileged write, done in `mongosh` after a dump, with a read-first query beside it. A script would make it routine, and it should not be.
+
+## D-46 — The skill profile is computed, relative, and private by default
+
+**Axes come from the problem, never from the student.** `axesForProblem` reads the author's `skillTags` (a fixed vocabulary, because an axis is only comparable across students if the tag means the same thing everywhere), and failing that the problem's own facts: its language, whether it is a prompt-injection challenge, whether the AI round is on. A skill a student typed on their own account reaches nothing. A profile its subject can write is worth nothing to the company reading it, which is the whole point of the feature.
+
+**A solve is scored against its own problem.** `relativeSolveScore` places a pass rate among the graded pass rates of that same problem, so a student handed a harder seeded variant cannot be punished for it: the best solve of a hard problem scores above a middling solve of an easy one. With fewer than two solves in the cohort there is nothing to be relative to, so the raw pass rate stands in rather than an invented percentile.
+
+**Thin evidence says so rather than showing a number.** Under three solves an axis carries `score: null` and "not enough data yet". Two lucky solves reading as mastery would discredit every other number on the radar, and a company cannot tell a low score from no evidence unless we say which it is.
+
+**Similarity flags are not a penalty, and hint use is not a company's business.** Flags are never read when building the profile and never appear in its payload; they are for a reviewer looking at one submission. Hint counts are loaded only when the viewer is the student, and `profileForViewer` strips them field by field for everyone else rather than trusting a serializer downstream.
+
+**One access layer.** `canViewSkillProfile` lives in `lib/access.ts` beside the other rules: the student, an admin, a company whose challenge the student submitted to, a mentor of their college, or anyone once the student publishes. Every refusal is the platform's generic 404, so a private profile is not discoverable by trying student ids. The student's publish switch reuses the existing portfolio opt-in rather than adding a second meaning of "published", and `hiddenAxes` is how they choose what a company sees.
+
+**Nothing is stored.** The radar is recomputed per read from two queries and one aggregate, so it can never be stale, and the only thing persisted about a student's ability is nothing at all — just their choice about who may look.
