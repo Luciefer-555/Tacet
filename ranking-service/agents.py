@@ -10,11 +10,51 @@ from openai import OpenAI
 
 load_dotenv()
 
+NVIDIA_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+
+
+class ConfigurationError(RuntimeError):
+    """Required configuration is missing. Raised before any client call, so a
+    missing key reads as our own configuration error rather than as
+    `OpenAIError: Missing credentials` from inside the OpenAI client."""
+
+
+def require_nvidia_api_key() -> str:
+    """The NIM key, or a clear error. No hardcoded fallback, and the value is
+    never logged or included in an error message."""
+    key = (os.environ.get("NVIDIA_API_KEY") or "").strip()
+    if not key:
+        raise ConfigurationError(
+            "NVIDIA_API_KEY is not set. The ranking service needs it to reach NVIDIA NIM; "
+            "put it in ranking-service/.env or the service environment."
+        )
+    return key
+
+
+def nvidia_llm_config() -> dict:
+    """The AutoGen config, built per call so the key is read when it is used and
+    a service started without one fails with ConfigurationError."""
+    return {
+        "config_list": [
+            {
+                "model": NVIDIA_MODEL,
+                "base_url": NVIDIA_BASE_URL,
+                "api_key": require_nvidia_api_key(),
+            }
+        ],
+        "temperature": 0.2,
+    }
+
+
+# Kept for callers that only read the model or base_url. Its api_key is
+# whatever is configured now, and may be None: every path that actually calls
+# the model goes through nvidia_llm_config() instead.
 llm_config = {
     "config_list": [
         {
-            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "base_url": "https://integrate.api.nvidia.com/v1",
+            "model": NVIDIA_MODEL,
+            "base_url": NVIDIA_BASE_URL,
             "api_key": os.environ.get("NVIDIA_API_KEY"),
         }
     ],
@@ -102,11 +142,8 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
     4. If execution fails, attempts regeneration of the input once; drops and logs if it fails again.
     5. Returns verified test cases and the reference solution string.
     """
-    client = OpenAI(
-        base_url=llm_config["config_list"][0].get("base_url", "https://integrate.api.nvidia.com/v1"),
-        api_key=llm_config["config_list"][0].get("api_key") or os.environ.get("NVIDIA_API_KEY"),
-    )
-    model_name = llm_config["config_list"][0].get("model", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
+    client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=require_nvidia_api_key())
+    model_name = NVIDIA_MODEL
 
     system_prompt = (
         "You are generating a reference solution and candidate test inputs "
@@ -199,7 +236,10 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
     return verified_cases, reference_solution
 
 
-def build_agents(is_coding: bool = False):
+def build_agents(is_coding: bool = False, config: Optional[dict] = None):
+    # Resolved here rather than at import, so a missing key is a
+    # ConfigurationError naming the variable (AGENTS rule 7).
+    config = config or nvidia_llm_config()
     if is_coding:
         tech_sys_msg = (
             "You evaluate a CODING submission where correctness is already verified — "
@@ -242,7 +282,7 @@ def build_agents(is_coding: bool = False):
     technical_evaluator = autogen.AssistantAgent(
         name="TechnicalEvaluator",
         system_message=tech_sys_msg,
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     business_evaluator = autogen.AssistantAgent(
@@ -254,7 +294,7 @@ def build_agents(is_coding: bool = False):
             "problem, not just the literal technical ask? Score 0-100. "
             "End your message with: BUSINESS_SCORE: <number>"
         ),
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     originality_checker = autogen.AssistantAgent(
@@ -266,13 +306,13 @@ def build_agents(is_coding: bool = False):
             "100 = clearly original approach, 0 = near-identical to another submission. "
             "End your message with: ORIGINALITY_SCORE: <number>"
         ),
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     judge = autogen.AssistantAgent(
         name="RankingJudge",
         system_message=judge_sys_msg,
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     user_proxy = autogen.UserProxyAgent(
@@ -358,7 +398,10 @@ SIBLING SUBMISSIONS (for originality comparison):
 
 def score_submission(problem: dict, submission: dict, sibling_submissions: list) -> dict:
     is_coding = (problem.get("problemFormat") == "coding")
-    technical_evaluator, business_evaluator, originality_checker, judge, user_proxy = build_agents(is_coding=is_coding)
+    config = nvidia_llm_config()
+    technical_evaluator, business_evaluator, originality_checker, judge, user_proxy = build_agents(
+        is_coding=is_coding, config=config
+    )
     context = build_scoring_context(problem, submission, sibling_submissions)
 
     groupchat = autogen.GroupChat(
@@ -367,7 +410,7 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
         max_round=6,
         speaker_selection_method="round_robin",
     )
-    manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=llm_config)
+    manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=config)
 
     user_proxy.initiate_chat(manager, message=context)
 
@@ -413,6 +456,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
     HM review/override requiredSkills before finalising.
     """
     n = min(n, 5)  # hard cap
+    config = nvidia_llm_config()
 
     user_proxy = autogen.UserProxyAgent(
         name="Orchestrator",
@@ -432,7 +476,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
             '"rubric": "<3-5 sentence grading rubric>", '
             '"datasetSummary": "<1-2 sentence description of the underlying data/scenario>"}'
         ),
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     def _chat_with_retry(proxy, agent, message):
@@ -490,7 +534,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
                 "Output ONLY valid JSON, no prose:\n"
                 '{"title": "<short title>", "description": "<3-5 sentence problem description>"}'
             ),
-            llm_config=llm_config,
+            llm_config=config,
         )
 
         prior_block = (

@@ -32,9 +32,22 @@ MAX_DOCUMENT_SIZE_BYTES = 15 * 1024 * 1024
 
 @app.on_event("startup")
 async def validate_production_environment():
+    """Refuse to start without the configuration the service cannot work without.
+
+    NVIDIA_API_KEY is required in every environment, not only in production: a
+    ranking service that cannot reach the model is misconfigured, and the error
+    belongs at startup rather than deep inside the OpenAI client on the first
+    request. RANKING_SERVICE_SECRET stays production-only, because a local run
+    may legitimately be unauthenticated.
+    """
+    if not (os.environ.get("NVIDIA_API_KEY") or "").strip():
+        raise RuntimeError(
+            "Missing required environment variable: NVIDIA_API_KEY. "
+            "Put it in ranking-service/.env or the service environment."
+        )
     if os.environ.get("NODE_ENV") != "production":
         return
-    missing = [name for name in ("RANKING_SERVICE_SECRET", "NVIDIA_API_KEY") if not os.environ.get(name, "").strip()]
+    missing = [name for name in ("RANKING_SERVICE_SECRET",) if not os.environ.get(name, "").strip()]
     if missing:
         raise RuntimeError("Missing required production environment variable(s): " + ", ".join(missing))
 
