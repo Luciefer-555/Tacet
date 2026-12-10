@@ -73,10 +73,17 @@ export function pacmanLimits(env: Env): PacmanLimits {
  * any one of them leaves voice off and text working, which is the whole point
  * of keeping the phases apart.
  */
+export const VOICE_VARIABLES = Object.freeze([
+  'ELEVENLABS_API_KEY_1',
+  'ELEVENLABS_API_KEY_2',
+  // One credential, sent as the `x-api-key-id` header. Gnani's own examples
+  // name the variable GNANI_API_KEY, so this keeps their name.
+  'GNANI_API_KEY',
+] as const);
+
 export function voiceEnabled(env: Env): boolean {
   if (!pacmanEnabled(env)) return false;
-  const names = ['ELEVENLABS_API_KEY_1', 'ELEVENLABS_API_KEY_2', 'GNANI_API_KEY', 'GNANI_ACCESS_TOKEN'];
-  return names.every((name) => (env[name] ?? '').trim().length > 0);
+  return VOICE_VARIABLES.every((name) => (env[name] ?? '').trim().length > 0);
 }
 
 /**
@@ -84,6 +91,5 @@ export function voiceEnabled(env: Env): boolean {
  * check that printed a value would put a key in a log.
  */
 export function missingVoiceVariables(env: Env): readonly string[] {
-  return ['ELEVENLABS_API_KEY_1', 'ELEVENLABS_API_KEY_2', 'GNANI_API_KEY', 'GNANI_ACCESS_TOKEN']
-    .filter((name) => (env[name] ?? '').trim().length === 0);
+  return VOICE_VARIABLES.filter((name) => (env[name] ?? '').trim().length === 0);
 }
