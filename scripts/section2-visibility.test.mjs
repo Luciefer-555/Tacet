@@ -241,7 +241,7 @@ test('no update route for problems - PATCH/PUT not implemented', () => {
 // Scans all problem route files for PATCH/PUT/DELETE exports and verifies they import validateProblemCreateInput
 
 import { readFileSync, readdirSync } from 'fs';
-import { join } from 'path';
+import { join, relative, sep } from 'path';
 
 test('no problem-writing route (PATCH/PUT/DELETE) without validateProblemCreateInput', async () => {
   const problemsDir = join(process.cwd(), 'app/api/problems');
@@ -252,15 +252,28 @@ test('no problem-writing route (PATCH/PUT/DELETE) without validateProblemCreateI
   const writingMethods = ['PATCH', 'PUT', 'DELETE'];
   const allowedWithoutValidation = new Set([
     'app/api/problems/[id]/share/route.ts', // share management (revoke/regenerate/expiry)
-    'app/api/problems/[id]/leaderboard/route.ts', // read-only
     'app/api/problems/open/route.ts', // read-only
     'app/api/problems/route.ts', // GET only (listing)
   ]);
   
+  // Every allowlisted path must still exist. A rename would otherwise make an
+  // entry dead, and a dead entry silently stops excusing the route it named —
+  // or, worse, keeps excusing a path nobody checks any more.
+  for (const allowed of allowedWithoutValidation) {
+    assert.ok(
+      routeFiles.some((file) => relative(process.cwd(), file).split(sep).join('/') === allowed),
+      `${allowed} is allowlisted but no such route file was found; the allowlist is stale or the path separator is wrong`
+    );
+  }
+
   const violations = [];
   
   for (const file of routeFiles) {
-    const relPath = file.replace(process.cwd() + '\\', '').replace(/\\/g, '/');
+    // `relative` plus an explicit separator swap, not a hardcoded '\\': this
+    // guard was Windows-only, so on Linux the allowlist never matched and it
+    // reported an allowlisted route as a violation. Six local gate runs passed
+    // and the first CI run on Ubuntu failed.
+    const relPath = relative(process.cwd(), file).split(sep).join('/');
     if (allowedWithoutValidation.has(relPath)) continue;
     
     const content = readFileSync(file, 'utf-8');
