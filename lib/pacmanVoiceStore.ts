@@ -12,6 +12,14 @@ import { speakAsGhost } from '@/lib/pacman/elevenlabs';
 import { withinTtsBudget } from '@/lib/pacman/voice';
 import { GHOST_IDS, type GhostId } from '@/lib/pacman/roles';
 
+export class PacmanTurnNotFoundError extends Error {
+  readonly code = 'PACMAN_TURN_NOT_FOUND';
+  constructor() {
+    super('That line is not in this round.');
+    this.name = 'PacmanTurnNotFoundError';
+  }
+}
+
 export class PacmanTtsBudgetError extends Error {
   readonly code = 'PACMAN_TTS_BUDGET_REACHED';
   constructor() {
@@ -33,13 +41,15 @@ export async function speakGhostLine(
     .findOne({ studentId })
     .sort({ lastTurnAt: -1 })
     .select('turns ttsCharacters')
-    .lean<{ turns: SpokenTurn[]; ttsCharacters?: number } | null>();
+    .lean<{ _id: unknown; turns: SpokenTurn[]; ttsCharacters?: number } | null>();
 
   const turn = document?.turns?.[turnIndex];
-  // A candidate asking for a turn that is not theirs, or not a ghost's, gets
-  // the same generic answer as one asking for a round that does not exist.
+  // A turn that is not there, or that is the candidate's own words rather than
+  // a ghost's, is a missing line and is answered as one. It must not be
+  // reported as a spent budget: nothing has been spent, retrying the right
+  // index would work, and conflating the two hides a genuinely spent budget.
   if (!turn || turn.speaker === 'candidate' || !GHOST_IDS.includes(turn.speaker as GhostId)) {
-    throw new PacmanTtsBudgetError();
+    throw new PacmanTurnNotFoundError();
   }
 
   const used = document?.ttsCharacters ?? 0;
@@ -50,6 +60,14 @@ export async function speakGhostLine(
 
   // Charged after the provider answered, so a failed call costs the candidate
   // nothing from their budget.
-  await PacmanSession.updateOne({ studentId, 'turns.0': { $exists: true } }, { $inc: { ttsCharacters: turn.text.length } });
+  // Scoped to the document that was read, not to {studentId}: updateOne picks
+  // one matching document arbitrarily, so a candidate with an older session
+  // could have the charge land there while the round being checked never rose.
+  // The budget would then never bind. studentId stays in the filter so the
+  // write cannot touch another candidate's round even if an id were wrong.
+  await PacmanSession.updateOne(
+    { _id: document._id, studentId },
+    { $inc: { ttsCharacters: turn.text.length } },
+  );
   return { audio, ghostId };
 }

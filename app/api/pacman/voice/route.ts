@@ -8,7 +8,7 @@ import { pacmanEnabled, voiceEnabled } from '@/lib/pacman/config';
 import { consentRefusal, consentSatisfied } from '@/lib/pacman/consent';
 import { currentConsent } from '@/lib/pacmanConsentStore';
 import { GHOST_IDS } from '@/lib/pacman/roles';
-import { speakGhostLine, PacmanTtsBudgetError } from '@/lib/pacmanVoiceStore';
+import { speakGhostLine, PacmanTtsBudgetError, PacmanTurnNotFoundError } from '@/lib/pacmanVoiceStore';
 import { VoiceRateLimitedError, VoiceUnavailableError } from '@/lib/pacman/elevenlabs';
 
 /**
@@ -77,6 +77,11 @@ export async function POST(req: Request) {
       },
     });
   } catch (err) {
+    if (err instanceof PacmanTurnNotFoundError) {
+      // A missing line is a 404, not a 409: nothing has been spent, and a
+      // client one turn behind should retry rather than give up.
+      return NextResponse.json({ success: false, code: err.code, error: err.message }, { status: 404 });
+    }
     if (err instanceof PacmanTtsBudgetError) {
       return NextResponse.json({ success: false, code: err.code, error: err.message }, { status: 409 });
     }

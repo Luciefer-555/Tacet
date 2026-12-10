@@ -333,3 +333,32 @@ test('voice off is reported as its own state, not as a failure', () => {
   const source = readFileSync(new URL('../app/api/pacman/voice/route.ts', import.meta.url), 'utf8');
   assert.ok(source.includes('PACMAN_VOICE_OFF'), 'there is no distinct voice-off answer');
 });
+
+// ------------------------------------------- the budget is charged correctly
+
+test('the budget is charged to the session that was read, by id', () => {
+  // updateOne picks an arbitrary matching document, so a filter of {studentId}
+  // can charge an older ended session while the active round's counter never
+  // rises - and the counter that is checked is the active round's.
+  const source = readFileSync(new URL('../lib/pacmanVoiceStore.ts', import.meta.url), 'utf8');
+  // The filter the $inc actually runs under, taken from the call itself rather
+  // than from a window of surrounding text that a comment could satisfy.
+  const call = source.slice(source.indexOf('PacmanSession.updateOne('));
+  const filter = call.slice(0, call.indexOf('$inc'));
+  assert.ok(/_id:\s*document\._id/.test(filter), `the charge is not scoped to the document read: ${filter.slice(0, 160)}`);
+  assert.ok(/studentId/.test(filter), 'the charge is not scoped to the candidate');
+});
+
+test('a missing or non-ghost turn is refused as a missing turn, not as a spent budget', async () => {
+  const { PacmanTurnNotFoundError, PacmanTtsBudgetError } = await import('../lib/pacmanVoiceStore.ts');
+  assert.notEqual(PacmanTurnNotFoundError, PacmanTtsBudgetError);
+  assert.notEqual(new PacmanTurnNotFoundError().code, new PacmanTtsBudgetError().code);
+  // A candidate whose UI is one turn behind must not be told their audio
+  // budget is gone: nothing has been spent, and retrying would work.
+  assert.ok(!/budget|used up/i.test(new PacmanTurnNotFoundError().message));
+});
+
+test('the route answers a missing turn with its own status', () => {
+  const source = readFileSync(new URL('../app/api/pacman/voice/route.ts', import.meta.url), 'utf8');
+  assert.ok(/PacmanTurnNotFoundError/.test(source), 'the route does not distinguish a missing turn');
+});
