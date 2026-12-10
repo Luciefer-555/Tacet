@@ -1,4 +1,4 @@
-import { Schema, model, models } from 'mongoose';
+import mongoose, { Schema, model } from 'mongoose';
 
 const TestResultSchema = new Schema(
   {
@@ -187,4 +187,4 @@ SubmissionSchema.index({ rankingStatus: 1, rankingRetryAt: 1 });
 // Ranked list order: pass rate, then AI score, then earliest best attempt.
 SubmissionSchema.index({ problemId: 1, correctnessTier: -1, aiScore: -1, submittedAt: 1 });
 
-export default models.Submission || model('Submission', SubmissionSchema);
+export default mongoose.models.Submission || model('Submission', SubmissionSchema);

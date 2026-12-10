@@ -4,6 +4,7 @@ import { useState } from "react"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { Button } from "@/components/ui/button"
 import { CHALLENGE_UNAVAILABLE_MESSAGE } from "@/lib/challengeCopy"
+import { retryGuidance } from "@/lib/retryGuidance"
 
 export type DbChallenge = {
   _id: string
@@ -18,7 +19,7 @@ export type DbChallenge = {
   closed?: boolean
 }
 
-type Status = { kind: "success" | "warning" | "error"; message: string } | null
+type Status = { kind: "success" | "warning" | "error" | "info"; message: string } | null
 
 /**
  * A mentor SQL/Mongo challenge opened from its share link. Run previews the query
@@ -39,6 +40,12 @@ export function DbChallengeView({ problem, preview }: { problem: DbChallenge; pr
         body: JSON.stringify({ problemId: problem._id, query: query.trim() }),
       })
       const data = await response.json().catch(() => ({}))
+      // Busy is not broken: the student is told to wait, in our words.
+      const wait = retryGuidance({ status: response.status, code: data.code, error: data.error })
+      if (wait) {
+        setStatus({ kind: "info", message: wait.message })
+        return
+      }
       if (!response.ok) {
         setStatus({ kind: "error", message: response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Submission failed." })
         return
@@ -55,7 +62,8 @@ export function DbChallengeView({ problem, preview }: { problem: DbChallenge; pr
 
   const statusClass = status?.kind === "success"
     ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-    : status?.kind === "warning" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-red-200 bg-red-50 text-red-800"
+    : status?.kind === "warning" ? "border-amber-200 bg-amber-50 text-amber-800"
+    : status?.kind === "info" ? "border-blue-200 bg-blue-50 text-blue-800" : "border-red-200 bg-red-50 text-red-800"
 
   if (problem.locked) return <main className="min-h-screen bg-[#FAF7F2] text-[#1A1A1A]">
     <header className="flex h-14 items-center justify-between border-b border-[#E8E2D9] bg-white px-5">

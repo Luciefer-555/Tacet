@@ -49,6 +49,7 @@ import { SubmissionReview, type ReviewAttempt } from "@/components/submission-re
 import { EditChallengePanel } from "@/components/edit-challenge-panel"
 import { ReferenceVerifier, type VerifyCaseResult } from "@/components/reference-verifier"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
+import { retryGuidance } from "@/lib/retryGuidance"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
 
@@ -193,7 +194,7 @@ function StudentView() {
   const [submitMode, setSubmitMode] = useState<"text" | "file">("text")
   const [submitting, setSubmitting] = useState(false)
   const [running, setRunning] = useState(false)
-  const [submitStatus, setSubmitStatus] = useState<{ kind: "success" | "error" | "warning"; message: string } | null>(null)
+  const [submitStatus, setSubmitStatus] = useState<{ kind: "success" | "error" | "warning" | "info"; message: string } | null>(null)
   const [codingResult, setCodingResult] = useState<{ testResults: TestResult[]; passedCases: number; totalCases: number; correctnessGatePassed: boolean } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -319,7 +320,10 @@ function StudentView() {
           }),
         })
         const json = await res.json().catch(() => ({}))
-        if (!res.ok) {
+        const queryWait = retryGuidance({ status: res.status, code: json.code, error: json.error })
+        if (queryWait) {
+          setSubmitStatus({ kind: "info", message: queryWait.message })
+        } else if (!res.ok) {
           setSubmitStatus({ kind: "error", message: json.error ?? "Query submission failed." })
         } else {
           setSubmitStatus({
@@ -381,6 +385,14 @@ function StudentView() {
       }
 
       const json = await res.json().catch(() => ({}))
+
+      // A rate limit or a full queue is not a failure: the work is safe and the
+      // only useful instruction is to wait. Our sentence, never the server's.
+      const submitWait = retryGuidance({ status: res.status, code: json.code, error: json.error })
+      if (submitWait) {
+        setSubmitStatus({ kind: "info", message: submitWait.message })
+        return
+      }
 
       if (res.status === 409) {
         setSubmitStatus({ kind: "warning", message: "You've already submitted to this problem." })
@@ -456,6 +468,11 @@ function StudentView() {
       })
 
       const json = await res.json().catch(() => ({}))
+      const runWait = retryGuidance({ status: res.status, code: json.code, error: json.error })
+      if (runWait) {
+        setSubmitStatus({ kind: "info", message: runWait.message })
+        return
+      }
       if (!res.ok || !json.success) {
         throw new Error(json.error ?? "Run failed.")
       }

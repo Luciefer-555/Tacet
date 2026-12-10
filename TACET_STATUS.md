@@ -437,6 +437,61 @@ them.
    missing 2 submission(s) of 6". No reviewer has used it yet, so there is no
    human measurement to report, only a working instrument.
 
+25. [x] **Ranking queue load test and the student's view of back-pressure (step 6) — Done.** *Files: `lib/rankingLoad.ts`, `lib/retryGuidance.ts`, `scripts/ranking-load-test.mjs`, `scripts/ranking-load.test.mjs`, `components/pages/problem-statements.tsx`, `components/db-challenge-view.tsx`, `models/submission.ts`, `models/dbSubmission.ts`.*
+
+   **Measured, 2026-12-10.** 50 submissions through the real queue
+   (`lib/rankingJobs.ts`, `lib/rankingQueue.ts`, the real Mongoose models) on a
+   throwaway `mongod`, against a fake ranking service that paces its model calls
+   at 40 a minute exactly as `ranking-service/nim_transport.py` does:
+
+   | | |
+   |---|---|
+   | seeded | 50 |
+   | eligible | 41 (9 had no passing test, so they are never ranked, by policy) |
+   | drained in | **120s** |
+   | model calls | 82 in 3 waves; the limit forced 2 waits |
+   | final statuses | `ranked=41`, nothing queued, ranking, unranked or failed |
+   | lost | **0** |
+
+   82 calls at 40 a minute cannot finish inside two minutes of waiting, and the
+   drain took 120s, so the limit really was applied rather than bypassed. The
+   script exits 1 if a submission is lost or the batch does not drain, so it is
+   a check and not just a report. It starts its own `mongod` and its own fake
+   service on an ephemeral port, touches no deployed system, and needs no
+   configuration.
+
+   **Students never see a raw error for back-pressure.** `lib/retryGuidance.ts`
+   owns the sentences and the server never chooses them, because a response body
+   can carry a stack trace, a hostname or a line number. A 429, a busy code
+   runner (`EXECUTION_BUSY`), a full ranking queue (`RANKING_QUEUE_FULL`) and a
+   bare 503 all become one `wait` kind, shown in the blue informational banner
+   rather than the red error one, and the queue-full sentence says the work is
+   saved — a student who thinks their work was lost will submit it again. Wired
+   into all four student paths: code submit, code run, database query submit in
+   `problem-statements.tsx`, and the shared challenge view.
+
+   Tests, seen red first: 17 unit cases — the pacing arithmetic (inside the
+   limit nothing waits, past it the calls are paced into waves rather than
+   refused, a limit of zero is refused instead of dividing by zero), the
+   accounting (a submission in no state at all is reported as lost, a finished
+   drain is complete only when nothing is still queued, more rows than expected
+   is a fault too), and the student messages (every one is a plain sentence with
+   no status code or the word "error" in it, the server's own text can never
+   become the sentence shown, and anything that is not a wait returns null so
+   the normal error path still runs).
+
+   **Found on the way:** `models/submission.ts` and `models/dbSubmission.ts`
+   imported `models` as a named export from `mongoose`, which the bundler
+   resolves and plain Node ESM does not, so no script could load either model
+   (`SyntaxError: The requested module 'mongoose' does not provide an export
+   named 'models'`). Both now use `mongoose.models`, as the other seventeen
+   models already did.
+
+   **Not verified:** the drain ran against a fake ranking service. The pacing,
+   the retries and the accounting are real; the model is not. The run also logs
+   a Neo4j `ECONNREFUSED` because the graph sync is in the queue's module graph
+   and no Neo4j is running — it is caught and does not affect the result.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.
