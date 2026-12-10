@@ -3085,6 +3085,104 @@ async function run() {
       assert.equal(selfApprove.status, 403);
     });
 
+    await probe('pilot metrics is admin-only for every role', async () => {
+      const anonymous = await fetch(`${apiOrigin}/api/admin/pilot-metrics`);
+      assert.equal(anonymous.status, 401, `unauthenticated request received HTTP ${anonymous.status}`);
+
+      for (const [role, cookie] of [
+        ['student', student.cookie],
+        ['mentor', mentorCookie],
+        ['hiring manager', hmOne.cookie],
+      ]) {
+        const response = await fetch(`${apiOrigin}/api/admin/pilot-metrics`, { headers: { Cookie: cookie } });
+        assert.equal(response.status, 403, `${role} received HTTP ${response.status}`);
+      }
+
+      const adminResponse = await fetch(`${apiOrigin}/api/admin/pilot-metrics`, { headers: { Cookie: adminCookie } });
+      assert.equal(adminResponse.status, 200, `admin received HTTP ${adminResponse.status}`);
+    });
+
+    await probe('pilot metrics returns counts and no identity, with a seeded student to prove it', async () => {
+      // A student, a company challenge and a submission, all with values that
+      // would be unmistakable if any of them reached the payload.
+      const needleStudentId = new mongoose.Types.ObjectId();
+      const needleEmail = `pilot-needle-${runId}@student.example.edu`;
+      const needleName = 'Pilot Needle Studentname';
+      const needleCompanyId = `COMP_PILOTNEEDLE_${runId}`;
+      const needleCode = 'print("pilot-needle-source-code")';
+
+      await seedConnection.db.collection('users').insertOne({
+        _id: needleStudentId,
+        username: needleName,
+        profileId: `tacet@PILOTNEEDLE${runId}`,
+        email: needleEmail,
+        phone: randomPhone(11),
+        skills: [],
+        role: 'student',
+        collegeId: 'COLLEGE_TEST',
+        collegeName: 'Test College',
+        joinedAt: new Date(),
+        emailVerified: true,
+        loggedOutAt: null,
+      });
+
+      const needleProblemId = await insertCodingChallenge({
+        postedBy: new mongoose.Types.ObjectId().toString(), postedByRole: 'hiring_manager', companyId: needleCompanyId,
+      });
+
+      await seedConnection.db.collection('problemunlocks').insertOne({
+        userId: needleStudentId, problemId: new mongoose.Types.ObjectId(needleProblemId), unlockedAt: new Date(),
+      });
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(needleProblemId),
+        studentId: needleStudentId,
+        content: needleCode,
+        code: needleCode,
+        language: 'python',
+        correctnessScore: 1,
+        correctnessTier: 4,
+        aiScore: 91,
+        aiRationale: 'pilot-needle-rationale',
+        status: 'scored',
+        rankingStatus: 'ranked',
+        submittedAt: new Date(),
+      });
+
+      const response = await fetch(`${apiOrigin}/api/admin/pilot-metrics`, { headers: { Cookie: adminCookie } });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      const serialized = JSON.stringify(body);
+
+      for (const needle of [needleEmail, needleName, needleCompanyId, needleCode, 'pilot-needle-rationale', needleStudentId.toString(), needleProblemId.toString()]) {
+        assert.ok(!serialized.includes(needle), `the pilot metrics payload contained ${needle}`);
+      }
+      // Any 24-character hex run would be an ObjectId that escaped.
+      assert.ok(!/[0-9a-f]{24}/.test(serialized), 'the payload contains something shaped like an ObjectId');
+
+      const { metrics } = body;
+      // Every string in the payload is a tier label; everything else is a number.
+      for (const label of [...serialized.matchAll(/"label":"([^"]*)"/g)].map((match) => match[1])) {
+        assert.match(label, /^Passes /, `unexpected label ${label}`);
+      }
+      const otherStrings = [...serialized.matchAll(/:"([^"]*)"/g)]
+        .map((match) => match[1])
+        .filter((value) => !/^Passes /.test(value));
+      assert.deepEqual(otherStrings, [], `the payload carries strings other than tier labels: ${otherStrings.join(', ')}`);
+
+      assert.ok(metrics.challengesStarted >= 1, 'the seeded unlock was not counted as a start');
+      assert.ok(metrics.challengesSubmitted >= 1, 'the seeded submission was not counted');
+      assert.equal(metrics.tierDistribution.length, 5);
+      const tiered = metrics.tierDistribution.reduce((sum, row) => sum + row.count, 0);
+      assert.equal(tiered + metrics.untieredSubmissions, metrics.challengesSubmitted,
+        'the tier buckets plus the untiered count must account for every submission');
+      assert.ok(metrics.tierDistribution.find((row) => row.tier === 4).count >= 1);
+      for (const value of [metrics.submissionRatePercent, metrics.ranking.medianSeconds, metrics.ranking.p90Seconds, metrics.ranking.slowestSeconds, metrics.companies.repeatCompanies]) {
+        assert.ok(Number.isFinite(value) && value >= 0, `expected a non-negative number, got ${value}`);
+      }
+      // One company, one challenge: counted as a company, not as repeat use.
+      assert.ok(metrics.companies.companiesWithChallenges >= 1);
+    });
+
     await probe('pending mentor can log out', async () => {
       const logout = await jsonRequest('/api/user/logout', {}, { cookie: rejectedMentor.cookie });
       assert.equal(logout.status, 200);

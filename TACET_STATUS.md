@@ -360,6 +360,47 @@ that is supposed to fire and an interpreter version that the container already
 pins; both are now documented where someone setting up the demo host will read
 them.
 
+## Phase A, after the freeze
+
+23. [x] **Pilot instrumentation (step 4) — Done.** *Files: `lib/pilotMetrics.ts`, `lib/pilotMetricsStore.ts`, `app/api/admin/pilot-metrics/route.ts`, `scripts/pilot-metrics.test.mjs`, `scripts/test-api.mjs`.*
+
+   `GET /api/admin/pilot-metrics`, admin only, counts only: challenges started
+   against submitted with the drop-off as a percentage, the full five-tier
+   distribution plus an untiered bucket, ranking queue wait (median, p90,
+   slowest, unfinished) and failures (failed jobs, failed submissions, still
+   queued), and repeat company use as a count of companies.
+
+   The privacy property is structural rather than remembered. `lib/pilotMetrics.ts`
+   is a pure function over counts that never sees a row; `lib/pilotMetricsStore.ts`
+   only aggregates and counts, so nothing identifying is loaded; the route holds
+   the authorization and nothing else. Company ids go into the shaper and only
+   totals come out.
+
+   Tests, seen red first: 11 unit cases (empty pilot is zeros not nulls, the
+   rate never divides by zero, every tier present even when nobody reached it,
+   rows with no tier counted as untiered rather than dropped, an unfinished job
+   is not counted as a fast one, a company with one challenge is zero repeat
+   use, and no string other than a tier label survives serialization) and two
+   API probes: the authorization matrix (401 unauthenticated, 403 for student,
+   mentor and hiring manager, 200 for admin) and a seeded student with a
+   recognizable name, email, company id and source code, asserting none of them
+   and nothing shaped like an ObjectId appears in the response, and that the
+   tier buckets plus the untiered count account for every submission.
+   Mutation-checked: returning the company ids alongside the metrics makes the
+   privacy probe fail.
+
+   Codex had left `scripts/pilot-instrumentation.test.mjs`, which asserted
+   regular expressions against the route's own source text — including a
+   meaningless `countsOnly` marker it required the route to contain. Source
+   greps cannot tell whether a payload leaks, so it was replaced by the unit
+   tests over the shaper and the runtime probe over the serialized response. Its
+   one sound idea, the authorization matrix, is kept as an API probe.
+
+   **Decision:** the counts cover coding submissions. SQL and MongoDB problems
+   grade through `models/dbSubmission.ts` with no correctness tier, so folding
+   them in would leave the tier buckets adding up to less than the total, which
+   reads as missing data rather than as a second pipeline.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.
