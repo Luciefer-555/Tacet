@@ -1605,6 +1605,43 @@ async function run() {
       });
     });
 
+    await probe('registration admits adults only, and keeps no date of birth', async () => {
+      const minor = await jsonRequest('/api/user/register', {
+        username: 'Under Age', email: `minor-${runId}@student.example.edu`, phone: randomPhone(17),
+        password: 'test-password-123', role: 'student', collegeId: 'COLLEGE_TEST', collegeName: 'Test College',
+        dateOfBirth: new Date(Date.now() - 1000 * 60 * 60 * 24 * 365 * 15).toISOString().slice(0, 10),
+      });
+      assert.equal(minor.status, 403);
+      const minorBody = await minor.json();
+      assert.equal(minorBody.code, 'AGE_REQUIREMENT_NOT_MET');
+      assert.match(minorBody.error, /18/);
+      // The refusal leaves no record of who was refused.
+      const leftBehind = await seedConnection.db.collection('users').findOne({ email: `minor-${runId}@student.example.edu` });
+      assert.equal(leftBehind, null, 'a refused registration created an account anyway');
+
+      // A missing date of birth is a 400, not a registration.
+      const missing = await jsonRequest('/api/user/register', {
+        username: 'No Dob', email: `nodob-${runId}@student.example.edu`, phone: randomPhone(18),
+        password: 'test-password-123', role: 'student', collegeId: 'COLLEGE_TEST', collegeName: 'Test College',
+      });
+      assert.equal(missing.status, 400);
+
+      // An adult registers, and the date they gave is nowhere in their record.
+      const adultEmail = `adult-${runId}@student.example.edu`;
+      const adult = await jsonRequest('/api/user/register', {
+        username: 'Old Enough', email: adultEmail, phone: randomPhone(19),
+        password: 'test-password-123', role: 'student', collegeId: 'COLLEGE_TEST', collegeName: 'Test College',
+        dateOfBirth: '1999-03-14',
+      });
+      assert.equal(adult.status, 200);
+      const stored = await seedConnection.db.collection('users').findOne({ email: adultEmail });
+      assert.ok(stored.adultVerifiedAt instanceof Date, 'the result of the check was not recorded');
+      assert.ok(!JSON.stringify(stored).includes('1999-03-14'), 'the date of birth was stored');
+      for (const field of ['dateOfBirth', 'dob', 'birthDate', 'birthday']) {
+        assert.equal(stored[field], undefined, `${field} was written to the user record`);
+      }
+    });
+
     await probe('a student deletes their own account, with their password, and the data goes', async () => {
       const doomedEmail = `doomed-${runId}@student.example.edu`;
       const doomed = await registerAndLogin({ role: 'student', email: doomedEmail, phone: randomPhone(20) });

@@ -167,6 +167,7 @@ test.describe('mentor journeys', () => {
       await action(page, 'signup-name-filled', () => page.locator('#fullName').fill(`Mentor Journey ${suffix}`));
       await action(page, 'signup-email-filled', () => page.locator('#email').fill(mentorEmail));
       await action(page, 'signup-phone-filled', () => page.locator('#phone').fill(`+1 555 222-${Math.floor(1000 + Math.random() * 9000)}`));
+      await action(page, 'signup-dob-filled', () => page.locator('#dateOfBirth').fill('2000-01-01'));
       await action(page, 'signup-password-filled', () => page.locator('#password').fill(e2ePassword));
       await action(page, 'signup-confirm-password-filled', () => page.locator('#confirmPassword').fill(e2ePassword));
       await action(page, 'signup-college-id-filled', () => page.locator('#collegeId').fill('E2E_TEST_COLLEGE'));

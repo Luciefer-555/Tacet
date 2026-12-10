@@ -45,6 +45,7 @@ test.describe('student journeys', () => {
     await page.locator('#fullName').fill(`Student Journey ${suffix}`);
     await page.locator('#email').fill(`student-journey-${suffix}@university.edu`);
     await page.locator('#phone').fill(`+1 555 123-${Math.floor(1000 + Math.random() * 9000)}`);
+    await page.locator('#dateOfBirth').fill('2000-01-01');
     await page.locator('#password').fill(password);
     await page.locator('#confirmPassword').fill(password);
     await page.locator('#collegeName').fill('E2E Test College');

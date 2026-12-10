@@ -11,6 +11,7 @@ import { createSession, createVerificationToken, setSessionCookie } from '@/lib/
 import { getAppBaseUrl, sendVerificationEmail } from '@/lib/email';
 import { allowRegistrationAttempt } from '@/lib/recoveryRateLimit';
 import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
+import { adultVerification, ageGateRefusal } from '@/lib/ageGate';
 import { generateProfileId } from '@/lib/registrationHelpers.mjs';
 
 export const runtime = 'nodejs';
@@ -43,6 +44,17 @@ export async function POST(request: Request) {
     }
 
     const { username, collegeId, collegeName, email, phone, skills, role, password } = parseResult.data;
+
+    // The pilot admits adults only, and the check happens before anything is
+    // written: a refused registration leaves no record of the person who was
+    // refused. The date of birth is read here and never stored.
+    const ageRefusal = ageGateRefusal(parseResult.data.dateOfBirth);
+    if (ageRefusal) {
+      return NextResponse.json(
+        { success: false, error: ageRefusal.message, code: ageRefusal.code },
+        { status: ageRefusal.status }
+      );
+    }
 
     const normalizedEmail = email.toLowerCase();
     // Reserve system identity: no one may register as the system owner
@@ -96,6 +108,7 @@ export async function POST(request: Request) {
       ...(companyId ? { companyId } : {}),
       email: normalizedEmail,
       phone,
+      ...adultVerification(),
       skills,
       role,
       emailVerified: false,

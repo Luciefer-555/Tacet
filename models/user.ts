@@ -26,6 +26,11 @@ export interface UserDocument extends Document {
   approvedAt?: Date;
   emailVerificationTokenIssuedAt?: Date | null;
   loggedOutAt?: Date | null;
+  /**
+   * When this account's holder confirmed they are over the minimum age. The
+   * date of birth that answered the question is not kept: see lib/ageGate.
+   */
+  adultVerifiedAt?: Date | null;
   portfolio?: {
     enabled: boolean;
     headline: string;
@@ -111,6 +116,10 @@ const UserSchema = new Schema<UserDocument>(
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: { type: Date },
     emailVerificationTokenIssuedAt: {
+      type: Date,
+      default: null,
+    },
+    adultVerifiedAt: {
       type: Date,
       default: null,
     },
