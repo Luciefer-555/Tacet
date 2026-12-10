@@ -22,7 +22,6 @@ Run these checks against a disposable deployment and disposable accounts before 
 
 - [ ] Verify submission visibility defaults and company access before treating submissions as public proof of work.
 - [ ] Confirm no company email or notification is sent on submit.
-- [ ] Confirm Notes is not visible in student navigation.
 - [ ] Review every GitHub Actions security alert and resolve or explicitly accept it before release.
 - [ ] Confirm GitHub dependency alerts and secret scanning are enabled in repository settings; these controls cannot be enabled by a local code change alone.
 

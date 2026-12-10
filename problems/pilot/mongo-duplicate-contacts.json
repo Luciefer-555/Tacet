@@ -1,0 +1,15 @@
+{
+  "difficulty": "Easy",
+  "problemFormat": "database",
+  "sourceCompany": "TACET",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z",
+  "title": "Find the contacts imported twice",
+  "statement": "A contact import ran twice and the addresses do not match exactly: some arrived\nwith different capitalisation, some with spaces around them.\n\nEach document is one contact: `{ name, email }`.\n\nTreat two addresses as the same when they match after trimming the surrounding\nwhitespace and lowercasing. Return one document per address that appears more\nthan once, with `_id` holding the cleaned address and `count` holding how many\ntimes it appears, sorted by `_id` ascending.\n\nAnswer with a JSON aggregation pipeline.\n",
+  "dbType": "mongodb",
+  "schemaDefinition": "[\n  {\n    \"name\": \"Ana\",\n    \"email\": \"Ana@Example.com\"\n  },\n  {\n    \"name\": \"Ana R\",\n    \"email\": \"  ana@example.com  \"\n  },\n  {\n    \"name\": \"Ben\",\n    \"email\": \"ben@example.com\"\n  },\n  {\n    \"name\": \"Ben K\",\n    \"email\": \"BEN@example.com\"\n  },\n  {\n    \"name\": \"Cleo\",\n    \"email\": \"cleo@example.com\"\n  },\n  {\n    \"name\": \"Dev\",\n    \"email\": \"dev@example.com\"\n  }\n]",
+  "referenceQuery": "[\n  {\n    \"$project\": {\n      \"email\": {\n        \"$toLower\": {\n          \"$trim\": {\n            \"input\": \"$email\"\n          }\n        }\n      }\n    }\n  },\n  {\n    \"$group\": {\n      \"_id\": \"$email\",\n      \"count\": {\n        \"$sum\": 1\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"count\": {\n        \"$gt\": 1\n      }\n    }\n  },\n  {\n    \"$sort\": {\n      \"_id\": 1\n    }\n  }\n]",
+  "resultComparisonMode": "ordered",
+  "expectedRowCount": 2,
+  "sourceUrl": "https://syncin.vercel.app/problems/open/mongo-duplicate-contacts"
+}

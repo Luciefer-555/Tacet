@@ -69,20 +69,6 @@ export async function allowRecoveryAttempt(email: string, request: Request, kind
   return accountAllowed && ipAllowed;
 }
 
-export async function allowNotesTranscription(userId: string, request: Request): Promise<boolean> {
-  if (shouldBypassRateLimits('notes-transcription')) return true;
-
-  const windowMs = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000);
-  const userLimit = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_USER_MAX', 10);
-  const ipLimit = configuredLimit('NOTES_TRANSCRIPTION_RATE_LIMIT_IP_MAX', 60);
-  const ip = requestIp(request);
-  const [userAllowed, ipAllowed] = await Promise.all([
-    consume(`notes-transcription:user:${digest(userId)}`, userLimit, windowMs, windowMs),
-    consume(`notes-transcription:ip:${digest(ip)}`, ipLimit, windowMs, windowMs),
-  ]);
-  return userAllowed && ipAllowed;
-}
-
 /**
  * Login limits (LOGIN_*). Only failed logins count toward the per-account+IP
  * limit, so a lab of students signing in from one college NAT is never blocked
@@ -162,6 +148,54 @@ export async function allowRunAttempt(userId: string, request: Request): Promise
   const [userAllowed, ipAllowed] = await Promise.all([
     consume(`run:user:${digest(userId)}`, userMax, windowMs, windowMs),
     consume(`run:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
+/**
+ * Authoring limits (AUTHORING_RATE_LIMIT_*). A mentor verifying a reference
+ * solution or a reference query runs real code in the sandbox, so it needs a
+ * ceiling; but publishing six challenges in a sitting is normal work, so the
+ * budget is larger and the window longer than a student's Run.
+ */
+export function authoringRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    windowMs: positive(env, 'AUTHORING_RATE_LIMIT_WINDOW_MS', 5 * 60 * 1000),
+    userMax: positive(env, 'AUTHORING_RATE_LIMIT_USER_MAX', 40),
+    ipMax: positive(env, 'AUTHORING_RATE_LIMIT_IP_MAX', 400),
+  };
+}
+
+/** For a mentor's or hiring manager's own executions while writing a challenge. */
+export async function allowAuthoringAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('authoring')) return true;
+  const { windowMs, userMax, ipMax } = authoringRateLimitConfig(process.env);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`authoring:user:${digest(userId)}`, userMax, windowMs, windowMs),
+    consume(`authoring:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+  ]);
+  return userAllowed && ipAllowed;
+}
+
+/**
+ * Assistant limits (ASSISTANT_RATE_LIMIT_*). Every question to the assistant is
+ * a paid call to an outside service, so a student gets a modest budget per
+ * minute; the per-round cap in lib/aiRound.ts is the separate, absolute one.
+ */
+export function assistantRateLimitConfig(env: Record<string, string | undefined>) {
+  return {
+    windowMs: positive(env, 'ASSISTANT_RATE_LIMIT_WINDOW_MS', 60 * 1000),
+    userMax: positive(env, 'ASSISTANT_RATE_LIMIT_USER_MAX', 4),
+    ipMax: positive(env, 'ASSISTANT_RATE_LIMIT_IP_MAX', 60),
+  };
+}
+
+export async function allowAssistantAttempt(userId: string, request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('assistant')) return true;
+  const { windowMs, userMax, ipMax } = assistantRateLimitConfig(process.env);
+  const [userAllowed, ipAllowed] = await Promise.all([
+    consume(`assistant:user:${digest(userId)}`, userMax, windowMs, windowMs),
+    consume(`assistant:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
   ]);
   return userAllowed && ipAllowed;
 }

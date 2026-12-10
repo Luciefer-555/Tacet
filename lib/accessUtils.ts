@@ -5,17 +5,8 @@
  * These are separated from lib/access.ts (pure functions) to keep the pure/impure boundary.
  */
 
-import { Types } from 'mongoose';
-import ClassMembership from '@/models/classMembership';
 import ProblemUnlock from '@/models/problemUnlock';
-
-/**
- * Check if a student is an approved member of a class.
- */
-export async function checkClassMembership(classId: Types.ObjectId | string, studentId: string): Promise<boolean> {
-  const membership = await ClassMembership.exists({ classId, studentId, status: 'approved' });
-  return Boolean(membership);
-}
+import { Types } from 'mongoose';
 
 /**
  * Check if a student has a valid share code unlock for a problem.

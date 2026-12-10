@@ -54,6 +54,16 @@ test('student view strips hidden-case details from best result and every attempt
   assert.equal(safe.testResults[0].expectedOutput, 'b');
 });
 
+test('a student is told their ranking is running, but not how we schedule it', () => {
+  const safe = studentSafeSubmission({
+    _id: '1', code: 'c', testResults: [],
+    rankingStatus: 'queued', rankingAttempts: 3, rankingRetryAt: new Date('2026-12-09T12:00:00.000Z'),
+  });
+  assert.equal(safe.rankingStatus, 'queued', 'the student sees that ranking is still in progress');
+  assert.equal(safe.rankingAttempts, undefined, 'how many times we retried is ours');
+  assert.equal(safe.rankingRetryAt, undefined, 'and so is when we next will');
+});
+
 test('ranked list numbers only rankable submissions in server order', () => {
   const coding = assignRanks([
     { id: 'a', correctnessScore: 1, status: 'scored' },
@@ -77,4 +87,13 @@ test('ranks continue across pages and page parameters are validated', async () =
   for (const heavy of ['code', 'testResults', 'attempts', 'content']) {
     assert.ok(!REVIEW_ROW_FIELDS.split(' ').includes(heavy), `${heavy} must load on demand`);
   }
+});
+
+test('best attempt after re-grading: highest pass rate, earliest on ties', async () => {
+  const { bestAttemptOf } = await import('../lib/submissionAttempts.ts');
+  const at = (attemptNo, passRate, minute) => ({ attemptNo, passRate, createdAt: new Date(Date.UTC(2026, 10, 30, 10, minute)) });
+  assert.equal(bestAttemptOf([at(1, 0.5, 0), at(2, 1, 5), at(3, 1, 9)]).attemptNo, 2);
+  assert.equal(bestAttemptOf([at(1, 0.5, 0), at(2, 0.5, 5)]).attemptNo, 1);
+  assert.equal(bestAttemptOf([at(1, 0, 0)]).attemptNo, 1);
+  assert.equal(bestAttemptOf([]), null);
 });

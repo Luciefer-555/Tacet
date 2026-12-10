@@ -6,7 +6,7 @@ async function run() {
     headless: true,
     channel: 'chrome',
     args: ['--enable-webgl', '--ignore-gpu-blocklist']
-  }).catch(e => chromium.launch({ headless: true }));
+  }).catch(() => chromium.launch({ headless: true }));
 
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   

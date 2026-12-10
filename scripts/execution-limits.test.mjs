@@ -27,6 +27,30 @@ test('Run has its own limiter, separate from Submit', () => {
   assert.deepEqual(runRateLimitConfig({ RUN_RATE_LIMIT_USER_MAX: '5', RUN_RATE_LIMIT_IP_MAX: '50', RUN_RATE_LIMIT_WINDOW_MS: '30000' }), { windowMs: 30_000, userMax: 5, ipMax: 50 });
 });
 
+test('authoring has its own budget, larger than a student Run and separate from it', async () => {
+  const { authoringRateLimitConfig } = await import('../lib/recoveryRateLimit.ts');
+  assert.ok(RATE_LIMITER_NAMES.includes('authoring'));
+
+  // Enforcing one must never enforce the other: a test that pins down a student's
+  // Run budget should not start failing mentor authoring.
+  assert.equal(isRateLimiterEnforced('authoring', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'run' }), false);
+  assert.equal(isRateLimiterEnforced('run', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'authoring' }), false);
+  assert.equal(isRateLimiterEnforced('authoring', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'authoring' }), true);
+
+  const authoring = authoringRateLimitConfig({});
+  assert.deepEqual(authoring, { windowMs: 300_000, userMax: 40, ipMax: 400 });
+  // Publishing several challenges in a sitting is ordinary work, so the authoring
+  // budget has to be the more generous of the two.
+  assert.ok(authoring.userMax > runRateLimitConfig({}).userMax);
+  assert.deepEqual(
+    authoringRateLimitConfig({ AUTHORING_RATE_LIMIT_USER_MAX: '7', AUTHORING_RATE_LIMIT_IP_MAX: '70', AUTHORING_RATE_LIMIT_WINDOW_MS: '1000' }),
+    { windowMs: 1000, userMax: 7, ipMax: 70 },
+  );
+  // A nonsense value falls back to the default rather than removing the limit.
+  assert.deepEqual(authoringRateLimitConfig({ AUTHORING_RATE_LIMIT_USER_MAX: '0' }).userMax, 40);
+  assert.deepEqual(authoringRateLimitConfig({ AUTHORING_RATE_LIMIT_USER_MAX: 'lots' }).userMax, 40);
+});
+
 test('login limits: 10 failures per account+IP and 500 attempts per IP per 15 minutes, configurable', async () => {
   const { loginRateLimitConfig } = await import('../lib/recoveryRateLimit.ts');
   assert.deepEqual(loginRateLimitConfig({}), { failureMax: 10, failureWindowMs: 900_000, ipMax: 500, ipWindowMs: 900_000 });

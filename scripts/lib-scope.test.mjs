@@ -4,7 +4,6 @@ import { Types } from 'mongoose';
 import { problemsVisibleTo, dbProblemsVisibleTo, submissionsVisibleTo, dbSubmissionsVisibleTo } from '../lib/scope.ts';
 
 const VALID_OID = '507f1f77bcf86cd799439011';
-const VALID_OID_2 = '507f1f77bcf86cd799439012';
 
 const mockUser = (overrides = {}) => ({
   userId: new Types.ObjectId(VALID_OID),
@@ -35,15 +34,15 @@ test('problemsVisibleTo - hiring manager without company sees none', () => {
   assert.equal(result.reason, 'hm_no_company');
 });
 
-test('problemsVisibleTo - mentor with college sees own class assignments', () => {
+test('problemsVisibleTo - mentor with college sees only own challenges', () => {
   const user = mockUser({ role: 'mentor', collegeId: '507f1f77bcf86cd799439013' });
   const result = problemsVisibleTo(user);
   // Check structure - collegeId and postedBy should be ObjectIds
-  assert.equal(result.filter.problemType, 'class_assignment');
+  assert.equal(result.filter.problemType, 'mentor_challenge');
   assert.ok(result.filter.collegeId instanceof Types.ObjectId);
   assert.ok(result.filter.postedBy instanceof Types.ObjectId);
   assert.equal(result.filter.postedByRole, 'mentor');
-  assert.equal(result.reason, 'mentor_own_class_assignments');
+  assert.equal(result.reason, 'mentor_own_challenges');
 });
 
 test('problemsVisibleTo - mentor without college sees none', () => {
@@ -111,9 +110,10 @@ test('dbProblemsVisibleTo - student sees restricted db problems only with non-em
   const result = dbProblemsVisibleTo(user);
   const scopes = result.filter.$or;
   assert.ok(scopes.length > 0);
-  const scope = scopes[0];
-  // Should have $and with collegeIds condition requiring non-empty match
-  assert.ok('$and' in scope);
+  // A verified student is also offered open practice problems (item 9b), so pick
+  // the restricted scope by shape rather than by position.
+  const scope = scopes.find((candidate) => '$and' in candidate);
+  assert.ok(scope, 'the restricted scope should remain');
   const andConditions = scope.$and;
   const collegeIdsCondition = andConditions.find(c => 'collegeIds' in c);
   assert.ok(collegeIdsCondition);

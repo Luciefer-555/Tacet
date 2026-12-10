@@ -5,7 +5,6 @@ import Navbar from "@/components/navbar"
 import EmailVerificationBanner from "@/components/email-verification-banner"
 import HomePage from "@/components/home-page"
 import ProblemStatements from "@/components/pages/problem-statements"
-import ClassesPage from "@/components/pages/classes"
 import Profile from "@/components/pages/profile"
 import AboutTacet from "@/components/pages/about-tacet"
 import WrappedDashboard from "@/components/pages/wrapped-dashboard"
@@ -50,8 +49,6 @@ export default function Page() {
         return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
       case "problem-statements":
         return <ProblemStatements />
-      case "classes":
-        return user?.role === "student" ? <ClassesPage /> : <WrappedDashboard />
       case "profile":
         return <Profile />
       case "about":

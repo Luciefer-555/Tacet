@@ -1,0 +1,57 @@
+{
+  "title": "A hint that does not give the answer away",
+  "statement": "A mentor writes hints for a problem. A hint that names the identifier the solution\nturns on is not a hint, it is the answer in a smaller font.\n\nInput\n\n- Line 1: a whole number `n`.\n- The next `n` lines are the reserved identifiers from the reference solution, one\n  per line. They are distinct when compared case-insensitively.\n- Every remaining line is one hint.\n\nAn identifier character is an ASCII letter (`a`-`z`, `A`-`Z`), an ASCII digit\n(`0`-`9`), or an underscore. Nothing else is: not an accented letter, not a hyphen.\n\nA hint leaks when it contains a reserved identifier as a whole word, compared\ncase-insensitively. A whole word is bounded at both ends by a character that is not\nan identifier character, or by the start or end of the line. So `cost,` and `(cost)`\nboth contain the whole word `cost`, while `total_cost` and `cost2` do not.\n\nFor each hint, in order, print one line: `ok`, or `leaks <identifier>` naming the\nreserved identifier as it was given on its own line. When more than one identifier\nleaks, name the one whose match starts earliest in the hint; two matches cannot start\nat the same position, because a whole-word match fixes both of its ends and the\nreserved identifiers are distinct.\n\nA single trailing newline at the end of the input does not create a hint. An empty\nline in the middle of the hints is a hint, and it leaks nothing, so it prints `ok`.\n\nPrint nothing when there are no hints.\n",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "2\ntotal_cost\ncache\nThink about what the cost of each item is.\nThe cache is warm after the first call.\n",
+      "expectedOutput": "ok\nleaks cache",
+      "hidden": false
+    },
+    {
+      "input": "1\ncost\n(cost), and cost again, both count\n",
+      "expectedOutput": "leaks cost",
+      "hidden": false
+    },
+    {
+      "input": "1\ncost\ntotal_cost is the sum and cost2 is not\n",
+      "expectedOutput": "ok",
+      "hidden": true
+    },
+    {
+      "input": "1\ncache\nThe CACHE is cold on the first request\n",
+      "expectedOutput": "leaks cache",
+      "hidden": true
+    },
+    {
+      "input": "1\ncache\nonly one hint line\n",
+      "expectedOutput": "ok",
+      "hidden": true
+    },
+    {
+      "input": "1\ncache\nfirst\n\nthe cache again\n",
+      "expectedOutput": "ok\nok\nleaks cache",
+      "hidden": true
+    },
+    {
+      "input": "2\nalpha\nbeta\n",
+      "expectedOutput": "",
+      "hidden": true
+    },
+    {
+      "input": "2\nwindow\nbucket\nthe bucket fills before the window closes\n",
+      "expectedOutput": "leaks bucket",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import sys\n\n\ndef main():\n    data = sys.stdin.read()\n    # Write your solution here\n\n\nmain()\n"
+  },
+  "referenceSolution": "import sys\n\nIDENTIFIER = set(\"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_\")\n\n\ndef whole_word_at(haystack, needle, start):\n    before = haystack[start - 1] if start > 0 else \"\"\n    after_index = start + len(needle)\n    after = haystack[after_index] if after_index < len(haystack) else \"\"\n    return before not in IDENTIFIER and after not in IDENTIFIER\n\n\ndef earliest_leak(hint, reserved):\n    lowered = hint.lower()\n    best = None\n    for original, needle in reserved:\n        start = lowered.find(needle)\n        while start != -1:\n            if whole_word_at(lowered, needle, start):\n                if best is None or start < best[0]:\n                    best = (start, original)\n                break\n            start = lowered.find(needle, start + 1)\n    return None if best is None else best[1]\n\n\ndef main():\n    data = sys.stdin.read()\n    lines = data.split(\"\\n\")\n    # A single trailing newline ends the last hint; it does not add an empty one.\n    if lines and lines[-1] == \"\":\n        lines.pop()\n    if not lines:\n        return\n\n    count = int(lines[0].strip())\n    reserved = [(line.strip(), line.strip().lower()) for line in lines[1:1 + count]]\n    hints = lines[1 + count:]\n\n    for hint in hints:\n        leak = earliest_leak(hint, reserved)\n        print(\"ok\" if leak is None else f\"leaks {leak}\")\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/tacet-hint-leak-check",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-10T00:00:00Z"
+}

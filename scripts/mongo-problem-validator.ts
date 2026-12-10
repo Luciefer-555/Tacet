@@ -39,7 +39,7 @@ async function main() {
   }
 
   // Apply the $jsonSchema validator via collMod
-  const result = await db.command({
+  await db.command({
     collMod: 'problems',
     validator: {
       $jsonSchema: {

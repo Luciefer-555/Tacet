@@ -1,10 +1,7 @@
 import { createHash } from 'node:crypto';
-import ClassMembership from '@/models/classMembership';
 import ProblemUnlock from '@/models/problemUnlock';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
-import { generateShareCode } from '@/lib/shareCode';
 import { canSubmitToProblem } from '@/lib/access';
-import { enabledLanguagesFor } from '@/lib/challengeLanguages';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
 import { challengeRateLimitConfig } from '@/lib/challengeRateLimitConfig';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
@@ -18,7 +15,6 @@ export async function studentCanAccessProblem(problem: any, userId: string, coll
   const result = await canSubmitToProblem(
     { userId, role: 'student', collegeId, emailVerified },
     problem,
-    async (classId, studentId) => Boolean(await ClassMembership.exists({ classId, studentId, status: 'approved' })),
     async (studentId, problemId) => {
       const unlock = await ProblemUnlock.findOne({ userId: studentId, problemId }).select('shareCode').lean() as { shareCode?: string } | null;
       return { unlocked: Boolean(unlock), shareCode: unlock?.shareCode };

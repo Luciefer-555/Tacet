@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
@@ -13,6 +14,38 @@ export const runtime = 'nodejs';
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
 const MAX_VARIANTS = 5;
+const MAX_RAW_DATA_CHARS = 20_000;
+
+/**
+ * The request body. `requiredSkillsOverride` matters most here: it is written
+ * straight into the problem document and then feeds ranking, so an unbounded
+ * array of arbitrary weights would skew every score computed against this
+ * challenge. Names and weights are bounded, and the weight floor matches
+ * RequiredSkillSchema's `min: 0` in models/problem.ts.
+ *
+ * `collegeIds` stays unknown on purpose: validateCollegeIds checks it against
+ * the colleges that actually exist, which a shape check here cannot do.
+ */
+const createWithVariantsSchema = z.object({
+  rawData: z.string().trim().min(1, 'rawData is required.').max(MAX_RAW_DATA_CHARS, 'rawData is too long.'),
+  variantCount: z.number().int('variantCount must be a whole number.').min(1).max(MAX_VARIANTS).optional(),
+  difficulty: z.enum(['Easy', 'Medium', 'Hard'], { message: 'difficulty must be Easy, Medium, or Hard.' }),
+  problemFormat: z.enum(['open_ended', 'coding']).optional(),
+  language: z.enum(['python', 'java']).optional(),
+  companyName: z.string().trim().max(200).optional(),
+  companyIndustry: z.string().trim().max(200).optional(),
+  collegeIds: z.unknown().optional(),
+  requiredSkillsOverride: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1, 'A skill name is required.').max(80, 'A skill name is too long.'),
+        weight: z.number().finite('A skill weight must be a number.').min(0, 'A skill weight cannot be negative.').max(10),
+      }),
+    )
+    .min(1, 'requiredSkillsOverride cannot be empty.')
+    .max(20, 'Too many required skills.')
+    .optional(),
+});
 
 export async function POST(req: Request) {
   let session;
@@ -42,30 +75,31 @@ export async function POST(req: Request) {
     }
   }
 
-  let body: {
-    rawData: string;
-    variantCount: number;
-    difficulty: string;
-    problemFormat?: 'open_ended' | 'coding';
-    language?: 'python' | 'java';
-    companyName?: string;
-    companyIndustry?: string;
-    collegeIds?: unknown;
-    // Optional HM override — if provided, replaces the AI-extracted skills.
-    requiredSkillsOverride?: { name: string; weight: number }[];
-  };
+  const payload = await readJson(req);
+  if (payload instanceof Response) return payload;
 
-  try {
-    body = await readJson(req); if (body instanceof Response) return body;
-  } catch {
-    return NextResponse.json({ success: false, error: 'Invalid JSON.' }, { status: 400 });
+  // The raw payload goes to validateProblemCreateInput first, because its job is
+  // to reject fields a client must not send (visibility: open, open-problem-only
+  // fields) and the schema below would strip them before it could see them.
+  const raw = (payload ?? {}) as Record<string, unknown>;
+  const validation = validateProblemCreateInput({
+    ...raw,
+    role: session.role,
+    difficulty: raw.difficulty as 'Easy' | 'Medium' | 'Hard',
+    collegeIds: raw.collegeIds as string[] | undefined,
+  });
+  if (!validation.valid) {
+    return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
   }
 
-    // Validate problem creation input: reject visibility:open and open-problem-only fields from clients
-    const validation = validateProblemCreateInput({ ...body, role: session.role, difficulty: body.difficulty as 'Easy' | 'Medium' | 'Hard', collegeIds: body.collegeIds as string[] | undefined });
-    if (!validation.valid) {
-      return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
-    }
+  const parsed = createWithVariantsSchema.safeParse(payload);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid request body.' },
+      { status: 400 },
+    );
+  }
+  const body = parsed.data;
 
   let collegeIds: string[] | undefined;
   if (session.role === 'hiring_manager') {
@@ -76,14 +110,7 @@ export async function POST(req: Request) {
     collegeIds = collegeTargeting.ids;
   }
 
-  if (!body.rawData?.trim()) {
-    return NextResponse.json({ success: false, error: 'rawData is required.' }, { status: 400 });
-  }
-  if (!['Easy', 'Medium', 'Hard'].includes(body.difficulty)) {
-    return NextResponse.json({ success: false, error: 'difficulty must be Easy, Medium, or Hard.' }, { status: 400 });
-  }
-
-  const variantCount = Math.min(Math.max(1, body.variantCount ?? 3), MAX_VARIANTS);
+  const variantCount = body.variantCount ?? 3;
 
   // Call the ranking-service variant pipeline
   let aiResult: {
@@ -151,7 +178,7 @@ export async function POST(req: Request) {
       companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
       collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
-      problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
+      problemType: session.role === 'mentor' ? 'mentor_challenge' : 'company',
       problemFormat: isCoding ? 'coding' : 'open_ended',
       language: isCoding ? (body.language ?? 'python') : undefined,
       testCases: isCoding ? (aiResult.testCases ?? []) : [],

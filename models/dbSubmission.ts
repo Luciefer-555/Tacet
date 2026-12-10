@@ -1,4 +1,4 @@
-import mongoose, { Schema, model, models } from 'mongoose';
+import mongoose, { Schema, model } from 'mongoose';
 
 export interface IDbSubmission {
   _id: mongoose.Types.ObjectId;
@@ -68,4 +68,4 @@ const DbSubmissionSchema = new Schema<IDbSubmission>(
 
 DbSubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
 
-export default models.DbSubmission || model<IDbSubmission>('DbSubmission', DbSubmissionSchema);
+export default mongoose.models.DbSubmission || model<IDbSubmission>('DbSubmission', DbSubmissionSchema);

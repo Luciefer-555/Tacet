@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
 import { expect, test } from '@playwright/test';
 import { appOrigin } from './env';
@@ -89,6 +87,7 @@ async function createProblem(hm: { cookie: string; user: SeededUser }, problem: 
   return response;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- helper kept alongside createProblem for the database-challenge isolation cases
 async function createDbProblem(hm: { cookie: string; user: SeededUser }, problem: any) {
   const response = await fetch(`${appOrigin}/api/db-problems/create`, {
     method: 'POST',
@@ -182,8 +181,10 @@ test.describe('@smoke Company isolation: Company A problem invisible to Company 
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
     });
     expect(problemResponse.status).toBe(201);
@@ -323,8 +324,10 @@ test.describe('@smoke College isolation: College X problem invisible to College 
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
     });
     expect(problemXResponse.status).toBe(201);
@@ -369,8 +372,10 @@ test.describe('@smoke College isolation: College X problem invisible to College 
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
     });
     expect(problemYResponse.status).toBe(201);
@@ -764,8 +769,10 @@ test.describe('@smoke Regular company Problem with no collegeIds: hidden from st
       gradingMode: 'stdin_stdout',
       language: 'python',
       enabledLanguages: ['python'],
-      testCases: [{ input: '1', expectedOutput: '1', hidden: false }],
-      referenceSolution: 'print(input())',
+      // The e2e code runner prints 3 for every program; publishing needs a passing reference.
+      testCases: [{ input: '1', expectedOutput: '3', hidden: false }],
+      referenceSolution: 'print(3)',
+      referenceLanguage: 'python',
       postedBy: hm.user.userId,
       postedByRole: 'hiring_manager',
       requiredSkills: [{ name: 'Basic I/O', weight: 1 }],
@@ -862,7 +869,7 @@ test.describe('@smoke db-submissions/create: access denied, no DB write', () => 
       phone: '+15550000011',
       role: 'student',
       collegeId: 'CAMPUS_DEFAULT',
-      passwordHash: await bcrypt.hash(e2ePassword, 12),
+      passwordHash,
       emailVerified: true,
       joinedAt: new Date(),
     });

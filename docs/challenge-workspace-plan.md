@@ -1,5 +1,7 @@
 # Challenge Workspace Plan
 
+> Historical implementation plan. The share-code workspace is implemented. On the mentor pilot branch, restricted mentor challenges require a current share-code unlock; class membership no longer grants access, and the Classes feature has been removed. See `docs/classes-removal-plan.md` for the approved transition and migration status.
+
 ## Current student problem flow
 
 The student work surface is implemented in `app/problem-statements/page.tsx` and `components/pages/problem-statements.tsx`. Students enter a Mongo ObjectId in the `#problemId` field. The page requests `/api/problems/[id]` for a student-safe problem detail, then renders the coding editor and Run/Submit controls in the same page. SQL and MongoDB questions use `components/db-problem-editor.tsx` and separate DB submission routes. Students can also browse problem summaries from `GET /api/problems`; the student projection includes the problem `id`, title, format, company/class names, and posting date.

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import type { ChallengeLanguage } from '@/lib/challengeLanguages';
 
 export interface ProblemCreateInput {
   role: 'student' | 'hiring_manager' | 'mentor' | 'admin';
@@ -11,8 +11,7 @@ export interface ProblemCreateInput {
   companyId?: string;
   collegeIds?: string[];
   collegeId?: string;
-  classId?: string;
-  language?: 'python' | 'java' | 'c' | 'cpp';
+  language?: ChallengeLanguage;
   gradingMode?: 'stdin_stdout' | 'function_signature';
   functionName?: string;
   parameters?: { name: string; type: string }[];
@@ -28,6 +27,7 @@ export interface ProblemCreateInput {
   requiredSkills?: { name: string; weight: number }[];
   timeLimit?: number;
   opensAt?: string | Date;
+  closesAt?: string | Date;
   status?: 'open' | 'closed' | 'draft';
   rawData?: string;
   variantCount?: number;
@@ -88,7 +88,7 @@ export function validateProblemCreateInput(input: ProblemCreateInput): Validatio
 export function validateOpenProblemFields(input: Partial<ProblemCreateInput>): ValidationResult {
   // This is a placeholder for the trusted path validation
   // Currently no trusted path exists, so all such fields are rejected
-  const allowedFields = ['title', 'description', 'difficulty', 'problemFormat', 'problemType', 'companyId', 'collegeIds', 'collegeId', 'classId', 'language', 'gradingMode', 'functionName', 'parameters', 'returnType', 'functionTestCases', 'testCases', 'enabledLanguages', 'starterCode', 'requiredSkills', 'timeLimit', 'opensAt', 'status', 'postedBy', 'postedByRole'];
+  const allowedFields = ['title', 'description', 'difficulty', 'problemFormat', 'problemType', 'companyId', 'collegeIds', 'collegeId', 'language', 'gradingMode', 'functionName', 'parameters', 'returnType', 'functionTestCases', 'testCases', 'enabledLanguages', 'starterCode', 'requiredSkills', 'timeLimit', 'opensAt', 'closesAt', 'status', 'postedBy', 'postedByRole'];
   
   for (const key of Object.keys(input)) {
     if (!allowedFields.includes(key)) {

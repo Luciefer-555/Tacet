@@ -1,5 +1,9 @@
 import os
 import re
+import sys
+import threading
+
+import httpx
 from typing import Optional
 import json
 import autogen
@@ -8,13 +12,126 @@ from dotenv import load_dotenv
 import requests
 from openai import OpenAI
 
+from nim_transport import RateLimitedTransport, nim_http_client, rate_limit_settings
+
 load_dotenv()
 
+
+def ensure_utf8_stream(stream) -> None:
+    """Make one text stream able to carry any character a model sends.
+
+    Model replies contain characters a Windows console's default code page
+    cannot encode - NIM returns U+202F (a narrow no-break space) inside figures
+    like "0.42 s" - and AutoGen prints every agent reply to stdout. On a cp1252
+    console that print raised UnicodeEncodeError from inside score_submission
+    and lost the whole ranking.
+
+    Setting PYTHONIOENCODING on whoever happens to start the service is not a
+    fix: it would leave the crash one forgotten environment variable away. So
+    the service repairs its own streams at import: UTF-8 where the stream can
+    be reconfigured, and failing that an encoder that replaces what it cannot
+    represent. A mangled character in a log is not worth a lost ranking.
+    """
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(encoding="utf-8", errors="replace")
+        return
+    except Exception:
+        pass
+    try:
+        # A stream that will not change encoding can at least stop raising.
+        reconfigure(errors="replace")
+    except Exception:
+        pass
+
+
+ensure_utf8_stream(sys.stdout)
+ensure_utf8_stream(sys.stderr)
+
+NVIDIA_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+
+
+class ConfigurationError(RuntimeError):
+    """Required configuration is missing. Raised before any client call, so a
+    missing key reads as our own configuration error rather than as
+    `OpenAIError: Missing credentials` from inside the OpenAI client."""
+
+
+def require_nvidia_api_key() -> str:
+    """The NIM key, or a clear error. No hardcoded fallback, and the value is
+    never logged or included in an error message."""
+    key = (os.environ.get("NVIDIA_API_KEY") or "").strip()
+    if not key:
+        raise ConfigurationError(
+            "NVIDIA_API_KEY is not set. The ranking service needs it to reach NVIDIA NIM; "
+            "put it in ranking-service/.env or the service environment."
+        )
+    return key
+
+
+# One transport for the whole service, because the rate limit is the whole
+# service's. Built once, lazily, and shared by every model path: AutoGen's
+# agents through `http_client` in the config, and the direct OpenAI client in
+# generate_and_verify_test_cases.
+_NIM_TRANSPORT: Optional[RateLimitedTransport] = None
+_NIM_CLIENT = None
+# Reentrant: nim_shared_client() resolves the transport while holding it.
+_NIM_LOCK = threading.RLock()
+
+
+def nim_shared_transport() -> RateLimitedTransport:
+    """The service-wide rate limiter. Its counters say how many model calls were
+    made and how many came back 429."""
+    global _NIM_TRANSPORT
+    with _NIM_LOCK:
+        if _NIM_TRANSPORT is None:
+            settings = rate_limit_settings()
+            _NIM_TRANSPORT = RateLimitedTransport(
+                httpx.HTTPTransport(),
+                per_minute=settings["per_minute"],
+                max_concurrency=settings["max_concurrency"],
+                max_retries=settings["max_retries"],
+            )
+        return _NIM_TRANSPORT
+
+
+def nim_shared_client():
+    """The httpx client every model call goes through."""
+    global _NIM_CLIENT
+    with _NIM_LOCK:
+        if _NIM_CLIENT is None:
+            _NIM_CLIENT = nim_http_client(transport=nim_shared_transport())
+        return _NIM_CLIENT
+
+
+def nvidia_llm_config() -> dict:
+    """The AutoGen config, built per call so the key is read when it is used and
+    a service started without one fails with ConfigurationError. The client is
+    the shared one, so every agent's call is paced and 429-aware."""
+    return {
+        "config_list": [
+            {
+                "model": NVIDIA_MODEL,
+                "base_url": NVIDIA_BASE_URL,
+                "api_key": require_nvidia_api_key(),
+                "http_client": nim_shared_client(),
+            }
+        ],
+        "temperature": 0.2,
+    }
+
+
+# Kept for callers that only read the model or base_url. Its api_key is
+# whatever is configured now, and may be None: every path that actually calls
+# the model goes through nvidia_llm_config() instead.
 llm_config = {
     "config_list": [
         {
-            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "base_url": "https://integrate.api.nvidia.com/v1",
+            "model": NVIDIA_MODEL,
+            "base_url": NVIDIA_BASE_URL,
             "api_key": os.environ.get("NVIDIA_API_KEY"),
         }
     ],
@@ -102,11 +219,8 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
     4. If execution fails, attempts regeneration of the input once; drops and logs if it fails again.
     5. Returns verified test cases and the reference solution string.
     """
-    client = OpenAI(
-        base_url=llm_config["config_list"][0].get("base_url", "https://integrate.api.nvidia.com/v1"),
-        api_key=llm_config["config_list"][0].get("api_key") or os.environ.get("NVIDIA_API_KEY"),
-    )
-    model_name = llm_config["config_list"][0].get("model", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
+    client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=require_nvidia_api_key(), http_client=nim_shared_client())
+    model_name = NVIDIA_MODEL
 
     system_prompt = (
         "You are generating a reference solution and candidate test inputs "
@@ -199,7 +313,35 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
     return verified_cases, reference_solution
 
 
-def build_agents(is_coding: bool = False):
+# How many agents speak, and for how many rounds. Each evaluator and the judge
+# is one model call per round, so the panel is what the ranking costs. "full" is
+# what has been in use; "lean" is the cheaper shape, measured in
+# tools/measure_model_calls.py and not the default until it has been compared on
+# real scores.
+PANELS = {
+    "full": {"name": "full", "evaluators": ["technical", "business", "originality"], "max_round": 6},
+    "lean": {"name": "lean", "evaluators": ["technical"], "max_round": 3},
+}
+
+
+def ranking_panel() -> dict:
+    """The configured panel (RANKING_PANEL). An unknown value falls back to the
+    default rather than to an empty panel.
+
+    The default is lean (D-47): measured against the calibration set, the full
+    panel's three evaluators did not separate submissions the single technical
+    evaluator separated, at twice the model calls. Full stays available by env
+    for anyone who wants to compare.
+    """
+    name = (os.environ.get("RANKING_PANEL") or "").strip().lower()
+    return PANELS.get(name, PANELS["lean"])
+
+
+def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: Optional[dict] = None):
+    # Resolved here rather than at import, so a missing key is a
+    # ConfigurationError naming the variable (AGENTS rule 7).
+    config = config or nvidia_llm_config()
+    panel = panel or ranking_panel()
     if is_coding:
         tech_sys_msg = (
             "You evaluate a CODING submission where correctness is already verified — "
@@ -242,7 +384,7 @@ def build_agents(is_coding: bool = False):
     technical_evaluator = autogen.AssistantAgent(
         name="TechnicalEvaluator",
         system_message=tech_sys_msg,
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     business_evaluator = autogen.AssistantAgent(
@@ -254,7 +396,7 @@ def build_agents(is_coding: bool = False):
             "problem, not just the literal technical ask? Score 0-100. "
             "End your message with: BUSINESS_SCORE: <number>"
         ),
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     originality_checker = autogen.AssistantAgent(
@@ -266,13 +408,13 @@ def build_agents(is_coding: bool = False):
             "100 = clearly original approach, 0 = near-identical to another submission. "
             "End your message with: ORIGINALITY_SCORE: <number>"
         ),
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     judge = autogen.AssistantAgent(
         name="RankingJudge",
         system_message=judge_sys_msg,
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     user_proxy = autogen.UserProxyAgent(
@@ -282,7 +424,14 @@ def build_agents(is_coding: bool = False):
         code_execution_config=False,
     )
 
-    return technical_evaluator, business_evaluator, originality_checker, judge, user_proxy
+    by_name = {
+        "technical": technical_evaluator,
+        "business": business_evaluator,
+        "originality": originality_checker,
+    }
+    # The judge is never dropped: it is the agent that produces the score.
+    evaluators = [by_name[name] for name in panel["evaluators"] if name in by_name]
+    return evaluators, judge, user_proxy
 
 
 MAX_RANKED_CODE_CHARS = 64 * 1024
@@ -358,18 +507,29 @@ SIBLING SUBMISSIONS (for originality comparison):
 
 def score_submission(problem: dict, submission: dict, sibling_submissions: list) -> dict:
     is_coding = (problem.get("problemFormat") == "coding")
-    technical_evaluator, business_evaluator, originality_checker, judge, user_proxy = build_agents(is_coding=is_coding)
+    config = nvidia_llm_config()
+    panel = ranking_panel()
+    evaluators, judge, user_proxy = build_agents(is_coding=is_coding, config=config, panel=panel)
     context = build_scoring_context(problem, submission, sibling_submissions)
 
+    # Each evaluator and the judge speaks once per round, so the panel's shape
+    # and max_round together are what one ranking costs in model calls.
     groupchat = autogen.GroupChat(
-        agents=[user_proxy, technical_evaluator, business_evaluator, originality_checker, judge],
+        agents=[user_proxy, *evaluators, judge],
         messages=[],
-        max_round=6,
+        max_round=panel["max_round"],
         speaker_selection_method="round_robin",
     )
-    manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=llm_config)
+    manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=config)
 
-    user_proxy.initiate_chat(manager, message=context)
+    # silent=True: the panel's traffic carries student code and model replies,
+    # so printing it to the service's stdout both fills the container log with
+    # someone's submission and, on a console that cannot encode a character the
+    # model used, used to raise from here and lose the ranking. The streams are
+    # repaired as well, for anything else that prints.
+    ensure_utf8_stream(sys.stdout)
+    ensure_utf8_stream(sys.stderr)
+    user_proxy.initiate_chat(manager, message=context, silent=True)
 
     last_judge_message = None
     for msg in reversed(groupchat.messages):
@@ -413,6 +573,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
     HM review/override requiredSkills before finalising.
     """
     n = min(n, 5)  # hard cap
+    config = nvidia_llm_config()
 
     user_proxy = autogen.UserProxyAgent(
         name="Orchestrator",
@@ -432,7 +593,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
             '"rubric": "<3-5 sentence grading rubric>", '
             '"datasetSummary": "<1-2 sentence description of the underlying data/scenario>"}'
         ),
-        llm_config=llm_config,
+        llm_config=config,
     )
 
     def _chat_with_retry(proxy, agent, message):
@@ -490,7 +651,7 @@ def generate_variants(raw_data: str, n: int) -> dict:
                 "Output ONLY valid JSON, no prose:\n"
                 '{"title": "<short title>", "description": "<3-5 sentence problem description>"}'
             ),
-            llm_config=llm_config,
+            llm_config=config,
         )
 
         prior_block = (

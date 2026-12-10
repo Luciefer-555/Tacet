@@ -12,6 +12,8 @@ const validBase = {
     { input: 'world', expectedOutput: 'dlrow', hidden: true },
   ],
   starterCode: { python: 'def solve(s):\n    return s[::-1]\n' },
+  referenceSolution: 'import sys\nprint(sys.stdin.read().strip()[::-1])\n',
+  referenceLanguage: 'python',
   sourceCompany: 'Acme Corp',
   sourceUrl: 'https://example.com/problems/reverse-string',
   sourceLicence: 'MIT',

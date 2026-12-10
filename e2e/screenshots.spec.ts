@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { resetAndSeedE2eDatabase } from './support/seed';
+import { CHALLENGE_LANGUAGE_LABELS } from '@/lib/challengeLanguages';
 
 const screenshotDir = path.join(process.cwd(), 'screenshots');
 const isolatedMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -40,7 +41,7 @@ async function login(page: Page, profileId: string, destination = '/problem-stat
   expect(response.status(), `Login failed for ${profileId}`).toBe(200);
   await page.goto(destination);
   if (destination === '/problem-statements') {
-    const heading = profileId === e2eProfiles.mentor ? 'Assignments Dashboard' : 'Problem Statements';
+    const heading = profileId === e2eProfiles.mentor ? 'Challenges Dashboard' : 'Problem Statements';
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
   }
 }
@@ -63,7 +64,7 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
   await desktop(page);
   await login(page, e2eProfiles.mentor);
 
-  await page.getByRole('button', { name: /\+ Add Assignment/ }).click();
+  await page.getByRole('button', { name: /\+ Add Challenge/ }).click();
   const form = page.locator('form').last();
   await expect(form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ })).toBeVisible();
   await form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ }).click();
@@ -72,7 +73,7 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
   const languageTrigger = languageField.locator('button[data-slot="select-trigger"]');
   await languageTrigger.focus();
   await languageTrigger.press('Enter');
-  await page.getByRole('option', { name: 'Python (3.10+)', exact: true }).click();
+  await page.getByRole('option', { name: CHALLENGE_LANGUAGE_LABELS.python, exact: true }).click();
   const pythonLabel = form.locator('label').filter({ hasText: /^PYTHON$/ }).locator('input[type="checkbox"]');
   await pythonLabel.check();
   await form.getByLabel('python starter code').fill('import sys\n\n# Write a solution here');
@@ -345,46 +346,4 @@ test('mentor owner challenge preview screenshot', async ({ page }) => {
   });
   expect(ownerUnlocks).toBe(0);
   await capture(page, 'challenge-owner-preview');
-});
-
-test('student Notes rich editor and mocked dictation screenshots', async ({ page }) => {
-  await desktop(page);
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
-      getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
-    } });
-    class FakeRecorder {
-      state = 'inactive'; mimeType = 'audio/webm';
-      ondataavailable: ((event: { data: Blob }) => void) | null = null;
-      onstop: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      start() { this.state = 'recording'; setTimeout(() => this.ondataavailable?.({ data: new Blob(['screenshot-audio'], { type: this.mimeType }) }), 0); }
-      stop() { this.state = 'inactive'; setTimeout(() => this.onstop?.(), 0); }
-    }
-    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: FakeRecorder });
-    class FakeAudioContext {
-      async decodeAudioData() { return { numberOfChannels: 1, sampleRate: 16_000, getChannelData: () => new Float32Array([0, 0, 0, 0]) }; }
-      async close() {}
-    }
-    Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
-  });
-  await page.route('**/api/notes/transcribe', async (route) => {
-    expect(await route.request().headerValue('content-type')).toContain('multipart/form-data');
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ transcript: 'Dictated class notes for TACET.' }) });
-  });
-  await login(page, e2eProfiles.student, '/notes');
-  await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'New note', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Note title' }).fill('TACET Notes Screenshot');
-  const editor = page.getByRole('textbox', { name: 'Note content' });
-  await expect(editor).toBeVisible();
-  await editor.fill('Rich notes with editable text, highlights, and dictation.');
-  await expect(page.getByRole('status')).toHaveText('Saved', { timeout: 10_000 });
-  await capture(page, 'notes-rich-editor-dictation-control');
-  await page.getByRole('button', { name: 'Start dictation' }).click();
-  await expect(page.getByRole('button', { name: 'Stop dictation' })).toBeVisible();
-  await page.getByRole('button', { name: 'Stop dictation' }).click();
-  await expect(editor).toContainText('Dictated class notes for TACET.');
-  await expect(page.getByRole('status')).toHaveText('Saved', { timeout: 10_000 });
-  await capture(page, 'notes-dictation-transcribed');
 });

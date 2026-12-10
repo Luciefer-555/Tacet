@@ -1,11 +1,10 @@
+import { aiScoreBand } from '@/lib/correctnessTier';
 import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
 import User from '@/models/user';
-import Problem from '@/models/problem';
 import Submission from '@/models/submission';
-import DbProblem from '@/models/dbProblem';
 import DbSubmission from '@/models/dbSubmission';
 
 export const runtime = 'nodejs';
@@ -157,8 +156,18 @@ export async function GET() {
       totalSubmissions,
       problemsAttempted,
       scoredSubmissions: scoredCount,
-      avgAiScore,
-      highestScoring: highestSub,
+      // A band, not a number (lib/correctnessTier): a student is told where
+      // their work stands without being handed precision the panel does not
+      // have. Three identical panel runs moved individual scores by several
+      // points. The raw score stays with the problem's owner.
+      avgAiScoreBand: aiScoreBand(scoredCount > 0 ? avgAiScore : null),
+      highestScoring: highestSub
+        ? {
+            band: aiScoreBand(highestSub.score),
+            problemTitle: highestSub.problemTitle,
+            submittedAt: highestSub.submittedAt,
+          }
+        : null,
       dbSubmissionsTotal: dbSubmissions.length,
       dbSubmissionsPassed,
       topSkills: mergedSkills,

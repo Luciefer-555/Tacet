@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { useAuth } from "@/app/providers"
-import { User, Mail, IdCard, GraduationCap, CheckCircle2, AlertCircle, X, Plus } from "lucide-react"
+import { Mail, IdCard, CheckCircle2, AlertCircle, X } from "lucide-react"
 
 export default function Profile() {
   const { user, login } = useAuth()

@@ -66,7 +66,7 @@ async function setupFixtures() {
 
   const hmUser = await usersColl.findOne({ profileId: 'syncin@VFYHM' });
 
-  let existingProblem = await problemsColl.findOne({ title: 'VFY Test Problem' });
+  const existingProblem = await problemsColl.findOne({ title: 'VFY Test Problem' });
   let problemId: string;
   if (existingProblem) {
     await problemsColl.updateOne({ _id: existingProblem._id }, { $set: { status: 'open' } });
@@ -76,7 +76,7 @@ async function setupFixtures() {
     problemId = r.insertedId.toString();
   }
 
-  let closedProblem = await problemsColl.findOne({ title: 'VFY Closed Problem' });
+  const closedProblem = await problemsColl.findOne({ title: 'VFY Closed Problem' });
   let closedProblemId: string;
   if (closedProblem) {
     closedProblemId = closedProblem._id.toString();

@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test as base, type BrowserContext, type Page, type Response } from '@playwright/test';
 
 type JourneyFixtures = { journeyRole: string };
 type Finding = { type: string; pageUrl: string; detail: string; status?: number };
@@ -16,6 +16,20 @@ function addFinding(role: string, finding: Finding): void {
   findings.set(role, roleFindings);
 }
 
+async function responseBodyForAttachment(response: Response): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      response.text(),
+      new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve('<response body capture timed out>'), 1_000);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function watchPage(page: Page, role: string): void {
   if (watchedPages.has(page)) return;
   watchedPages.add(page);
@@ -27,8 +41,21 @@ export function watchPage(page: Page, role: string): void {
   page.on('pageerror', (error) => addFinding(role, { type: 'Page error', pageUrl: page.url(), detail: error.message }));
   page.on('response', (response) => {
     if (response.status() >= 400) {
+      const pathname = new URL(response.url()).pathname;
+      const isKnownNoise = (response.status() === 404 && pathname === '/_vercel/insights/script.js')
+        || (response.status() === 401 && pathname === '/api/user/profile');
+      if (isKnownNoise) {
+        addFinding(role, {
+          type: 'HTTP response',
+          pageUrl: page.url(),
+          detail: `${response.url()} — ${response.statusText() || `HTTP ${response.status()}`}`,
+          status: response.status(),
+        });
+        return;
+      }
+
       const artifact = (async () => {
-        const body = await response.text().catch(() => '<response body unavailable>');
+        const body = await responseBodyForAttachment(response).catch(() => '<response body unavailable>');
         console.error(`[e2e response] ${response.request().method()} ${response.url()} -> HTTP ${response.status()}: ${body}`);
         const name = response.url().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(-90) || 'request';
         await test.info().attach(`http-${response.status()}-${name}.txt`, {
@@ -59,7 +86,20 @@ export async function shot(page: Page, role: string, name: string): Promise<stri
   const directory = path.join(process.cwd(), 'e2e-artifacts', role, testSlug);
   const file = path.join(directory, `${String(number).padStart(2, '0')}-${slug}.png`);
   await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: file, fullPage: true });
+  try {
+    await page.screenshot({ path: file, fullPage: true });
+  } catch (error) {
+    // A screenshot is a diagnostic, never an assertion. Headless Chromium on a
+    // CI runner occasionally answers a full-page capture with "Protocol error
+    // (Page.captureScreenshot): Unable to capture screenshot", most often just
+    // after a viewport change. Failing the demo path because a picture of a
+    // passing page could not be taken would report a problem that does not
+    // exist — and, worse, train us to ignore this job. The miss is logged so
+    // it stays visible.
+    const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
+    console.log(`Screenshot skipped (${file}): ${reason}`);
+    return '';
+  }
   console.log(`Screenshot: ${file}`);
   return file;
 }

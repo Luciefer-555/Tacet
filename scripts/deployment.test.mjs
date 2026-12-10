@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import {
+  declaredVariables,
+  filledSecrets,
+  missingFromEnvExample,
+  parseComposeFile,
+  publicPortOffenders,
+  publishedHostPort,
+  referencedVariables,
+  undeclaredNetworks,
+  unnamedDataVolumes,
+} from '../lib/deploymentChecks.ts';
+
+/**
+ * The deployment files, checked as code.
+ *
+ * A `ports:` line on Judge0 would publish a sandbox that runs arbitrary student
+ * code; a bind mount where a named volume belongs loses the pilot's data on the
+ * next `docker compose down -v`; a value left in the committed `.env.example`
+ * is a leaked secret. None of those is visible in review, so they are tests.
+ */
+
+const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+const compose = parseComposeFile(read('docker-compose.yml'));
+const envExample = read('.env.example');
+
+test('the parser reads services, networks, named volumes and ports', () => {
+  const file = parseComposeFile(`
+services:
+  web:
+    image: nginx:1.27
+    ports:
+      - "80:80"
+    networks:
+      - edge
+  worker:
+    build: ./worker
+    privileged: true
+    volumes:
+      - data:/var/lib/data
+    networks:
+      - private
+
+networks:
+  edge:
+  private:
+    internal: true
+
+volumes:
+  data:
+`);
+  assert.deepEqual(Object.keys(file.services), ['web', 'worker']);
+  assert.equal(file.services.web.image, 'nginx:1.27');
+  assert.deepEqual(file.services.web.ports, ['80:80']);
+  assert.equal(file.services.worker.build, './worker');
+  assert.equal(file.services.worker.privileged, true);
+  assert.deepEqual(file.services.worker.volumes, ['data:/var/lib/data']);
+  assert.deepEqual(file.networks, { edge: { internal: false }, private: { internal: true } });
+  assert.deepEqual(file.volumes, ['data']);
+});
+
+test('a published host port is read whichever form it is written in', () => {
+  assert.equal(publishedHostPort('8001'), '8001');
+  assert.equal(publishedHostPort('80:80'), '80');
+  assert.equal(publishedHostPort('127.0.0.1:8001:8001'), '8001');
+});
+
+test('the offender list names any service that publishes a port it should not', () => {
+  const file = parseComposeFile(`
+services:
+  caddy:
+    ports:
+      - "443:443"
+  judge0:
+    ports:
+      - "2358:2358"
+`);
+  assert.deepEqual(publicPortOffenders(file, ['caddy']), ['judge0']);
+  assert.deepEqual(publicPortOffenders(file, ['caddy', 'judge0']), []);
+});
+
+test('Caddy is the only service the internet can reach', () => {
+  assert.deepEqual(
+    publicPortOffenders(compose, ['caddy']),
+    [],
+    'only the reverse proxy may publish a host port',
+  );
+  assert.deepEqual(compose.services.caddy.ports, ['80:80', '443:443']);
+});
+
+test('Judge0 publishes no port and runs student code with no route out', () => {
+  // This is the one that matters most: Judge0 executes arbitrary submitted code.
+  assert.deepEqual(compose.services.judge0.ports, [], 'Judge0 must never be published');
+  assert.deepEqual(compose.services['judge0-workers'].ports, []);
+
+  // The workers, which are where the code actually runs, are on the internal
+  // network only, so a submission cannot reach the internet or the app's data.
+  assert.deepEqual(compose.services['judge0-workers'].networks, ['sandbox']);
+  assert.equal(compose.networks.sandbox.internal, true, 'the sandbox network has no egress');
+  assert.ok(!compose.services['judge0-workers'].networks.includes('backend'));
+
+  // Judge0's own database and queue are not reachable from the app either.
+  for (const name of ['db', 'redis']) {
+    assert.deepEqual(compose.services[name].networks, ['sandbox'], `${name} belongs to the sandbox only`);
+    assert.deepEqual(compose.services[name].ports, []);
+  }
+});
+
+test('the data stores keep their data in declared named volumes', () => {
+  assert.deepEqual(unnamedDataVolumes(compose, ['mongo', 'neo4j', 'db']), []);
+  for (const name of ['mongo_data', 'neo4j_data', 'judge0_db']) {
+    assert.ok(compose.volumes.includes(name), `${name} must be a named volume`);
+  }
+  assert.ok(compose.services.mongo.volumes.some((entry) => entry.startsWith('mongo_data:')));
+  assert.ok(compose.services.neo4j.volumes.some((entry) => entry.startsWith('neo4j_data:')));
+});
+
+test('every network a service joins is declared', () => {
+  assert.deepEqual(undeclaredNetworks(compose), []);
+});
+
+test('the ranking service image is pinned to Python 3.12', () => {
+  const dockerfile = read('ranking-service/Dockerfile');
+  const from = /^FROM\s+(\S+)/m.exec(dockerfile);
+  assert.ok(from, 'the ranking service needs a Dockerfile with a FROM line');
+  assert.match(from[1], /^python:3\.12(\.\d+)?-/, `pinned to 3.12, found ${from[1]}`);
+  assert.ok(!/^FROM\s+python:(3\.13|latest|3-)/m.test(dockerfile));
+  // One worker, because the rate limiter is per process (D-44).
+  assert.match(dockerfile, /--workers",\s*"1"/);
+});
+
+test('the compose file builds the ranking service rather than pulling an image', () => {
+  assert.equal(compose.services['ranking-service'].image, null);
+  assert.equal(compose.services.app.image, null);
+  for (const name of ['mongo', 'neo4j', 'judge0', 'db', 'redis', 'caddy']) {
+    assert.ok(compose.services[name].image, `${name} needs an image`);
+    assert.match(compose.services[name].image, /:[\w.-]+$/, `${name}'s image must be pinned, not :latest or untagged`);
+    assert.ok(!compose.services[name].image.endsWith(':latest'), `${name} must not float on :latest`);
+  }
+});
+
+test('every variable the deployment files reference is in .env.example', () => {
+  const needed = [
+    ...referencedVariables(read('docker-compose.yml')),
+    ...referencedVariables(read('Caddyfile')).filter((name) => name.startsWith('TACET_')),
+  ];
+  assert.ok(needed.length > 10, 'the compose file should be reading its configuration from the environment');
+  assert.deepEqual(missingFromEnvExample(envExample, needed), []);
+});
+
+test('.env.example carries no values for anything that looks like a secret', () => {
+  assert.deepEqual(filledSecrets(envExample), [], 'the template is committed; a filled secret is a leaked secret');
+});
+
+test('.env.example still declares what production requires', () => {
+  const declared = new Set(declaredVariables(envExample));
+  for (const name of [
+    'MONGODB_URI', 'JWT_SECRET', 'APP_BASE_URL', 'RESEND_API_KEY', 'EMAIL_FROM',
+    'RANKING_SERVICE_SECRET', 'NEO4J_URI', 'NEO4J_USER', 'NEO4J_PASSWORD',
+    'NVIDIA_API_KEY', 'JUDGE0_AUTH_TOKEN', 'TACET_DOMAIN',
+  ]) {
+    assert.ok(declared.has(name), `${name} must be in the template`);
+  }
+});
+
+test('the Caddyfile serves the configured domain and nothing hardcoded', () => {
+  const caddyfile = read('Caddyfile');
+  assert.match(caddyfile, /\{\$TACET_DOMAIN\}/, 'the domain comes from the environment');
+  assert.match(caddyfile, /reverse_proxy app:3000/, 'it proxies to the app container by service name');
+  assert.match(caddyfile, /Strict-Transport-Security/);
+});
+
+test('the backup script keeps its dump off the container and prunes old ones', () => {
+  const script = read('scripts/backup-mongo.sh');
+  assert.match(script, /set -euo pipefail/, 'a backup that half-fails silently is worse than none');
+  assert.match(script, /mongodump/);
+  assert.match(script, /BACKUP_KEEP_DAYS/, 'old dumps are pruned, or the disk fills');
+  assert.ok(!/MONGO_ROOT_PASSWORD=\S/.test(script), 'the password is read from the environment, never written here');
+});

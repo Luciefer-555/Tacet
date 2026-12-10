@@ -5,6 +5,39 @@ import { rankingServiceHeaders } from '@/lib/rankingService';
 import { buildRankWrites, filterRankingResults, rankingEligibility, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
 export { publicRankJob } from '@/lib/rankingResultPolicy';
 import { syncSubmission } from '@/lib/graphSync';
+import {
+  rankingStatusWritesForJobEnd,
+  rankingStatusWritesForJobStart,
+  submissionsDueForRanking,
+} from '@/lib/rankingQueue';
+
+/** The job fields the queue and the callers read back off a failed job. */
+type RankJobRow = {
+  _id: unknown;
+  status: string;
+  rankedCount?: number | null;
+  error?: string | null;
+  createdAt?: Date | string;
+  finishedAt?: Date | string | null;
+  snapshot?: RankSnapshotEntry[];
+};
+
+/** Just enough of a submission for the queue: its id and how many tries it has had. */
+type AttemptRow = { _id: Types.ObjectId; rankingAttempts?: number };
+/** The queue's writes, as Submission.bulkWrite wants them. */
+type SubmissionBulkWrites = Parameters<typeof Submission.bulkWrite>[0];
+
+async function attemptsFor(ids: unknown[]): Promise<Record<string, number>> {
+  const rows = (await Submission.find({ _id: { $in: ids } })
+    .select('_id rankingAttempts')
+    .lean()) as unknown as AttemptRow[];
+  return Object.fromEntries(rows.map((row) => [String(row._id), row.rankingAttempts ?? 0]));
+}
+
+async function applyQueueWrites(writes: ReturnType<typeof rankingStatusWritesForJobStart>): Promise<void> {
+  if (writes.length === 0) return;
+  await Submission.bulkWrite(writes as unknown as SubmissionBulkWrites, { ordered: false });
+}
 
 const RANKING_SERVICE_URL = process.env.RANKING_SERVICE_URL ?? 'http://localhost:8001';
 const SERVICE_TIMEOUT_MS = 15_000;
@@ -24,12 +57,27 @@ function isPastDeadline(job: { createdAt: Date | string }) {
   return Date.now() - new Date(job.createdAt).getTime() > RANK_JOB_DEADLINE_MS;
 }
 
+/**
+ * Put a failed job's submissions back in the queue with a longer wait. A rate
+ * limit or a dead service must never cost a student their ranking, so nothing
+ * here marks a submission as finished.
+ */
+async function requeueJobSubmissions(job: { snapshot?: RankSnapshotEntry[] }) {
+  const ids = (job.snapshot ?? []).map((entry) => entry.submissionId);
+  if (ids.length === 0) return;
+  await applyQueueWrites(rankingStatusWritesForJobEnd(ids, [], new Date(), await attemptsFor(ids)));
+}
+
 async function failJob(jobId: unknown, error: string) {
-  return RankJob.findOneAndUpdate(
+  const failed = (await RankJob.findOneAndUpdate(
     { _id: jobId, status: 'running' },
     { $set: { status: 'failed', error, finishedAt: new Date() } },
     { new: true },
-  ).lean();
+  ).lean()) as unknown as RankJobRow | null;
+  // Only the job that actually moved to failed requeues its submissions, so a
+  // second caller racing on the same job does not count the attempt twice.
+  if (failed) await requeueJobSubmissions(failed);
+  return failed;
 }
 
 /**
@@ -45,9 +93,17 @@ export async function startRankJob(problem: any, requestedBy: string) {
   }
 
   const isCoding = problem.problemFormat === 'coding';
-  const eligible = await Submission.find({ problemId: problem._id, ...rankingEligibility(isCoding) })
-    .select('_id content code language testResults submittedAt')
+  const candidates = await Submission.find({ problemId: problem._id, ...rankingEligibility(isCoding) })
+    .select('_id content code language testResults submittedAt rankingStatus rankingRetryAt rankingAttempts')
     .lean();
+  // Queued-and-due or never ranked. One already being ranked belongs to a live
+  // job, and ranked or given-up ones are finished.
+  // A reviewer pressed the button, so the backoff does not hold anything back.
+  const eligible = submissionsDueForRanking(
+    candidates as unknown as Array<{ _id: Types.ObjectId; rankingStatus?: string; rankingRetryAt?: Date | null }>,
+    new Date(),
+    { manual: true },
+  );
   if (eligible.length === 0) return null;
 
   let job: any;
@@ -61,6 +117,9 @@ export async function startRankJob(problem: any, requestedBy: string) {
     if (error?.code !== 11000) throw error;
     return RankJob.findOne({ problemId: problem._id, status: 'running' }).lean();
   }
+
+  const queuedIds = eligible.map((submission) => submission._id);
+  await applyQueueWrites(rankingStatusWritesForJobStart(queuedIds));
 
   try {
     const response = await fetch(`${RANKING_SERVICE_URL}/rank-jobs`, {
@@ -124,6 +183,16 @@ export async function refreshRankJob(job: any) {
   const sorted = filterRankingResults(body.results, snapshot.map((entry) => String(entry.submissionId)));
   const writes = buildRankWrites(problemId, sorted, snapshot);
   const outcome = writes.length ? await Submission.bulkWrite(writes, { ordered: false }) : null;
+
+  // Per-submission status: the ones that came back with a result are ranked,
+  // and anything the service skipped goes round again rather than being lost.
+  const heldIds = snapshot.map((entry) => entry.submissionId);
+  await applyQueueWrites(rankingStatusWritesForJobEnd(
+    heldIds,
+    sorted.map((result) => result.submissionId),
+    new Date(),
+    await attemptsFor(heldIds),
+  ));
 
   // Writes are guarded, so a repeated poll after a crash here re-applies nothing.
   const finished = await RankJob.findOneAndUpdate(

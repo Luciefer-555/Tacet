@@ -34,7 +34,7 @@ Effort: **S** = under half a day, **M** = 1–2 days, **L** = 3+ days. Update st
 
 ### T-08 Demo mode with seeded data (M)
 **Goal:** A fresh login looks alive in 10 seconds.
-**Acceptance:** About 8 realistic problems across all formats, 20–30 fake students, ranked submissions, 1 company, 1 mentor with a class. Idempotent seed script that only touches records tagged as demo. One command to reset. Never runs against production data by accident.
+**Acceptance:** About 8 realistic problems across all formats, 20–30 fake students, ranked submissions, 1 company, and 1 mentor with a restricted share-code challenge. Idempotent seed script that only touches records tagged as demo. One command to reset. Never runs against production data by accident.
 **Current dependency:** Company problems support optional multi-college targeting through `collegeIds`; empty/missing targets remain visible to all colleges for backward compatibility.
 
 **Current implementation note:** DbProblem creators can upload one CSV table for SQL or one JSON document array for Mongo; the form infers editable types, previews the first 10 rows, and stores the existing `schemaDefinition` string. Students have a scoped Run preview beside the graded Submit action.
@@ -109,7 +109,7 @@ Effort: **S** = under half a day, **M** = 1–2 days, **L** = 3+ days. Update st
 - Seashell (AutoGen ranking), Shellfish (variants), Sand Flea (document extraction) built and verified
 - App-wide auth fix: session cookie, `requireAuth()`, no client-trusted identity
 - Hiring-manager email verification gate; company onboarding gate
-- Mentor role and class assignments; classes, QR join, memberships, bulk approve
+- Mentor pilot role: create restricted share-code challenges and review ranked submissions; class/roster management removed
 - Coding problems on Judge0 with correctness gate and telemetry; C and C++ added
 - Java function-signature grading; Run vs Submit
 - SQL and MongoDB query problems with two-layer protection

@@ -22,7 +22,7 @@
 
 These locations contain test, seed, or unit-test fixture values or password hashing calls. No values are reproduced here. Application password hashing call sites use bcryptjs with cost 12 (`app/api/classes/create/route.ts:59`, `app/api/user/register/route.ts:81`, `app/api/user/reset-password/route.ts:49`).
 
-- E2E-only account fixtures: `e2e/support/accounts.ts:14`, `e2e/support/seed.ts:13-14`, `e2e/global-setup.ts:42,45-46`, `e2e/student.spec.ts:55`, `e2e/notes.spec.ts:11`, `e2e/mentor.spec.ts:276,303,306,349,394,406`.
+- E2E-only account fixtures: `e2e/support/accounts.ts:14`, `e2e/support/seed.ts:13-14`, `e2e/global-setup.ts:42,45-46`, `e2e/student.spec.ts:55`, `e2e/mentor.spec.ts:276,303,306,349,394,406`.
 - Test/API harness fixtures: `scripts/test-api.mjs:52-53,180,343`, `scripts/email-unit.test.mjs:7-8,20`, `scripts/test-registration-security.mjs:8`.
 - Verification/test account fixtures and password hashing: `scripts/seed-credentials.js:11`, `scripts/seed-dev-accounts.mjs:44`, `scripts/verify-full-features.mjs:191`, `scripts/verify-frontend.ts:130`, `scripts/verify-auto-promote.mjs:166`, `scripts/test-authz-scoping.ts:8,15`, `scripts/test-email-verification.ts:10`, `scripts/test-file-submission.ts:9,29`, `scripts/test-mentor-flow.ts:10,47`, `scripts/test-ranking-flow.ts:8,15`, `scripts/test-sales-retry.ts:8,26`, `scripts/test-shellfish-multi-domain.ts:8,47`, `scripts/test-submission-flow.ts:8,15`, `scripts/test-variant-flow.ts:18,46`.
 - Additional `scripts/test-*.ts/js` fixtures use environment-supplied account passwords; they are not checked into application runtime paths. Treat all `scripts/` DB mutators and verifiers as operator-run tools, not safe defaults.

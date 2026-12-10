@@ -3,26 +3,18 @@ import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import Company from '@/models/company';
-import Class from '@/models/class';
 import { syncProblemNode } from '@/lib/graphSync';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
-
-const MAX_TEST_CASES = 50;
-const MAX_CASE_TEXT = 32 * 1024;
-const stdinTestCasesSchema = z.array(z.object({
-  input: z.string().max(MAX_CASE_TEXT),
-  expectedOutput: z.string().max(MAX_CASE_TEXT),
-  hidden: z.boolean().optional(),
-})).min(1).max(MAX_TEST_CASES);
-const functionTestCasesSchema = z.array(z.object({
-  inputs: z.record(z.string(), z.unknown()),
-  expectedOutput: z.unknown(),
-  hidden: z.boolean().optional(),
-}).refine((testCase) => JSON.stringify(testCase).length <= 2 * MAX_CASE_TEXT)).min(1).max(MAX_TEST_CASES);
+import { functionTestCasesSchema, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
+import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { executionBusyResponse } from '@/lib/executionSlots';
+import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
+import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '@/lib/challengeLanguages';
+import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -75,33 +67,21 @@ export async function POST(req: Request) {
   } else if (session.role === 'mentor') {
     if (body.collegeId && body.collegeId !== session.collegeId) {
       return NextResponse.json(
-        { success: false, error: 'Cannot create a class assignment for a different college than your own.' },
+        { success: false, error: 'Cannot create a challenge for a different college than your own.' },
         { status: 403 }
       );
-    }
-    // If classId provided, verify mentor owns that class
-    if (body.classId) {
-      const classDoc = await Class.findById(body.classId);
-      if (!classDoc || classDoc.mentorId.toString() !== session.userId) {
-        return NextResponse.json(
-          { success: false, error: 'Class not found or you do not own this class.' },
-          { status: 403 }
-        );
-      }
     }
   }
 
   // Coding-problem validation
   const problemFormat = body.problemFormat ?? 'open_ended';
   let normalizedEnabledLanguages: string[] | undefined;
+  let verifiedReference: { referenceSolution: string; referenceLanguage: string } | undefined;
   if (problemFormat === 'coding') {
-    if (!body.language || !['python', 'java', 'c', 'cpp'].includes(body.language)) {
-      return NextResponse.json(
-        { success: false, error: 'Coding problems require language to be "python", "java", "c", or "cpp".' },
-        { status: 400 }
-      );
+    if (!isChallengeLanguage(body.language)) {
+      return NextResponse.json({ success: false, error: LANGUAGE_ERROR }, { status: 400 });
     }
-    const supportedLanguages = ['java', 'c', 'cpp', 'python'];
+    const supportedLanguages = CHALLENGE_LANGUAGE_VALUES;
     if (body.enabledLanguages !== undefined && (!Array.isArray(body.enabledLanguages) || body.enabledLanguages.length === 0)) {
       return NextResponse.json({ success: false, error: 'Choose one or more supported coding languages.' }, { status: 400 });
     }
@@ -137,10 +117,59 @@ export async function POST(req: Request) {
       .safeParse(isFunctionGrading ? body.functionTestCases : body.testCases);
     if (!casesResult.success) {
       return NextResponse.json(
-        { success: false, error: `Test cases: at most ${MAX_TEST_CASES} per problem, each input and expected output at most 32 KB.` },
+        { success: false, error: TEST_CASES_ERROR },
         { status: 400 }
       );
     }
+
+    // Publish only tests a reference solution passes. Re-run here; never trust a client "verified" flag.
+    const referenceResult = referenceFieldsSchema.safeParse(body);
+    const referenceLanguageOk = referenceResult.success && (isFunctionGrading
+      ? referenceResult.data.referenceLanguage === 'java'
+      : normalizedEnabledLanguages!.includes(referenceResult.data.referenceLanguage));
+    if (!referenceResult.success || !referenceLanguageOk) {
+      return NextResponse.json({ success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED }, { status: 400 });
+    }
+    // Verifying the reference solution runs it on Judge0, so publishing takes the
+    // authoring budget — separate from a student's Run, so a mentor publishing
+    // several challenges never eats into what students need during a test.
+    if (!await allowAuthoringAttempt(session.userId, req)) {
+      return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
+    }
+    const verification = await verifyReferenceSolution(
+      { gradingMode: body.gradingMode, testCases: body.testCases, functionTestCases: body.functionTestCases, functionName: body.functionName, parameters: body.parameters, returnType: body.returnType },
+      referenceResult.data.referenceSolution,
+      referenceResult.data.referenceLanguage,
+    );
+    if (verification.busy) return executionBusyResponse();
+    if (!verification.allPassed) {
+      return NextResponse.json({ success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results }, { status: 400 });
+    }
+    verifiedReference = referenceResult.data;
+  }
+
+  // Optional schedule: Run/Submit only between opensAt and closesAt.
+  const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt ?? undefined, closesAt: body.closesAt ?? undefined });
+  if (!scheduleResult.success || scheduleOutOfOrder(scheduleResult.data?.opensAt, scheduleResult.data?.closesAt)) {
+    return NextResponse.json({ success: false, error: scheduleResult.success ? SCHEDULE_ORDER_ERROR : 'opensAt and closesAt must be ISO date-times.' }, { status: 400 });
+  }
+
+  // Timed-test length in minutes. Validated here because it reaches the Problem
+  // document as a Number: a non-numeric value used to become NaN and fail the
+  // write with a 500 instead of telling the author what was wrong. The ceiling is
+  // a day, which is far longer than any pilot test and still finite.
+  const timeLimitResult = z
+    .number()
+    .int('timeLimit must be a whole number of minutes.')
+    .min(1, 'timeLimit must be at least 1 minute.')
+    .max(1440, 'timeLimit cannot exceed 1440 minutes.')
+    .optional()
+    .safeParse(body.timeLimit ?? undefined);
+  if (!timeLimitResult.success) {
+    return NextResponse.json(
+      { success: false, error: timeLimitResult.error.issues[0]?.message ?? 'timeLimit must be a whole number of minutes.' },
+      { status: 400 }
+    );
   }
 
   // Resubmission cap for coding challenges (timed tests are always one attempt).
@@ -181,11 +210,13 @@ export async function POST(req: Request) {
       companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
       collegeIds: session.role === 'hiring_manager' ? body.collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
-      classId: session.role === 'mentor' && sanitized.classId ? sanitized.classId : undefined,
-      timeLimit: sanitized.timeLimit ? Number(sanitized.timeLimit) : undefined,
+      timeLimit: timeLimitResult.data,
       maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? DEFAULT_MAX_ATTEMPTS) : undefined,
-      opensAt: sanitized.opensAt ? new Date(sanitized.opensAt) : undefined,
-      problemType: session.role === 'mentor' ? 'class_assignment' : 'company',
+      referenceSolution: verifiedReference?.referenceSolution,
+      referenceLanguage: verifiedReference?.referenceLanguage,
+      opensAt: scheduleResult.data.opensAt ? new Date(scheduleResult.data.opensAt) : undefined,
+      closesAt: scheduleResult.data.closesAt ? new Date(scheduleResult.data.closesAt) : undefined,
+      problemType: session.role === 'mentor' ? 'mentor_challenge' : 'company',
       postedBy: session.userId,
       postedByRole: session.role,
       createdAt: new Date(),

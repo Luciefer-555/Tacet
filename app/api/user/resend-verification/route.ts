@@ -60,7 +60,7 @@ export async function POST(req: Request) {
     await user.save();
 
     return NextResponse.json({ success: true, message: 'Verification email sent.' });
-  } catch (error) {
+  } catch (_error) {
     console.error('Verification email delivery failed.');
     return NextResponse.json({ success: false, error: 'Failed to resend verification email.' }, { status: 500 });
   }

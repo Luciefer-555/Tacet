@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readJson, readBoundedBody } from '@/lib/http';
 import { z } from 'zod';
+import { CHALLENGE_LANGUAGES, LANGUAGE_ERROR } from '@/lib/challengeLanguages';
 import { Types } from 'mongoose';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -27,21 +28,20 @@ const textOnlySchema = z.object({
   content: z.string().trim().min(1, 'Submission content cannot be empty'),
 });
 
-import { executeSnippet } from '@/lib/codeExecutor';
-import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
-import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } from '@/lib/submissionGrading';
+import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
-import { checkClassMembership } from '@/lib/accessUtils';
+import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
+import { checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 
 const codingSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
-  language: z.enum(['python', 'java', 'c', 'cpp'], { error: 'Language must be python, java, c, or cpp.' }).optional(),
+  language: z.enum(CHALLENGE_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
 });
 const MAX_SUBMISSION_BODY_BYTES = 512 * 1024;
 
@@ -209,18 +209,22 @@ export async function POST(req: Request) {
 
     // Access first for every format, so an inaccessible problem's status (open,
     // closed) is never revealed. Coding challenges use the share-code rule; other
-    // formats use college targeting and class membership.
+    // formats use company/college targeting or a mentor share unlock.
     const isCodingProblem = (problem as any).problemFormat === 'coding';
     const allowed = isCodingProblem
       ? await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)
       : (await canUseWithoutShareCode(
           { userId: session.userId, role: 'student', collegeId: session.collegeId, emailVerified: session.emailVerified },
           toAccessProblem(problem as any),
-          checkClassMembership,
+          checkShareUnlock,
         )).allowed;
     if (!allowed) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
+
+    // Only between opensAt and closesAt (Submit gets a short grace after closing).
+    const outsideWindow = scheduleRefusal(problem as any, 'submit');
+    if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
 
     if ((problem as any).status !== 'open') {
       return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
@@ -247,7 +251,7 @@ export async function POST(req: Request) {
           { status: 409 }
         );
       }
-      const serverDeadlineMs = new Date(testSession.startedAt).getTime() + testSession.timeLimitMinutes * 60 * 1000;
+      const serverDeadlineMs = sessionDeadlineMs(testSession.startedAt, testSession.timeLimitMinutes, (problem as any).closesAt);
       const nowMs = Date.now();
       if (nowMs > serverDeadlineMs + GRACE_PERIOD_MS) {
         // Past the grace window — reject and mark expired
@@ -300,12 +304,24 @@ export async function POST(req: Request) {
         );
       }
 
+      // On a seeded challenge the student is graded on their own variant: the
+      // inputs they were shown, and the expected outputs the reference solution
+      // printed on those inputs. Built before the slot is taken, so a first
+      // open does not hold one while it executes.
+      let forStudent: StudentVariantProblem;
+      try {
+        forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+      } catch (error) {
+        if (error instanceof ExecutionBusyError) return executionBusyResponse();
+        throw error;
+      }
+
       const releaseSlot = await acquireJudge0Slot();
       if (!releaseSlot) return executionBusyResponse();
       let gradedResult;
       try {
         gradedResult = await gradeAndCreateCodingSubmission({
-          problem,
+          problem: forStudent,
           studentId: session.userId,
           code: submittedCode,
           language: submittedLanguage,

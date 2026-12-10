@@ -10,7 +10,7 @@ import DecryptedText from "@/components/DecryptedText";
 import { transitionVariants } from "@/lib/utils";
 import LanyardWithControls from "@/components/lanyard-with-controls";
 import Dither from "@/components/Dither";
-import { ArrowRight, CheckCircle2, Trophy, Cpu, Building2, GraduationCap } from "lucide-react";
+import { ArrowRight, CheckCircle2, Cpu, Building2, GraduationCap } from "lucide-react";
 
 export default function HeroSection() {
   return (

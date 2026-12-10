@@ -1,0 +1,37 @@
+{
+  "title": "Report the bad rows in an ingest feed",
+  "statement": "A nightly ingest loads a partner's feed. A row that is quietly dropped is a\npayment nobody can explain, so every bad row is named.\n\nInput\n\n- Line 1 is the header, always `id,email,amount`. Ignore it.\n- Every remaining line is one data row, fields separated by commas. A field never\n  contains a comma or a quote.\n\nCheck each row in order and report only the first check it fails.\n\n1. `fields` - the row does not have exactly three fields.\n2. `id` - the id is not made only of digits, or it is not greater than zero.\n3. `email` - the email does not contain exactly one `@`, or either side of the `@`\n   is empty.\n4. `amount` - the amount is not a run of digits, then a single `.`, then exactly\n   two digits. A negative amount fails this check.\n\nPrint `row <n>: <reason>` for each failing row, where n counts data rows from 1.\nAfter the rows, print `ok <count>`, the number of rows that failed no check. Print\nthe `ok` line even when every row failed.\n",
+  "difficulty": "Easy",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "id,email,amount\n1,a@b.com,10.00\n0,a@b.com,10.00\n3,ab.com,1.00\n4,a@b.com,1.0\n5,a@b.com,-1.00\n",
+      "expectedOutput": "row 2: id\nrow 3: email\nrow 4: amount\nrow 5: amount\nok 1",
+      "hidden": false
+    },
+    {
+      "input": "id,email,amount\n1,a@b.com\nx,a@b.com,1.00\n3,a@@b.com,1.00\n4,a@b.com,0.00\n",
+      "expectedOutput": "row 1: fields\nrow 2: id\nrow 3: email\nok 1",
+      "hidden": true
+    },
+    {
+      "input": "id,email,amount\n",
+      "expectedOutput": "ok 0",
+      "hidden": true
+    },
+    {
+      "input": "id,email,amount\n7,@b.com,1.00\n8,a@,1.00\n9,a@b.com,100.00\n",
+      "expectedOutput": "row 1: email\nrow 2: email\nok 1",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import sys\n\n\ndef main():\n    data = sys.stdin.read()\n    # Write your solution here\n\n\nmain()\n"
+  },
+  "referenceSolution": "import sys\n\n\ndef two_decimal_amount(field):\n    if field.count(\".\") != 1:\n        return False\n    whole, fraction = field.split(\".\")\n    if len(fraction) != 2 or not fraction.isdigit():\n        return False\n    if whole.startswith(\"-\"):\n        return False\n    return whole.isdigit() and whole != \"\"\n\n\ndef reason_for(row):\n    if len(row) != 3:\n        return \"fields\"\n    identifier, email, amount = row\n    if not identifier.isdigit() or int(identifier) <= 0:\n        return \"id\"\n    if email.count(\"@\") != 1:\n        return \"email\"\n    local, _, host = email.partition(\"@\")\n    if not local or not host:\n        return \"email\"\n    if not two_decimal_amount(amount):\n        return \"amount\"\n    return None\n\n\ndef main():\n    lines = sys.stdin.read().split(\"\\n\")\n    while lines and lines[-1].strip() == \"\":\n        lines.pop()\n\n    passed = 0\n    for number, line in enumerate(lines[1:], start=1):\n        reason = reason_for(line.split(\",\"))\n        if reason is None:\n            passed += 1\n        else:\n            print(f\"row {number}: {reason}\")\n    print(f\"ok {passed}\")\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/python-ingest-feed-report",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z"
+}

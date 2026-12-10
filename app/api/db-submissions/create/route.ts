@@ -7,8 +7,11 @@ import DbProblem from '@/models/dbProblem';
 import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { gradeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
-import { canUseWithoutShareCode, toAccessProblem, type AccessUser } from '@/lib/access';
-import { checkClassMembership } from '@/lib/accessUtils';
+import { canUseDbProblem, toAccessProblem, type AccessUser } from '@/lib/access';
+import { checkShareUnlock } from '@/lib/accessUtils';
+import { scheduleRefusal } from '@/lib/challengeSchedule';
+import { recordGrade } from '@/lib/gradingAudit';
+import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
 
@@ -63,13 +66,23 @@ export async function POST(req: Request) {
     emailVerified: session.emailVerified,
     emailVerificationLegacy: session.emailVerificationLegacy,
   };
-  const access = await canUseWithoutShareCode(user, toAccessProblem(problem), checkClassMembership);
+  const access = await canUseDbProblem(user, toAccessProblem(problem), checkShareUnlock);
   if (!access.allowed) {
     return NextResponse.json(access.body ?? { success: false, error: 'Database problem not found.' }, { status: access.status ?? 404 });
   }
 
   if (problem.status !== 'open') {
     return NextResponse.json({ success: false, error: 'This problem is not open for submissions.' }, { status: 400 });
+  }
+
+  const outsideWindow = scheduleRefusal(problem, 'submit');
+  if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
+
+  // A submission grades a query in the sandbox, so it takes the same per-user
+  // budget as a code Submit. Checked before the duplicate lookup so a flood
+  // cannot be used to probe who has already submitted.
+  if (!await allowSubmissionAttempt(session.userId, req)) {
+    return NextResponse.json({ success: false, error: 'Too many submissions. Try again shortly.' }, { status: 429 });
   }
 
   // Prevent duplicate submissions by the same student
@@ -141,6 +154,24 @@ export async function POST(req: Request) {
     }
     throw err;
   }
+
+  // A query challenge is one pass/fail case, so the audit record holds one verdict.
+  await recordGrade({
+    submissionId: newSubmission._id,
+    submissionKind: 'database',
+    problemId: problem._id,
+    studentId: session.userId,
+    trigger: 'student_submit',
+    triggeredBy: session.userId,
+    triggeredByRole: session.role,
+    attemptNo: 1,
+    testsVersion: problem.testsVersion ?? 0,
+    language: problem.dbType,
+    passedCases: gradeResult.passed ? 1 : 0,
+    totalCases: 1,
+    passRate: gradeResult.passed ? 1 : 0,
+    cases: [{ hidden: false, passed: gradeResult.passed, verdict: gradeResult.passed ? 'passed' : 'wrong_answer' }],
+  });
 
   return NextResponse.json(
     {

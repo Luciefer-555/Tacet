@@ -137,6 +137,7 @@ export default function SignupPage() {
     fullName: "",
     email: "",
     phone: "",
+    dateOfBirth: "",
     collegeId: "",
     collegeName: "",
     companyName: "",
@@ -204,6 +205,10 @@ export default function SignupPage() {
       setStatus({ kind: "error", message: "Phone number is required." })
       return
     }
+    if (!formData.dateOfBirth) {
+      setStatus({ kind: "error", message: "Date of birth is required." })
+      return
+    }
     if (formData.password.length < 8) {
       setStatus({ kind: "error", message: "Password must be at least 8 characters long." })
       return
@@ -223,6 +228,7 @@ export default function SignupPage() {
           username: formData.fullName.trim(),
           email: formData.email.trim(),
           phone: formData.phone.trim(),
+          dateOfBirth: formData.dateOfBirth,
           collegeId: selectedRole === "hiring_manager" ? "CAMPUS_DEFAULT" : formData.collegeId.trim(),
           collegeName: selectedRole === "hiring_manager" ? (formData.companyName.trim() || "Partner Company") : formData.collegeName.trim(),
           password: formData.password,
@@ -321,9 +327,8 @@ export default function SignupPage() {
           <RotatingPanelCopy role={selectedRole} />
 
           {/* Footer Info */}
-          <div className="flex justify-between items-center text-white/70 text-sm">
+          <div className="flex items-center text-white/70 text-sm">
             <span>&copy; {new Date().getFullYear()} Tacet. All rights reserved.</span>
-            <span className="hover:text-white transition-colors cursor-pointer">Privacy Policy</span>
           </div>
         </Rise>
       </div>
@@ -464,6 +469,25 @@ export default function SignupPage() {
                 onChange={handleChange}
                 className="h-11 bg-zinc-900 border-zinc-800 text-white placeholder:text-zinc-500 rounded-lg focus-visible:border-[#3F3FF3] focus-visible:ring-0"
               />
+            </div>
+
+            {/* Date of birth */}
+            <div className="space-y-1.5">
+              <Label htmlFor="dateOfBirth" className="text-sm font-medium text-zinc-200">
+                Date of birth <span className="text-[#3F3FF3]">*</span>{" "}
+                <span className="text-xs text-zinc-500">(used to check you are 18 or over, then discarded)</span>
+              </Label>
+              <Input
+                id="dateOfBirth"
+                name="dateOfBirth"
+                type="date"
+                value={formData.dateOfBirth}
+                onChange={handleChange}
+                className="h-11 bg-zinc-900 border-zinc-800 text-white placeholder:text-zinc-500 rounded-lg focus-visible:border-[#3F3FF3] focus-visible:ring-0"
+              />
+              <p className="text-xs text-zinc-500">
+                TACET is for students aged 18 and over. Your date of birth is not stored.
+              </p>
             </div>
 
             {/* Passwords */}

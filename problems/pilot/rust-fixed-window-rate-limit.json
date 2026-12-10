@@ -1,0 +1,37 @@
+{
+  "title": "Decide a fixed-window rate limit",
+  "statement": "A gateway admits or refuses each request under a fixed-window rate limit. The\nwindow is the whole point: a limiter that counts for ever locks a user out after\na busy morning.\n\nInput\n\n- Line 1: two whole numbers, the window length in seconds and the limit.\n- Every remaining line is one request: a whole-second timestamp and a user id,\n  separated by a space. Timestamps never decrease. A user id contains no\n  whitespace.\n\nA window starts at second 0 and is as long as the window length, so the window of\na request at second t is t divided by the window length, rounded down. A request\nis allowed when that user has had fewer than the limit of allowed requests in that\nsame window. A refused request does not count towards the limit.\n\nPrint `ALLOW` or `DENY` for each request, one per line, in order.\n",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "5 2\n0 ana\n1 ana\n2 ana\n5 ana\n6 bob\n",
+      "expectedOutput": "ALLOW\nALLOW\nDENY\nALLOW\nALLOW",
+      "hidden": false
+    },
+    {
+      "input": "10 0\n0 ana\n",
+      "expectedOutput": "DENY",
+      "hidden": true
+    },
+    {
+      "input": "10 1\n0 ana\n1 ana\n2 ana\n",
+      "expectedOutput": "ALLOW\nDENY\nDENY",
+      "hidden": true
+    },
+    {
+      "input": "1 1\n0 ana\n0 bob\n0 ana\n",
+      "expectedOutput": "ALLOW\nALLOW\nDENY",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "rust": "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    // Write your solution here\n}\n"
+  },
+  "referenceSolution": "use std::collections::HashMap;\nuse std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    let mut lines = input.lines();\n\n    let header: Vec<i64> = lines\n        .next()\n        .unwrap_or(\"\")\n        .split_whitespace()\n        .map(|value| value.parse().unwrap())\n        .collect();\n    let window_seconds = header[0];\n    let limit = header[1];\n\n    let mut allowed: HashMap<(String, i64), i64> = HashMap::new();\n    let mut out = String::new();\n\n    for line in lines {\n        if line.trim().is_empty() {\n            continue;\n        }\n        let mut parts = line.split_whitespace();\n        let timestamp: i64 = parts.next().unwrap().parse().unwrap();\n        let user = parts.next().unwrap().to_string();\n        let window = timestamp.div_euclid(window_seconds);\n\n        let count = allowed.entry((user, window)).or_insert(0);\n        if *count < limit {\n            *count += 1;\n            out.push_str(\"ALLOW\\n\");\n        } else {\n            out.push_str(\"DENY\\n\");\n        }\n    }\n\n    print!(\"{}\", out);\n}\n",
+  "referenceLanguage": "rust",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/rust-fixed-window-rate-limit",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z"
+}

@@ -1,9 +1,7 @@
 import test from 'node:test';
-import assert from 'node:assert/strict';
 import { findModelImports } from './guardModels.cjs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
-const API_ROOT = join(process.cwd(), 'app', 'api');
 
 // Files that legitimately import models directly (write paths, must always be allowed)
 const PERMANENT = [
@@ -17,7 +15,6 @@ const PERMANENT = [
 // This list may only SHRINK over time.
 const GRANDFATHERED = [
   'challenges/[code]/route.ts',
-  'classes/[classId]/students/[studentId]/overview/route.ts',
   'db-problems/[problemId]/route.ts',
   'db-problems/[problemId]/mongo-preview/route.ts',
   'db-problems/[problemId]/seed/route.ts',
@@ -25,7 +22,6 @@ const GRANDFATHERED = [
   'db-submissions/for-problem/[problemId]/route.ts',
   'db-submissions/mine/route.ts',
   'problems/[id]/route.ts',
-  'problems/[id]/share/route.ts',
   'problems/open/route.ts',
   'problems/route.ts',
   'stats/hiring-manager/route.ts',
@@ -41,11 +37,8 @@ const GRANDFATHERED = [
 ];
 
 test('ratchet guard: no new direct model imports in app/api', () => {
-  const apiRoot = join(process.cwd(), 'app', 'api');
   const found = findModelImports(resolve(process.cwd(), 'app', 'api'));
   
-  const PERMANENT_SET = new Set(PERMANENT);
-  const GRANDFATHERED_SET = new Set(GRANDFATHERED);
   const ALLOWED = new Set([...PERMANENT, ...GRANDFATHERED]);
   
   // (1) any found file not in PERMANENT or GRANDFATHERED -> fail

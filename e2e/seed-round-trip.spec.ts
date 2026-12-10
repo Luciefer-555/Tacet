@@ -19,9 +19,11 @@ const SEED_PROBLEM = {
   problemFormat: 'coding' as const,
   testCases: [
     { input: 'hello', expectedOutput: 'olleh', hidden: false },
-    { input: 'secret-case', expectedOutput: 'hidden-output', hidden: true },
+    { input: 'secret-case', expectedOutput: 'esac-terces', hidden: true },
   ],
   starterCode: { python: 'def solve(s):\n    return s[::-1]\n' },
+  referenceLanguage: 'python',
+  referenceSolution: 'print(input()[::-1])',
   sourceCompany: 'Round Trip Co',
   sourceUrl: 'https://example.com/problems/round-trip',
   sourceLicence: 'MIT',
@@ -109,7 +111,7 @@ test('c) seed CLI creates the problem with visibility open and system owner', as
   expect(problem.visibility).toBe('open');
   expect(problem.hintsEnabled).toBe(true);
   expect(problem.hintTierWaitSeconds).toEqual([30, 60, 120]);
-  expect(problem.referenceSolution).toBeUndefined();
+  expect(problem.referenceSolution).toBe(SEED_PROBLEM.referenceSolution);
   expect(String(problem.postedBy)).toBeDefined();
   expect(problem.postedByRole).toBe('admin');
   expect(problem.language).toBe('python');
@@ -242,7 +244,7 @@ test('d) unverified student cannot access seeded open problem', async () => {
   await mongoose.disconnect();
 });
 
-test('b) hidden test cases are not exposed in problem document', async () => {
+test('b) seeded database document retains hidden cases for grading', async () => {
   await mongoose.connect(uri);
   const conn = mongoose.connection;
   const problem = await conn.collection('problems').findOne({
@@ -254,10 +256,10 @@ test('b) hidden test cases are not exposed in problem document', async () => {
   const hiddenCases = (problem.testCases as any[]).filter((tc: any) => tc.hidden);
   expect(hiddenCases.length).toBe(1);
   expect(hiddenCases[0].input).toBe('secret-case');
-  expect(hiddenCases[0].expectedOutput).toBe('hidden-output');
+  expect(hiddenCases[0].expectedOutput).toBe('esac-terces');
 
-  // Verify referenceSolution is not stored
-  expect(problem.referenceSolution).toBeUndefined();
+  // The seeder stores the verified reference; student routes must redact it.
+  expect(problem.referenceSolution).toBe(SEED_PROBLEM.referenceSolution);
   await mongoose.disconnect();
 });
 
@@ -345,7 +347,7 @@ test('verified student submits code to seeded open problem via submit route', as
   // Verify no hidden test input or output leaks in submission record
   const submissionJson = JSON.stringify(saved);
   assert.ok(!submissionJson.includes('secret-case'), 'hidden input must not leak');
-  assert.ok(!submissionJson.includes('hidden-output'), 'hidden output must not leak');
+  assert.ok(!submissionJson.includes('esac-terces'), 'hidden output must not leak');
 
   // STEP 3: Ranking sync stub test - replace real syncSubmission with a stub
   // that records its calls (no Neo4j, no real database)
@@ -435,7 +437,7 @@ test('ranking sync stub throws - submission saved, no crash', async () => {
   // Call the throwing stub - it should not crash the submission flow
   try {
     await throwingStub();
-  } catch (err) {
+  } catch {
     // Expected - stub throws
   }
   assert.ok(stubCalled, 'throwing stub was called');
@@ -450,7 +452,7 @@ test('ranking sync stub throws - submission saved, no crash', async () => {
   // Verify no hidden test input/output leaks
   const submissionJson = JSON.stringify(saved);
   assert.ok(!submissionJson.includes('secret-case'), 'hidden input must not leak');
-  assert.ok(!submissionJson.includes('hidden-output'), 'hidden output must not leak');
+  assert.ok(!submissionJson.includes('esac-terces'), 'hidden output must not leak');
 
   console.log('Sync stub received: companyId=undefined, collegeId=undefined/null');
   console.log('Submission saved despite sync throw - no crash, no data loss');

@@ -1,0 +1,38 @@
+# Caddy terminates TLS for TACET and proxies to the Next.js container.
+#
+# Certificates are obtained from Let's Encrypt on first start, so the domain's
+# A record must already point at this host and ports 80 and 443 must be open.
+# Nothing else in the stack is published; this is the only way in.
+
+{
+	email {$TACET_ACME_EMAIL}
+}
+
+{$TACET_DOMAIN} {
+	encode zstd gzip
+
+	# The app sets its own security headers (lib/securityHeaders.cjs), so Caddy
+	# adds only the one it is better placed to promise: that HTTPS is the only
+	# way to reach this host.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	reverse_proxy app:3000 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}
+
+# www redirects to the bare domain, so share links have one canonical form.
+www.{$TACET_DOMAIN} {
+	redir https://{$TACET_DOMAIN}{uri} permanent
+}

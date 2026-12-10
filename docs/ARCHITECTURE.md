@@ -67,7 +67,7 @@ flowchart LR
 | Editor | CodeMirror | Student coding UI |
 | Landing visuals | Three.js / R3F / Rapier (lanyard), WebGL dither, `DecryptedText` | Landing only |
 | Export | `html2canvas` + canvas draws | Wrapped and lanyard card exports |
-| QR | `qrcode` npm package | Class join QR |
+| QR | `qrcode` npm package | Mentor challenge share-link QR |
 | Browser tests | Playwright | Used for verification passes |
 
 ## 3. Repository map
@@ -115,14 +115,11 @@ Collection names below are Mongoose defaults and `UNVERIFIED`. Field lists are w
 |---|---|
 | **User** | `profileId`, `username`, `role`, `passwordHash` (never returned), `collegeId` (string, e.g. `CAMPUS_DEFAULT`), `collegeName`, `companyId`, `emailVerified`, `loggedOutAt`, profile fields (full name, college, branch, year, skills[], avatarUrl), reset/recovery fields (never returned). **Known smell:** for hiring managers `collegeName` historically held the company name |
 | **Company** | `name`, `logoUrl`, `website`, `description`. Onboarding required before a hiring manager can post |
-| **Problem** | `problemType: 'company' \| 'class_assignment'`, `postedByRole: hiring_manager \| mentor`, `format` (open-ended / coding), `gradingMode: 'stdin_stdout' \| 'function_signature'` (default `stdin_stdout`), test cases (hidden ones filtered for students), `referenceSolution` (`select:false`), variants + rubric/dataset, `collegeId`/`companyId`/`classId` scope, and optional `collegeIds[]` targeting for company problems. Missing/empty `collegeIds` means all colleges. Validated by `$jsonSchema` |
+| **Problem** | `problemType: 'company' \| 'mentor_challenge'`, `postedByRole: hiring_manager \| mentor`, `format` (open-ended / coding), `gradingMode: 'stdin_stdout' \| 'function_signature'` (default `stdin_stdout`), test cases (hidden ones filtered for students), `referenceSolution` (`select:false`), variants + rubric/dataset, `collegeId`/`companyId` scope, and optional `collegeIds[]` targeting for company problems. Missing/empty `collegeIds` means all colleges. Validated by `$jsonSchema` |
 | **Submission** | Unique index `{problemId, studentId}`. `content` (optional), `fileUrl`, `fileType`, `extractedContent`, per-test-case results, `aiScore` + rationale (absent on gate-failed submissions), sandbox telemetry (time/memory) |
 | **DbProblem** | `dbType: 'sql' \| 'mongodb'`, seed data, `expectedResult` and `referenceQuery` (both `select:false`), `collegeId` is a **String**, and optional `collegeIds[]` targeting for company problems |
 | **DbSubmission** | Unique index `{problemId, studentId}`. Deterministic grading result |
-| **Class** | Mentor-owned, college-scoped, unique `classId`, hashed password, generated QR |
-| **ClassMembership** | Unique per class+student; status `pending \| approved \| rejected` |
 | **CodingTest / TestSession** | Server-side start time, `draftCode`, deadline, `autoPromoted` / `autoPromotionReason` |
-| **Note** | Student-owned plain text; title max 120 chars, content max 50,000 chars; indexed by `{userId, updatedAt}` |
 
 ### 5.2 Neo4j
 
@@ -134,17 +131,6 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 
 | Methods | Path | Auth | Models touched |
 |---|---|---|---|
-| GET, POST | `/api/notes` | yes | Note |
-| GET, PATCH, DELETE | `/api/notes/[noteId]` | yes | Note |
-| POST | `/api/notes/transcribe` | yes (student) | Sends a short WAV recording to Gnani Prisma v3.0 using server-only `GNANI_API_KEY`; returns transcript text. |
-| POST | `/api/classes/[classId]/join` | yes | Class, ClassMembership |
-| POST | `/api/classes/[classId]/requests/[studentId]/approve` | yes | Class, ClassMembership |
-| POST | `/api/classes/[classId]/requests/[studentId]/reject` | yes | Class, ClassMembership |
-| POST | `/api/classes/[classId]/requests/approve-all` | yes | Class, ClassMembership |
-| GET | `/api/classes/[classId]/requests` | yes | Class, ClassMembership |
-| GET | `/api/classes/[classId]/students/[studentId]/overview` | yes | Class, ClassMembership, DbProblem, DbSubmission, Problem, Submission, User |
-| POST | `/api/classes/create` | yes | Class |
-| GET | `/api/classes` | yes | Class, ClassMembership |
 | GET | `/api/company/me` | yes | Company |
 | POST | `/api/company/onboard` | yes | Company |
 | GET | `/api/db-problems/[problemId]` | yes | DbProblem |
@@ -157,13 +143,17 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/healthcheck` | no | — |
 | GET | `/api/problems/[id]` | yes | Problem |
 | POST | `/api/problems/create-with-variants` | yes | Company, Problem |
-| POST | `/api/problems/create` | yes | Class, Company, Problem |
+| POST | `/api/problems/create` | yes | Company, Problem |
+| PATCH | `/api/problems/[id]` | yes | Problem, Submission (owner edits a coding challenge; test changes bump testsVersion) |
+| POST | `/api/problems/[id]/regrade` | yes | Problem, Submission (owner re-grades stale submissions for ~15 s per call; returns remaining) |
+| POST | `/api/problems/verify-tests` | yes | none stored (runs a draft's reference solution against all its cases; per-case results; Run rate limit) |
+| GET | `/api/problems/[id]/export` | yes | Problem, Submission, User (owner only; ranked list as CSV, no code or tests; formula-safe cells) |
 | GET | `/api/problems` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/colleges` | yes | User (distinct student/mentor college IDs) |
 | GET | `/api/stats/hiring-manager` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/mentor` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/student` | yes | DbProblem, DbSubmission, Problem, Submission, User |
-| POST | `/api/submissions/create` | yes | ClassMembership, Problem, Submission, TestSession |
+| POST | `/api/submissions/create` | yes | Problem, Submission, TestSession |
 | GET | `/api/submissions/for-problem/[problemId]?page=&pageSize=` | yes | Problem, Submission, User (owner only; ranked page of row fields, pageSize ≤ 100) |
 | GET | `/api/submissions/for-problem/[problemId]/[submissionId]` | yes | Problem, Submission, User (owner only; code, per-test results, attempts) |
 | GET | `/api/submissions/mine` | yes | Submission |
@@ -172,7 +162,7 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | POST | `/api/submissions/run` | yes | Problem |
 | POST | `/api/test-sessions/auto-promote` | yes | TestSession |
 | PATCH | `/api/test-sessions/draft` | yes | TestSession |
-| POST | `/api/test-sessions/start` | yes | ClassMembership, Problem, TestSession |
+| POST | `/api/test-sessions/start` | yes | Problem, TestSession |
 | POST | `/api/user/forgot-password` | no | User |
 | POST | `/api/user/login` | no | User |
 | POST | `/api/user/logout` | yes | User |
@@ -188,7 +178,7 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 
 `/api/pages-router` does not exist in the current filesystem. The file-backed uploads are written by `/api/company/onboard` and `/api/submissions/create`, then served by `/uploads/[...path]`; serving requires authentication and applies the existing submission ownership scopes.
 
-For `GET /api/problems`, students receive only `{ id, title, format, companyName, className, postedAt }`, scoped to targeted company problems or approved same-college class assignments. `GET /api/problems/[id]` and `GET /api/db-problems/[problemId]` apply the same scope; student responses never include answer keys, hidden tests, rubrics, or dataset internals. Hiring managers and mentors retain the existing management list shape.
+For `GET /api/problems`, students receive only `{ id, title, format, companyName, postedAt, visibility, sourceUrl, sourceLicence }`, scoped by verified-email rules for open problems, company targeting, and share-code unlocks for restricted mentor challenges. `GET /api/problems/[id]` and `GET /api/db-problems/[problemId]` apply the same access policy; student responses never include answer keys, hidden tests, rubrics, or dataset internals. Hiring managers remain company-scoped and mentors see only challenges they created.
 
 `DbProblemEditor` loads SQL seed data from `GET /api/db-problems/[problemId]/seed`, which selects only `dbType` and the existing `schemaDefinition` after applying the student visibility scope. It lazily loads `sql.js` and `/sql-wasm.wasm`, creates the browser SQLite database from that exact schema/fixture string, and runs `db.exec(query)` locally. The server-side graded Submit path is unchanged and receives the same `schemaDefinition`, so preview and grading use the same DDL and rows. SQL Run never creates a submission or calls an API route.
 
@@ -198,7 +188,7 @@ DbProblem creation accepts the existing `schemaDefinition` string. The form can 
 
 DbProblem creation verifies a SQL reference query with the in-process `executeSqlQuery` sql.js sandbox. It no longer depends on the ranking-service HTTP endpoint being reachable during form save; graded student submissions continue through the existing server grading pipeline.
 
-The authenticated shell is a client-side page switcher in `app/page.tsx`. Students have Dashboard, Problem Statements, and Classes tabs; `components/pages/classes.tsx` owns the existing `StudentClassJoinBar` flow, while Problem Statements starts at Available Problems.
+The authenticated shell is a client-side page switcher in `app/page.tsx`. Students have Dashboard and Problem Statements tabs; problem access uses the verified-email rule for open problems and share-code unlocks for restricted mentor challenges.
 
 ### ranking-service (FastAPI, internal)
 

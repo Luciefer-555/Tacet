@@ -7,10 +7,12 @@ import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { acquireJudge0Slot } from '@/lib/executionSlots';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
+import { sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { verdictFor, type Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
+import { recordGrade } from '@/lib/gradingAudit';
 import { buildAttemptPushUpdate, maxAttemptsFor, statusForPassRate, type NewAttempt } from '@/lib/submissionAttempts';
 
 export const AUTO_PROMOTION_MESSAGE =
@@ -44,19 +46,13 @@ export interface GradeSubmissionParams {
   autoPromotionReason?: string | null;
 }
 
-export async function gradeAndCreateCodingSubmission({
-  problem,
-  studentId,
-  code,
-  language,
-  autoPromoted = false,
-  autoPromotionReason = null,
-}: GradeSubmissionParams) {
+/**
+ * Run code against every test case of a coding problem (sample and hidden) through
+ * Judge0. Shared by Submit, auto-submit and re-grading so all grade the same way.
+ */
+export async function gradeCodeAgainstProblem(problem: ProblemDocument | any, code: string, language: string) {
   const submittedCode = code;
-  const submittedLanguage = language || problem.language || 'python';
-  const problemId = problem._id.toString();
-
-  // Run code against test cases
+  const submittedLanguage = language;
   type GradedCase = {
     input: string;
     expectedOutput: string;
@@ -113,6 +109,22 @@ export async function gradeAndCreateCodingSubmission({
   const passedCases = testResults.filter((r) => r.passed).length;
   const correctnessScore = totalCases > 0 ? passedCases / totalCases : 0;
   const correctnessGatePassed = correctnessScore === 1;
+  return { testResults, totalCases, passedCases, correctnessScore, correctnessGatePassed };
+}
+
+export async function gradeAndCreateCodingSubmission({
+  problem,
+  studentId,
+  code,
+  language,
+  autoPromoted = false,
+  autoPromotionReason = null,
+}: GradeSubmissionParams) {
+  const submittedCode = code;
+  const submittedLanguage = language || problem.language || 'python';
+  const problemId = problem._id.toString();
+  const { testResults, totalCases, passedCases, correctnessScore, correctnessGatePassed } =
+    await gradeCodeAgainstProblem(problem, submittedCode, submittedLanguage);
 
   const cap = maxAttemptsFor(problem);
   const now = new Date();
@@ -144,6 +156,7 @@ export async function gradeAndCreateCodingSubmission({
         status: statusForPassRate(correctnessScore),
         attempts: [{ ...attempt, attemptNo: 1 }],
         submittedAt: now,
+        gradedTestsVersion: problem.testsVersion ?? 0,
         problemVariantId: getVariantIdForStudent(studentId, problemId, problem.variants),
         autoPromoted,
         autoPromotionReason: autoPromoted ? (autoPromotionReason || AUTO_PROMOTION_MESSAGE) : null,
@@ -163,6 +176,27 @@ export async function gradeAndCreateCodingSubmission({
     attemptNo = Array.isArray(updated.attempts) ? updated.attempts.length : 1;
     improved = new Date(updated.submittedAt).getTime() === now.getTime();
   }
+
+  // Every grade is recorded, improved or not: the point of the log is that a
+  // company can see each grade this work was given, not only the best one. The
+  // actor is the student in both paths — Submit is their own request, and
+  // auto-submission grades their own saved draft on their behalf.
+  await recordGrade({
+    submissionId: submission._id,
+    submissionKind: 'coding',
+    problemId,
+    studentId,
+    trigger: autoPromoted ? 'auto_promotion' : 'student_submit',
+    triggeredBy: studentId,
+    triggeredByRole: 'student',
+    attemptNo,
+    testsVersion: problem.testsVersion ?? 0,
+    language: submittedLanguage,
+    passedCases,
+    totalCases,
+    passRate: correctnessScore,
+    cases: testResults,
+  });
 
   if (improved) {
     // Async Neo4j graph sync (best effort)
@@ -200,8 +234,8 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
     return { promoted: false, status: testSession.status };
   }
 
-  const deadlineMs =
-    new Date(testSession.startedAt).getTime() + testSession.timeLimitMinutes * 60 * 1000;
+  const scheduled = await Problem.findById(testSession.problemId).select('closesAt').lean() as { closesAt?: Date | null } | null;
+  const deadlineMs = sessionDeadlineMs(testSession.startedAt, testSession.timeLimitMinutes, scheduled?.closesAt);
   const promotionThresholdMs = deadlineMs + 5 * 60 * 1000; // deadline + 5 minutes
   const now = Date.now();
 
@@ -305,16 +339,14 @@ export async function closeTestSession(sessionId: unknown, submissionId: unknown
 
 /**
  * Opportunistic check for a student's active test sessions.
- * Can be strictly scoped to a specific problem and/or class.
+ * Can be strictly scoped to a specific problem.
  */
 export async function checkAndPromoteStudentSessions({
   studentId,
   problemId,
-  classId,
 }: {
   studentId: string;
   problemId?: string;
-  classId?: string;
 }) {
   const query: Record<string, any> = {
     studentId: new mongoose.Types.ObjectId(studentId),
@@ -324,10 +356,6 @@ export async function checkAndPromoteStudentSessions({
   if (problemId) {
     query.problemId = new mongoose.Types.ObjectId(problemId);
   }
-  if (classId) {
-    query.classId = new mongoose.Types.ObjectId(classId);
-  }
-
   const activeSessions = await TestSession.find(query);
   const results = [];
 

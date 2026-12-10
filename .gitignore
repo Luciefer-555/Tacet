@@ -33,6 +33,7 @@ next-env.d.ts
 
 # local ranking runtime and cache
 ranking-service/venv/
+ranking-service/.venv*/
 ranking-service/.cache/
 **/__pycache__/
 *.py[cod]
@@ -50,6 +51,9 @@ scripts/_*.ps1
 public/fonts/melodrame.*
 /public/fonts/
 
-# Open problem seed data - only _example.json is committed
+# Open problem seed data - only _example.json is committed. problems/open/ is
+# the landing area for problems fetched from somewhere else, whose text is not
+# ours to commit. TACET's own authored set lives in problems/pilot/ and is
+# committed: see D-35.
 problems/open/*
 !problems/open/_example.json

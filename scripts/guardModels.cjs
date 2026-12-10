@@ -6,11 +6,11 @@ const MODEL_REGEX = /['"](?:@\/|(?:\.\.?\/)+)?models\/(?:problem|dbProblem|submi
 function tryReadFile(filePath) {
   try {
     // Try UTF-8 first
-    return require('fs').readFileSync(filePath, 'utf-8');
+    return readFileSync(filePath, 'utf-8');
   } catch {
     try {
       // Fallback to UTF-16 LE (common on Windows)
-      return require('fs').readFileSync(filePath, 'utf16le');
+      return readFileSync(filePath, 'utf16le');
     } catch {
       return '';
     }
@@ -21,15 +21,15 @@ function findModelImports(rootDir) {
   const results = [];
 
   function walk(dir) {
-    const entries = require('fs').readdirSync(dir, { withFileTypes: true });
+    const entries = readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      const full = require('path').join(dir, entry.name);
+      const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
-      } else if (require('path').extname(entry.name) === '.ts' || require('path').extname(entry.name) === '.tsx') {
+      } else if (extname(entry.name) === '.ts' || extname(entry.name) === '.tsx') {
         const content = tryReadFile(full);
         if (MODEL_REGEX.test(content)) {
-          results.push(require('path').relative(rootDir, full).replace(/\\/g, '/'));
+          results.push(relative(rootDir, full).replace(/\\/g, '/'));
         }
       }
     }

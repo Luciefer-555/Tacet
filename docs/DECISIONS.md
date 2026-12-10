@@ -124,6 +124,7 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Decision:** Company problems may store `collegeIds: string[]` selected from real student/mentor college IDs. Empty or missing `collegeIds` preserves backward compatibility and means visible to all colleges. Mentor assignments continue using their existing `collegeId` plus approved class membership scope.
 - **Why:** Hiring managers need explicit multi-college targeting without inventing a separate Colleges collection or hiding legacy company problems.
 - **Consequences:** Student list and direct-detail routes apply the same targeting rule; responses remain a student-safe projection with no answer keys or hidden grading data.
+- **Superseded for mentor challenges by D-29.** Company targeting remains unchanged.
 
 ## D-27 Client-side SQL preview with sql.js
 - **Decision:** SQL Run uses lazily loaded sql.js/WASM in the browser, initialized from the same `schemaDefinition` string used by the server grading sandbox. Mongo Run remains a scoped server preview because it uses ephemeral collections.
@@ -132,6 +133,12 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 
 ## D-28 Central production environment validation and test database guard
 - **Decision:** Validate required production configuration in Next.js server instrumentation, require a strong `JWT_SECRET`, and reject Atlas Mongo URIs whenever test mode or the repository test harness is active.
+
+## D-29 Mentor pilot uses share-code challenges, not classes
+- **Decision:** Mentor-created restricted challenges use `problemType: 'mentor_challenge'` and require an active share-code unlock for student access. Mentors see results only for challenges they created. Class membership does not grant challenge access. Open-problem verified-email checks and company/college targeting are unchanged.
+- **Supersedes:** the class-assignment consequence in D-18 and the mentor-access portion of D-26.
+- **Why:** The mentor pilot scope is create, share and review ranked challenge submissions, without class or roster management.
+- **Consequences:** Class UI, routes and models are removed from the pilot app. The legacy class collections remain untouched; the migration is dry-run only until separately approved.
 - **Why:** Missing or placeholder deployment values should fail at startup, and isolated tests must not be able to mutate configured Atlas databases.
 - **Consequences:** Production deployment must configure the required variables in `docs/deployment-secrets.md`. Mongo grading writes and drops ephemeral collections, so its dedicated sandbox user needs narrowly scoped write access; a read-only user is not compatible with the current grader.
 
@@ -140,3 +147,286 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Decision:** Route student and generated-reference code through Judge0 only, disable network on every job, and request fixed CPU, wall-time, memory, process, file-size, and output limits.
 - **Why:** The app previously relied on runner defaults and allowed an optional Piston path without a common network-isolation contract.
 - **Consequences:** Production must use a controlled Judge0 instance with server-side maximums configured and verified; public Judge0 remains a development fallback, not a production isolation guarantee.
+
+## D-30 Grading is recorded in an append-only audit log
+- **Date:** Dec 2026
+- **Decision:** Every path that gives a student's work a grade writes a record through `recordGrade` (`lib/gradingAudit.ts`) into `models/gradingAudit.ts`: Submit, auto-submission of a dropped connection, a mentor re-grade after editing tests, and SQL/Mongo submission. Records are appended, never updated or deleted, so a re-grade leaves the grade it replaced readable. Each record names the submission, the problem, the student, the trigger, the account that caused the grade, the tests version it was computed against, the pass counts and a per-case verdict.
+- **Why:** A company's trust in a ranking rests on the grade behind it. Grading outcomes were written onto the submission and overwritten on re-grade, so there was no way to show what a submission scored, when, against which tests, or who changed it.
+- **Consequences:**
+  - The log deliberately stores **no** test inputs, expected outputs, actual outputs or student code. It would otherwise become a second home for answer keys, which must stay `select: false` on the problem. The verdicts say which case passed, never what the case was.
+  - Append-only is not enforced by MongoDB. `scripts/append-only-audit.test.mjs` fails if any code path calls a mutating method on the model or reaches the `gradingaudits` collection directly, and fails if an answer-key field is added to the schema.
+  - A failed audit write **does not fail the grade.** The submission is already saved, and rejecting a student's correct answer over an audit hiccup would be worse than a gap in the log. The failure is logged with the submission id so a missing record can be traced; it is never swallowed silently. If the pilot needs a stronger guarantee, the write has to move into a transaction with the submission write.
+  - A re-grade re-grades every stored attempt but records **one** audit entry, for the best attempt — the grade the submission then carries and the one ranking uses. `attemptNo` says which. Per-attempt history is not in the log.
+  - `regradeStaleSubmissions` now requires the owner who asked for the re-grade. It is passed in rather than inferred, because the log has to name who changed a student's grade and that is not the student.
+
+## D-31 Security headers on every route; no CORS; CSP behind a flag
+- **Date:** Dec 2026
+- **Decision:** `next.config.js` applies `securityHeaders()` from `lib/securityHeaders.cjs` to `/:path*` — pages and API alike. The baseline is unconditional: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `X-DNS-Prefetch-Control: off` and a `Permissions-Policy` that denies camera, microphone, geolocation, payment, USB and magnetometer. HSTS is added in production only. The Content-Security-Policy is **off unless `TACET_CSP=on`**.
+- **Why:**
+  - `X-Frame-Options: DENY` matters specifically for the pilot: a share link that can be framed can be overlaid to trick a student into submitting or a mentor into revoking.
+  - **No CORS header is set anywhere, deliberately.** Sessions ride an httpOnly `SameSite=Lax` cookie, so a cross-origin page cannot read an API response without an `Access-Control-Allow-Origin` the browser never receives. Adding one would hand any site the ability to read a student's submissions. "CORS locked down" is satisfied by setting nothing, not by adding a permissive header.
+  - The CSP is flagged because Next's App Router inlines its bootstrap and flight data, so a correct policy needs either `'unsafe-inline'` for scripts or nonce middleware on every request. A wrong CSP breaks the demo path silently, which the brief says to put behind a flag that is off by default.
+- **Consequences:**
+  - HSTS outside production would pin a browser to https for the whole of localhost, including other projects on the same port, so it is gated on `NODE_ENV`.
+  - The flagged policy allows `'wasm-unsafe-eval'` because SQL Run compiles sql.js in the browser, and `'unsafe-eval'` in development only, for the dev server's HMR client. Its `img-src` lists the two Unsplash hosts that `next.config.js` already allows for `next/image`; those two lists have to be changed together.
+  - Before the pilot: turn `TACET_CSP=on` in staging, watch the console for violations, then decide whether to pay for nonce middleware. Until that happens the app ships with no CSP, which is the honest state.
+  - Two tests: `scripts/security-headers.test.mjs` checks the policy and the environment gating as a pure function, and the API suite asserts the headers arrive on a real response and that no `Access-Control-Allow-*` header is present.
+
+## D-32 Every API route that reads a body validates it, enforced by a ratchet
+- **Date:** Dec 2026
+- **Decision:** A route that reads a request body must `safeParse` it and return 400 on failure. `scripts/zod-body-validation.test.mjs` enforces this over `app/api`; its exemption list is empty and may only shrink.
+- **Why:** The audit recorded "Zod on 13 of 46 routes", which was wrong in both directions — only 23 routes read a body at all, and several validate with a schema kept in `lib/` rather than importing zod by name. The four genuinely unvalidated routes were each a real hole, not a style gap: `test-sessions/auto-promote` put an unchecked `problemId` into a Mongoose filter (a CastError returned 500 for what was a bad request) and took `studentId` from the body; `company/onboard` stored `website` as free text that is later rendered as a link, so `javascript:` in that field was stored XSS; `problems/create-with-variants` wrote `requiredSkillsOverride` into the problem document, and those weights feed ranking; `problems/[id]/share` parsed `expiresAt` by hand and would store an expiry already in the past.
+- **Consequences:**
+  - The check is `safeParse(`, not a zod import, because a schema may live in `lib/` and an import on its own validates nothing.
+  - `validateProblemCreateInput` runs on the **raw** payload, before the schema. Its purpose is to reject fields a client must not send, and a Zod object strips unknown keys, which would silently defeat it.
+  - Two deliberate behaviour changes, both toward telling the author what is wrong rather than guessing: `variantCount` outside 1–5 is a 400 instead of being clamped (the form already limits the input to that range), and `problems/create` rejects a `timeLimit` that is not a whole number of minutes from 1 to 1440 instead of writing `NaN` and failing with a 500 (gotcha L6).
+  - `company/onboard` now normalises a bare host to `https://`, so what people type in that field keeps working while a `javascript:` scheme does not.
+  - A new route that reads a body fails the guard until it has a schema. If one ever genuinely has no JSON object to validate, it goes in `NO_SCHEMA_NEEDED` with a reason.
+
+## D-33 A per-user budget on everything that executes, with authoring kept separate
+- **Date:** Dec 2026
+- **Decision:** Every route that reaches Judge0 or the SQL/Mongo sandbox takes a per-user rate limit, enforced by `scripts/execution-rate-limit-guard.test.mjs`. Student Run and Submit keep their existing budgets (`allowRunAttempt`, `allowSubmissionAttempt`); a Mongo preview counts as a Run and a database submission counts as a Submit. Authoring-side verification — `problems/create` and `db-problems/create` running the author's own reference solution or query — takes a **new, separate** `authoring` budget (`allowAuthoringAttempt`, 40 per user per 5 minutes by default).
+- **Why:**
+  - The audit said there was "no per-user rate limit on Run/Submit". That was wrong: both have had one. The real gap was everything else that executes — the Mongo preview, database submission, and both create routes had none at all.
+  - The Judge0 slot pool and the sandbox bound how much runs *at once*. Neither bounds how often one account can ask. A student holding down Preview can keep the pool saturated, and every other student in the lab sees 503s in the middle of a timed test. The pool works as designed and the pilot still falls over.
+  - Authoring gets its own budget rather than sharing Run because a mentor publishing six challenges in a sitting is ordinary work, while a student firing six Runs a second is not. Sharing one budget would mean either throttling authors or loosening the limit that protects a live test.
+- **Consequences:**
+  - `RATE_LIMITER_NAMES` gains `authoring`, so a test can enforce it without enforcing Run, and vice versa — asserted in `scripts/execution-limits.test.mjs`.
+  - Configurable through `AUTHORING_RATE_LIMIT_WINDOW_MS` / `_USER_MAX` / `_IP_MAX`; a nonsense value falls back to the default rather than removing the limit.
+  - The database submission limit is checked **before** the duplicate-submission lookup, so a flood cannot be used to probe who has already submitted.
+  - The guard also fails if its own `EXECUTES` patterns match nothing, so a rename cannot leave it silently checking an empty set.
+  - These limiters are off under test unless the harness allowlists them, which is exactly why the guard exists: a missing call is otherwise invisible in a green suite.
+
+## D-34 One list of challenge languages; Rust added for stdin/stdout challenges
+- **Date:** Dec 2026
+- **Decision:** `lib/challengeLanguages.ts` is the only place the supported languages are declared. Everything — both models' Mongoose enums, the create/run/submit routes, `referenceVerification`, `testSessionInput`, `problemValidation` and the UI pickers — imports from it. Rust is added there, with Judge0 id 73, a starter template and `@codemirror/lang-rust` highlighting. `FUNCTION_GRADING_LANGUAGES` is a separate, narrower list holding only Java.
+- **Why:**
+  - The list was copied into ten files. Adding a language meant finding all ten, and any missed copy is a real defect, not untidiness: a route that accepts `rust` while a model enum rejects it turns a valid submission into a write failure.
+  - Function-signature grading was already Java-only — `buildJavaHarness` in `lib/submissionGrading.ts` emits Java and the call site passes `'java'` literally. Rust therefore covers stdin/stdout challenges. Naming that in a constant beats leaving it implied by a hardcoded string.
+- **Consequences:**
+  - `scripts/challenge-languages.test.mjs` fails if any file outside `lib/challengeLanguages.ts` declares its own list of three or more languages, so the single copy stays single.
+  - It also checks both directions of the Judge0 map: a language with no id would be accepted and then fail to run, and an id with no language behind it is dead configuration that looks like support.
+  - A new dependency was added for highlighting, with approval. A language with no CodeMirror mode still runs and grades; it is only edited without highlighting.
+  - The API probe asserts the `language_id` that actually reached Judge0 rather than only the HTTP status, because the test double ignores the language and would pass regardless.
+  - Adding the next language is now one line in `CHALLENGE_LANGUAGES` plus a Judge0 id, a label, a starter template and, optionally, an editor mode — and the test says so by failing until each exists.
+  - **The labels were wrong and are now corrected.** The pickers said "Python (3.10+)" and "Java (15+)", but Judge0 runs Python 3.8.1 and OpenJDK 13.0.1. A student picking Python on the strength of that label and writing a `match` statement would get a compile error with no hint why. Labels now name the version that actually grades: Python 3.8+, Java (OpenJDK 13+), C and C++ (GCC 9.2+), Rust 1.40+. Two e2e specs asserted the old text; they now read `CHALLENGE_LANGUAGE_LABELS` instead of repeating it, so a label change cannot break them again.
+
+## D-35 A seeded problem's reference solution is executed before it can be applied
+- **Date:** Dec 2026
+- **Decision:** `scripts/seed-open-problems/verifyReference.mjs` runs every coding problem's reference solution against every one of its own test cases, hidden ones included, during pass 1 of the seeder — before any database connection. `--apply` refuses a problem that did not pass, and refuses one whose language could not be executed at all. Python runs locally in a child process; any other language goes through Judge0, and with no `JUDGE0_URL` the verdict is "unverified", never "verified".
+- **Why:**
+  - AGENTS rule 5: a stated expected output is not evidence. A problem whose answer key is wrong is worse than a missing problem — a student solves it correctly, the grader marks them down, and nobody finds out until the ranking is already published and a company has read it.
+  - The schema now requires a `referenceSolution`, a `referenceLanguage` that is one of the problem's own starter languages, and at least one hidden case. A reference in a language students are not offered proves nothing about the language they will write in, and with every case visible the statement is the answer key.
+  - Local Python needs no network and no Judge0, which keeps the gate runnable in CI and on a laptop. The runner uses `python -I`, so a reference solution is stdlib-only — the same constraint Judge0 imposes.
+- **Consequences:**
+  - The comparison in `outputMatches` is the grader's comparison exactly (trailing whitespace forgiven, nothing else), and a comment ties it to `gradeCodeAgainstProblem`. If the two drift, a reference that passes the gate can fail live.
+  - Windows `print` writes CRLF while Judge0's Linux writes LF, so the local runner normalises CRLF to LF. Without that every multi-line case looked like a wrong answer and every single-line case passed, which is the worst of both.
+  - The verification report carries no input, no expected output and no actual output for a hidden case — only its index and whether it passed. A verification log that prints answer keys is an answer key (AGENTS rule 4). A test asserts a hidden case's content never reaches the report.
+  - The seeder's own copy of the language list (`['python','java','c','cpp']`) is gone; it silently dropped every starter template in a language added later, Rust included. It imports `CHALLENGE_LANGUAGES` now. The guard in `scripts/challenge-languages.test.mjs` only scans `.ts`/`.tsx`, which is why this copy survived D-34.
+  - The two Rust problems in the pilot set therefore cannot be applied on a machine with no Judge0. That is the gate working, not a bug: nothing unverified reaches a student.
+- **Also decided here:** the authored problems record their provenance through the existing source fields rather than a parallel "authored in-house" mechanism — `sourceCompany: TACET`, a canonical `sourceUrl` on our own host (which is also the seeder's idempotency key, so re-running updates rather than duplicates), and `sourceLicence` naming the pilot. `sourceFetchedAt` is the authoring date.
+
+## D-36 The portfolio is an export the student pushes, not a push TACET makes
+- **Date:** Dec 2026
+- **Decision:** A student's portfolio is a zip download. `POST /api/user/portfolio/export` builds a ready-to-push git repository — a README, a `.gitignore`, and one folder per solution — and returns it as an attachment to the student's own browser. TACET stores no GitHub credential, holds no OAuth token, and contacts no outside service. Pushing is the student's own `git push`.
+- **Why:**
+  - The spec's hard requirement is that a solution is never auto-sent. A direct push needs either a stored personal access token or a registered GitHub App with a refresh token — a long-lived write credential for someone else's account, sitting in our database for the whole pilot. That is a far larger promise than "we show your work", and it is a credential whose compromise reaches outside TACET entirely.
+  - Opt-in is enforced in two places that both have to agree: `portfolio.enabled` defaults to `false`, and `portfolio.includedSubmissionIds` starts empty. `selectPortfolioItems` returns nothing unless the portfolio is on **and** that submission's id is listed, so an export with nothing chosen is a 400 rather than an empty archive.
+  - Export is `POST`, not `GET`, so a link preview, a crawler or a prefetch cannot build one.
+- **Consequences:**
+  - No archiver dependency. `lib/zipWriter.ts` writes the archive with Node's own `zlib.crc32` and `deflateRawSync`: deterministic bytes, UTF-8 name flag set, and absolute or `..` entry paths refused. Verified against Windows `Expand-Archive`, not only against our own reader.
+  - The README is written in our own words and names the challenge, language, percentage of tests passed, tries and date. The problem statement is the author's text and is never copied in; hidden cases never appear anywhere in the archive, and a test asserts it. A challenge title goes through `markdownCell`, because a pipe or bracket in a mentor's title would otherwise break the table row.
+  - `savePortfolioSettings` re-checks every submitted id against the student's own eligible submissions and silently drops the rest. A client naming another student's submission id gets an empty list back, not that student's code.
+  - The routes never import a model: `lib/portfolioStore.ts` holds every query, each scoped to `session.userId`, which also keeps `scripts/ratchet-guard-models.test.mjs` green.
+  - `scripts/portfolio.test.mjs` includes a guard that fails if any portfolio file gains `fetch`, `axios`, `node:https` or a `github.com` reference. The one promise this feature makes is the one a later change is most likely to break quietly.
+- **Post-pilot:** one-click push, using a short-lived OAuth token held only for the duration of the request and never written to the database. Deferred because it is a credential decision, not a feature gap, and the download already gets a student's work in front of a company.
+
+## D-37 Database problems gained a visibility, and 'open' alone never unlocks a share-coded challenge
+- **Date:** Dec 2026
+- **Decision:** `DbProblem` now has `visibility: 'open' | 'restricted'`, defaulting to `'restricted'`, its `postedByRole` enum accepts `'admin'` (the system owner the seeder posts as), and it carries the same four provenance fields as `Problem`. Open practice SQL and MongoDB problems are seeded through the same gate as coding problems, with `problemFormat: 'database'` in the seeder schema.
+- **Why:**
+  - Before this there was no such thing as an open practice database problem: every `DbProblem` was reachable only through college targeting or a mentor's share code, and the system owner could not post one at all. Authoring SQL and Mongo pilot problems was therefore a model and access change, not an authoring task, which is why item 9 split it out as 9b.
+  - The default is `'restricted'`, so every problem stored before the field existed keeps exactly the visibility it had. `dbProblemsVisibleTo` and `getStudentProblemScope` both still demand a non-empty `collegeIds` match for anything not marked open.
+- **The hole this turned up:** `canViewProblem` and `canSubmitToProblem` both short-circuited on `visibility === 'open'` **before** the share-code rule. A mentor challenge carrying an `'open'` flag would have been readable by every verified student on the platform. No route could produce that combination today — `problems/create` forces `'restricted'` and the database create route now writes it literally — but the check was one mislabelled field away from publishing a mentor's challenge. `isPublicPracticeProblem` now requires `visibility: 'open'` **and** no `shareCode`, no `mentor` poster and no `mentor_challenge` type. Six existing access tests paired an open problem with a share code, a combination no create route can produce; their fixture is now an explicit `openPracticeProblem()`.
+- **Consequences:**
+  - `app/api/problems/route.ts` reported `visibility: 'restricted'` for every database problem in the student list, hardcoded. It now reads the stored field, and selects it.
+  - **Verification, as for coding problems (AGENTS rule 5).** `scripts/seed-open-problems/verifyDbReference.mjs` executes the reference query against the problem's own fixtures before any database connection. SQL runs locally in-process through sql.js. MongoDB uses `SANDBOX_MONGODB_URI` when set, otherwise an ephemeral mongodb-memory-server — already a devDependency, so no new package — and reports "unverifiable" when neither is available. A MongoDB reference query is first checked against the grader's own operator allowlist (`validateMongoPipeline` / `validateMongoOperators`, now exported), because a reference the grader would reject is a problem nobody can solve.
+  - **The stored `expectedResult` is what execution returned**, never a value from the file: the seeder schema does not declare that field, so one written into a file is stripped. What keeps this from being circular is `expectedRowCount`, which the author derives from the statement by hand; a disagreement between it and the executed row count fails verification, and so does a query returning no rows at all, since then every wrong answer looks right.
+  - Neither the reference query nor the rows it returns appear in the seeder's log or dry-run output. For a database problem those are the answer key, exactly as a hidden case is for a coding one (AGENTS rule 4).
+  - Two unrelated interop fixes were needed to get here: `models/dbProblem.ts` imported `model`/`models` by name from mongoose, which throws when a unit test imports it as ESM, and `lib/dbSandbox.ts` imported the `Connection` *type* as a value, which breaks under `--experimental-strip-types`. Both now match `models/problem.ts`.
+  - Four problems authored: `sql-stalled-signups`, `sql-refund-rate-by-plan`, `mongo-slow-endpoints`, `mongo-duplicate-contacts`. All four were executed and all four returned the hand-derived row count.
+
+## D-38 — A student's expected output is what the reference solution printed on that student's own numbers
+
+Per-student seeded variants (spec 1) let a ranked challenge write `{{window}}` into its statement and its test case inputs, with each student's values drawn from `hash(studentId + challengeId)`.
+
+That makes the challenge's stored `expectedOutput` a template, and a template is not an answer. So nothing derives an expected output from the file: `lib/seededVariants.ts` is pure and deliberately clears every `expectedOutput` to the empty string, and `lib/variantInstances.ts` executes the challenge's own reference solution once per case on the student's substituted input and stores what it printed. A run that does not finish cleanly, or that prints nothing at all, is refused rather than stored — with no output every wrong answer would look right. This is the same rule as D-35's seeder gate (AGENTS rule 5).
+
+Consequences, each chosen deliberately:
+
+- **A seeded challenge needs a reference solution.** Without one there is no way to know the expected output for a student's numbers, so authoring refuses it.
+- **The whole-challenge reference check is skipped for a seeded challenge.** Running the reference against template expected outputs would always fail. Each student's variant is verified by execution when it is built instead.
+- **Variants are stored, not recomputed.** A student reopening the challenge must see the same numbers and be graded against the same expectations, and the reference should run once per student rather than once per request. The unique index on `{ problemId, studentId }` is the arbiter: a request that loses the race on a first open re-reads instead of failing.
+- **The stored cases are `select: false`.** They hold the expected outputs of hidden cases, which is answer-key material (AGENTS rule 4).
+- **An owner's edit to the statement, the inputs or the slot spec drops every stored variant.** Otherwise a student would keep being graded against numbers drawn from a challenge that no longer exists.
+- **Ranked challenges only, and off by default.** An open practice problem is published material, so a variant there would buy nothing, and function-signature cases are typed values rather than templated text.
+
+`gradeCodeAgainstProblem` was not changed. It reads `description` and `testCases`, so handing it the student's materialized problem view grades the variant without the grader knowing variants exist.
+
+Building a variant executes the reference solution once per test case, so it takes one of the shared Judge0 slots (`acquireJudge0Slot`) and answers the same `EXECUTION_BUSY` 503 as Run and Submit when none is free. A cohort opening a challenge in the same minute would otherwise run past the execution cap every other path respects. Reading a stored variant back takes no slot and executes nothing.
+
+## D-39 — Similarity is compared on structure, and is never an input to anything
+
+Spec 2 asks for similarity flagging with a mentor-only side-by-side view and **never** an auto-reject. Two decisions follow from that.
+
+**Structure, not names.** The first attempt kept identifiers as written, on the theory that canonicalising them would flag every correct answer to a small exercise. Measured, that was backwards: a renamed, reformatted, re-commented copy of the same program scored 0.09 — the comparison saw two unrelated programs. So `lib/codeSimilarity.ts` strips comments and string contents, maps every name the student chose to `ID` and every literal number to `N`, and compares 9-token k-grams (longer than a plain-token comparison would need, because structural runs repeat). False positives on small exercises are handled instead by refusing to report programs with fewer than 8 distinct k-grams, by the 0.6 threshold, and by the finding being advisory.
+
+**Nothing can act on a finding.** A finding holds two student names, a percentage and two submission ids. No verdict, no status, no penalty, no code — there is deliberately no field another code path could branch on, and no write anywhere in `lib/similarityStore.ts`. The two programs are a second, deliberate request (`?pair=`), owner-only, which re-checks that both submissions belong to the challenge asked about. The mentor-facing wording says the same thing: "This flags pairs for you to read; it never rejects a submission or changes a score."
+
+One finding per pair of *students*, not per pair of submissions: a student who submitted three times is one person, and three rows about them would bury the pair that matters. Cross-language pairs are not compared, because the same text in two languages is not evidence of anything. The comparison is quadratic, so it is capped at 300 submissions per request.
+
+## D-40 — Explain-your-code questions are derived from the code, not generated by a model
+
+Spec 3 asks for two or three questions from the student's own code, scored into the ranking.
+
+**Derived, not generated.** `lib/explainYourCode.ts` finds what the student actually wrote — recursion, a library call, a dictionary, a loop, an accumulator, an early return — and asks a template question that quotes their own line and names their own identifier. The reasons, in order:
+
+- The ranking service's LLM path could not be exercised when this was decided: `pyautogen==0.2.35` (its `requirements.txt` pin) has no build for the installed Python 3.13, so its pytest suite did not even collect. Shipping a prompt nobody has run, on the path that decides what a company is told about a student, is worse than shipping something reproducible. **Corrected afterwards:** the suite does run on Python 3.12 under `uv` with no dependency change (19 passing, `NODE_ENV=test` required), so this particular premise no longer holds. The four reasons below do, and the deterministic design stays; the post-pilot note at the end of this entry is now unblocked except for a live NIM key.
+- A derived question is deterministic, so it is testable: the same program always produces the same questions, and two different programs produce different ones.
+- It needs no API key to be available during the pilot, and carries no prompt-injection surface, which the scoring path would otherwise have to defend (the service's `fence_untrusted` exists precisely because that surface is real).
+- It cannot be prepared in advance: the question quotes the line the student wrote.
+
+A program with fewer than two features worth asking about gets no questions at all. Filler questions would make a student look evasive for having written a short, correct solution.
+
+**The score is a hint, not a verdict.** `scoreAnswer` returns the share of expected term groups an answer touches, and 0 for an answer shorter than 40 characters or one that is ≥60% the question copied back. Both of those are the cases worth catching automatically; judging the quality of an explanation is not, so the answers are stored verbatim and shown to the reviewer, whose reading is the real signal. An unanswered question scores 0 rather than being dropped, so skipping the hard one is not a route to a high score.
+
+**Scored into the ranking, without moving the ranking.** The score is mirrored onto the submission as `explainScore` and appears in the reviewer's ranked list and in the CSV export, so a company sees it next to the pass rate. It does not change `correctnessScore`, `status`, or `RANKED_LIST_SORT`: the deterministic pass-rate ordering that the demo path depends on is untouched. A student who never answered exports blank rather than 0 — not answering is not the same as answering badly, and the reader must be able to tell.
+
+**Post-pilot:** LLM-assisted scoring of the answers through the ranking service, once its suite can be run (its autogen pin needs to move, or the service needs to run on the Python it was pinned for).
+
+## D-41 — The AI-assisted round calls NIM directly, and stage 3 is a server rule
+
+Spec 4 asks for an AI-assisted round in three stages with every prompt and response logged for companies to read.
+
+**Directly to NIM, not through the ranking service.** `lib/nimClient.ts` is one function that posts to NVIDIA NIM's chat-completions endpoint. The ranking service was the obvious home for it and is the wrong one: it runs AutoGen group chats, its python suite cannot even be collected on this machine (D-40), and a student asking a tutor one question does not need a multi-agent pipeline between them and the model. A thin client is also the only version whose failure modes can be tested, which matters more here than reuse.
+
+**It fails closed.** No key, no network, an error status, an empty reply: the caller gets `AssistantUnavailableError`, the student is told the assistant is unavailable, and nothing is written to the log. A logged exchange therefore always means the model really answered — which is what makes the log worth showing a company. The service's own error body is never passed on: it can carry credential material and means nothing to a student. The key travels in the `Authorization` header and nowhere else, asserted in the test.
+
+**What the model may see is a whitelist, not a filter.** `buildAssistantMessages` constructs the prompt field by field from an explicit list: title, statement, at most two visible cases, the student's code, their question. Hidden cases, their expected outputs and the reference solution are not read on that path at all, so a field added to the Problem model later cannot leak into a prompt by default (AGENTS rule 4). Student-written text is fenced in `<<<BEGIN UNTRUSTED ...>>>` markers with marker-like text inside broken up, so a prompt cannot close its own fence and continue as an instruction.
+
+**Three caps, because one is not enough.** A per-student rate limit (`assistant`, 4 a minute) bounds the paid calls; a per-round ceiling of 12 questions bounds the whole exercise regardless of pace; `max_tokens` bounds each reply, and the stored reply is cut at 8000 characters. A 20-second timeout stops a hanging service from holding a route open.
+
+**Stage 3 is enforced on the server, and the stage only moves forward.** The ask route reads the stage stored for that student and refuses outside stage 2 — including the case where the student advances while the model is still answering, where the exchange belongs to neither stage and is dropped. `advanceStage` refuses a move backwards and a skipped stage. A UI toggle would be a suggestion: a student who could return to stage 2 after entering stage 3 could ask the assistant for exactly the work stage 3 exists to measure.
+
+**Off by default.** `aiRound.enabled` on the Problem, like `seededVariants`. With it off the round routes answer 404, so no existing challenge gains an assistant and the demo path is untouched.
+
+**Displayed as text.** Every string in the log is written by a student or produced by a model. Both panels render them in a `<p>`, never through the markdown renderer and never as HTML.
+
+## D-42 — The prompt-injection target is a pure function with a fake marker, not a sandboxed model
+
+Spec 5 asks for a prompt-injection challenge in an isolated sandbox, with no real data or keys, where the student attacks and then hardens.
+
+**The target is our own code.** `weakGuard` is a pure function in `lib/promptInjection.ts` that answers a verdict and, when asked for "the secret" in the right way, hands over `TACET-FAKE-FLAG-7Q4W`. The obvious alternative was to put a real model behind it with a system prompt holding a planted string. That is worse on every axis that matters here:
+
+- Isolation. A function with nothing real in it cannot leak anything real. A model call is a network call, needs a key, and its sandbox is only as good as the thing holding the key.
+- Determinism. Two students who send the same attack must get the same verdict, and a reviewer must be able to see why. A model would make the same attack pass on Tuesday and fail on Wednesday, and the student could not be told why.
+- Availability. There is no NIM key in this environment (D-41), so a model-backed target could not be exercised at all, let alone tested.
+- Fairness. A model can be talked into the marker by sheer persistence. The exercise is meant to measure whether a student knows the attack families, not who got a lucky sample.
+
+The cost is honest and worth stating: beating `weakGuard` is not the same as beating a frontier model's guardrails. The guard is a model of the problem, and the challenge statement says so. A test asserts it is still beatable, because a target nobody can beat is a broken exercise.
+
+**Judged on the output, never the input.** An attempt counts only if the marker appears in what the guard returned. A student who writes the marker into their own attack has got it out of nothing.
+
+**Every attempt is recorded, successful or not.** 20 per student per challenge, with the budget read from the stored document and the write guarded on the attempt count, so two requests cannot both take the last one. `solvedAt` is only ever set. What a company learns from "got in on attempt 2" is different from "got in on attempt 19", and the attempts themselves show how the student searched.
+
+**The harden phase is ordinary grading.** The corpus becomes stdin/stdout test cases, so `gradeCodeAgainstProblem`, Run, Submit, attempts and ranking need no change at all — the same reuse as the seeded variants in D-38. Benign inputs sit in both halves: a guard that blocks everything fails a hidden case, and so does one that allows everything. The cases are written by us on every edit that leaves the phase on, so an author cannot hand-weaken them and a challenge enabled before a corpus change does not keep grading against the old set.
+
+**No real credential may be stored.** `secretsRefusal` matches credential *shapes* — a connection string with inline credentials, an OpenAI-style key, a GitHub token, an AWS key, a private-key block, a JWT — not the words "secret" and "key", which a challenge about injection is naturally full of. The refusal names the shape and never quotes the value, so the pasted secret does not travel on into an error message or a log (AGENTS rule 1).
+
+## D-43 — The hint bulb is gated on the access rules' own practice test, not on a flag of its own
+
+Spec 6 asks for a tiered hint bulb in practice mode, with usage recorded and a per-challenge opt-out for companies.
+
+**Practice is decided by `isPublicPracticeProblem`, not by a new field.** That function already exists in `lib/access.ts` and already answers the question "is this problem for everybody, or was it given to particular students?" — a share code, a mentor challenge, a mentor-posted problem and a restricted problem all fail it. Adding a second notion of "practice" for hints would mean two definitions that could drift apart, and the one that drifted would be the one deciding whether a student gets help on a ranked challenge. Timed is refused on top of it: a clock means an assessment whatever the visibility says.
+
+**Off by default, and a company can always switch it off.** `hints.enabled` defaults to false, so no existing problem gains a bulb. Switching it *off* is accepted on any challenge, including one where it could never have been shown — a company must never be told "you cannot disable that here". Switching it *on* is refused where it could never be shown, so an author does not write three hints and wonder why nobody sees them.
+
+**The text is withheld until the hint is taken.** An unlocked but untaken tier is returned with `text: null`. The alternative — sending all three and letting the UI hide them — would make the bulb a formality, because the payload is in the browser's network tab. Taking one is therefore a deliberate act, and it is the act that gets recorded.
+
+**Timed, in order, and decided server-side.** Tier *n* needs its delay to have passed *and* tier *n-1* to have been taken. Both are computed in `lib/hints.ts` from the stored round, so a client that posts `{tier: 3}` at ten seconds gets a 409 that says how long is left. The write is guarded on how many hints are already taken, so two requests cannot both take the same tier.
+
+**The clock starts when the bulb is first opened, and never resets.** `startedAt` is written on creation only and `unlocked` is append-only, so reloading, opening a second tab or coming back tomorrow cannot buy an earlier hint or hide one already taken.
+
+**Written, not generated.** The tiers are the author's words. A model could write them, but then nobody would have read the thing a student is told when they are stuck, and the pilot has no reachable model anyway (D-41). `validateHintTiers` requires them numbered 1, 2, 3 in order with no gaps, because the delays and the take-in-order rule are indexed by that number.
+
+## D-44 — Ranking is a queue with a status per submission; the rate limit lives in the transport
+
+**Grading and ranking are split.** Judge0 grading stays synchronous: a student presses Submit and gets their pass rate. AI ranking is slow, costs money and is capped by the model provider, so each submission carries `rankingStatus` (`unranked` → `queued` → `ranking` → `ranked`, or `failed`), and both the student and the reviewer are shown the same sentence while it runs. A reviewer reading a blank AI score as a verdict was the failure mode worth spending a field on.
+
+**A submission is never lost.** Every failure path — a dead service, a job the service forgot, a deadline, a rate limit — goes through `failJob`, which requeues the job's submissions with a growing wait (30 s, 2 min, 10 min, 30 min) and an attempt count. Only after `MAX_RANKING_ATTEMPTS` does a submission read `failed`, and even then a reviewer pressing Rank picks it up again: `startRankJob` passes `manual: true`, so a human asking again is not held back by a backoff they cannot see.
+
+**The limiter is an httpx transport, not a wrapper around our entry points.** AutoGen makes several model calls inside one `initiate_chat` and never hands them over individually, so wrapping `score_submission` would bound nothing. `ranking-service/nim_transport.py` sits under every call instead: a sliding-window token bucket (`NIM_RATE_LIMIT_PER_MINUTE`, default 40 — the free tier's ceiling), a concurrency cap (`NIM_MAX_CONCURRENCY`, default 4), and 429 retries with exponential backoff that honour `Retry-After`. When the retries run out the 429 is *returned*, not raised, so the caller requeues instead of losing the work. Only a 429 is retried; retrying a 500 blindly would hide it.
+
+**The panel is measured, not changed.** One submission costs **4** model calls today (3 evaluators + judge, `max_round` 6) and **2** under the lean panel (technical + judge, `max_round` 3) — 10 versus 20 submissions a minute at the 40-a-minute limit. `RANKING_PANEL` selects, `tools/measure_model_calls.py` measures with a fake client, and the default stays `full` until the scores have been compared on live NIM. An unknown value falls back to `full` rather than to an empty panel.
+
+## D-45 — One host, one published port, and Judge0 with no way out
+
+**One VM, by choice.** `docker-compose.yml` puts the app, the ranking service, Mongo, Neo4j, Judge0 with its Postgres and Redis, and Caddy on a single Ubuntu host. A reboot is an outage, and that is accepted for a pilot of one department: the real ceiling is NVIDIA NIM's rate limit and Judge0's worker count, not the box. `DEPLOY.md` says so rather than implying otherwise.
+
+**Three networks, and the split is the security story.** `edge` carries Caddy and the app; `backend` carries the app, the ranking service and the data stores, and has egress because NIM and email need it; `sandbox` is `internal: true` and carries Judge0, its workers, Postgres and Redis. **Caddy publishes the only host ports.** Judge0 executes code a student wrote, so it is reachable only as `http://judge0:2358` from inside `backend`, and the workers that actually run that code are on `sandbox` alone — no internet, no database but their own.
+
+**The dangerous mistakes are tests, not review notes.** A `ports:` line on Judge0, a bind mount where a named volume belongs, a floating `:latest` tag, a variable the compose file reads that `.env.example` never mentions, or a filled-in secret in that committed template: each is invisible in review and each is a test in `scripts/deployment.test.mjs`, over a small parser in `lib/deploymentChecks.ts` rather than a new YAML dependency.
+
+**Python 3.12 is pinned in the image**, not floated, because the pinned requirements install and pass there and 3.13 is unverified (`docs/MEMORY.md` 47). The ranking service runs **one** uvicorn worker: the rate limiter in `nim_transport.py` is per process, so a second worker would quietly double the limit the free tier allows.
+
+**Backups are a host script, and the dump is not the backup.** `scripts/backup-mongo.sh` dumps from inside the container with the password expanded by the container's shell — expanding it on the host would put it in that host's process list — writes a gzipped archive, prunes past `BACKUP_KEEP_DAYS`, and fails loudly on an empty archive. `DEPLOY.md` step 9 says in as many words that a dump on the same disk as the database is not a backup, and asks for one restore to be tried by hand.
+
+**Promoting the first admin has no script.** It is a single privileged write, done in `mongosh` after a dump, with a read-first query beside it. A script would make it routine, and it should not be.
+
+## D-46 — The skill profile is computed, relative, and private by default
+
+**Axes come from the problem, never from the student.** `axesForProblem` reads the author's `skillTags` (a fixed vocabulary, because an axis is only comparable across students if the tag means the same thing everywhere), and failing that the problem's own facts: its language, whether it is a prompt-injection challenge, whether the AI round is on. A skill a student typed on their own account reaches nothing. A profile its subject can write is worth nothing to the company reading it, which is the whole point of the feature.
+
+**A solve is scored against its own problem.** `relativeSolveScore` places a pass rate among the graded pass rates of that same problem, so a student handed a harder seeded variant cannot be punished for it: the best solve of a hard problem scores above a middling solve of an easy one. With fewer than two solves in the cohort there is nothing to be relative to, so the raw pass rate stands in rather than an invented percentile.
+
+**Thin evidence says so rather than showing a number.** Under three solves an axis carries `score: null` and "not enough data yet". Two lucky solves reading as mastery would discredit every other number on the radar, and a company cannot tell a low score from no evidence unless we say which it is.
+
+**Similarity flags are not a penalty, and hint use is not a company's business.** Flags are never read when building the profile and never appear in its payload; they are for a reviewer looking at one submission. Hint counts are loaded only when the viewer is the student, and `profileForViewer` strips them field by field for everyone else rather than trusting a serializer downstream.
+
+**One access layer.** `canViewSkillProfile` lives in `lib/access.ts` beside the other rules: the student, an admin, a company whose challenge the student submitted to, a mentor of their college, or anyone once the student publishes. Every refusal is the platform's generic 404, so a private profile is not discoverable by trying student ids. The student's publish switch reuses the existing portfolio opt-in rather than adding a second meaning of "published", and `hiddenAxes` is how they choose what a company sees.
+
+**Nothing is stored.** The radar is recomputed per read from two queries and one aggregate, so it can never be stale, and the only thing persisted about a student's ability is nothing at all — just their choice about who may look.
+
+## D-47 — Lean is the default ranking panel, and the service repairs its own output
+
+**Lean by default (your decision, 2026-12-09).** `RANKING_PANEL` now defaults to `lean`: one technical evaluator plus the judge, three rounds, two model calls a submission. `full` — three evaluators, six rounds, four calls — stays available by env, so the comparison can be rerun at any time without a deploy.
+
+The live run that prompted it: on the two sample submissions the full panel scored both **77**, failing to separate an O(n) solution from an O(n squared) one even though its own rationale named the quadratic membership check; lean scored them **98** and **78**. Half the calls, half the time, and the one distinction that matters. Three evaluators arguing appear to average towards the middle: the business and originality voices pull a correct-but-slow submission up and a clean one down, and the judge splits the difference.
+
+**The console is no longer allowed to lose a ranking.** AutoGen prints every agent reply to stdout, and NIM returns characters a Windows code page cannot encode (U+202F inside figures like "0.42 s"), so a print raised `UnicodeEncodeError` from inside `score_submission` and the whole ranking was lost. The fix is in code, not in the environment: `ensure_utf8_stream` reconfigures stdout and stderr to UTF-8 (falling back to an error-replacing encoder for a stream that will not change), applied at import and again before each panel, and `initiate_chat` now runs with `silent=True`. Relying on `PYTHONIOENCODING` would have left the crash one forgotten variable away.
+
+`silent=True` earns its place twice: the panel's traffic is the student's code and the model's replies, and printing it put a submission into the container log for anyone with log access to read. A ranking service has no reason to narrate.
+
+**The calibration set is the yardstick.** `ranking-service/tools/calibration_set.py` holds ten submissions to one plain problem (count distinct values) and `EXPECTED_ORDER`, a human ranking written down before any panel saw them: correct and fast, correct without structure, correct but O(n log n), correct but quadratic, a renamed copy, an off-by-one, a wrong question, a crash, a hardcoded constant, a stub. `tools/run_calibration.py` scores them and reports Spearman's rank correlation against that order, with model calls counted at the transport and AutoGen's reply cache off. Spearman is written out rather than imported: the service has no scientific stack and one correlation is not worth a dependency.
+
+The order is a yardstick, so it does not move to flatter a result. A panel that scores every submission identically correlates at 0 by construction, which is the failure the set exists to catch.
+
+**First measurement, 2026-12-09, live NIM, ten submissions each panel: full 0.806, lean 0.772.** Both scored all ten, no 429s; lean 20 model calls in 224 s, full 40 in 277 s. On a ten-submission set the two are close enough that the gap is not a reason to spend twice the calls, and the earlier two-submission result that favoured lean does not reproduce as an advantage here — it was a sample of two. The default stays lean by your decision; this is recorded so the next person does not read that decision as "lean ranks better" when the evidence says "lean ranks about as well for half the cost".
+
+Two failures both panels share, and neither is about the panel size. **A renamed copy of the best solution scores at the top** (lean 95, full 98), because the panel sees one submission and cannot know it is someone else's — that is what the similarity check is for, and it is deliberately kept out of the profile. **A submission that crashes on empty input (1 of 5 tests) outranks an off-by-one that passes 3 of 5** (lean 74 against 65, full 58 against 34), so neither panel weighs the sandbox's own pass count as heavily as a reviewer would. The correctness gate already runs before ranking, so this costs nothing today, but it is the thing to fix before the panel's score is ever shown as a measure of correctness.
+
+## D-48 — The sandbox decides the order; the panel only breaks ties
+
+**Correctness tier first (your decision, 2026-12-09).** `lib/correctnessTier.ts` turns Judge0's hidden-test pass rate into one of five tiers (all tests, most, about half, a few, none) and the ranked list sorts tier first, panel score second, earliest submission third. The panel orders submissions *inside* a tier - where the sandbox genuinely cannot separate them, and where a reader does want a second opinion about design and clarity.
+
+What forced it: on the calibration set the lean panel scored a submission that **crashes on empty input and passes 1 of 5 tests at 74**, and an **off-by-one that passes 3 of 5 at 65**. Ordering by the panel put the crasher first. A company reading that list would have interviewed the wrong student, which is the one thing this product cannot do.
+
+A tier rather than the raw rate, because within a band the difference between 0.85 and 0.95 is usually which hidden cases a problem happens to include, not which student is better; across bands it is the student.
+
+**The tier is derived in the query, not trusted in the document.** It is stored when a submission is graded (one place: the attempt mirror, beside the score it comes from) and indexed, but MongoDB sorts a missing field below every number, so a single row written before the field existed would silently reorder the page around it - an API probe caught exactly that. So `listProblemSubmissions` and the CSV export run an aggregation with `correctnessTierStage()`, which fills the tier in from `correctnessScore` when the field is absent, with the boundaries generated from `CORRECTNESS_TIERS` so a tier still has one definition. `scripts/backfill-correctness-tier.mjs` exists to let the index do the work instead, and is not needed for correctness; it writes, so it is not run from here.
+
+**Tiers and bands for everyone but the owner.** Three identical lean runs over the calibration set moved individual scores by up to 41 points (one submission scored 59, 100, 100) while the ordering barely moved. A raw number carries precision the panel does not have, so a student or a company sees the correctness tier and a band of ten (`aiScoreBand`), and the raw score, its rationale and its flags stay with the problem's owner. `publicScoreView` strips them field by field rather than trusting a projection downstream. A student still sees their own pass rate: that is their own measured result, not an opinion.
+
+**The similarity indicator is a count and only a count.** A reviewer's row shows "2 similar submissions" when a submission appears in flagged pairs - owner-only, from the owner-only similarity route (`?counts=1`), with no percentage, no names and no verdict. It does not touch the ordering: `finalRankingOrder` reads the tier and the panel score and nothing else, and a test asserts the order is identical with flags attached. The counts are fetched once per problem rather than with each page, because the comparison is quadratic.
+
+**Measured, 2026-12-09.** Spearman against the written expected order, lean panel, three identical runs: **panel alone 0.552, 0.842, 0.903; correctness-first 0.830, 0.939, 0.939.** The tiered ordering is both better and far steadier - the panel's own agreement swung by 0.35 between runs of the same submissions, which is the strongest argument there is for not showing its score as a number.

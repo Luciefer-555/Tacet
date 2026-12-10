@@ -1,4 +1,4 @@
-import mongoose, { Schema, model, models } from 'mongoose';
+import mongoose, { Schema, model } from 'mongoose';
 
 const TestResultSchema = new Schema(
   {
@@ -85,6 +85,13 @@ const SubmissionSchema = new Schema(
       type: Number,
       default: null,
     },
+    // The tier the pass rate falls in (lib/correctnessTier). Stored because the
+    // ranked list is paginated in the database and its first sort key has to be
+    // something the database can sort and index.
+    correctnessTier: {
+      type: Number,
+      default: null,
+    },
     correctnessGatePassed: {
       type: Boolean,
       default: null,
@@ -98,6 +105,36 @@ const SubmissionSchema = new Schema(
       type: Number,
       default: null,
     },
+    /**
+     * Explain-your-code (spec 3), 0-100. A hint about which answers to read
+     * first, mirrored here so the ranked list and the CSV export need no second
+     * query per row. It never changes correctnessScore, status or the ranked
+     * ordering; see D-40.
+     */
+    explainScore: {
+      type: Number,
+      default: null,
+    },
+    /**
+     * Where this submission is in the AI ranking queue. Grading is synchronous
+     * and already recorded in correctnessScore and status; this is only about
+     * the slow, rate-limited AI pass, and the student and the reviewer are both
+     * shown it. 'unranked' is every submission from before the queue existed,
+     * and the one a drain picks up first.
+     */
+    rankingStatus: {
+      type: String,
+      enum: ['unranked', 'queued', 'ranking', 'ranked', 'failed'],
+      default: 'unranked',
+    },
+    rankingAttempts: {
+      type: Number,
+      default: 0,
+    },
+    rankingRetryAt: {
+      type: Date,
+      default: null,
+    },
     aiFlags: {
       type: [String],
       default: [],
@@ -105,6 +142,16 @@ const SubmissionSchema = new Schema(
     rankStale: {
       type: Boolean,
       default: false,
+    },
+    // Problem.testsVersion these results were graded against (0 for older documents).
+    gradedTestsVersion: {
+      type: Number,
+      default: 0,
+    },
+    // Set while one request re-grades this submission, so re-grades do not overlap.
+    regradeClaimedAt: {
+      type: Date,
+      default: null,
     },
     aiRationale: {
       type: String,
@@ -126,6 +173,19 @@ const SubmissionSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    /**
+     * When the problem's owning company shortlisted this candidate. Until it is
+     * set, a company sees the work and not the student (lib/blindReview).
+     */
+    shortlistedAt: {
+      type: Date,
+      default: null,
+    },
+    shortlistedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     autoPromotionReason: {
       type: String,
       default: null,
@@ -135,7 +195,9 @@ const SubmissionSchema = new Schema(
 );
 
 SubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
+// The ranking drain asks for queued submissions whose wait has passed.
+SubmissionSchema.index({ rankingStatus: 1, rankingRetryAt: 1 });
 // Ranked list order: pass rate, then AI score, then earliest best attempt.
-SubmissionSchema.index({ problemId: 1, correctnessScore: -1, aiScore: -1, submittedAt: 1 });
+SubmissionSchema.index({ problemId: 1, correctnessTier: -1, aiScore: -1, submittedAt: 1 });
 
-export default models.Submission || model('Submission', SubmissionSchema);
+export default mongoose.models.Submission || model('Submission', SubmissionSchema);

@@ -15,7 +15,7 @@ const profileIds = {
 } as const;
 
 let seedConnection: mongoose.Connection | undefined;
-let seededUsers: Record<string, { userId: string; profileId: string; role: string; username: string }> = {};
+const seededUsers: Record<string, { userId: string; profileId: string; role: string; username: string }> = {};
 
 test.describe.configure({ retries: 0 });
 

@@ -2,9 +2,11 @@ import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
 import { Types } from 'mongoose';
 import { z } from 'zod';
+import { CHALLENGE_LANGUAGES } from '@/lib/challengeLanguages';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
+import { scheduleRefusal } from '@/lib/challengeSchedule';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
@@ -12,6 +14,7 @@ import { verdictFor } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { allowRunAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
@@ -21,7 +24,7 @@ export const runtime = 'nodejs';
 const runSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
-  language: z.enum(['python', 'java', 'c', 'cpp']).optional(),
+  language: z.enum(CHALLENGE_LANGUAGES).optional(),
   customInput: z.string().max(32 * 1024, 'Custom input exceeds the 32 KB limit.').optional(),
 });
 
@@ -82,6 +85,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
   }
 
+  // Only between opensAt and closesAt.
+  const outsideWindow = scheduleRefusal(problem as any, 'run');
+  if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
+
   // Timed tests: Run only while the student's clock is running.
   if ((problem as any).timeLimit &&
       !await TestSession.exists({ problemId: (problem as any)._id, studentId: session.userId, status: 'active' })) {
@@ -91,14 +98,27 @@ export async function POST(req: Request) {
     );
   }
 
-  // Check college restrictions for class assignments
-  if ((problem as any).problemType === 'class_assignment' || (problem as any).postedByRole === 'mentor') {
+  // Mentor challenges stay within their creating college after the share unlock.
+  if ((problem as any).problemType === 'mentor_challenge' || (problem as any).postedByRole === 'mentor') {
     if ((problem as any).collegeId && session.collegeId !== (problem as any).collegeId.toString()) {
       return NextResponse.json(
-        { success: false, error: 'This class assignment is restricted to students of the hosting college.' },
+        { success: false, error: 'This challenge is restricted to students of the hosting college.' },
         { status: 403 }
       );
     }
+  }
+
+  // On a seeded challenge, Run executes against this student's own numbers.
+  // Their variant is built here if this is their first open, so Run and Submit
+  // can never disagree about what the inputs are.
+  let forStudent: StudentVariantProblem;
+  try {
+    forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+  } catch (error) {
+    // Building a variant executes the reference solution, so it takes a shared
+    // slot and answers the same 503 as Run itself when none is free.
+    if (error instanceof ExecutionBusyError) return executionBusyResponse();
+    throw error;
   }
 
   const isFunctionSignature = (problem as any).gradingMode === 'function_signature';
@@ -107,7 +127,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
   }
 
-  // One shared Judge0 slot per request caps load from a whole class at once.
+  // One shared Judge0 slot per request caps concurrent sandbox load.
   const releaseSlot = await acquireJudge0Slot();
   if (!releaseSlot) return executionBusyResponse();
   try {
@@ -182,7 +202,7 @@ export async function POST(req: Request) {
       // Standard stdin/stdout coding problem
       const visibleCases = customInput !== undefined
         ? [{ input: customInput, expectedOutput: '' }]
-        : ((problem as any).testCases || []).filter((tc: any) => !tc.hidden);
+        : (forStudent.testCases || []).filter((tc: any) => !tc.hidden);
       const results: Array<{
         input: string;
         expectedOutput: string;

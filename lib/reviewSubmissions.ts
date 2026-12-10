@@ -1,11 +1,85 @@
 import { Types } from 'mongoose';
 import Problem from '@/models/problem';
 import Submission from '@/models/submission';
-import '@/models/user';
+import User from '@/models/user';
 import { ownedProblemFilter } from '@/lib/scope';
 import type { AccessUser } from '@/lib/access';
-import { assignRanks, RANKED_LIST_SORT } from '@/lib/submissionAttempts';
+import { assignRanks, attemptsUsed } from '@/lib/submissionAttempts';
+import { correctnessTierStage, RANKED_LIST_SORT } from '@/lib/correctnessTier';
+import type { RankedExportRow } from '@/lib/rankedExport';
 import { REVIEW_ROW_FIELDS } from '@/lib/reviewPaging';
+import { blindExportRow, blindReviewRow, blindStudentFields, isShortlisted } from '@/lib/blindReview';
+
+/**
+ * One page of submissions in ranked order: correctness tier, then the panel's
+ * score, then the earliest submission.
+ *
+ * An aggregation rather than find().sort(), because the tier has to be derived
+ * for any row that does not carry it - a row with the field missing sorts below
+ * every number in MongoDB and would reorder the page around it. The student is
+ * populated after the fact, which aggregation cannot do for us.
+ */
+async function rankedPage(
+  filter: Record<string, unknown>,
+  fields: string,
+  skip: number,
+  limit: number,
+  studentFields = 'username collegeName',
+) {
+  const projection: Record<string, 1> = {};
+  for (const field of fields.split(/\s+/).filter(Boolean)) projection[field] = 1;
+
+  const rows = await Submission.aggregate([
+    { $match: filter },
+    correctnessTierStage(),
+    { $sort: RANKED_LIST_SORT as unknown as Record<string, 1 | -1> },
+    ...(skip > 0 ? [{ $skip: skip }] : []),
+    { $limit: limit },
+    { $project: projection },
+  ]);
+  return Submission.populate(rows, { path: 'studentId', select: studentFields });
+}
+
+/**
+ * Load the identity of shortlisted candidates only.
+ *
+ * A company's reviewer query selects no identifying field at all
+ * (`blindStudentFields`), so an unshortlisted student's name is never read out
+ * of the database — not stripped afterwards, never loaded. That leaves the
+ * shortlisted ones, whose identity the company is entitled to, and this is the
+ * one query that fetches them: one round trip for the page, not one per row.
+ */
+async function attachShortlistedIdentities(
+  rows: Array<Record<string, unknown>>,
+  viewerRole?: string,
+): Promise<Array<Record<string, unknown>>> {
+  // A sighted viewer already has the fields from the populate.
+  if (blindStudentFields(viewerRole) !== '_id') return rows;
+
+  const wanted = rows
+    .filter((row) => isShortlisted(row))
+    .map((row) => {
+      const student = row.studentId as { _id?: unknown } | null | undefined;
+      const id = student && typeof student === 'object' ? student._id : student;
+      return id ? String(id) : null;
+    })
+    .filter((id): id is string => Boolean(id));
+
+  if (wanted.length === 0) return rows;
+
+  const students = await User.find({ _id: { $in: wanted } })
+    .select('username email collegeName')
+    .lean();
+  const byId = new Map(students.map((student) => [String(student._id), student]));
+
+  return rows.map((row) => {
+    if (!isShortlisted(row)) return row;
+    const student = row.studentId as { _id?: unknown } | null | undefined;
+    const id = student && typeof student === 'object' ? student._id : student;
+    const found = id ? byId.get(String(id)) : undefined;
+    return found ? { ...row, studentId: found } : row;
+  });
+}
 
 /** The problem if this reviewer owns it (lib/scope ownedProblemFilter), else null. */
 export async function findOwnedProblem(user: Pick<AccessUser, 'userId' | 'role' | 'collegeId' | 'companyId'>, problemId: string) {
@@ -14,22 +88,33 @@ export async function findOwnedProblem(user: Pick<AccessUser, 'userId' | 'role' 
   return Problem.findOne({ _id: problemId, ...ownerScope }).select('_id problemFormat').lean();
 }
 
-/** One page of the ranked list: row fields only, ranks continuing across pages. */
-export async function listProblemSubmissions(problem: { _id: unknown; problemFormat?: string }, page: number, pageSize: number) {
+/**
+ * One page of the ranked list: row fields only, ranks continuing across pages.
+ *
+ * Blind for a company until it shortlists a candidate (lib/blindReview). The
+ * identifying fields are not merely stripped on the way out — a company's query
+ * never selects them, so there is nothing for a later caller to forget.
+ */
+export async function listProblemSubmissions(
+  problem: { _id: unknown; problemFormat?: string },
+  page: number,
+  pageSize: number,
+  viewerRole?: string,
+) {
   const filter = { problemId: problem._id };
   const skip = (page - 1) * pageSize;
   const [rows, total] = await Promise.all([
-    Submission.find(filter)
-      .select(REVIEW_ROW_FIELDS)
-      .populate('studentId', 'username collegeName')
-      .sort(RANKED_LIST_SORT)
-      .skip(skip)
-      .limit(pageSize)
-      .lean(),
+    rankedPage(filter, `${REVIEW_ROW_FIELDS} shortlistedAt`, skip, pageSize, blindStudentFields(viewerRole)),
     Submission.countDocuments(filter),
   ]);
+  const ranked: Array<Record<string, unknown>> = assignRanks(
+    rows as Array<Record<string, unknown>>,
+    problem.problemFormat === 'coding',
+    skip,
+  );
+  const withIdentities = await attachShortlistedIdentities(ranked, viewerRole);
   return {
-    submissions: assignRanks(rows as any[], problem.problemFormat === 'coding', skip),
+    submissions: withIdentities.map((row) => blindReviewRow(row, { viewerRole })),
     page,
     pageSize,
     total,
@@ -37,11 +122,87 @@ export async function listProblemSubmissions(problem: { _id: unknown; problemFor
   };
 }
 
-/** Full detail of one submission on an owned problem: code, per-test results, attempts. */
-export async function getProblemSubmission(problem: { _id: unknown }, submissionId: string) {
+/**
+ * Full detail of one submission on an owned problem: code, per-test results,
+ * attempts. Blind for a company until it shortlists this candidate.
+ */
+export async function getProblemSubmission(problem: { _id: unknown }, submissionId: string, viewerRole?: string) {
   if (!Types.ObjectId.isValid(submissionId)) return null;
-  return Submission.findOne({ _id: submissionId, problemId: problem._id })
-    .select('_id studentId code language content fileUrl fileType testResults correctnessScore submittedAt attempts')
-    .populate('studentId', 'username collegeName')
+  const row = await Submission.findOne({ _id: submissionId, problemId: problem._id })
+    .select('_id studentId code language content fileUrl fileType testResults correctnessScore correctnessTier submittedAt attempts shortlistedAt')
+    .populate('studentId', blindStudentFields(viewerRole))
     .lean();
+  if (!row) return null;
+  const [withIdentity] = await attachShortlistedIdentities([row as Record<string, unknown>], viewerRole);
+  return blindReviewRow(withIdentity, { viewerRole });
+}
+
+/**
+ * Shortlist a candidate on an owned problem, or take them off it.
+ *
+ * Shortlisting is what reveals the student to the company; removing it hides
+ * them again on the next request, because every reviewer response is built
+ * from `shortlistedAt` rather than from anything cached. Returns null when the
+ * submission is not on this problem, so the route answers its generic 404.
+ */
+export async function setSubmissionShortlisted(
+  problem: { _id: unknown },
+  submissionId: string,
+  reviewerId: string,
+  shortlisted: boolean,
+): Promise<{ id: string; shortlisted: boolean; shortlistedAt: Date | null } | null> {
+  if (!Types.ObjectId.isValid(submissionId)) return null;
+
+  const update = shortlisted
+    ? { $set: { shortlistedAt: new Date(), shortlistedBy: new Types.ObjectId(reviewerId) } }
+    : { $set: { shortlistedAt: null, shortlistedBy: null } };
+
+  const row = await Submission.findOneAndUpdate(
+    { _id: submissionId, problemId: problem._id },
+    update,
+    { new: true },
+  ).select('_id shortlistedAt').lean() as { _id: unknown; shortlistedAt: Date | null } | null;
+
+  if (!row) return null;
+  return { id: String(row._id), shortlisted: row.shortlistedAt !== null, shortlistedAt: row.shortlistedAt };
+}
+
+/** Most rows one export returns (a pilot cohort is far smaller). */
+const MAX_EXPORT_ROWS = 5000;
+
+/**
+ * The full ranked list for a CSV export: rank, name, contact, pass %, attempts used,
+ * AI score, flags and last submission time. Selects no code or test results.
+ */
+export async function exportRankedRows(
+  problem: { _id: unknown; problemFormat?: string },
+  viewerRole?: string,
+): Promise<RankedExportRow[]> {
+  const rows = await rankedPage(
+    { problemId: problem._id },
+    'studentId correctnessScore correctnessTier aiScore explainScore aiFlags status submittedAt shortlistedAt attempts.createdAt',
+    0,
+    MAX_EXPORT_ROWS,
+    blindStudentFields(viewerRole) === '_id' ? '_id' : 'username email',
+  ) as any[];
+  const ranked = await attachShortlistedIdentities(
+    assignRanks(rows, problem.problemFormat === 'coding') as Array<Record<string, unknown>>,
+    viewerRole,
+  );
+  return ranked.map((row: any) => {
+    const times = (Array.isArray(row.attempts) && row.attempts.length ? row.attempts.map((attempt: any) => attempt.createdAt) : [row.submittedAt])
+      .filter(Boolean)
+      .map((value: Date | string) => new Date(value).getTime());
+    return blindExportRow({
+      rank: row.rank,
+      name: row.studentId?.username ?? '',
+      contact: row.studentId?.email ?? '',
+      passPercent: typeof row.correctnessScore === 'number' ? Math.round(row.correctnessScore * 100) : null,
+      attemptsUsed: attemptsUsed(row),
+      aiScore: typeof row.aiScore === 'number' ? row.aiScore : null,
+      explainScore: typeof row.explainScore === 'number' ? row.explainScore : null,
+      flags: Array.isArray(row.aiFlags) ? row.aiFlags : [],
+      lastSubmittedAt: times.length ? new Date(Math.max(...times)) : null,
+    }, { viewerRole, shortlisted: isShortlisted(row) });
+  });
 }

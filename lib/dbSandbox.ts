@@ -1,4 +1,8 @@
-import mongoose, { Connection } from 'mongoose';
+// `Connection` is a type: importing it as a value breaks under
+// --experimental-strip-types, which keeps the named import at runtime and then
+// fails with "does not provide an export named 'Connection'".
+import mongoose from 'mongoose';
+import type { Connection } from 'mongoose';
 import initSqlJs from 'sql.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -64,7 +68,12 @@ async function getSandboxConnection(): Promise<Connection> {
   return sandboxConnectionPromise;
 }
 
-function validateMongoOperators(value: unknown): string | null {
+/**
+ * Exported so the seeder can check a problem's own reference query against the
+ * same allowlist student queries face. A reference the grader would reject is a
+ * problem nobody can pass.
+ */
+export function validateMongoOperators(value: unknown): string | null {
   if (Array.isArray(value)) {
     for (const item of value) {
       const error = validateMongoOperators(item);
@@ -86,7 +95,7 @@ function validateMongoOperators(value: unknown): string | null {
   return null;
 }
 
-function validateMongoPipeline(pipeline: unknown): string | null {
+export function validateMongoPipeline(pipeline: unknown): string | null {
   if (!Array.isArray(pipeline)) return 'Aggregation pipeline must be an array.';
   for (const stage of pipeline) {
     if (!stage || typeof stage !== 'object' || Array.isArray(stage)) return 'Each aggregation stage must be an object.';

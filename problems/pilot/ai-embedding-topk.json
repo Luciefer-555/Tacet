@@ -1,0 +1,37 @@
+{
+  "title": "Pick the top k nearest embeddings",
+  "statement": "A retrieval step picks the passages a model is allowed to see. Get the ordering\nwrong and the model answers from the wrong passage with full confidence.\n\nInput\n\n- Line 1: a whole number k.\n- Line 2: the query vector, whitespace-separated numbers.\n- Every remaining line: a document id, then that document's vector, whitespace\n  separated. Every vector has the same length as the query vector. An id contains\n  no whitespace.\n\nPrint the ids of the k documents whose cosine similarity to the query is highest,\none per line, highest first. Break a tie by id, ascending in ASCII order. A vector\nof all zeros has a cosine similarity of 0. When fewer than k documents are given,\nprint all of them.\n",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "2\n1 0 0\ndoc-a 1 0 0\ndoc-b 0 1 0\ndoc-c 0.5 0.5 0\n",
+      "expectedOutput": "doc-a\ndoc-c",
+      "hidden": false
+    },
+    {
+      "input": "3\n0 1\nz 0 0\nt1 0 2\nt2 0 5\n",
+      "expectedOutput": "t1\nt2\nz",
+      "hidden": true
+    },
+    {
+      "input": "5\n1 1\nonly 1 1\n",
+      "expectedOutput": "only",
+      "hidden": true
+    },
+    {
+      "input": "1\n1 0\nopposite -1 0\nsideways 0 1\n",
+      "expectedOutput": "sideways",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import sys\n\n\ndef main():\n    data = sys.stdin.read()\n    # Write your solution here\n\n\nmain()\n"
+  },
+  "referenceSolution": "import math\nimport sys\n\n\ndef main():\n    lines = sys.stdin.read().split(\"\\n\")\n    while lines and lines[-1].strip() == \"\":\n        lines.pop()\n    if len(lines) < 2:\n        return\n\n    k = int(lines[0].strip())\n    query = [float(value) for value in lines[1].split()]\n    query_norm = math.sqrt(sum(value * value for value in query))\n\n    scored = []\n    for line in lines[2:]:\n        if not line.strip():\n            continue\n        parts = line.split()\n        document_id = parts[0]\n        vector = [float(value) for value in parts[1:]]\n        norm = math.sqrt(sum(value * value for value in vector))\n        if norm == 0 or query_norm == 0:\n            score = 0.0\n        else:\n            score = sum(a * b for a, b in zip(query, vector)) / (query_norm * norm)\n        scored.append((-score, document_id))\n\n    scored.sort()\n    for _score, document_id in scored[:k]:\n        print(document_id)\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/ai-embedding-topk",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-08T00:00:00Z"
+}

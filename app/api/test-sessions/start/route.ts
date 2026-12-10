@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
+import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { INVALID_PROBLEM_ID, startSessionSchema } from '@/lib/testSessionInput';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
-import ClassMembership from '@/models/classMembership';
 import { autoPromoteTestSession, AUTO_PROMOTION_MESSAGE } from '@/lib/submissionGrading';
 import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
-    if (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
+    if ((problem.problemFormat === 'coding' || problem.postedByRole === 'mentor') && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
 
@@ -48,29 +48,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED' }, { status: 400 });
     }
 
-    // If problem has opensAt, check if it's past the gate
-    if (problem.opensAt && new Date() < new Date(problem.opensAt)) {
-      return NextResponse.json(
-        { success: false, error: 'This test has not opened yet.', opensAt: problem.opensAt },
-        { status: 403 }
-      );
-    }
-
-    // Coding problems were already checked by studentCanAccessProblem, which accepts
-    // either approved class membership or a valid share-code unlock. Other class-scoped
-    // formats still require approved membership.
-    if (problem.classId && problem.problemFormat !== 'coding') {
-      const membership = await ClassMembership.findOne({
-        classId: problem.classId,
-        studentId: session.userId,
-        status: 'approved',
-      });
-      if (!membership) {
-        return NextResponse.json(
-          { success: false, error: 'You must be an approved member of the class to start this test.' },
-          { status: 403 }
-        );
-      }
+    // A timed test starts only between opensAt and closesAt.
+    const outsideWindow = scheduleRefusal(problem, 'run');
+    if (outsideWindow && !(await TestSession.exists({ problemId, studentId: session.userId }))) {
+      return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
     }
 
     // Check for existing session — if already started, return existing (idempotent)
@@ -80,7 +61,7 @@ export async function POST(request: Request) {
     });
 
     if (existing) {
-      const deadlineMs = new Date(existing.startedAt).getTime() + existing.timeLimitMinutes * 60 * 1000;
+      const deadlineMs = sessionDeadlineMs(existing.startedAt, existing.timeLimitMinutes, problem.closesAt);
       const now = Date.now();
 
       // Check if already submitted or auto-promoted
@@ -137,13 +118,12 @@ export async function POST(request: Request) {
     const testSession = await TestSession.create({
       problemId,
       studentId: session.userId,
-      classId: problem.classId || null,
       startedAt: new Date(),
       timeLimitMinutes: problem.timeLimit,
       status: 'active',
     });
 
-    const deadlineMs = testSession.startedAt.getTime() + testSession.timeLimitMinutes * 60 * 1000;
+    const deadlineMs = sessionDeadlineMs(testSession.startedAt, testSession.timeLimitMinutes, problem.closesAt);
 
     return NextResponse.json(
       {

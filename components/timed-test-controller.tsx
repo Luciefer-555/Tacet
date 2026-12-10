@@ -185,14 +185,21 @@ export function TimedTestController({
             </span>
           </div>
         </div>
-        <Button
-          size="sm"
-          onClick={startTest}
-          disabled={starting}
-          className="rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold px-4 shrink-0"
-        >
-          {starting ? "Starting..." : "Start Timed Test"}
-        </Button>
+        <div className="flex flex-col items-stretch sm:items-end gap-1.5 shrink-0">
+          <Button
+            size="sm"
+            onClick={startTest}
+            disabled={starting}
+            className="rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold px-4"
+          >
+            {starting ? "Starting..." : "Start Timed Test"}
+          </Button>
+          {startError && (
+            <span role="alert" className="text-xs font-medium text-red-700 max-w-xs sm:text-right">
+              {startError}
+            </span>
+          )}
+        </div>
       </div>
     )
   }

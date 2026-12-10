@@ -1,17 +1,14 @@
 import bcrypt from 'bcryptjs';
 import mongoose, { type Connection } from 'mongoose';
-import { e2eClass, e2eIds, e2ePassword, e2eProfiles } from './accounts';
+import { e2eIds, e2ePassword, e2eProfiles } from './accounts';
 
 async function seedVerifiedUsers(connection: Connection) {
   const users = connection.collection('users');
   const companies = connection.collection('companies');
-  const classes = connection.collection('classes');
-  const memberships = connection.collection('classmemberships');
   const problems = connection.collection('problems');
   const submissions = connection.collection('submissions');
   const dbProblems = connection.collection('dbproblems');
   const passwordHash = await bcrypt.hash(e2ePassword, 12);
-  const classPasswordHash = await bcrypt.hash(e2eClass.password, 12);
   const now = new Date();
   const definitions = [
     { key: 'admin', role: 'admin', profileId: e2eProfiles.admin, username: 'E2E admin', email: 'e2e-admin@example.test', phone: '+15550000006', collegeId: '', collegeName: '' },
@@ -53,22 +50,9 @@ async function seedVerifiedUsers(connection: Connection) {
 
   await companies.insertOne({ companyId: 'COMP_E2E_TEST', name: 'E2E Test Company', createdBy: userIds.hiringManager, createdAt: now });
 
-  const classObjectId = new mongoose.Types.ObjectId(e2eIds.class);
   const mentorProblemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);
   const hiringManagerProblemId = new mongoose.Types.ObjectId(e2eIds.hiringManagerProblem);
   const publicDatabaseProblemId = new mongoose.Types.ObjectId(e2eIds.publicDatabaseProblem);
-  await classes.insertOne({
-    _id: classObjectId,
-    mentorId: userIds.mentor,
-    collegeId: 'E2E_TEST_COLLEGE',
-    name: 'E2E Algorithms',
-    classId: e2eClass.classId,
-    passwordHash: classPasswordHash,
-    qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN8sAAAAASUVORK5CYII=',
-    createdAt: now,
-    updatedAt: now,
-  });
-  await memberships.insertOne({ classId: classObjectId, studentId: userIds.studentB, status: 'pending', requestedAt: now, createdAt: now, updatedAt: now });
   await problems.insertOne({
     _id: mentorProblemId,
     title: 'E2E Add Two Numbers',
@@ -76,8 +60,7 @@ async function seedVerifiedUsers(connection: Connection) {
     difficulty: 'Easy',
     status: 'open',
     collegeId: 'E2E_TEST_COLLEGE',
-    classId: classObjectId,
-    problemType: 'class_assignment',
+    problemType: 'mentor_challenge',
     problemFormat: 'coding',
     gradingMode: 'stdin_stdout',
     language: 'python',
@@ -144,6 +127,51 @@ async function seedVerifiedUsers(connection: Connection) {
     updatedAt: now,
   });
 
+  // Mentor SQL challenge, reached only through its share code.
+  await dbProblems.insertOne({
+    _id: new mongoose.Types.ObjectId(e2eIds.mentorSqlChallenge),
+    title: 'E2E Mentor SQL Challenge',
+    description: 'Return the role of user 1.',
+    difficulty: 'Easy',
+    dbType: 'sql',
+    schemaDefinition: 'CREATE TABLE users (id INT, role TEXT); INSERT INTO users VALUES (1, \'engineer\');',
+    referenceQuery: 'SELECT role FROM users WHERE id = 1;',
+    expectedResult: [{ role: 'engineer' }],
+    resultComparisonMode: 'unordered',
+    status: 'open',
+    postedBy: userIds.mentor,
+    postedByRole: 'mentor',
+    problemType: 'mentor_challenge',
+    collegeId: 'E2E_TEST_COLLEGE',
+    shareCode: e2eIds.mentorSqlChallengeShareCode,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // Mentor Mongo challenge, reached only through its share code.
+  await dbProblems.insertOne({
+    _id: new mongoose.Types.ObjectId(e2eIds.mentorMongoChallenge),
+    title: 'E2E Mentor Mongo Challenge',
+    description: 'Find the engineer document.',
+    difficulty: 'Easy',
+    dbType: 'mongodb',
+    schemaDefinition: JSON.stringify([
+      { name: 'Asha', role: 'engineer' },
+      { name: 'Ravi', role: 'designer' },
+    ]),
+    referenceQuery: JSON.stringify({ role: 'engineer' }),
+    expectedResult: [{ name: 'Asha', role: 'engineer' }],
+    resultComparisonMode: 'unordered',
+    status: 'open',
+    postedBy: userIds.mentor,
+    postedByRole: 'mentor',
+    problemType: 'mentor_challenge',
+    collegeId: 'E2E_TEST_COLLEGE',
+    shareCode: e2eIds.mentorMongoChallengeShareCode,
+    createdAt: now,
+    updatedAt: now,
+  });
+
   // Open (public practice) problem - visible to all verified students
   const openProblemId = new mongoose.Types.ObjectId('650000000000000000000007');
   await problems.insertOne({
@@ -194,6 +222,23 @@ async function seedVerifiedUsers(connection: Connection) {
     variants: [{ variantId: 'e2e-restricted-default', title: 'E2E Restricted College Problem', description: 'Reverse a string.' }],
     createdAt: now,
   });
+}
+
+/**
+ * The suite enforces the challenge limiter on purpose (global-setup sets
+ * CHALLENGE_RATE_LIMIT_USER_MAX to 5 over a 15-minute window), and every student
+ * test signs in as the same seeded student. A spec that opens more than five
+ * share codes therefore spends the whole budget part-way through the file, and
+ * whichever test comes next gets the 429 page instead of the challenge — which
+ * is what looked like a flaky test.
+ *
+ * Only the `challenge:` keys are cleared, so the login-lockout tests and the one
+ * that asserts the "Too many attempts" page still have to earn their own limit.
+ */
+export async function resetChallengeLookupLimits(connection: Connection): Promise<void> {
+  await connection
+    .collection<{ _id: string }>('recoveryratelimits')
+    .deleteMany({ _id: { $regex: '^challenge:' } });
 }
 
 export async function resetAndSeedE2eDatabase(connection: Connection): Promise<void> {

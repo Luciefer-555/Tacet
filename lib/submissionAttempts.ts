@@ -8,6 +8,9 @@
  * Pure helpers only; no database or route imports.
  */
 
+import { publicScoreView, tierOfPassRate } from '@/lib/correctnessTier';
+import { tierFeedback } from '@/lib/tierFeedback';
+
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const MAX_ATTEMPTS_CEILING = 10;
 
@@ -91,6 +94,8 @@ export function buildAttemptPushUpdate(match: Record<string, unknown>, attempt: 
       language: pick(attempt.language, 'language'),
       testResults: pick(attempt.testResults, 'testResults'),
       correctnessScore: pick(attempt.passRate, 'correctnessScore'),
+      // Written with the score it comes from, so the two can never disagree.
+      correctnessTier: pick(tierOfPassRate(attempt.passRate), 'correctnessTier'),
       correctnessGatePassed: pick(attempt.passRate === 1, 'correctnessGatePassed'),
       status: pick(statusForPassRate(attempt.passRate), 'status'),
       submittedAt: pick(attempt.createdAt, 'submittedAt'),
@@ -128,9 +133,22 @@ export function studentSafeTestResults(results: unknown): GradedTestResult[] {
  * reviewer-only (the rationale is written with classmates' code in the prompt).
  */
 export function studentSafeSubmission<T extends Record<string, any>>(submission: T) {
-  const { attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale, ...rest } = submission;
+  // rankingStatus stays: a student is told their ranking is still running.
+  // The attempt count and the retry time are our scheduling, not theirs.
+  const {
+    attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale,
+    rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt, ...rest
+  } = submission;
+  // publicScoreView removes the raw panel score and leaves the tier and a band:
+  // a student is told where their work stands, not handed a number to argue
+  // about that three identical panel runs would have moved anyway.
   return {
-    ...rest,
+    ...publicScoreView(rest),
+    // Feedback generated from the correctness tier, which came from running
+    // hidden tests. Never the panel's score: see lib/tierFeedback.
+    feedback: tierFeedback(
+      typeof rest.correctnessTier === 'number' ? rest.correctnessTier : tierOfPassRate(rest.correctnessScore),
+    ),
     testResults: studentSafeTestResults(testResults),
     attempts: Array.isArray(attempts)
       ? attempts.map((attempt: any) => ({
@@ -141,8 +159,8 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
   };
 }
 
-/** Ranked-list order: pass rate, then AI score, then earliest best attempt. Missing scores sort last. */
-export const RANKED_LIST_SORT = { correctnessScore: -1, aiScore: -1, submittedAt: 1 } as const;
+/** Ranked-list order lives in lib/correctnessTier: correctness tier, then the panel. */
+export { RANKED_LIST_SORT } from '@/lib/correctnessTier';
 
 /**
  * Number the already-sorted list (or one page of it, starting after `offset` rows). Coding submissions rank once they pass at least
@@ -158,4 +176,17 @@ export function assignRanks<T extends { correctnessScore?: number | null; status
     const rankable = isCoding ? (submission.correctnessScore ?? 0) > 0 : submission.status === 'scored';
     return { ...submission, rank: rankable ? next++ : null };
   });
+}
+
+/** The attempt the top-level fields mirror: highest pass rate, earliest on ties. */
+export function bestAttemptOf<T extends { passRate?: number | null; createdAt?: Date | string | null }>(attempts: T[]): T | null {
+  let best: T | null = null;
+  for (const attempt of attempts) {
+    if (!best) { best = attempt; continue; }
+    const rate = attempt.passRate ?? 0;
+    const bestRate = best.passRate ?? 0;
+    const earlier = new Date(attempt.createdAt ?? 0).getTime() < new Date(best.createdAt ?? 0).getTime();
+    if (rate > bestRate || (rate === bestRate && earlier)) best = attempt;
+  }
+  return best;
 }

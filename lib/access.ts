@@ -5,9 +5,9 @@
  * Safe to unit-test directly in plain Node.js.
  */
 
-import { Types } from 'mongoose';
 import { canAccessProblem } from './challengeAccessDecision';
 import { isOpenProblemAccessible } from './openProblemAccess';
+import { Types } from 'mongoose';
 
 /** Minimal user shape for access decisions */
 export interface AccessUser {
@@ -22,14 +22,13 @@ export interface AccessUser {
 /** Minimal problem shape for access decisions */
 export interface AccessProblem {
   _id: string;
-  problemType?: 'company' | 'class_assignment';
+  problemType?: 'company' | 'mentor_challenge';
   visibility?: 'open' | 'restricted';
   companyId?: string;
   collegeId?: string;
   collegeIds?: string[];
   postedBy?: string;
   postedByRole?: 'mentor' | 'hiring_manager';
-  classId?: string;
   shareCode?: string;
   shareRevokedAt?: Date | null;
   shareExpiresAt?: Date | null;
@@ -51,6 +50,22 @@ export interface AccessResult {
 }
 
 /**
+ * Public practice means `visibility: 'open'` AND nothing that says the problem
+ * is really for a chosen audience. A share code or a mentor challenge is given
+ * to specific students by its owner, so an 'open' flag on one must never stand
+ * in for that unlock: the open branch runs before the share-code rule, and
+ * without this check a single mislabelled field would publish a mentor's
+ * challenge to every verified student on the platform.
+ */
+export function isPublicPracticeProblem(problem: AccessProblem): boolean {
+  if (problem.visibility !== 'open') return false;
+  if (problem.problemType === 'mentor_challenge') return false;
+  if (problem.postedByRole === 'mentor') return false;
+  if (problem.shareCode) return false;
+  return true;
+}
+
+/**
  * Check if a user can VIEW a problem (read its details).
  * Returns 404-style denial (not 403) to avoid confirming existence.
  */
@@ -65,7 +80,7 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
   if (isOwner) return { allowed: true };
 
   // Open (public practice) problems: verified students only
-  if (problem.visibility === 'open') {
+  if (isPublicPracticeProblem(problem)) {
     if (user.role === 'student') {
       if (user.emailVerified !== true) {
         return {
@@ -85,8 +100,8 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
     // For non-owners, fall through to scope checks
   }
 
-  // Class assignment problems - CHECK FIRST before company problems
-  if (problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') {
+  // Mentor-created challenges - CHECK FIRST before company problems
+  if (problem.problemType === 'mentor_challenge' || problem.postedByRole === 'mentor') {
     // Mentor: must match collegeId and be the poster
     if (user.role === 'mentor') {
       if (!user.collegeId || problem.collegeId?.toString() !== user.collegeId) {
@@ -98,19 +113,17 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
       return { allowed: true };
     }
 
-    // Student: must be in the same college AND approved class member
+    // Student: must be in the same college; a current share-code unlock is required below.
     if (user.role === 'student') {
       if (!user.collegeId || problem.collegeId?.toString() !== user.collegeId) {
         return { allowed: false, status: 404, reason: 'student_college_mismatch' };
       }
-      // Class membership check would be done at route level with ClassMembership model
-      // Here we just check college match; route will verify ClassMembership
-      return { allowed: true };
+      return { allowed: false, status: 404, reason: 'share_unlock_required' };
     }
 
-    // Hiring manager: no access to class assignments
+    // Hiring manager: mentor challenges are outside company scope.
     if (user.role === 'hiring_manager') {
-      return { allowed: false, status: 404, reason: 'hm_no_class_access' };
+      return { allowed: false, status: 404, reason: 'hm_no_mentor_challenge_access' };
     }
   }
 
@@ -131,8 +144,7 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
           return { allowed: false, status: 404, reason: 'college_scope_mismatch' };
         }
       }
-      // No collegeIds restriction -> accessible to all verified students (but restricted visibility means they need share code or class membership)
-      // For restricted company problems, students need share code or class membership
+      // Company problem listings use college targeting. Share-code access is handled by canSubmitToProblem.
       return checkStudentRestrictedAccess(user, problem);
     }
 
@@ -142,7 +154,7 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
     }
   }
 
-  // DbProblem follows SAME rules (problemType can be 'company' or 'class_assignment')
+  // DbProblem follows the same company, mentor, and visibility rules.
   // The same logic applies - visibility, companyId, collegeId, collegeIds, postedBy, postedByRole
 
   // Default deny
@@ -150,25 +162,22 @@ export function canViewProblem(user: AccessUser, problem: AccessProblem): Access
 }
 
 /**
- * Check restricted access for students (share code, class membership).
+ * Check college-targeted access for restricted company problems.
  * Returns 404 for restrictions to avoid confirming existence.
  * Rules for restricted company/DbProblem visibility to students:
- * - collegeIds MUST be non-empty AND include the student's collegeId, OR
- * - student has a valid, unrevoked, unexpired share-code unlock, OR
- * 3. student is an approved member of the problem's class
+ * - collegeIds MUST be non-empty AND include the student's collegeId.
  * Missing, undefined or EMPTY collegeIds on a company/DbProblem means NOT visible to students.
  */
 function checkStudentRestrictedAccess(user: AccessUser, problem: AccessProblem): AccessResult {
-  // Open problems already handled above
-  if (problem.visibility === 'open') {
+  // Public practice problems are already handled above. An 'open' flag on a
+  // share-coded or mentor-owned problem is not public practice, so it falls
+  // through to the college and share-code rules rather than passing here.
+  if (isPublicPracticeProblem(problem)) {
     return { allowed: true };
   }
 
-  // For restricted problems, student needs:
-  // 1. Valid share code unlock (not revoked, not expired, audience allowed)
-  // 2. OR class membership (for class assignments)
-  // 3. OR ownership (already checked)
-  // collegeIds MUST be non-empty and include student's collegeId
+  // This helper is used for company visibility; share unlocks are checked separately.
+  // collegeIds MUST be non-empty and include the student's collegeId.
   if (Array.isArray(problem.collegeIds) && problem.collegeIds.length > 0) {
     if (user.collegeId && problem.collegeIds.includes(user.collegeId)) {
       return { allowed: true };
@@ -187,16 +196,15 @@ function checkStudentRestrictedAccess(user: AccessUser, problem: AccessProblem):
  *
  * - Open problems: verified email only.
  * - Company problems with college targets: the student's college must be targeted.
- * - Mentor and class problems: the student's college must match.
- * - Restricted problems then need approved class membership OR a share-code unlock
- *   that is not revoked and was granted by the current code (canAccessProblem).
+ * - Mentor challenges: the student's college must match.
+ * - Restricted problems then need a share-code unlock that is not revoked and was
+ *   granted by the current code (canAccessProblem).
  *
  * Every denial is a generic 404 with no body, so unauthorized and unknown look the same.
  */
 export async function canSubmitToProblem(
   user: AccessUser,
   problem: AccessProblem,
-  checkClassMembership: (classId: Types.ObjectId | string, studentId: string) => Promise<boolean>,
   checkShareUnlock: (userId: string, problemId: Types.ObjectId | string) => Promise<{ unlocked: boolean; shareCode?: string; revoked?: boolean }>
 ): Promise<AccessResult> {
   if (user.role !== 'student') {
@@ -204,7 +212,7 @@ export async function canSubmitToProblem(
   }
   const studentId = user.userId.toString();
 
-  if (problem.visibility === 'open') {
+  if (isPublicPracticeProblem(problem)) {
     return isOpenProblemAccessible(user.emailVerified)
       ? { allowed: true }
       : { allowed: false, status: 404, reason: 'unverified_student_open_problem' };
@@ -214,23 +222,19 @@ export async function canSubmitToProblem(
       (!user.collegeId || !problem.collegeIds.includes(user.collegeId))) {
     return { allowed: false, status: 404, reason: 'college_scope_mismatch' };
   }
-  if ((problem.problemType === 'class_assignment' || problem.postedByRole === 'mentor') &&
+  if ((problem.problemType === 'mentor_challenge' || problem.postedByRole === 'mentor') &&
       problem.collegeId && problem.collegeId.toString() !== user.collegeId) {
     return { allowed: false, status: 404, reason: 'student_college_mismatch' };
   }
 
-  const [classMember, unlock] = await Promise.all([
-    problem.classId ? checkClassMembership(problem.classId, studentId) : Promise.resolve(false),
-    checkShareUnlock(studentId, problem._id),
-  ]);
+  const unlock = await checkShareUnlock(studentId, problem._id);
   const allowed = canAccessProblem({
-    classMember,
     unlocked: unlock.unlocked,
     unlockedShareCode: unlock.shareCode,
     shareCode: problem.shareCode,
     revoked: Boolean(problem.shareRevokedAt) || Boolean(unlock.revoked),
   });
-  return allowed ? { allowed: true } : { allowed: false, status: 404, reason: 'no_class_membership_or_valid_unlock' };
+  return allowed ? { allowed: true } : { allowed: false, status: 404, reason: 'no_valid_share_unlock' };
 }
 
 /**
@@ -279,6 +283,57 @@ export function canViewLeaderboard(user: AccessUser, problem: AccessProblem): Ac
   // Same rules as viewing the problem
   return canViewProblem(user, problem);
 }
+/** What a skill-profile decision needs to know about the student. */
+export interface AccessSkillProfileSubject {
+  studentId: string;
+  /** The student turned their profile on for anyone who has the link. */
+  profilePublic?: boolean;
+  /** The student published their portfolio, which includes this profile. */
+  portfolioPublished?: boolean;
+  /** Companies whose challenges this student has submitted to. */
+  submittedCompanyIds?: string[];
+  /** Colleges whose mentors have set this student work. */
+  submittedCollegeIds?: string[];
+}
+
+/**
+ * Who may read a student's skill profile.
+ *
+ * Default private. The student always sees their own. A company sees one only
+ * when the student submitted to that company's challenge — the profile is
+ * evidence about work done for them — or when the student published it. A
+ * mentor sees the profile of a student who has done their college's work, so
+ * they can advise. Anyone else gets the same generic 404 the rest of the
+ * platform returns, so a profile's existence is not discoverable.
+ */
+export function canViewSkillProfile(user: AccessUser, subject: AccessSkillProfileSubject): AccessResult {
+  if (user.userId && subject.studentId && user.userId.toString() === subject.studentId.toString()) {
+    return { allowed: true, reason: 'own_profile' };
+  }
+
+  if (user.role === 'admin') return { allowed: true, reason: 'admin' };
+
+  const published = subject.profilePublic === true || subject.portfolioPublished === true;
+
+  if (user.role === 'hiring_manager') {
+    const worked = Boolean(user.companyId) && (subject.submittedCompanyIds ?? []).includes(user.companyId as string);
+    if (worked) return { allowed: true, reason: 'student_submitted_to_company' };
+    if (published) return { allowed: true, reason: 'student_published' };
+    return { allowed: false, status: 404, reason: 'hm_no_relationship' };
+  }
+
+  if (user.role === 'mentor') {
+    const taught = Boolean(user.collegeId) && (subject.submittedCollegeIds ?? []).includes(user.collegeId as string);
+    if (taught) return { allowed: true, reason: 'student_submitted_in_college' };
+    if (published) return { allowed: true, reason: 'student_published' };
+    return { allowed: false, status: 404, reason: 'mentor_no_relationship' };
+  }
+
+  // Another student, or anyone else: only what the student chose to publish.
+  if (published) return { allowed: true, reason: 'student_published' };
+  return { allowed: false, status: 404, reason: 'profile_private' };
+}
+
 /** Build the access view of a stored problem (Problem or DbProblem document) from its real fields. */
 export function toAccessProblem(doc: Record<string, any>): AccessProblem {
   return {
@@ -290,7 +345,6 @@ export function toAccessProblem(doc: Record<string, any>): AccessProblem {
     collegeIds: doc.collegeIds,
     postedBy: doc.postedBy?.toString(),
     postedByRole: doc.postedByRole,
-    classId: doc.classId?.toString(),
     shareCode: doc.shareCode,
     shareRevokedAt: doc.shareRevokedAt,
     shareExpiresAt: doc.shareExpiresAt,
@@ -298,24 +352,40 @@ export function toAccessProblem(doc: Record<string, any>): AccessProblem {
 }
 
 /** Database problem fields every DB access check needs (pass to .select()). */
-export const DB_PROBLEM_ACCESS_FIELDS = 'problemType visibility companyId collegeId collegeIds postedBy postedByRole classId status';
+export const DB_PROBLEM_ACCESS_FIELDS = 'problemType visibility companyId collegeId collegeIds postedBy postedByRole status shareCode shareRevokedAt shareExpiresAt';
 
 /**
- * Problems without share codes (database and open-ended problems): students may
- * use one when the view rule allows it (college targeting, see canViewProblem)
- * and, for a class problem, they are an approved member of that class. Coding
- * challenges use canSubmitToProblem instead. Denials are a generic 404.
+ * Problems without share codes (company database and open-ended problems): students
+ * may use one when the view rule allows it through college targeting. Mentor-created
+ * challenges always use the share-code rule. Denials are a generic 404.
  */
 export async function canUseWithoutShareCode(
   user: AccessUser,
   problem: AccessProblem,
-  checkClassMembership: (classId: Types.ObjectId | string, studentId: string) => Promise<boolean>,
+  checkShareUnlock?: (userId: string, problemId: Types.ObjectId | string) => Promise<{ unlocked: boolean; shareCode?: string; revoked?: boolean }>,
 ): Promise<AccessResult> {
+  if (user.role === 'student' && problem.postedByRole === 'mentor') {
+    return canSubmitToProblem(user, problem, checkShareUnlock ?? (async () => ({ unlocked: false })));
+  }
   const view = canViewProblem(user, problem);
   if (!view.allowed) return view;
-  if (user.role === 'student' && problem.classId &&
-      !await checkClassMembership(problem.classId, user.userId.toString())) {
-    return { allowed: false, status: 404, reason: 'not_class_member' };
-  }
   return { allowed: true };
+}
+
+/**
+ * Database (SQL/Mongo) problems. A mentor's database challenge is opened like a coding
+ * challenge: a student needs an unlock from its current, unrevoked share code
+ * (canSubmitToProblem). Hiring-manager database problems, and every
+ * non-student caller, keep the college-targeting rule (canUseWithoutShareCode).
+ * Denials are a generic 404.
+ */
+export async function canUseDbProblem(
+  user: AccessUser,
+  problem: AccessProblem,
+  checkShareUnlock: (userId: string, problemId: Types.ObjectId | string) => Promise<{ unlocked: boolean; shareCode?: string; revoked?: boolean }>
+): Promise<AccessResult> {
+  if (user.role === 'student' && problem.postedByRole === 'mentor') {
+    return canSubmitToProblem(user, problem, checkShareUnlock);
+  }
+  return canUseWithoutShareCode(user, problem, checkShareUnlock);
 }

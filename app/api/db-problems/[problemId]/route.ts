@@ -3,7 +3,9 @@ import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
+import { canUseDbProblem, canViewProblem, AccessUser, AccessProblem } from '@/lib/access';
+import { checkShareUnlock } from '@/lib/accessUtils';
+import { scheduleState } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -52,32 +54,39 @@ export async function GET(
     collegeIds: problem.collegeIds,
     postedBy: problem.postedBy?.toString(),
     postedByRole: problem.postedByRole,
-    classId: problem.classId?.toString(),
     shareCode: problem.shareCode,
     shareRevokedAt: problem.shareRevokedAt,
     shareExpiresAt: problem.shareExpiresAt,
   };
 
-  const accessResult = canViewProblem(user, accessProblem);
+  // Students: a mentor challenge needs a valid share-code unlock (canUseDbProblem).
+  const accessResult = session.role === 'student'
+    ? await canUseDbProblem(user, accessProblem, checkShareUnlock)
+    : canViewProblem(user, accessProblem);
   if (!accessResult.allowed) {
     const status = accessResult.status ?? 404;
     const body = accessResult.body ?? { success: false, error: 'Database problem not found.' };
     return NextResponse.json(body, { status });
   }
 
-  const isPoster = problem.postedBy?.toString() === session.userId;
 
   // Student: problem statement only — NEVER expectedResult or referenceQuery
   if (session.role === 'student') {
+    const schedule = scheduleState(problem);
+    const locked = schedule === 'not_open';
     return NextResponse.json({
       success: true,
       problem: {
         _id: problem._id,
         title: problem.title,
-        description: problem.description,
+        description: locked ? '' : problem.description,
         difficulty: problem.difficulty,
         dbType: problem.dbType,
-        schemaDefinition: problem.schemaDefinition,
+        schemaDefinition: locked ? '' : problem.schemaDefinition,
+        opensAt: problem.opensAt ?? null,
+        closesAt: problem.closesAt ?? null,
+        locked,
+        closed: schedule === 'closed',
         resultComparisonMode: problem.resultComparisonMode,
         status: problem.status,
         problemType: problem.problemType,
@@ -87,7 +96,8 @@ export async function GET(
     });
   }
 
-  // Owning hiring manager / mentor / admin gets expectedResult and referenceQuery
+  // Everyone canViewProblem allowed and who is not a student gets expectedResult and
+  // referenceQuery: the owning mentor, a hiring manager at the owning company, or an admin.
   return NextResponse.json({
     success: true,
     problem: {

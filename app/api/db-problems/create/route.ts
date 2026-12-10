@@ -5,8 +5,10 @@ import DbProblem from '@/models/dbProblem';
 import Company from '@/models/company';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { executeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
+import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateSeedDefinition } from '@/lib/datasetValidation';
+import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 
 export const runtime = 'nodejs';
 
@@ -65,6 +67,11 @@ export async function POST(req: Request) {
     problemType = 'company',
   } = body;
 
+  const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt, closesAt: body.closesAt });
+  if (!scheduleResult.success || scheduleOutOfOrder(scheduleResult.data?.opensAt, scheduleResult.data?.closesAt)) {
+    return NextResponse.json({ success: false, error: scheduleResult.success ? SCHEDULE_ORDER_ERROR : 'opensAt and closesAt must be ISO date-times.' }, { status: 400 });
+  }
+
   if (!title?.trim() || !description?.trim()) {
     return NextResponse.json({ success: false, error: 'Title and description are required.' }, { status: 400 });
   }
@@ -86,6 +93,14 @@ export async function POST(req: Request) {
 
   if (!['ordered', 'unordered'].includes(resultComparisonMode)) {
     return NextResponse.json({ success: false, error: 'resultComparisonMode must be "ordered" or "unordered".' }, { status: 400 });
+  }
+
+  // Verifying the reference query runs it in the sandbox, so it takes the
+  // authoring budget. That budget is separate from a student's Run so a mentor
+  // publishing several challenges in a sitting never eats into what students
+  // need during a test.
+  if (!await allowAuthoringAttempt(session.userId, req)) {
+    return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
   }
 
   // Cross-verify reference query against schemaDefinition live
@@ -137,13 +152,18 @@ export async function POST(req: Request) {
     expectedResult,
     resultComparisonMode,
     status: 'open',
+    // Public practice is the seeder's business, never a client's: written
+    // literally here so no future field spread can carry 'open' in from a
+    // request body. The coding create route does the same.
+    visibility: 'restricted',
     postedBy: session.userId,
     postedByRole: session.role,
-    problemType: session.role === 'mentor' ? 'class_assignment' : problemType,
+    problemType: session.role === 'mentor' ? 'mentor_challenge' : problemType,
     companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
     collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
     collegeId: session.role === 'mentor' ? session.collegeId : null,
-    classId: session.role === 'mentor' && body.classId ? body.classId : undefined,
+    opensAt: scheduleResult.data.opensAt ? new Date(scheduleResult.data.opensAt) : undefined,
+    closesAt: scheduleResult.data.closesAt ? new Date(scheduleResult.data.closesAt) : undefined,
   });
 
   return NextResponse.json(

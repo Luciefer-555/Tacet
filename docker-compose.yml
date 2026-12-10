@@ -1,0 +1,188 @@
+# TACET, one host.
+#
+# Three networks, and the split is the point:
+#   edge     - Caddy and the Next.js app. Caddy is the only service with a
+#              published port, so nothing else is reachable from the internet.
+#   backend  - the app, the ranking service, Mongo, Neo4j and the Judge0 API.
+#              It has egress, because the ranking service calls NVIDIA NIM and
+#              the app sends email.
+#   sandbox  - internal: true, so NO egress at all. Judge0's workers run
+#              student code, and this is where that code lives. Postgres and
+#              Redis sit here too, since only Judge0 talks to them.
+#
+# Judge0 publishes no port on purpose: it executes arbitrary submitted code, and
+# the app reaches it as http://judge0:2358 from inside backend. Never add a
+# `ports:` line to it. scripts/deployment.test.mjs fails if anyone does.
+#
+# Every value comes from .env (copy .env.example). No secret has a default here.
+
+name: tacet
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      TACET_DOMAIN: ${TACET_DOMAIN}
+      TACET_ACME_EMAIL: ${TACET_ACME_EMAIL}
+    networks:
+      - edge
+    depends_on:
+      - app
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      # Inside the compose network, by service name.
+      MONGODB_URI: ${MONGODB_URI}
+      NEO4J_URI: ${NEO4J_URI}
+      RANKING_SERVICE_URL: http://ranking-service:8001
+      JUDGE0_URL: http://judge0:2358
+    networks:
+      - edge
+      - backend
+    depends_on:
+      - mongo
+      - neo4j
+      - ranking-service
+
+  # FastAPI. Python is pinned to 3.12 in ranking-service/Dockerfile: the pinned
+  # requirements do not all build on 3.13, and 3.11 is not what the suite runs on.
+  ranking-service:
+    build:
+      context: ./ranking-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY}
+      RANKING_SERVICE_SECRET: ${RANKING_SERVICE_SECRET}
+      # The free NIM tier allows about 40 requests a minute; see D-44.
+      NIM_RATE_LIMIT_PER_MINUTE: ${NIM_RATE_LIMIT_PER_MINUTE:-40}
+      NIM_MAX_CONCURRENCY: ${NIM_MAX_CONCURRENCY:-4}
+      NIM_MAX_RETRIES: ${NIM_MAX_RETRIES:-5}
+      RANKING_PANEL: ${RANKING_PANEL:-lean}
+    networks:
+      - backend
+
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    command: ["--bind_ip_all"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - backend
+
+  neo4j:
+    image: neo4j:5.26-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER}/${NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP_MAX:-1G}
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    networks:
+      - backend
+
+  # Judge0. privileged and the cgroup mount are required by its isolate
+  # sandbox; see DEPLOY.md for the two kernel flags the host needs.
+  judge0:
+    image: judge0/judge0:1.13.1
+    restart: unless-stopped
+    privileged: true
+    environment:
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${JUDGE0_REDIS_PASSWORD}
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${JUDGE0_POSTGRES_DB}
+      POSTGRES_USER: ${JUDGE0_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${JUDGE0_POSTGRES_PASSWORD}
+      AUTHN_HEADER: X-Auth-Token
+      AUTHN_TOKEN: ${JUDGE0_AUTH_TOKEN}
+      ENABLE_WAIT_RESULT: "true"
+      MAX_CPU_TIME_LIMIT: ${JUDGE0_MAX_CPU_TIME_LIMIT:-10}
+      MAX_WALL_TIME_LIMIT: ${JUDGE0_MAX_WALL_TIME_LIMIT:-20}
+      MAX_MEMORY_LIMIT: ${JUDGE0_MAX_MEMORY_LIMIT:-256000}
+      ALLOW_ENABLE_NETWORK: "false"
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    networks:
+      - backend
+      - sandbox
+    depends_on:
+      - db
+      - redis
+
+  judge0-workers:
+    image: judge0/judge0:1.13.1
+    command: ["./scripts/workers"]
+    restart: unless-stopped
+    privileged: true
+    environment:
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${JUDGE0_REDIS_PASSWORD}
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${JUDGE0_POSTGRES_DB}
+      POSTGRES_USER: ${JUDGE0_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${JUDGE0_POSTGRES_PASSWORD}
+      COUNT: ${JUDGE0_WORKERS:-2}
+      ALLOW_ENABLE_NETWORK: "false"
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    # sandbox only: the code a student submits runs here and has no route out.
+    networks:
+      - sandbox
+    depends_on:
+      - db
+      - redis
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${JUDGE0_POSTGRES_DB}
+      POSTGRES_USER: ${JUDGE0_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${JUDGE0_POSTGRES_PASSWORD}
+    volumes:
+      - judge0_db:/var/lib/postgresql/data
+    networks:
+      - sandbox
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${JUDGE0_REDIS_PASSWORD}", "--appendonly", "no"]
+    networks:
+      - sandbox
+
+networks:
+  edge:
+  backend:
+  sandbox:
+    internal: true
+
+volumes:
+  mongo_data:
+  neo4j_data:
+  neo4j_logs:
+  judge0_db:
+  caddy_data:
+  caddy_config:

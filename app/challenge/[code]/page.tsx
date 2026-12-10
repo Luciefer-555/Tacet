@@ -7,16 +7,26 @@ import { EditorView } from "@codemirror/view"
 import { java } from "@codemirror/lang-java"
 import { python } from "@codemirror/lang-python"
 import { cpp } from "@codemirror/lang-cpp"
+import { rust } from "@codemirror/lang-rust"
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
+import { ExplainYourCodePanel } from "@/components/explain-your-code-panel"
+import { AiRoundPanel } from "@/components/ai-round-panel"
+import { InjectionAttackPanel } from "@/components/injection-attack-panel"
+import { HintBulb } from "@/components/hint-bulb"
+import { rankingProgressLabel } from "@/lib/rankingQueue"
 import { TimedTestController } from "@/components/timed-test-controller"
 import { ChallengeTestPanel } from "@/components/challenge-test-panel"
 import { verdictLabel } from "@/lib/judgeVerdict"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
+import { DbChallengeView, type DbChallenge } from "@/components/db-challenge-view"
 
 type Problem = {
-  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null
+  _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null; closesAt?: string | null; closed?: boolean
+  problemFormat?: 'coding' | 'open_ended'
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
   testCases: Array<{ input: string; expectedOutput?: string }>; functionTestCases?: Array<{ inputs: Record<string, unknown> }>
+  // Set for a mentor SQL/Mongo challenge, which has no languages or test cases.
+  dbType?: "sql" | "mongodb"; schemaDefinition?: string
 }
 type Preview = { mode: "owner"; revoked: boolean; expired: boolean }
 type Result = { input?: string; expectedOutput?: string; actualOutput: string; stderr?: string; passed: boolean; verdict?: string; time?: number | null; memory?: number | null }
@@ -45,6 +55,7 @@ const fallbackStarter: Record<string, string> = {
   java: "public class Main {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}\n",
   c: "#include <stdio.h>\n\nint main(void) {\n    // Write your solution here\n    return 0;\n}\n",
   cpp: "#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
+  rust: "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    // Write your solution here\n}\n",
 }
 
 export default function ChallengePage() {
@@ -68,6 +79,8 @@ export default function ChallengePage() {
   const [submissions, setSubmissions] = useState<any[]>([])
   const [mobileView, setMobileView] = useState<"problem" | "editor">("problem")
   const [fullscreen, setFullscreen] = useState(false)
+  const [writtenResponse, setWrittenResponse] = useState("")
+  const [writtenResult, setWrittenResult] = useState("")
   const [isDesktopLayout, setIsDesktopLayout] = useState(false)
   const fullscreenShellRef = useRef<HTMLDivElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
@@ -104,6 +117,7 @@ export default function ChallengePage() {
         if (!active) return
         setProblem(data.problem)
         setPreview(data.preview?.mode === "owner" ? data.preview : null)
+        if (data.problem.dbType) return
         const initialLanguage = data.problem.enabledLanguages?.[0] ?? data.problem.language ?? "python"
         setLanguage(initialLanguage)
         const saved = data.preview?.mode === "owner" ? null : localStorage.getItem(`tacet:draft:${data.problem._id}:${initialLanguage}`)
@@ -154,6 +168,22 @@ export default function ChallengePage() {
     finally { setBusy(false) }
   }
 
+  async function submitWrittenResponse() {
+    if (!problem || preview || !writtenResponse.trim()) return
+    setBusy(true); setMessage(""); setWrittenResult("")
+    try {
+      const response = await fetch("/api/submissions/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ problemId: problem._id, content: writtenResponse }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Submission failed.")
+      setWrittenResult("Submission received. Your response will appear in your submissions.")
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Submission failed.") }
+    finally { setBusy(false) }
+  }
+
   const sampleCases = useMemo(() => problem?.gradingMode === "function_signature" ? (problem?.functionTestCases ?? []) : (problem?.testCases ?? []), [problem])
 
   // The timer's interval depends on this callback, so keep its identity stable.
@@ -161,13 +191,44 @@ export default function ChallengePage() {
   submitRef.current = submit
   const autoSubmit = useCallback(() => { void submitRef.current() }, [])
 
-  const extensions = useMemo(() => language === "python" ? [python()] : language === "java" ? [java()] : language === "c" || language === "cpp" ? [cpp()] : [], [language])
+  // One entry per CHALLENGE_LANGUAGES value. A language with no mode here still
+  // runs and grades; it is only edited without highlighting.
+  const extensions = useMemo(() => {
+    switch (language) {
+      case "python": return [python()]
+      case "java": return [java()]
+      case "c":
+      case "cpp": return [cpp()]
+      case "rust": return [rust()]
+      default: return []
+    }
+  }, [language])
   const editorExtensions = useMemo(() => [
     ...extensions,
     EditorView.contentAttributes.of({ "aria-label": "Challenge code editor" }),
   ], [extensions])
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
   if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || CHALLENGE_UNAVAILABLE_MESSAGE}</p></main>
+  if (problem.dbType) return <DbChallengeView problem={problem as unknown as DbChallenge} preview={Boolean(preview)} />
+  if (problem.problemFormat === "open_ended") return <main className="min-h-screen bg-zinc-950 text-zinc-100">
+    <header className="flex h-14 items-center justify-between border-b border-zinc-800 px-5">
+      <a className="font-bold tracking-wide text-indigo-400" href="/problem-statements">TACET / CHALLENGE</a>
+      <span className="truncate px-3 text-sm font-medium">{problem.title}</span>
+      <span className="text-xs text-zinc-400">{problem.difficulty}</span>
+    </header>
+    {preview && <aside role="status" aria-label="Student challenge preview" className="flex min-h-12 flex-wrap items-center gap-2 border-b border-indigo-500/40 bg-indigo-950/70 px-5 py-2 text-sm text-indigo-100"><span className="font-semibold">Preview as student</span><span>{preview.revoked ? "This link is revoked for students." : preview.expired ? "This link is expired for students." : "Read-only preview; students see this challenge after opening the link."}</span><a className="ml-auto underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300" href={`/problem-statements#problem-${problem._id}`}>Back to problem</a></aside>}
+    <section className="mx-auto max-w-4xl space-y-6 p-6 sm:p-10">
+      <h1 className="text-3xl font-semibold">{problem.title}</h1>
+      <MarkdownDescription text={problem.description} />
+      {problem.closed && !preview && <p role="status" className="rounded border border-amber-500/40 bg-amber-950/50 p-3 text-amber-100">This challenge is closed. Submissions are no longer available.</p>}
+      {!preview && <>
+        <label className="block space-y-2 text-sm font-medium" htmlFor="written-challenge-response">Your response<textarea id="written-challenge-response" value={writtenResponse} onChange={(event) => setWrittenResponse(event.target.value)} className="min-h-56 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-4 text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" /></label>
+        <button type="button" disabled={busy || problem.closed || !writtenResponse.trim()} onClick={() => void submitWrittenResponse()} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Submitting…" : "Submit response"}</button>
+        {message && <p role="alert" className="text-sm text-red-300">{message}</p>}
+        {writtenResult && <p role="status" className="text-sm text-emerald-300">{writtenResult}</p>}
+      </>}
+    </section>
+  </main>
   if (problem.locked && problem.timeLimit) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200">
     <h1 className="text-2xl font-bold">{problem.title}</h1>
     <p className="mt-2 text-sm text-zinc-400">
@@ -191,13 +252,14 @@ export default function ChallengePage() {
       <span>{preview.revoked ? "This link is revoked for students." : preview.expired ? "This link is expired for students." : "Read-only preview; students see this challenge after opening the link."}</span>
       <a className="ml-auto underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300" href={`/problem-statements#problem-${problem._id}`}>Back to problem</a>
     </aside>}
+    {problem.closed && !preview && <p role="status" className="shrink-0 border-b border-amber-500/40 bg-amber-950/60 px-5 py-2 text-sm text-amber-100">This challenge closed{problem.closesAt ? ` at ${new Date(problem.closesAt).toLocaleString()}` : ""}. Run and Submit are no longer available.</p>}
     {problem.timeLimit && !preview ? <div className="shrink-0 px-5 pt-3">
       <TimedTestController problemId={problem._id} timeLimitMinutes={problem.timeLimit} onAutoSubmit={autoSubmit} currentCode={source} language={language} />
     </div> : null}
     {isDesktopLayout ? <PanelGroup direction="horizontal" className="min-h-0 flex-1">
       <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
         <div className="mb-4 flex gap-2"><button type="button" onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button>{!preview && <button type="button" onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button>}</div>
-        {tab === "problem" ? <><h1 className="mb-3 text-2xl font-bold">{problem.title}</h1><div className="mb-5"><MarkdownDescription text={problem.description} /></div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Examples</h2>{(problem.testCases ?? []).map((test, i) => <pre key={i} className="mb-3 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">{`TC ${String(i + 1).padStart(2, "0")}\nInput:\n${test.input}${test.expectedOutput ? `\nOutput:\n${test.expectedOutput}` : ""}`}</pre>)}</> : <div className="space-y-3">{submissions.map((sub) => <article key={sub._id} className="rounded-lg border border-zinc-800 p-3 text-sm"><strong>{sub.status}</strong><p className="text-zinc-400">{sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ""}</p>{(sub.attempts ?? []).length > 0 && <><p className="mt-2 text-xs text-zinc-400">Attempts used: {sub.attempts.length} of {problem.maxAttempts ?? sub.attempts.length}</p><ol className="mt-1 space-y-1 text-xs">{sub.attempts.map((attempt: any) => <li key={attempt.attemptNo} className="flex justify-between gap-3 text-zinc-300"><span>Attempt {attempt.attemptNo} · {String(attempt.language ?? "").toUpperCase()}</span><span>{Math.round((attempt.passRate ?? 0) * 100)}% tests</span></li>)}</ol></>}</article>)}{submissions.length === 0 && <p className="text-sm text-zinc-400">No submissions yet.</p>}</div>}
+        {tab === "problem" ? <><h1 className="mb-3 text-2xl font-bold">{problem.title}</h1><div className="mb-5"><MarkdownDescription text={problem.description} /></div><h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Examples</h2>{(problem.testCases ?? []).map((test, i) => <pre key={i} className="mb-3 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">{`TC ${String(i + 1).padStart(2, "0")}\nInput:\n${test.input}${test.expectedOutput ? `\nOutput:\n${test.expectedOutput}` : ""}`}</pre>)}</> : <div className="space-y-3">{submissions.map((sub) => <article key={sub._id} className="rounded-lg border border-zinc-800 p-3 text-sm"><strong>{sub.status}</strong>{rankingProgressLabel(sub.rankingStatus) && <p className="text-xs text-zinc-400">{rankingProgressLabel(sub.rankingStatus)}</p>}<p className="text-zinc-400">{sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ""}</p>{(sub.attempts ?? []).length > 0 && <><p className="mt-2 text-xs text-zinc-400">Attempts used: {sub.attempts.length} of {problem.maxAttempts ?? sub.attempts.length}</p><ol className="mt-1 space-y-1 text-xs">{sub.attempts.map((attempt: any) => <li key={attempt.attemptNo} className="flex justify-between gap-3 text-zinc-300"><span>Attempt {attempt.attemptNo} · {String(attempt.language ?? "").toUpperCase()}</span><span>{Math.round((attempt.passRate ?? 0) * 100)}% tests</span></li>)}</ol></>}</article>)}{submissions.length === 0 && <p className="text-sm text-zinc-400">No submissions yet.</p>}{!preview && <HintBulb problemId={problem._id} />}{!preview && <InjectionAttackPanel problemId={problem._id} />}{!preview && <AiRoundPanel problemId={problem._id} code={source} language={language} />}{!preview && <ExplainYourCodePanel problemId={problem._id} />}</div>}
       </Panel>
       <PanelResizeHandle className="w-1 bg-zinc-800 hover:bg-indigo-500" />
       <Panel defaultSize={65} minSize={35} className="flex min-w-0 flex-col">

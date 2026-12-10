@@ -1,4 +1,6 @@
 import mongoose, { Document, Model, Schema, Types } from 'mongoose';
+import { TAGGABLE_AXES } from '@/lib/skillProfile';
+import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
 
 export interface RequiredSkill {
   name: string;
@@ -27,11 +29,12 @@ export interface ProblemDocument extends Document {
   companyId?: string;
   collegeIds?: string[];
   collegeId?: string;
-  classId?: Types.ObjectId;
   timeLimit?: number;
   maxAttempts?: number;
+  testsVersion?: number;
   opensAt?: Date;
-  problemType: 'company' | 'class_assignment';
+  closesAt?: Date | null;
+  problemType: 'company' | 'mentor_challenge';
   problemFormat: 'open_ended' | 'coding';
   gradingMode?: 'stdin_stdout' | 'function_signature';
   functionName?: string;
@@ -57,12 +60,22 @@ export interface ProblemDocument extends Document {
   starterCode?: Record<string, string>;
   testCases: TestCase[];
   referenceSolution?: string;
+  referenceLanguage?: string | null;
   postedBy: Types.ObjectId;
   postedByRole: string;
   requiredSkills: RequiredSkill[];
+  /** Axes of the skill profile this problem is evidence for (spec 7). */
+  skillTags?: string[];
   rubric?: string;
   datasetSummary?: string;
   variants: ProblemVariant[];
+  seededVariants?: {
+    enabled: boolean;
+    slots: Array<{ name: string; type: 'int' | 'choice'; min?: number; max?: number; step?: number; options?: string[] }>;
+  };
+  aiRound?: { enabled: boolean };
+  promptInjection?: { enabled: boolean };
+  hints?: { enabled: boolean; tiers: Array<{ tier: number; text: string }> };
   createdAt: Date;
 }
 
@@ -92,14 +105,17 @@ const ProblemSchema = new Schema<ProblemDocument>(
     companyId: { type: String, trim: true },
     collegeIds: { type: [String], default: undefined },
     collegeId: { type: String, trim: true, index: true },
-    classId: { type: Schema.Types.ObjectId, ref: 'Class', default: null, index: true },
     timeLimit: { type: Number, default: null },
     // Coding challenges only; timed tests and other formats always allow one attempt.
     maxAttempts: { type: Number, min: 1, max: 10, default: 3 },
+    // Bumped whenever test cases are edited; submissions graded at an older version are stale.
+    testsVersion: { type: Number, default: 0 },
     opensAt: { type: Date, default: null },
+    // After closesAt, Run and Submit are refused; timed sessions end by then.
+    closesAt: { type: Date, default: null },
     problemType: {
       type: String,
-      enum: ['company', 'class_assignment'],
+      enum: ['company', 'mentor_challenge'],
       default: 'company',
       index: true,
     },
@@ -128,7 +144,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     }],
     language: {
       type: String,
-      enum: ['python', 'java', 'c', 'cpp'],
+      enum: CHALLENGE_LANGUAGE_VALUES,
       default: null,
     },
     visibility: {
@@ -146,7 +162,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     shareCode: { type: String, trim: true, uppercase: true },
     shareExpiresAt: { type: Date, default: null },
     shareRevokedAt: { type: Date, default: null },
-    enabledLanguages: { type: [String], enum: ['python', 'java', 'c', 'cpp'], default: undefined },
+    enabledLanguages: { type: [String], enum: CHALLENGE_LANGUAGE_VALUES, default: undefined },
     starterCode: { type: Schema.Types.Mixed, default: {} },
     testCases: {
       type: [
@@ -165,6 +181,83 @@ const ProblemSchema = new Schema<ProblemDocument>(
       type: String,
       select: false,
     },
+    /**
+     * Per-student seeded variants (spec 1). Off unless a mentor switches it on,
+     * so no existing challenge changes. `slots` is validated by
+     * `validateSlotSpec` in lib/seededVariants.ts before it is written, and
+     * `assertAuthorable` in lib/variantInstances.ts refuses a challenge whose
+     * placeholders and slots disagree.
+     */
+    seededVariants: {
+      type: new Schema(
+        {
+          enabled: { type: Boolean, default: false },
+          slots: {
+            type: [
+              new Schema(
+                {
+                  name: { type: String, required: true },
+                  type: { type: String, required: true, enum: ['int', 'choice'] },
+                  min: { type: Number },
+                  max: { type: Number },
+                  step: { type: Number },
+                  options: { type: [String], default: undefined },
+                },
+                { _id: false },
+              ),
+            ],
+            default: [],
+          },
+        },
+        { _id: false },
+      ),
+      default: () => ({ enabled: false, slots: [] }),
+    },
+    /**
+     * The AI-assisted round (spec 4). Off unless the challenge's owner switches
+     * it on, so no existing challenge gains an assistant. When it is off the
+     * round routes answer as though the round does not exist.
+     */
+    aiRound: {
+      type: new Schema({ enabled: { type: Boolean, default: false } }, { _id: false }),
+      default: () => ({ enabled: false }),
+    },
+    /**
+     * The prompt-injection challenge (spec 5). Off unless the owner switches it
+     * on. Turning it on replaces the challenge's test cases with the corpus in
+     * lib/promptInjection.ts, so the harden phase is graded by the ordinary
+     * coding path.
+     */
+    promptInjection: {
+      type: new Schema({ enabled: { type: Boolean, default: false } }, { _id: false }),
+      default: () => ({ enabled: false }),
+    },
+    /**
+     * The hint bulb (spec 6). Off by default, and only ever shown on an untimed
+     * public practice problem — the company that owns a challenge can switch it
+     * off at any time, which is what `enabled: false` is for. The tiers are
+     * written by the author; validated by `validateHintTiers` in lib/hints.ts.
+     */
+    hints: {
+      type: new Schema(
+        {
+          enabled: { type: Boolean, default: false },
+          tiers: {
+            type: [new Schema({ tier: { type: Number, required: true, min: 1, max: 3 }, text: { type: String, required: true } }, { _id: false })],
+            default: [],
+          },
+        },
+        { _id: false },
+      ),
+      default: () => ({ enabled: false, tiers: [] }),
+    },
+    // Language of a mentor-pasted reference solution (verify-tests). Never sent to students.
+    referenceLanguage: {
+      type: String,
+      enum: [...CHALLENGE_LANGUAGE_VALUES, null],
+      default: null,
+      select: false,
+    },
     postedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     // Mongoose-level enforcement: hiring_manager or mentor can be stored here.
     // Additionally enforced at the MongoDB collection level via $jsonSchema
@@ -175,6 +268,17 @@ const ProblemSchema = new Schema<ProblemDocument>(
       enum: ['hiring_manager', 'mentor'],
     },
     requiredSkills: { type: [RequiredSkillSchema], default: [] },
+    /**
+     * Which skill-profile axes this problem is evidence for (spec 7). A fixed
+     * vocabulary, because an axis is only comparable across students if the
+     * tag means the same thing on every problem. Empty falls back to what the
+     * problem itself says — see axesForProblem in lib/skillProfile.ts.
+     */
+    skillTags: {
+      type: [String],
+      default: [],
+      enum: TAGGABLE_AXES,
+    },
     rubric: { type: String },
     datasetSummary: { type: String },
     variants: {

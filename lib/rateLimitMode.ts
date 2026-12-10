@@ -1,7 +1,16 @@
-export const RATE_LIMITER_NAMES = ['challenge', 'notes-transcription', 'login', 'recovery', 'submission', 'run'] as const;
+export const RATE_LIMITER_NAMES = ['challenge', 'login', 'recovery', 'submission', 'run', 'authoring', 'assistant'] as const;
 export type RateLimiterName = (typeof RATE_LIMITER_NAMES)[number];
 
 // `recovery` groups registration, verification-resend, and credential-recovery limits.
+// `authoring` covers a mentor's or hiring manager's own executions while writing a
+// challenge: verifying a reference solution or a reference query. It is separate
+// from `run` so a mentor publishing several challenges in a row never eats into
+// the budget students use during a test, and so a test can enforce one without
+// the other.
+// `assistant` covers a student's questions to the AI assistant in the
+// AI-assisted round. Each one is a paid call to an outside service, so it has a
+// ceiling of its own, separate from the per-round cap on how many questions a
+// student may ask at all.
 
 function isTestRateLimitMode(env: NodeJS.ProcessEnv): boolean {
   // Next's dev server runs route handlers with NODE_ENV=development. Test

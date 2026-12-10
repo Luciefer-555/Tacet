@@ -34,7 +34,7 @@ export async function PATCH(request: Request) {
     await connectToDatabase();
 
     const problem = await Problem.findById(problemId).lean() as any;
-    if (!problem || (problem.classId && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) ||
+    if (!problem || (problem.postedByRole === 'mentor' && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)) ||
       (problem.problemFormat === 'coding' && !await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified))) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }

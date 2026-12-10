@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
-import { request, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { appOrigin } from './env';
-import { e2eClass, e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
+import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
-import { resetAndSeedE2eDatabase } from './support/seed';
+import { resetAndSeedE2eDatabase, resetChallengeLookupLimits } from './support/seed';
 
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 let testConnection: Connection | undefined;
-let seededStudentId = '';
 
 test.describe('student journeys', () => {
   test.use({ journeyRole: 'student' });
@@ -24,7 +23,12 @@ test.describe('student journeys', () => {
     await resetAndSeedE2eDatabase(testConnection);
     const user = await testConnection.collection('users').findOne({ profileId: e2eProfiles.student });
     assert.ok(user, 'Global setup must seed the student account.');
-    seededStudentId = user._id.toString();
+  });
+
+  // Every test starts with the full share-code lookup budget; see
+  // resetChallengeLookupLimits for why this is not optional.
+  test.beforeEach(async () => {
+    if (testConnection) await resetChallengeLookupLimits(testConnection);
   });
 
   test.afterAll(async () => {
@@ -41,6 +45,7 @@ test.describe('student journeys', () => {
     await page.locator('#fullName').fill(`Student Journey ${suffix}`);
     await page.locator('#email').fill(`student-journey-${suffix}@university.edu`);
     await page.locator('#phone').fill(`+1 555 123-${Math.floor(1000 + Math.random() * 9000)}`);
+    await page.locator('#dateOfBirth').fill('2000-01-01');
     await page.locator('#password').fill(password);
     await page.locator('#confirmPassword').fill(password);
     await page.locator('#collegeName').fill('E2E Test College');
@@ -107,7 +112,7 @@ test.describe('student journeys', () => {
 
   test('verified student no longer sees the email verification banner', async ({ page }) => {
     const users = testConnection!.collection('users');
-    const userFilter = { _id: new mongoose.Types.ObjectId(seededStudentId) };
+    const userFilter = { profileId: e2eProfiles.student };
     await users.updateOne(userFilter, { $set: { emailVerified: false } });
     try {
       await loginThroughForm(page);
@@ -124,64 +129,30 @@ test.describe('student journeys', () => {
     }
   });
 
-  test('seeded student logs in, joins Campus Classes, and sees mentor approval', async ({ page }) => {
+  test('@smoke share code is required to open a restricted mentor problem by ID', async ({ page }) => {
     await loginThroughForm(page);
-
-    await page.getByRole('button', { name: 'Classes', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Classes', exact: true })).toBeVisible();
-    await shot(page, 'student', 'campus-classes-arrival');
-
-    await page.getByRole('button', { name: 'Join Class', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Join a Class', exact: true })).toBeVisible();
-    await shot(page, 'student', 'join-class-form-arrival');
-    await page.getByPlaceholder('e.g. CS301-A1B2').fill(e2eClass.classId);
-    await page.getByPlaceholder('Enter class password').fill(e2eClass.password);
-    await shot(page, 'student', 'join-class-form-before-submit');
-
-    const joinResponsePromise = page.waitForResponse((response) =>
-      response.url().endsWith(`/api/classes/${e2eClass.classId}/join`) && response.request().method() === 'POST',
-    );
-    await page.getByRole('button', { name: 'Submit Join Request', exact: true }).click();
-    const joinResponse = await joinResponsePromise;
-    expect(joinResponse.status()).toBe(201);
-    await expect(page.getByText(/Awaiting mentor approval/i)).toBeVisible();
-    await shot(page, 'student', 'class-request-pending');
-
-    const mentorApi = await request.newContext({ baseURL: appOrigin });
-    try {
-      const mentorLogin = await mentorApi.post('/api/user/login', {
-        data: { profileId: e2eProfiles.mentor, password: e2ePassword },
-      });
-      expect(mentorLogin.status()).toBe(200);
-      const approval = await mentorApi.post(
-        `/api/classes/${e2eClass.classId}/requests/${seededStudentId}/approve`,
-      );
-      expect(approval.status()).toBe(200);
-      expect((await approval.json()).status).toBe('approved');
-    } finally {
-      await mentorApi.dispose();
-    }
-
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
-    await page.getByRole('button', { name: 'Classes', exact: true }).click();
-    await expect(page.getByText('E2E Algorithms', { exact: true })).toBeVisible();
-    await expect(page.getByText('1 Enrolled', { exact: true })).toBeVisible();
-    await shot(page, 'student', 'class-request-approved');
-  });
-
-  test('@smoke student opens the mentor problem by ID, runs and submits a solution', async ({ page }) => {
-    await loginThroughForm(page);
-    await ensureStudentHasApprovedClass(page);
 
     await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Available Problems', exact: true })).toBeVisible();
     await shot(page, 'student', 'problem-statements-arrival');
 
     const problemIdInput = page.locator('#problemId');
+    const deniedProblemResponse = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/problems/${e2eIds.mentorProblem}`) && response.request().method() === 'GET',
+    );
     await problemIdInput.fill(e2eIds.mentorProblem);
+    expect((await deniedProblemResponse).status()).toBe(404);
+    await expect(page.getByText('Coding problem — PYTHON', { exact: true })).toHaveCount(0);
+    await shot(page, 'student', 'mentor-problem-id-denied-without-unlock');
+
+    // The share-code lookup creates the explicit unlock required for a restricted mentor challenge.
+    await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+    await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
+    await shot(page, 'student', 'mentor-problem-opened-by-share-code');
+    await page.goto('/problem-statements');
+    await page.locator('#problemId').fill(e2eIds.mentorProblem);
     await expect(page.getByText('Coding problem — PYTHON', { exact: true })).toBeVisible();
-    await shot(page, 'student', 'mentor-problem-open-by-id');
+    await shot(page, 'student', 'unlocked-mentor-problem-opened-by-id');
 
     // CodeMirror's app markup has no accessible name; use its single contenteditable editor.
     const codeEditor = page.locator('.cm-content[contenteditable="true"]');
@@ -220,7 +191,8 @@ test.describe('student journeys', () => {
     await expect(mySubmissions.getByText('E2E Add Two Numbers', { exact: true })).toBeVisible();
     await shot(page, 'student', 'submission-visible-under-my-submissions');
 
-    await problemIdInput.fill(e2eIds.publicDatabaseProblem);
+    await page.goto('/problem-statements');
+    await page.locator('#problemId').fill(e2eIds.publicDatabaseProblem);
     await expect(page.getByText(/Database Query —/)).toBeVisible();
     await shot(page, 'student', 'seeded-public-database-problem-open');
   });
@@ -320,6 +292,129 @@ test.describe('student journeys', () => {
     await page.unroute('**/api/submissions/run');
   });
 
+  test('a closed challenge says so and refuses Run', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
+    await testConnection.collection('problems').updateOne(problemFilter, { $set: { closesAt: new Date(Date.now() - 5 * 60 * 1000) } });
+    try {
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.student, false); // studentB is near the e2e challenge-lookup limit
+      await expect(page.getByText(/^This challenge closed at .+. Run and Submit are no longer available.$/)).toBeVisible();
+      await page.getByRole('button', { name: 'Run', exact: true }).first().click();
+      await expect(page.getByText('This challenge has closed and no longer accepts runs or submissions.').first()).toBeVisible();
+    } finally {
+      await testConnection.collection('problems').updateOne(problemFilter, { $unset: { closesAt: '' } });
+    }
+  });
+
+  test('student opens a shared SQL challenge, runs the query and submits it', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorSqlChallengeShareCode}`);
+    await loginThroughForm(page, e2eProfiles.student, false);
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorSqlChallengeShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Mentor SQL Challenge', exact: true })).toBeVisible();
+    await expect(page.getByText('Return the role of user 1.')).toBeVisible();
+    const editor = page.locator('.cm-content[contenteditable="true"]').first();
+    await editor.fill('SELECT role FROM users WHERE id = 1;');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(page.getByRole('cell', { name: 'engineer' })).toBeVisible();
+    const submitted = page.waitForResponse((response) => response.url().endsWith('/api/db-submissions/create') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    expect((await submitted).status()).toBe(201);
+    await expect(page.getByText('Your query matches the expected result.')).toBeVisible();
+    await shot(page, 'student', 'shared-sql-challenge-submitted');
+  });
+
+  test('closed SQL share challenge refuses submission', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemId = new mongoose.Types.ObjectId();
+    const mentor = await testConnection.collection('users').findOne({ profileId: e2eProfiles.mentor });
+    assert.ok(mentor, 'the seeded mentor must own the scheduled SQL challenge');
+    const shareCode = 'E2ECSX22';
+    await testConnection.collection('dbproblems').insertOne({
+      _id: problemId,
+      title: 'E2E Closed SQL Challenge',
+      description: 'This SQL challenge has already closed.',
+      difficulty: 'Easy',
+      dbType: 'sql',
+      schemaDefinition: 'CREATE TABLE users (id INT); INSERT INTO users VALUES (1);',
+      referenceQuery: 'SELECT id FROM users;',
+      expectedResult: [{ id: 1 }],
+      resultComparisonMode: 'unordered',
+      status: 'open',
+      postedBy: mentor._id,
+      postedByRole: 'mentor',
+      problemType: 'mentor_challenge',
+      collegeId: 'E2E_TEST_COLLEGE',
+      shareCode,
+      closesAt: new Date(Date.now() - 5 * 60 * 1000),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    try {
+      await page.goto(`/challenge/${shareCode}`);
+      await loginThroughForm(page, e2eProfiles.student, false);
+      await expect(page).toHaveURL(new RegExp(`/challenge/${shareCode}`));
+      await expect(page.getByRole('heading', { name: 'E2E Closed SQL Challenge', exact: true })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'This challenge closed' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+
+      const submitResponsePromise = page.waitForResponse((response) =>
+        response.url().endsWith('/api/db-submissions/create') && response.request().method() === 'POST',
+      );
+      await page.evaluate(async (id) => fetch('/api/db-submissions/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ problemId: id, query: 'SELECT 1;' }),
+      }), problemId.toString());
+      const submitResponse = await submitResponsePromise;
+      expect(submitResponse.status()).toBe(403);
+      expect((await submitResponse.json()).code).toBe('CHALLENGE_CLOSED');
+      expect(await testConnection.collection('dbsubmissions').countDocuments({ problemId })).toBe(0);
+    } finally {
+      await testConnection.collection('dbproblems').deleteOne({ _id: problemId });
+    }
+  });
+
+  test('student opens a shared Mongo challenge, unlocks it, submits a query and sees the result', async ({ page }) => {
+    await page.goto(`/challenge/${e2eIds.mentorMongoChallengeShareCode}`);
+    await loginThroughForm(page, e2eProfiles.studentRateLimit, false);
+    await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorMongoChallengeShareCode}`));
+    await expect(page.getByRole('heading', { name: 'E2E Mentor Mongo Challenge', exact: true })).toBeVisible();
+
+    const student = await testConnection!.collection('users').findOne({ profileId: e2eProfiles.studentRateLimit });
+    assert.ok(student, 'the rate-limit-isolated e2e student fixture must exist');
+    const unlocked = await testConnection!.collection('problemunlocks').countDocuments({
+      userId: student._id,
+      problemId: new mongoose.Types.ObjectId(e2eIds.mentorMongoChallenge),
+      shareCode: e2eIds.mentorMongoChallengeShareCode,
+    });
+    expect(unlocked).toBe(1);
+
+    const editor = page.locator('.cm-content[contenteditable="true"]').first();
+    await editor.fill('{"role":"engineer"}');
+    const runResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/db-problems/${e2eIds.mentorMongoChallenge}/mongo-preview`) &&
+      response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const runResponse = await runResponsePromise;
+    expect(runResponse.status()).toBe(200);
+    await expect(page.getByRole('cell', { name: 'engineer', exact: true }).first()).toBeVisible();
+
+    const submitResponsePromise = page.waitForResponse((response) =>
+      response.url().endsWith('/api/db-submissions/create') && response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    const submitResponse = await submitResponsePromise;
+    expect(submitResponse.status()).toBe(201);
+    const submitBody = await submitResponse.json();
+    expect(submitBody.submission.passed).toBe(true);
+    await expect(page.getByText('Your query matches the expected result.', { exact: true })).toBeVisible();
+    await shot(page, 'student', 'shared-mongo-challenge-submitted');
+  });
+
   test('timed shared challenge shows the server-backed countdown', async ({ page }) => {
     assert.ok(testConnection);
     const problemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);
@@ -339,42 +434,7 @@ test.describe('student journeys', () => {
     }
   });
 
-  // Notes link removed from navbar in commit 5a725d0 "docs: prepare security guidance for pilot"
-// Notes feature is parked for pilot; re-enable when Notes returns
-test.skip('student creates and types a plain-text note', async ({ page }) => {
-    await loginThroughForm(page);
-    await page.getByRole('link', { name: 'Notes', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'New note', exact: true })).toBeVisible();
-    await shot(page, 'student', 'notes-page-arrival');
-
-    const emptyMessage = page.getByText('No notes yet. Create one to get started.', { exact: true });
-    if (await emptyMessage.count()) await shot(page, 'student', 'notes-empty-state');
-
-    const createResponsePromise = page.waitForResponse((response) =>
-      response.url().endsWith('/api/notes') && response.request().method() === 'POST',
-    );
-    await page.getByRole('button', { name: 'New note', exact: true }).click();
-    const createResponse = await createResponsePromise;
-    expect(createResponse.status()).toBe(201);
-    const createdNote = await createResponse.json();
-    await expect(page.getByRole('textbox', { name: 'Note content' })).toBeVisible();
-    await shot(page, 'student', 'new-note-created');
-
-    const title = `Student journey ${randomUUID().slice(0, 8)}`;
-    const content = 'Plain-text notes from the student role journey.';
-    await page.getByRole('textbox', { name: 'Note title' }).fill(title);
-    const saveResponsePromise = page.waitForResponse((response) =>
-      response.url().endsWith(`/api/notes/${createdNote.note.id}`) && response.request().method() === 'PATCH',
-    );
-    await page.getByRole('textbox', { name: 'Note content' }).fill(content);
-    const saveResponse = await saveResponsePromise;
-    expect(saveResponse.ok()).toBeTruthy();
-    await expect(page.getByRole('status')).toHaveText('Saved');
-    await expect(page.getByText(title, { exact: true })).toBeVisible();
-    await shot(page, 'student', 'note-text-saved');
-  });
-
-  test('student edits profile and logs out', async ({ page }) => {
+test('student edits profile and logs out', async ({ page }) => {
     await loginThroughForm(page);
     await page.getByRole('banner').getByRole('button').filter({ hasText: 'E2E student' }).click();
     await expect(page.getByRole('button', { name: 'Profile', exact: true })).toBeVisible();
@@ -404,12 +464,45 @@ test.skip('student creates and types a plain-text note', async ({ page }) => {
     await shot(page, 'student', 'logged-out-home');
   });
 
+  test('the skill profile renders on a phone, private, with no score until there is evidence', async ({ page }) => {
+    await loginThroughForm(page);
+    // A phone, because that is where a student reads this.
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    const profileResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/user/skill-profile') && response.request().method() === 'GET',
+    );
+    await page.goto(`${appOrigin}/portfolio`);
+    expect((await profileResponse).status()).toBe(200);
+
+    await expect(page.getByRole('heading', { name: 'Skill profile', exact: true })).toBeVisible();
+    await expect(page.getByText('Built only from graded work on TACET', { exact: false })).toBeVisible();
+
+    // MongoDB: an axis this suite never gives work to, whichever order the
+    // tests run in, so it must read as missing evidence and not as a low score.
+    const mongoAxis = page.getByRole('button', { name: /^MongoDB/ });
+    await expect(mongoAxis).toBeVisible();
+    await expect(mongoAxis.getByText('Not enough data yet', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your profile is private unless you turn it on', { exact: false })).toBeVisible();
+
+    // Every axis opens to the work behind it, even when that work is empty.
+    await mongoAxis.click();
+    await expect(page.getByText('No graded work on this axis yet', { exact: false })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Hide this axis from companies' })).toBeVisible();
+
+    // Nothing overflows the phone's width.
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    await shot(page, 'student', 'skill-profile-phone');
+  });
+
   test('student sees student surfaces and is denied mentor and hiring-manager APIs', async ({ page }) => {
     await loginThroughForm(page);
     await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Available Problems', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Submit a Solution', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Add Assignment|Add Problem/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Add Challenge|Add Problem/ })).toHaveCount(0);
     await shot(page, 'student', 'student-problem-statements-role-view');
 
     for (const role of ['mentor', 'hiring-manager'] as const) {
@@ -454,32 +547,4 @@ async function loginThroughForm(page: Page, profileId: string = e2eProfiles.stud
     await expect(dashboard).toBeVisible();
   }
   if (await dashboard.isVisible().catch(() => false)) await shot(page, 'student', 'dashboard-arrival');
-}
-
-async function ensureStudentHasApprovedClass(page: Page): Promise<void> {
-  const classesResponse = await page.context().request.get(`${appOrigin}/api/classes`);
-  expect(classesResponse.status()).toBe(200);
-  const classesBody = await classesResponse.json();
-  if (classesBody.classes?.some((classItem: { classId: string }) => classItem.classId === e2eClass.classId)) return;
-
-  const joinResponse = await page.context().request.post(`${appOrigin}/api/classes/${e2eClass.classId}/join`, {
-    data: { password: e2eClass.password },
-  });
-  expect([200, 201]).toContain(joinResponse.status());
-  const joinBody = await joinResponse.json();
-  if (joinBody.status === 'approved') return;
-
-  const mentorApi = await request.newContext({ baseURL: appOrigin });
-  try {
-    const mentorLogin = await mentorApi.post('/api/user/login', {
-      data: { profileId: e2eProfiles.mentor, password: e2ePassword },
-    });
-    expect(mentorLogin.status()).toBe(200);
-    const approval = await mentorApi.post(
-      `/api/classes/${e2eClass.classId}/requests/${seededStudentId}/approve`,
-    );
-    expect(approval.status()).toBe(200);
-  } finally {
-    await mentorApi.dispose();
-  }
 }

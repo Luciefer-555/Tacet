@@ -74,11 +74,9 @@ Motion in use (landing only): dither WebGL background, `DecryptedText` scramble 
 | Features / CTA | `components/features-3.tsx` (`#why-tacet`), `components/call-to-action.tsx` | |
 | Lanyard + card | `components/lanyard-with-controls.tsx`, `components/card-template.tsx` | |
 | Role-aware problem page | `components/pages/problem-statements.tsx` | Student, hiring manager and mentor share it |
-| Student Classes page | `components/pages/classes.tsx` | Top-level student Classes tab; reuses `StudentClassJoinBar` for join code, password, status, and enrolled-class display |
 | Add Problem form | inside `problem-statements.tsx` | Format selector first, then conditional fields |
 | Stats dashboard | `components/pages/wrapped-dashboard.tsx` | Single warm theme; canvas export |
 | Profile | `components/pages/profile.tsx` | Tag input for skills |
-| Classes hub | `components/classes-hub.tsx` | Mentor and student class UI |
 | DbProblem editor | `components/db-problem-editor.tsx` | Student-only SQL/Mongo workspace: schema browser at left, CodeMirror query editor, Run preview, tabular output and literal inline errors; Submit stays in the parent graded form |
 | Dataset upload | `components/pages/problem-statements.tsx` | Creator-only CSV/JSON upload, inferred type confirmation, first-10-row preview; manual seed text remains the fallback |
 | Code editor | CodeMirror in `problem-statements.tsx` | Language picker, Run/Submit |
@@ -101,7 +99,7 @@ Every empty panel should answer "what do I do next?" with one primary action.
 | Student: no submissions | "You haven't solved anything yet." | "Browse problems →" |
 | Hiring manager: no problems | "Post your first problem." | "Add problem →" |
 | Hiring manager: no submissions | "No submissions yet. Share the problem ID with students." | Copy problem ID |
-| Mentor: no classes | "Create your first class." | "New class →" |
+| Mentor: no challenges | "No challenges posted yet." | "+ Add Challenge" |
 | Stats | Calibrating state | "Submit 2 solutions to unlock your persona" |
 
 ## 8. Accessibility

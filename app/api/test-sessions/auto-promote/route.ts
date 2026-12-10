@@ -1,14 +1,33 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { readJson } from '@/lib/http';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
-import Class from '@/models/class';
 import Problem from '@/models/problem';
 import { autoPromoteTestSession } from '@/lib/submissionGrading';
 import { Types } from 'mongoose';
 
 export const runtime = 'nodejs';
+
+/**
+ * `problemId` is required: without it this route would sweep every active test
+ * session a caller can see. `studentId` is only honoured for a mentor or admin
+ * (a student is always scoped to themselves below), and both ids have to be real
+ * ObjectIds, since an arbitrary string reaching a Mongoose filter throws a
+ * CastError and turns a bad request into a 500.
+ */
+const autoPromoteSchema = z.object({
+  // The message names the field for both the missing and the malformed case: the
+  // caller cannot tell from a bare "Required" which filter it left out.
+  problemId: z
+    .string({ message: 'A valid problemId filter is required.' })
+    .refine((value) => Types.ObjectId.isValid(value), 'A valid problemId filter is required.'),
+  studentId: z
+    .string({ message: 'studentId must be a valid id.' })
+    .refine((value) => Types.ObjectId.isValid(value), 'studentId must be a valid id.')
+    .optional(),
+});
 
 export async function POST(request: Request) {
   let session;
@@ -21,61 +40,38 @@ export async function POST(request: Request) {
 
   try {
     await connectToDatabase();
-    let body: any = {};
-    try {
-      body = await readJson(request); if (body instanceof Response) return body;
-    } catch {
-      // empty body allowed
+    const payload = await readJson(request);
+    if (payload instanceof Response) return payload;
+    const parsed = autoPromoteSchema.safeParse(payload);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message ?? 'A valid problemId filter is required.' },
+        { status: 400 },
+      );
     }
+    const body = parsed.data;
 
     const query: Record<string, any> = { status: 'active' };
 
-    // If student, scope to themselves
+    // A student may only ever promote their own sessions, whatever the body says.
     if (session.role === 'student') {
       query.studentId = session.userId;
     } else if (body.studentId) {
-      query.studentId = body.studentId;
+      query.studentId = new Types.ObjectId(body.studentId);
     }
 
-    if (body.problemId) {
-      query.problemId = body.problemId;
-    }
-    if (body.classId) {
-      query.classId = body.classId;
-    }
+    query.problemId = new Types.ObjectId(body.problemId);
 
     if (session.role === 'mentor') {
-      if (!body.classId && !body.problemId) {
-        return NextResponse.json({ success: false, error: 'A classId or problemId filter is required.' }, { status: 400 });
-      }
-
       const mentorId = new Types.ObjectId(session.userId);
-      if (body.classId) {
-        if (!Types.ObjectId.isValid(body.classId)) {
-          return NextResponse.json({ success: false, error: 'Class not found.' }, { status: 404 });
-        }
-        const ownedClass = await Class.exists({
-          _id: body.classId,
-          mentorId,
-          collegeId: session.collegeId,
-        });
-        if (!ownedClass) {
-          return NextResponse.json({ success: false, error: 'Class not found.' }, { status: 404 });
-        }
-      }
-      if (body.problemId) {
-        if (!Types.ObjectId.isValid(body.problemId)) {
-          return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
-        }
-        const ownedProblem = await Problem.exists({
-          _id: body.problemId,
-          postedBy: mentorId,
-          postedByRole: 'mentor',
-          collegeId: session.collegeId,
-        });
-        if (!ownedProblem) {
-          return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
-        }
+      const ownedProblem = await Problem.exists({
+        _id: body.problemId,
+        postedBy: mentorId,
+        postedByRole: 'mentor',
+        collegeId: session.collegeId,
+      });
+      if (!ownedProblem) {
+        return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
       }
     }
 

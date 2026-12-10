@@ -22,7 +22,6 @@ export interface ScopeFilter {
  * Rules:
  * - Open problems: visible only to verified students
  * - Restricted company problems: visible ONLY if collegeIds is NON-EMPTY and includes student's collegeId
- * - Class assignments: visible only if student's college matches and they are an approved class member
  * Missing, undefined or EMPTY collegeIds on a company problem means NOT visible to students.
  */
 export function problemsVisibleTo(user: AccessUser): ScopeFilter {
@@ -39,23 +38,23 @@ export function problemsVisibleTo(user: AccessUser): ScopeFilter {
     return { filter: { companyId: user.companyId }, reason: 'hm_company_scope' };
   }
 
-  // Mentor: only their college's class assignments they posted
+  // Mentor: only challenges they posted in their college
   if (user.role === 'mentor') {
     if (!user.collegeId) {
       return { filter: { _id: { $exists: false } }, reason: 'mentor_no_college' };
     }
     return {
       filter: {
-        problemType: 'class_assignment',
+        problemType: 'mentor_challenge',
         collegeId: new Types.ObjectId(user.collegeId),
         postedBy: new Types.ObjectId(user.userId),
         postedByRole: 'mentor',
       },
-      reason: 'mentor_own_class_assignments',
+      reason: 'mentor_own_challenges',
     };
   }
 
-  // Student: complex scope combining open, restricted company, and class assignments
+  // Student: complex scope combining open and restricted company problems.
   if (user.role === 'student') {
     const verified = user.emailVerified === true;
     const scopes: Record<string, unknown>[] = [];
@@ -84,18 +83,6 @@ export function problemsVisibleTo(user: AccessUser): ScopeFilter {
       ],
     });
 
-    // Class assignments for colleges the student is enrolled in
-    // Note: class membership check requires ClassMembership lookup, so we
-    // can't fully express this in a pure MongoDB filter without a subquery.
-    // The route will need to do a ClassMembership lookup and add classId filter.
-    if (user.collegeId) {
-      scopes.push({
-        problemType: 'class_assignment',
-        collegeId: user.collegeId,
-        // classId will be added by route after ClassMembership lookup
-      });
-    }
-
     if (scopes.length === 0) {
       return { filter: { _id: { $exists: false } }, reason: 'student_no_scope' };
     }
@@ -109,12 +96,18 @@ export function problemsVisibleTo(user: AccessUser): ScopeFilter {
 
 /**
  * Build a filter for listing DbProblems visible to a user.
- * DbProblems have NO open state - all are restricted.
  * Rules:
  * - Hiring manager: only their company's db problems
  * - Mentor: no access to db problems
- * - Student: visible ONLY if collegeIds is NON-EMPTY and includes student's collegeId
- *   Missing, undefined or EMPTY collegeIds means NOT visible
+ * - Student: open practice problems if the student's email is verified, plus
+ *   restricted problems whose collegeIds is NON-EMPTY and includes the
+ *   student's collegeId. Missing, undefined or EMPTY collegeIds means NOT
+ *   visible, which is also what a problem stored before `visibility` existed
+ *   relies on.
+ *
+ * Open database problems arrived with item 9b. Keep this in step with
+ * `getStudentProblemScope` in lib/studentProblemVisibility.ts, which is the
+ * filter the student listing route actually runs.
  */
 export function dbProblemsVisibleTo(user: AccessUser): ScopeFilter {
   // Admin sees all
@@ -135,13 +128,20 @@ export function dbProblemsVisibleTo(user: AccessUser): ScopeFilter {
     return { filter: { _id: { $exists: false } }, reason: 'mentor_no_db_access' };
   }
 
-  // Student: same restricted company rules as standard problems
-  // collegeIds MUST be NON-EMPTY and include student's collegeId
+  // Student: open practice problems when verified, plus the restricted company
+  // rules — collegeIds MUST be NON-EMPTY and include the student's collegeId.
   if (user.role === 'student') {
     const scopes: Record<string, unknown>[] = [];
 
-    // DbProblems are always restricted - no open state
-    // Visible ONLY when collegeIds is NON-EMPTY and includes student's collegeId
+    // Open (public practice) database problems: verified students only, exactly
+    // as for standard problems. An unverified student never sees one.
+    if (user.emailVerified === true) {
+      scopes.push({ problemType: 'company', visibility: 'open' });
+    }
+
+    // Restricted problems, including every problem stored before `visibility`
+    // existed: visible ONLY when collegeIds is NON-EMPTY and includes the
+    // student's collegeId.
     scopes.push({
       $and: [
         { collegeIds: { $exists: true, $ne: [], $in: user.collegeId ? [user.collegeId] : [] } },

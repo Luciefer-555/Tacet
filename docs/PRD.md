@@ -28,9 +28,9 @@ Name history: SyncIn → SEBBY → TACET. The logo (a ring of sharp four-point s
 
 | Role | Built? | Scope | What they do |
 |---|---|---|---|
-| **Student** | Built | College-scoped (`collegeId`) | Solve problems, join classes, take timed tests, see own stats |
+| **Student** | Built | College-scoped (`collegeId`) | Solve open problems and restricted challenges unlocked by share code, take timed tests, see own stats |
 | **Hiring manager** | Built | Company-scoped (`companyId`) | Complete company onboarding, verify email, post problems, view ranked submissions |
-| **Mentor / professor** | Built | College-scoped | Create classes, post class assignments, approve join requests, see per-student class activity |
+| **Mentor** | Built | Own challenges in their college | Create restricted challenges, share a link/code, and review ranked submissions for challenges they created |
 | **College admin / HOD** | **Planned** | College-wide | See participation, top students, active companies (the buyer's dashboard) |
 
 Accounts use a **Profile ID**: new ones are `tacet@XXX000`, legacy ones are `syncin@XXX000` (both valid).
@@ -61,15 +61,14 @@ Status: **Built** = implemented and verified at least once end to end. **Partial
 | File-upload submissions (PDF/PPTX/DOCX/image) | Built | Sand Flea extraction (text → OCR → vision model) |
 | Problem variants from a hiring-manager brief | Built | Shellfish; one rubric, several framings; SHA-256 based assignment |
 | Structured "Add Problem" form (format first, then fields) | Built | Shared by hiring managers and mentors |
-| Problem list endpoint scoped to own company/college | Built | Merges `Problem` and `DbProblem` |
+| Problem list endpoint scoped to own company/mentor challenges | Built | Merges `Problem` and `DbProblem`; open student visibility retains verified-email checks |
 
-### Classes and tests
+| Mentor share-code challenges | Built | Restricted to the creator; students unlock through the challenge link/code |
+
+### Timed tests
 
 | Feature | Status | Notes |
 |---|---|---|
-| Mentor-owned classes with class ID, password, QR code | Built | QR encodes class ID only; password still required |
-| Join requests (pending / approved / rejected) | Built | Individual and bulk approve |
-| Per-student, class-scoped activity view for mentors | Built | |
 | Timed coding tests | Built | Server-side clock, autosave, auto-submit |
 | Auto-promotion of last draft after dropped connection | Built | Flagged `autoPromoted` in UI |
 

@@ -12,7 +12,6 @@ const TS = Date.now();
 
 const HM_EMAIL = `sf_hm_${TS}@acme.com`;
 const STUDENT_EMAIL = `sf_student_${TS}@test.edu`;
-const TEST_PASSWORD = process.env.TEST_ACCOUNT_PASSWORD_4;
 const COMPANY_ID = 'COMP_SHELLFISH_TEST';
 
 async function req(method, path, body, cookies) {

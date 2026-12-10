@@ -2,14 +2,14 @@
 
 import React, { useState, useEffect } from "react"
 import { useAuth } from "@/app/providers"
-import { Award, Code2, Download, Flame, Database, ArrowUpRight, CheckCircle2 } from "lucide-react"
+import { Award, Code2, Download, Flame, Database } from "lucide-react"
 
 interface StudentStats {
   totalSubmissions: number
   problemsAttempted: number
   scoredSubmissions: number
-  avgAiScore: number
-  highestScoring: { score: number; problemTitle: string; submittedAt: string } | null
+  avgAiScoreBand: string | null
+  highestScoring: { band: string | null; problemTitle: string; submittedAt: string } | null
   dbSubmissionsTotal?: number
   dbSubmissionsPassed?: number
   topSkills: string[]
@@ -22,7 +22,7 @@ interface StudentStats {
 }
 
 interface MentorStats {
-  assignmentsPosted: number
+  challengesPosted: number
   totalSubmissionsReceived: number
   uniqueStudentsReached: number
   avgScore: number
@@ -109,7 +109,7 @@ export default function WrappedDashboard() {
           document.fonts.load(`bold 26px ${sansFont}`),
           document.fonts.load(`14px ${monoFont}`),
         ])
-      } catch (_) {}
+      } catch { /* font loading is best effort; the canvas falls back to system fonts */ }
     }
 
     const canvas = document.createElement("canvas")
@@ -156,11 +156,11 @@ export default function WrappedDashboard() {
       stat1Label = "Total Submissions"
       stat1Val = String(studentStats.totalSubmissions)
       stat2Label = "Avg AI Score"
-      stat2Val = `${studentStats.avgAiScore}/100`
+      stat2Val = studentStats.avgAiScoreBand ?? "not scored yet"
       personaText = studentStats.persona.label
     } else if (role === "mentor" && mentorStats) {
-      stat1Label = "Assignments Posted"
-      stat1Val = String(mentorStats.assignmentsPosted)
+      stat1Label = "Challenges Posted"
+      stat1Val = String(mentorStats.challengesPosted)
       stat2Label = "Students Reached"
       stat2Val = String(mentorStats.uniqueStudentsReached)
       personaText = mentorStats.focusArea.label
@@ -301,7 +301,7 @@ export default function WrappedDashboard() {
                 <div>
                   <p className="text-xs text-[#78716C] uppercase font-semibold">Avg AI Score</p>
                   <p className="font-mono text-2xl sm:text-3xl font-bold text-[#3F3FF3] mt-0.5">
-                    {studentStats.avgAiScore}
+                    {studentStats.avgAiScoreBand ?? "—"}
                   </p>
                 </div>
               </div>
@@ -390,7 +390,7 @@ export default function WrappedDashboard() {
                 </div>
                 {studentStats.highestScoring && (
                   <span className="rounded-full bg-[#3F3FF3]/10 text-[#3F3FF3] px-3 py-1 font-mono text-xs font-bold">
-                    {studentStats.highestScoring.score} / 100
+                    {studentStats.highestScoring.band ?? "—"}
                   </span>
                 )}
               </div>
@@ -424,21 +424,21 @@ export default function WrappedDashboard() {
             <div className="md:col-span-2 rounded-2xl border border-[#E8E2D9] bg-white p-6 sm:p-8 shadow-xs flex flex-col justify-between">
               <div>
                 <span className="text-xs font-semibold uppercase tracking-wider text-[#78716C]">
-                  Classroom Engagement
+                  Challenge Results
                 </span>
                 <h2 className="font-serif italic text-2xl sm:text-3xl font-bold text-[#1A1A1A] mt-1">
                   Cohort Performance
                 </h2>
                 <p className="text-xs sm:text-sm text-[#78716C] mt-1.5">
-                  Track student submissions across your published assignments and review multi-agent evaluations.
+                  Track submissions to your challenges and review their evaluations.
                 </p>
               </div>
 
               <div className="grid grid-cols-3 gap-4 pt-6 mt-6 border-t border-[#F0EBE1]">
                 <div>
-                  <p className="text-xs text-[#78716C] uppercase font-semibold">Assignments</p>
+                  <p className="text-xs text-[#78716C] uppercase font-semibold">Challenges</p>
                   <p className="font-mono text-2xl sm:text-3xl font-bold text-[#1A1A1A] mt-0.5">
-                    {mentorStats.assignmentsPosted}
+                    {mentorStats.challengesPosted}
                   </p>
                 </div>
                 <div>
