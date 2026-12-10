@@ -1,9 +1,16 @@
 name: CI
 
 on:
+  # Push runs on main only. A branch with an open pull request is already
+  # checked by the pull_request event, and triggering on every push ran the
+  # whole gate twice for every commit.
   push:
+    branches: [main]
   pull_request:
     branches: [main]
+  # The e2e job is not a required check: it builds the app from scratch, so it
+  # is slower and more fragile than the rest. This lets it be run on demand.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -115,3 +122,77 @@ jobs:
 
       - name: Ranking service tests (placeholder keys, no model calls)
         run: npm run test:ranking
+
+  e2e:
+    name: Demo path (Playwright, mentor and student)
+    runs-on: ubuntu-22.04
+    # Generous on purpose: e2e/global-setup.ts builds the app before the first
+    # test runs, and a cold CI build is far slower than a warm local one. If
+    # this job cannot finish well inside the limit it does not belong as a
+    # required check.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache MongoDB test binary
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.cache/mongodb-binaries
+          key: mongodb-binaries-7.0.14-${{ runner.os }}
+
+      # Keyed on the installed Playwright version, so a version bump fetches a
+      # matching browser instead of running against a stale cached one.
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium and its system dependencies
+        run: npx playwright install --with-deps chromium
+
+      # e2e/global-setup.ts supplies its own configuration for the app it
+      # builds and runs: an in-memory MongoDB, a fake Judge0 and a fake ranking
+      # service, with throwaway secrets of its own. These placeholders are here
+      # for anything that reads configuration before that setup runs; the
+      # harness overrides every one of them, and none reaches a real service.
+      - name: Demo path tests
+        run: npx playwright test e2e/mentor.spec.ts e2e/student.spec.ts
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
+          MONGOMS_VERSION: 7.0.14
+          MONGODB_URI: mongodb://127.0.0.1:27017/ci-placeholder-test
+          JWT_SECRET: ci-placeholder-not-a-secret-0000000000000000
+          APP_BASE_URL: http://127.0.0.1:3101
+          RESEND_API_KEY: ci-placeholder-not-a-secret
+          EMAIL_FROM: ci@localhost
+          NEO4J_URI: bolt://127.0.0.1:7687
+          NEO4J_USER: ci-placeholder
+          NEO4J_PASSWORD: ci-placeholder-not-a-secret
+          NEO4J_DATABASE: neo4j
+          RANKING_SERVICE_SECRET: ci-placeholder-not-a-secret
+          RANKING_SERVICE_URL: http://127.0.0.1:9
+          NVIDIA_API_KEY: ci-placeholder-not-a-secret
+          SANDBOX_MONGODB_URI: mongodb://127.0.0.1:27017/ci-sandbox-placeholder-test
+          JUDGE0_URL: http://127.0.0.1:9
+
+      # The report and the traces are the only way to tell a real failure from
+      # a flaky one after the runner is gone.
+      - name: Upload the Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: /tmp/tacet-e2e
+          retention-days: 7
+          if-no-files-found: ignore
