@@ -55,7 +55,7 @@ const BASELINE = {
   'lib/problemValidation.ts': 2,
   'lib/rankingJobs.ts': 8,
   'lib/referenceVerification.ts': 1,
-  'lib/reviewSubmissions.ts': 4,
+  'lib/reviewSubmissions.ts': 3,
   'lib/submissionAttempts.ts': 2,
   'lib/submissionGrading.ts': 10,
 };

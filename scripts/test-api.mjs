@@ -1600,6 +1600,138 @@ async function run() {
       });
     });
 
+    await probe('a company sees the work and not the student until it shortlists them', async () => {
+      const problemId = await insertCodingChallenge({
+        postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId,
+        collegeId: 'COLLEGE_TEST', title: 'Blind review', shareCode: 'BLINDRV1',
+      });
+      const problemOid = new mongoose.Types.ObjectId(problemId);
+
+      // A student whose name, email and college would be unmistakable in a payload.
+      const blindStudentId = new mongoose.Types.ObjectId();
+      const blindName = 'Blindreview Candidatename';
+      const blindEmail = `blind-review-${runId}@student.example.edu`;
+      const blindCollege = 'Blindreview College of Engineering';
+      await seedConnection.db.collection('users').insertOne({
+        _id: blindStudentId, username: blindName, profileId: `tacet@BLINDRV${runId}`,
+        email: blindEmail, phone: randomPhone(16), skills: [], role: 'student',
+        collegeId: 'COLLEGE_TEST', collegeName: blindCollege,
+        joinedAt: new Date(), emailVerified: true, loggedOutAt: null,
+      });
+
+      const submissionId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('submissions').insertOne({
+        _id: submissionId, problemId: problemOid, studentId: blindStudentId,
+        content: 'print("blind")', code: 'print("blind")', language: 'python',
+        testResults: [{ input: 'a', expectedOutput: 'b', actualOutput: 'b', passed: true, hidden: true }],
+        correctnessScore: 1, correctnessTier: 4, correctnessGatePassed: true,
+        aiScore: 88, status: 'scored', rankingStatus: 'ranked', submittedAt: new Date(),
+      });
+
+      const identityNeedles = [blindName, blindEmail, blindCollege, blindStudentId.toString()];
+      const companySurfaces = [
+        `/api/submissions/for-problem/${problemId}`,
+        `/api/submissions/for-problem/${problemId}/${submissionId.toString()}`,
+        `/api/problems/${problemId}/export`,
+      ];
+
+      // Before shortlisting: the work is there, the student is not.
+      for (const path of companySurfaces) {
+        const response = await fetch(`${apiOrigin}${path}`, { headers: { Cookie: hmOne.cookie } });
+        assert.equal(response.status, 200, `${path} answered HTTP ${response.status}`);
+        const text = await response.text();
+        for (const needle of identityNeedles) {
+          assert.ok(!text.includes(needle), `${path} leaked ${needle} before shortlisting`);
+        }
+        // The list and the export rank their rows, so they can number the
+        // candidate; the single-submission view has no rank to number by.
+        assert.ok(text.includes('Candidate'), `${path} does not label the candidate`);
+      }
+
+      // The work really is still there: the list carries the tier and the code
+      // is on the detail view, or blinding would have cost the company the screen.
+      const listBefore = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmOne.cookie } })).json();
+      const rowBefore = listBefore.submissions.find((row) => row._id === submissionId.toString());
+      assert.match(rowBefore.candidateLabel, /^Candidate #\d+$/, 'a ranked row is not numbered');
+      assert.equal(rowBefore.correctnessTier, 4);
+      assert.equal(rowBefore.shortlisted, false);
+      assert.equal(rowBefore.studentId, undefined, 'the student id is itself an identifier');
+      const detailBefore = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}/${submissionId.toString()}`, { headers: { Cookie: hmOne.cookie } })).json();
+      assert.match(detailBefore.submission.code, /blind/);
+
+      // A mentor who owns their own problem is not blinded; this company's
+      // problem is not theirs, so they get the generic 404 as before.
+      const mentorAttempt = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: mentorCookie } });
+      assert.equal(mentorAttempt.status, 404);
+
+      // Another company cannot shortlist on this problem.
+      const otherShortlist = await jsonRequest(`/api/submissions/for-problem/${problemId}/${submissionId.toString()}/shortlist`,
+        { shortlisted: true }, { cookie: hmTwo.cookie, method: 'PATCH' });
+      assert.equal(otherShortlist.status, 404);
+      const stillBlind = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmOne.cookie } })).text();
+      assert.ok(!stillBlind.includes(blindName));
+
+      // A student cannot shortlist at all.
+      const studentShortlist = await jsonRequest(`/api/submissions/for-problem/${problemId}/${submissionId.toString()}/shortlist`,
+        { shortlisted: true }, { cookie: student.cookie, method: 'PATCH' });
+      assert.equal(studentShortlist.status, 403);
+
+      // A malformed body is refused rather than treated as a shortlist.
+      const bogus = await jsonRequest(`/api/submissions/for-problem/${problemId}/${submissionId.toString()}/shortlist`,
+        { shortlisted: 'yes' }, { cookie: hmOne.cookie, method: 'PATCH' });
+      assert.equal(bogus.status, 400);
+
+      // Now the owner shortlists.
+      const shortlisted = await jsonRequest(`/api/submissions/for-problem/${problemId}/${submissionId.toString()}/shortlist`,
+        { shortlisted: true }, { cookie: hmOne.cookie, method: 'PATCH' });
+      assert.equal(shortlisted.status, 200);
+      assert.equal((await shortlisted.json()).submission.shortlisted, true);
+
+      const listAfter = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmOne.cookie } })).json();
+      const rowAfter = listAfter.submissions.find((row) => row.candidateLabel && row.shortlisted);
+      assert.equal(rowAfter.name, blindName, 'shortlisting did not reveal the student');
+      assert.equal(rowAfter.collegeName, blindCollege);
+
+      const detailAfter = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}/${submissionId.toString()}`, { headers: { Cookie: hmOne.cookie } })).json();
+      assert.equal(detailAfter.submission.name, blindName);
+
+      const csvBefore = await (await fetch(`${apiOrigin}/api/problems/${problemId}/export`, { headers: { Cookie: hmTwo.cookie } })).status;
+      assert.equal(csvBefore, 404, 'another company could export this list');
+
+      const csvAfter = await (await fetch(`${apiOrigin}/api/problems/${problemId}/export`, { headers: { Cookie: hmOne.cookie } })).text();
+      assert.ok(csvAfter.includes(blindName), 'the export still blanks a shortlisted candidate');
+      assert.ok(csvAfter.includes(blindEmail));
+
+      // Taking the shortlist away hides them again on the next request.
+      const removed = await jsonRequest(`/api/submissions/for-problem/${problemId}/${submissionId.toString()}/shortlist`,
+        { shortlisted: false }, { cookie: hmOne.cookie, method: 'PATCH' });
+      assert.equal(removed.status, 200);
+      const afterRemoval = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmOne.cookie } })).text();
+      for (const needle of identityNeedles) {
+        assert.ok(!afterRemoval.includes(needle), `removing the shortlist left ${needle} visible`);
+      }
+    });
+
+    await probe('a student is given feedback from the tier and never an AI score', async () => {
+      const response = await fetch(`${apiOrigin}/api/submissions/mine`, { headers: { Cookie: attemptsStudent.cookie } });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      const graded = body.submissions.filter((row) => row.correctnessTier !== undefined || row.correctnessTierLabel);
+      assert.ok(graded.length > 0, 'the probe needs at least one graded submission');
+
+      for (const row of graded) {
+        assert.ok(row.feedback, 'a graded submission carries no feedback');
+        assert.equal(typeof row.feedback.headline, 'string');
+        assert.ok(row.feedback.detail.length > 20);
+        // The tier the feedback came from is the sandbox's, and the raw panel
+        // score and its rationale are not in the payload at all.
+        assert.equal(row.aiScore, undefined);
+        assert.equal(row.aiRationale, undefined);
+        const text = `${row.feedback.headline} ${row.feedback.detail}`;
+        assert.ok(!/\bAI\b|\bpanel\b|\bscore\b/i.test(text), `the feedback mentions a score: ${text}`);
+      }
+    });
+
     await probe('the ranked list puts correctness first, hides raw AI scores from the student, and shows the owner a similarity count', async () => {
       const problemId = await insertCodingChallenge({
         postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId,

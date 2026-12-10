@@ -34,7 +34,7 @@ export async function GET(
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
-    const csv = rankedListCsv(await exportRankedRows(problem as any));
+    const csv = rankedListCsv(await exportRankedRows(problem as any, session.role));
     return new Response(csv, {
       status: 200,
       headers: {

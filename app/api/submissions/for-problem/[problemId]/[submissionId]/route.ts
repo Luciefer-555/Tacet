@@ -29,7 +29,7 @@ export async function GET(
     await connectToDatabase();
     const problem = await findOwnedProblem(session, problemId);
     if (!problem) return notFound();
-    const submission = await getProblemSubmission(problem as any, submissionId);
+    const submission = await getProblemSubmission(problem as any, submissionId, session.role);
     if (!submission) return notFound();
     return NextResponse.json({ success: true, submission });
   } catch (error) {

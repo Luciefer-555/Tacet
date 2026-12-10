@@ -532,6 +532,49 @@ them.
    approved at seed time, because they were implicitly approved before this
    step existed. The step's own probes use companies kept unapproved on purpose.
 
+27. [x] **Blind review until shortlisting, and feedback from the tier (step 8) — Done.** *Files: `lib/blindReview.ts`, `lib/tierFeedback.ts`, `lib/reviewSubmissions.ts`, `lib/submissionAttempts.ts`, `models/submission.ts`, `app/api/submissions/for-problem/[problemId]/[submissionId]/shortlist/route.ts`, the three reviewer routes, `scripts/blind-review.test.mjs`, `scripts/test-api.mjs`.*
+
+   A company sees the skills and the work, not the student, until it
+   shortlists that candidate. The first judgement is then about the work: a
+   name carries a college, a gender, a caste and a region with it, and none of
+   those belong in the decision the ranked list is for.
+
+   **Enforced in the server's response, in two layers.** A company's reviewer
+   query selects no identifying field at all, so an unshortlisted student's
+   name is never read out of the database — not stripped afterwards, never
+   loaded; and `blindReviewRow` strips anyway. The student id is itself an
+   identifier, so a company's row never carries it either. Shortlisted
+   candidates' identities are fetched in one extra query for the page, not one
+   per row. Removing a shortlist hides them again on the next request, because
+   every reviewer response is built from `shortlistedAt`.
+
+   Mentors and admins are not blinded: a mentor advises the students of their
+   own college and already knows them. A row for a sighted viewer keeps its
+   original shape, `studentId` included — the first version stripped it for
+   everyone and blinded the mentor's own screen, which three e2e tests caught,
+   including the demo path. A unit case now pins that.
+
+   Students get feedback generated from the correctness tier — what the hidden
+   tests showed and what to try next — and never the panel's score. Three
+   identical lean runs moved individual scores by up to 41 points without
+   changing the order, so a number would invite an argument it cannot survive
+   and a student cannot act on it anyway.
+
+   Tests, seen red first: 16 unit cases (the candidate label, a shortlist mark
+   that is only a date, blinded and revealed rows, mentor and admin not
+   blinded, an unknown role blinded rather than trusted, a row whose student
+   failed to populate still revealing nothing, the export blanking identity,
+   the query selecting no identifying field, every tier having its own
+   feedback, and no feedback mentioning a score, a hundred-point scale or the
+   panel) and two API probes: a seeded student whose name, email, college and
+   id must not appear on the list, the detail view or the CSV before
+   shortlisting — while the tier and the code are still there — then appear on
+   all three after it and disappear again when the shortlist is removed, with
+   another company refused on both the shortlist route and the export, a
+   student refused outright, and a malformed body refused rather than treated
+   as a shortlist. Mutation-checked: disabling either layer alone fails the
+   unit tests, and disabling both fails the API probe.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.

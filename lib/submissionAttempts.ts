@@ -9,6 +9,7 @@
  */
 
 import { publicScoreView, tierOfPassRate } from '@/lib/correctnessTier';
+import { tierFeedback } from '@/lib/tierFeedback';
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const MAX_ATTEMPTS_CEILING = 10;
@@ -143,6 +144,11 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
   // about that three identical panel runs would have moved anyway.
   return {
     ...publicScoreView(rest),
+    // Feedback generated from the correctness tier, which came from running
+    // hidden tests. Never the panel's score: see lib/tierFeedback.
+    feedback: tierFeedback(
+      typeof rest.correctnessTier === 'number' ? rest.correctnessTier : tierOfPassRate(rest.correctnessScore),
+    ),
     testResults: studentSafeTestResults(testResults),
     attempts: Array.isArray(attempts)
       ? attempts.map((attempt: any) => ({

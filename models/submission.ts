@@ -173,6 +173,19 @@ const SubmissionSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    /**
+     * When the problem's owning company shortlisted this candidate. Until it is
+     * set, a company sees the work and not the student (lib/blindReview).
+     */
+    shortlistedAt: {
+      type: Date,
+      default: null,
+    },
+    shortlistedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     autoPromotionReason: {
       type: String,
       default: null,

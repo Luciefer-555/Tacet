@@ -34,7 +34,7 @@ export async function GET(
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
-    const list = await listProblemSubmissions(problem as any, paging.page, paging.pageSize);
+    const list = await listProblemSubmissions(problem as any, paging.page, paging.pageSize, session.role);
     return NextResponse.json({ success: true, ...list });
   } catch (error) {
     console.error('Error fetching submissions for problem:', error);
