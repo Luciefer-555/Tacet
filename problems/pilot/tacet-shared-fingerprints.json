@@ -1,0 +1,47 @@
+{
+  "title": "Which two submissions share the same work?",
+  "statement": "A grader receives two submissions for the same problem and must report how much\nstructure they share, without claiming either was copied.\n\nInput\n\n- Line 1: a whole number `k`, the fingerprint length.\n- Line 2: a whole number `n`.\n- The next `n` lines are submission A, one line each.\n- Then a line holding a single `-`.\n- Every remaining line is submission B.\n\nNormalise each submission before anything else: drop blank lines, strip leading and\ntrailing whitespace from every line, and collapse every run of whitespace inside a\nline to one space. Case is kept. A line that is only whitespace is blank.\n\nA fingerprint is `k` consecutive normalised lines joined by a single newline. A\nsubmission with fewer than `k` normalised lines has no fingerprints. The same\nfingerprint appearing twice in one submission counts once.\n\nPrint one line:\n\n    shared <count> of <total>\n\n`count` is how many distinct fingerprints appear in both submissions. `total` is the\nnumber of distinct fingerprints in whichever submission has fewer of them. When\n`total` is 0, print `shared 0 of 0`.\n\nPrint nothing else. A count is not a verdict: two students who solved the same\nproblem the same obvious way will share fingerprints, and this number is for a human\nto look into, never to decide with.\n\nNotes\n\nThis is a deliberately simple line-based checker, and it is not the detector TACET\nruns in production. The real one normalises tokens rather than lines, so it is not\nfooled by renaming a variable or reflowing a statement across two lines. This problem\nis the first honest step towards that, not a replacement for it.\n",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "2\n3\ndef add(a, b):\n    return a + b\nprint(add(1, 2))\n-\ndef add(a, b):\n    return a + b\nprint(add(3, 4))\n",
+      "expectedOutput": "shared 1 of 2",
+      "hidden": false
+    },
+    {
+      "input": "2\n2\na    b\nc\t\td\n-\na b\nc d\n",
+      "expectedOutput": "shared 1 of 1",
+      "hidden": false
+    },
+    {
+      "input": "5\n2\na\nb\n-\na\nb\n",
+      "expectedOutput": "shared 0 of 0",
+      "hidden": true
+    },
+    {
+      "input": "1\n2\nx = 1\ny = 2\n-\nx = 1\ny = 2\n",
+      "expectedOutput": "shared 2 of 2",
+      "hidden": true
+    },
+    {
+      "input": "1\n2\nalpha\nbeta\n-\n",
+      "expectedOutput": "shared 0 of 0",
+      "hidden": true
+    },
+    {
+      "input": "1\n4\ndup\n\ndup\nuniq\n-\ndup\nother\n",
+      "expectedOutput": "shared 1 of 2",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import sys\n\n\ndef main():\n    data = sys.stdin.read()\n    # Write your solution here\n\n\nmain()\n"
+  },
+  "referenceSolution": "import sys\n\n\ndef fingerprints(lines, k):\n    normalised = []\n    for line in lines:\n        stripped = line.strip()\n        if not stripped:\n            continue\n        normalised.append(\" \".join(stripped.split()))\n    if k <= 0 or len(normalised) < k:\n        return set()\n    return {\"\\n\".join(normalised[i:i + k]) for i in range(len(normalised) - k + 1)}\n\n\ndef main():\n    data = sys.stdin.read().split(\"\\n\")\n    if data and data[-1] == \"\":\n        data.pop()\n    if len(data) < 2:\n        print(\"shared 0 of 0\")\n        return\n\n    k = int(data[0].strip())\n    n = int(data[1].strip())\n    first = data[2:2 + n]\n    rest = data[2 + n:]\n    if rest and rest[0].strip() == \"-\":\n        rest = rest[1:]\n\n    a = fingerprints(first, k)\n    b = fingerprints(rest, k)\n    total = min(len(a), len(b))\n    print(f\"shared {len(a & b)} of {total}\")\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/tacet-shared-fingerprints",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-10T00:00:00Z"
+}
