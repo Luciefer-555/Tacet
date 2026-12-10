@@ -10,6 +10,7 @@
 
 import PacmanSession from '@/models/pacmanSession';
 import { askNim, AssistantUnavailableError } from '@/lib/nimClient';
+import { GHOST_REPLY_MAX_TOKENS } from '@/lib/pacman/config';
 import { allowPacmanModelCall } from '@/lib/recoveryRateLimit';
 import { applyCandidateTurn, startRound, type RoundState, type ReplyFor } from '@/lib/pacman/engine';
 import { buildGhostMessages } from '@/lib/pacman/prompt';
@@ -185,7 +186,12 @@ export async function takeTurn(studentId: string, text: string): Promise<RoundSt
   for (const ghostId of wanted) {
     if (!await allowPacmanModelCall()) throw new PacmanBudgetError();
     const messages = buildGhostMessages(ghostId, before, text);
-    lines.push(await askNim(messages.map((message) => ({ role: message.role, content: message.content }))));
+    lines.push(await askNim(
+      messages.map((message) => ({ role: message.role, content: message.content })),
+      // This model reasons before it speaks, and the shared budget is spent on
+      // that reasoning alone, leaving an empty reply. See GHOST_REPLY_MAX_TOKENS.
+      { maxTokens: GHOST_REPLY_MAX_TOKENS },
+    ));
   }
 
   // Every model call has returned before anything is written, so a provider

@@ -57,3 +57,6 @@ public/fonts/melodrame.*
 # committed: see D-35.
 problems/open/*
 !problems/open/_example.json
+
+# Calibration reports are measurements of a run, not source.
+pacman-calibration.json

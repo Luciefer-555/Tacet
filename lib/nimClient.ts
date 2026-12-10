@@ -66,7 +66,20 @@ export async function askNim(
     env = process.env as Record<string, string | undefined>,
     fetchImpl = fetch as unknown as FetchLike,
     timeoutMs = REQUEST_TIMEOUT_MS,
-  }: { env?: Record<string, string | undefined>; fetchImpl?: FetchLike; timeoutMs?: number } = {}
+    maxTokens = ASSISTANT_MAX_OUTPUT_TOKENS,
+  }: {
+    env?: Record<string, string | undefined>;
+    fetchImpl?: FetchLike;
+    timeoutMs?: number;
+    /**
+     * The output budget. It exists because the configured model is a reasoning
+     * model: `max_tokens` caps hidden reasoning and visible content together,
+     * so a caller whose answer is long, or whose question makes the model think
+     * for longer, must ask for more or it gets an empty string. A nonsense
+     * value falls back to the shared budget rather than to zero.
+     */
+    maxTokens?: number;
+  } = {}
 ): Promise<string> {
   // No hardcoded fallback, and no request attempted without a key (AGENTS rule 7).
   const key = (env.NVIDIA_API_KEY ?? '').trim();
@@ -92,7 +105,7 @@ export async function askNim(
         model: NIM_MODEL,
         messages,
         temperature: 0.2,
-        max_tokens: ASSISTANT_MAX_OUTPUT_TOKENS,
+        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : ASSISTANT_MAX_OUTPUT_TOKENS,
         stream: false,
       }),
       signal: controller.signal,

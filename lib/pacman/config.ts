@@ -20,6 +20,32 @@
  */
 
 /** The documented free-tier ceiling for the whole account. */
+/**
+ * Output budgets for this feature's model calls.
+ *
+ * The configured NIM model is a reasoning model, and `max_tokens` caps its
+ * hidden reasoning together with the content it returns. Measured against the
+ * live endpoint on 2026-12-10: a ghost reply spent about 300 reasoning tokens
+ * before its two sentences, and the Judge about 1,700 before its JSON. At the
+ * shared 512-token budget both returned `finish_reason: "length"` and an empty
+ * string, so every Pac-Man model call failed while the whole test suite passed
+ * against a fake that answers immediately. These are set above the measured
+ * cost with room to spare, and a test holds the floor.
+ */
+export const GHOST_REPLY_MAX_TOKENS = 1536;
+export const JUDGE_MAX_TOKENS = 4096;
+
+/**
+ * How long the Judge is given. A reply of 1,300 to 1,700 reasoning tokens does
+ * not reliably arrive inside the shared 20-second timeout: one call in three
+ * aborted during the first live calibration, which is what made that run lose
+ * its best transcript. The Judge runs out of band, with nobody waiting on a
+ * screen, so it can afford to wait. A ghost reply keeps the shared timeout on
+ * purpose: a candidate mid-answer is better served by a quick, honest "try
+ * that again" than by a minute of nothing.
+ */
+export const JUDGE_TIMEOUT_MS = 90_000;
+
 export const NIM_TOTAL_PER_MINUTE = 40;
 export const DEFAULT_NIM_SHARE = 10;
 
