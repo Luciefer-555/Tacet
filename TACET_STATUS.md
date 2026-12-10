@@ -575,6 +575,21 @@ them.
    as a shortlist. Mutation-checked: disabling either layer alone fails the
    unit tests, and disabling both fails the API probe.
 
+28. [x] **Two design proposals, nothing built (step 9) — Done.** *File: `DESIGN_PROPOSALS.md`.*
+
+    A read-only placement-officer dashboard scoped to one college, and a
+    data-consent screen with a privacy policy draft. Roles, data shown, risks
+    and open questions for each; no code, no schema, no route.
+
+    Two findings worth acting on separately from the proposals: the signup
+    footer renders "Privacy Policy" as a `<span>` that links to nothing, and
+    no student has agreed to anything, while the platform already sends
+    submitted code to Judge0 and to a hosted model outside the college.
+
+    The recommendation in the file is to ship the consent screen and the
+    dashboard's three count-only panels, and to leave the named-student panel
+    unbuilt until a placement officer says the counts are not enough.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.
