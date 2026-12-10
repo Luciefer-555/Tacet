@@ -124,7 +124,7 @@ jobs:
         run: npm run test:ranking
 
   e2e:
-    name: Demo path (Playwright, mentor and student)
+    name: Demo path (Playwright, mentor, student and Pac-Man)
     runs-on: ubuntu-22.04
     # Generous on purpose: e2e/global-setup.ts builds the app before the first
     # test runs, and a cold CI build is far slower than a warm local one. If
@@ -161,12 +161,12 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       # e2e/global-setup.ts supplies its own configuration for the app it
-      # builds and runs: an in-memory MongoDB, a fake Judge0 and a fake ranking
-      # service, with throwaway secrets of its own. These placeholders are here
+      # builds and runs: an in-memory MongoDB, a fake Judge0, a fake ranking
+      # service and a fake NIM endpoint, with throwaway secrets of its own. These placeholders are here
       # for anything that reads configuration before that setup runs; the
       # harness overrides every one of them, and none reaches a real service.
       - name: Demo path tests
-        run: npx playwright test e2e/mentor.spec.ts e2e/student.spec.ts
+        run: npx playwright test e2e/mentor.spec.ts e2e/student.spec.ts e2e/pacman.spec.ts
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
