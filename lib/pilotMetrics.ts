@@ -28,6 +28,20 @@ export interface JobDuration {
   finishedAt: Date | string | number | null;
 }
 
+/** Why a deletion happened. A tally with no third option: either a student asked, or the window closed. */
+export const DELETION_REASONS = Object.freeze(['request', 'retention'] as const);
+
+export interface DeletionGroup {
+  reason: string;
+  deletions: number;
+}
+
+export interface DeletionCounts {
+  onRequest: number;
+  afterRetention: number;
+  total: number;
+}
+
 export interface CompanyProblemCount {
   companyId: string | null | undefined;
   problems: number;
@@ -42,6 +56,7 @@ export interface PilotMetricsInput {
   failedSubmissions: number;
   queuedSubmissions: number;
   problemsPerCompany: CompanyProblemCount[];
+  deletions?: DeletionGroup[];
 }
 
 export interface TierDistributionRow {
@@ -76,6 +91,7 @@ export interface PilotMetrics {
     queuedSubmissions: number;
   };
   companies: RepeatCompanySummary;
+  deletions: DeletionCounts;
 }
 
 function whole(value: number): number {
@@ -180,6 +196,28 @@ export function repeatCompanyUse(rows: CompanyProblemCount[]): RepeatCompanySumm
   };
 }
 
+/**
+ * How many deletions happened, and which kind.
+ *
+ * A reason the code does not know about still counts towards the total: a
+ * deletion that happened is a deletion that happened, and quietly dropping it
+ * would make the total smaller than the truth. It does not get a bucket of its
+ * own, because inventing one would hide the fact that something wrote a value
+ * nothing here expects.
+ */
+export function deletionCounts(groups: DeletionGroup[] = []): DeletionCounts {
+  let onRequest = 0;
+  let afterRetention = 0;
+  let total = 0;
+  for (const group of groups ?? []) {
+    const deletions = count(group?.deletions);
+    total += deletions;
+    if (group?.reason === 'request') onRequest += deletions;
+    else if (group?.reason === 'retention') afterRetention += deletions;
+  }
+  return { onRequest, afterRetention, total };
+}
+
 export function buildPilotMetrics(input: PilotMetricsInput): PilotMetrics {
   const started = count(input.challengesStarted);
   const submitted = count(input.challengesSubmitted);
@@ -197,6 +235,7 @@ export function buildPilotMetrics(input: PilotMetricsInput): PilotMetrics {
       queuedSubmissions: count(input.queuedSubmissions),
     },
     companies: repeatCompanyUse(input.problemsPerCompany ?? []),
+    deletions: deletionCounts(input.deletions ?? []),
   };
 }
 
@@ -211,6 +250,7 @@ export function emptyPilotMetrics(): PilotMetrics {
     failedSubmissions: 0,
     queuedSubmissions: 0,
     problemsPerCompany: [],
+    deletions: [],
   });
 }
 

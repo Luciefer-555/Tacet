@@ -118,6 +118,18 @@ for (const account of selected) {
 }
 
 const summary = deletionSummary(results);
+
+// A tally with nobody in it, written only on a real run: a dry run must leave
+// no trace, or the pilot's deletion count would report deletions that never
+// happened.
+if (!dryRun && selected.length > 0) {
+  const { default: DeletionRecord } = await import('../models/deletionRecord.ts');
+  await DeletionRecord.create({
+    reason: 'retention',
+    documentsDeleted: summary.documentsDeleted,
+    deletedAt: new Date(),
+  });
+}
 console.log(
   `\n${dryRun ? 'Would delete' : 'Deleted'} ${summary.documentsDeleted} document(s) across ${summary.collectionsTouched} collection(s).`
 );

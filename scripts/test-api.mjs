@@ -1683,6 +1683,17 @@ async function run() {
       // The session is over: the cookie no longer opens anything.
       const afterwards = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: doomed.cookie } });
       assert.equal(afterwards.status, 401, 'the deleted account could still be used');
+
+      // The pilot counts the deletion, and the record it counted holds nobody.
+      const metrics = await (await fetch(`${apiOrigin}/api/admin/pilot-metrics`, { headers: { Cookie: adminCookie } })).json();
+      assert.ok(metrics.metrics.deletions.onRequest >= 1, 'the deletion was not counted');
+      assert.equal(metrics.metrics.deletions.afterRetention, 0, 'nothing ran the retention sweep');
+      const record = await seedConnection.db.collection('deletionrecords').findOne({});
+      assert.ok(record, 'no deletion record was written');
+      for (const field of ['studentId', 'userId', 'email', 'username', 'name', 'profileId', 'collegeId']) {
+        assert.equal(record[field], undefined, `the deletion record holds ${field}`);
+      }
+      assert.ok(!JSON.stringify(record).includes(doomedEmail), 'the deletion record names the deleted student');
     });
 
     await probe('a company sees the work and not the student until it shortlists them', async () => {

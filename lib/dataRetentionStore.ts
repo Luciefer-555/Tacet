@@ -11,6 +11,7 @@ import bcrypt from 'bcryptjs';
 
 import { deletionPlan, deletionSummary, type DeletionResult } from '@/lib/dataRetention';
 import User from '@/models/user';
+import DeletionRecord from '@/models/deletionRecord';
 
 // Importing every model the plan names, so they are registered on the
 // connection before the plan looks them up.
@@ -45,7 +46,7 @@ export async function passwordMatches(userId: string, password: string): Promise
  * found and swept again, rather than orphaned rows with nothing to find them
  * by.
  */
-export async function deleteStudentData(studentId: string) {
+export async function deleteStudentData(studentId: string, reason: 'request' | 'retention' = 'request') {
   const plan = deletionPlan(studentId);
   if (plan.length === 0) return null;
 
@@ -56,5 +57,11 @@ export async function deleteStudentData(studentId: string) {
     const outcome = await model.deleteMany(step.filter);
     results.push({ model: step.model, field: step.field, deleted: outcome.deletedCount ?? 0 });
   }
-  return deletionSummary(results);
+  const summary = deletionSummary(results);
+
+  // A tally with nobody in it, so the pilot can report how many students asked
+  // for their data back without keeping a record of which ones did.
+  await DeletionRecord.create({ reason, documentsDeleted: summary.documentsDeleted, deletedAt: new Date() });
+
+  return summary;
 }

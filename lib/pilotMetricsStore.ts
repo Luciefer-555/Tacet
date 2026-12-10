@@ -10,6 +10,7 @@
 import { connectToDatabase } from '@/lib/mongodb';
 import { buildPilotMetrics, type PilotMetrics } from '@/lib/pilotMetrics';
 import Problem from '@/models/problem';
+import DeletionRecord from '@/models/deletionRecord';
 import ProblemUnlock from '@/models/problemUnlock';
 import RankJob from '@/models/rankJob';
 import Submission from '@/models/submission';
@@ -42,6 +43,7 @@ export async function loadPilotMetrics(): Promise<PilotMetrics> {
     failedSubmissions,
     queuedSubmissions,
     companyGroups,
+    deletionGroups,
   ] = await Promise.all([
     ProblemUnlock.countDocuments({}),
     Submission.countDocuments(gradedOnly),
@@ -60,6 +62,12 @@ export async function loadPilotMetrics(): Promise<PilotMetrics> {
       { $match: { companyId: { $nin: [null, ''] } } },
       { $group: { _id: '$companyId', problems: { $sum: 1 } } },
     ]),
+    // Deletions are grouped by reason only. A deletion record holds no student
+    // id to group by, which is the point: a tally of deletions that could name
+    // the deleted would defeat the deletion.
+    DeletionRecord.aggregate<{ _id: string; deletions: number }>([
+      { $group: { _id: '$reason', deletions: { $sum: 1 } } },
+    ]),
   ]);
 
   return buildPilotMetrics({
@@ -71,5 +79,6 @@ export async function loadPilotMetrics(): Promise<PilotMetrics> {
     failedSubmissions,
     queuedSubmissions,
     problemsPerCompany: companyGroups.map((group) => ({ companyId: group._id, problems: group.problems })),
+    deletions: deletionGroups.map((group) => ({ reason: group._id, deletions: group.deletions })),
   });
 }
