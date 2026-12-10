@@ -401,6 +401,42 @@ them.
    them in would leave the tier buckets adding up to less than the total, which
    reads as missing data rather than as a second pipeline.
 
+24. [x] **Human validation of the ranking (step 5) — Done.** *Files: `lib/humanValidation.ts`, `scripts/human-validation.mjs`, `scripts/human-validation.test.mjs`.*
+
+   The calibration set measured the panel against an order I wrote myself,
+   which proves the panel agrees with me and nothing else. This measures the
+   whole system — correctness tier first, panel score within a tier — against
+   reviewers ranking real submissions by hand.
+
+   `node scripts/human-validation.mjs --sheet <problemId> --out review.json`
+   writes a blind sheet; the reviewer fills `humanOrder` with the labels, best
+   first; `--score review.json` prints the system order, the human order,
+   Spearman, the inverted pairs out of the total, and whether the top pick
+   agrees. **The script only reads.**
+
+   The sheet carries the work under a label and nothing else: no name, email or
+   college, and neither the AI score nor the correctness tier, because a
+   reviewer shown the system's answer is not an independent measurement. The
+   shuffle is seeded and the seed is written into the sheet, so a disagreement
+   can be reproduced instead of argued about. A partial answer is refused
+   rather than correlated — a reviewer who ranked five of six has measured
+   something else, and a number from it would still look like a result.
+
+   Tests, seen red first: 15 unit cases (Spearman at +1, -1, averaged ties, a
+   flat series giving 0 and not NaN, series it refuses; the system order being
+   the ranked-list order rather than the order rows arrived in; perfect,
+   reversed and one-pair-swapped reviewers; omitted, unknown and duplicated
+   ids all refused; the sheet exposing no anchoring field; the seeded shuffle
+   being reproducible and seed-dependent; and a reviewer answering in labels
+   still being scored).
+
+   **Verified for real:** the script was run end to end against a real `mongod`
+   (mongodb-memory-server 7.0.14) with six seeded submissions — a matching
+   reviewer scored 1.000, swapping the top pair scored 0.943 with 1 inverted
+   pair of 15, and a four-of-six answer exited 1 with "the human order is
+   missing 2 submission(s) of 6". No reviewer has used it yet, so there is no
+   human measurement to report, only a working instrument.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.
