@@ -321,9 +321,8 @@ export default function SignupPage() {
           <RotatingPanelCopy role={selectedRole} />
 
           {/* Footer Info */}
-          <div className="flex justify-between items-center text-white/70 text-sm">
+          <div className="flex items-center text-white/70 text-sm">
             <span>&copy; {new Date().getFullYear()} Tacet. All rights reserved.</span>
-            <span className="hover:text-white transition-colors cursor-pointer">Privacy Policy</span>
           </div>
         </Rise>
       </div>
