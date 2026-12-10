@@ -1,5 +1,12 @@
 # TACET status
 
+## Phase A continuation — 10 December 2026
+
+- **Step 1 / PR coverage:** PR #19 is open from `feat/seeded-variants` into `main`. At the start of this continuation, local HEAD, remote branch and PR head all matched `a748a80`. No missing commits required a push. The remote main tip was `6f16a82`; the working branch was 55 commits ahead. Local main was stale. Use `feat/seeded-variants`, not `feat/pilot-roadmap` (17 commits behind the working branch).
+- **Human review map:** `REVIEW_MAP.md` identifies security-sensitive changes by commit and path, plus lower-priority mechanics covered by tests. It is not a security approval. It flags missing Docker build exclusions and the Judge0 base-URL/submission-endpoint mismatch for deployment work.
+- **Verification for this continuation:** 452 unit tests, 222 API checks, 78 e2e tests including the mentor/student/ranked-list demo, and 60 Python tests passed. Typecheck passed. ESLint: 0 errors, 268 warnings. The full e2e run first exposed a stale seed fixture; the corrected fixture passed the full suite. Sandbox-localhost restrictions caused earlier EACCES failures; successful runs used isolated local test services outside that restriction. No deployed service was touched.
+
+
 Audit of `feat/pilot-roadmap` at `cdd25bb`, 6 December 2026.
 
 Goal: pilot-ready for one SVCE department before New Year 2027, then the new features in spec order.
