@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
+import { companyApprovalRefusal, type CompanyApprovalStatus } from '@/lib/companyApproval';
 import { AUTH_COOKIE_NAME } from '@/lib/constants/auth';
 import { getRequiredEnv } from '@/lib/env';
 
@@ -18,6 +19,7 @@ export interface SessionPayload {
   username: string;
   role: 'student' | 'hiring_manager' | 'mentor' | 'admin';
   mentorApprovalStatus?: 'pending' | 'approved' | 'rejected';
+  companyApprovalStatus?: CompanyApprovalStatus;
   emailVerified?: boolean;
   emailVerificationLegacy?: boolean;
   companyId?: string;
@@ -82,7 +84,7 @@ export async function getSession(): Promise<SessionPayload | null> {
     const session = payload as unknown as SessionPayload;
     if (!session.userId) return null;
     await connectToDatabase();
-    const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus emailVerified').lean() as any;
+    const user = await User.findById(session.userId).select('loggedOutAt role mentorApprovalStatus companyApprovalStatus emailVerified').lean() as any;
     if (!user) return null;
     if (user.loggedOutAt && session.iat !== undefined) {
       const loggedOutTime = new Date(user.loggedOutAt).getTime();
@@ -104,6 +106,15 @@ export async function getSession(): Promise<SessionPayload | null> {
       session.mentorApprovalStatus = user.mentorApprovalStatus ?? 'approved';
     } else {
       delete session.mentorApprovalStatus;
+    }
+    if (session.role === 'hiring_manager') {
+      // Read from the database on every request, never from the token, so an
+      // admin revoking approval takes effect on the next request rather than
+      // whenever the company happens to log in again. Default deny: a record
+      // with no status has not been approved.
+      session.companyApprovalStatus = user.companyApprovalStatus ?? 'pending';
+    } else {
+      delete session.companyApprovalStatus;
     }
     return session;
   } catch {
@@ -137,7 +148,7 @@ export class AuthError extends Response {
 
 export async function requireAuth(
   allowedRoles?: SessionPayload['role'][],
-  options: { allowInactiveMentor?: boolean } = {}
+  options: { allowInactiveMentor?: boolean; allowUnapprovedCompany?: boolean } = {}
 ): Promise<SessionPayload> {
   const session = await getSession();
   if (!session) {
@@ -153,6 +164,15 @@ export async function requireAuth(
       pending ? 'Mentor account is awaiting approval.' : 'Mentor application was rejected.',
       pending ? 'MENTOR_APPROVAL_PENDING' : 'MENTOR_APPROVAL_REJECTED'
     );
+  }
+  // A company must be approved before it can post a challenge or see any
+  // submission. The check is here rather than in each route so no route can
+  // forget it, and it refuses before any lookup, so the refusal is identical
+  // for a real id and a guessed one. `allowUnapprovedCompany` is for the few
+  // routes a waiting company still needs: its own profile, and logging out.
+  if (!options.allowUnapprovedCompany) {
+    const refusal = companyApprovalRefusal(session);
+    if (refusal) throw new AuthError(refusal.status, refusal.message, refusal.code);
   }
   return session;
 }

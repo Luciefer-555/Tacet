@@ -489,6 +489,14 @@ async function run() {
     const runId = randomUUID();
     const hmOne = await registerAndLogin({ role: 'hiring_manager', email: `hm-one-${runId}@example.test`, phone: randomPhone(2), companyId: 'ATTACKER_COMPANY' });
     const hmTwo = await registerAndLogin({ role: 'hiring_manager', email: `hm-two-${runId}@example.test`, phone: randomPhone(3) });
+    // A company is pending until an admin approves it (lib/companyApproval), so
+    // every probe below that acts as a company needs an approved one. The admin
+    // route that does the approving is exercised separately, further down, with
+    // a company kept unapproved on purpose.
+    await seedConnection.db.collection('users').updateMany(
+      { email: { $in: [hmOne.email, hmTwo.email] } },
+      { $set: { companyApprovalStatus: 'approved' } },
+    );
     const student = await registerAndLogin({ role: 'student', email: `student-${runId}@student.example.edu`, phone: randomPhone(4), companyId: 'ATTACKER_STUDENT_COMPANY' });
     const challengeLimitStudent = await registerAndLogin({ role: 'student', email: `challenge-limit-${runId}@student.example.edu`, phone: randomPhone(5) });
     const verifiedStudent = await registerAndLogin({ role: 'student', email: `verified-student-${runId}@student.example.edu`, phone: randomPhone(12) });
@@ -3083,6 +3091,146 @@ async function run() {
         method: 'PATCH',
       });
       assert.equal(selfApprove.status, 403);
+    });
+
+    await probe('an unapproved company is refused everywhere a submission could appear', async () => {
+      // A third company, registered and deliberately left pending.
+      const pending = await registerAndLogin({
+        role: 'hiring_manager', email: `hm-pending-${runId}@example.test`, phone: randomPhone(13),
+      });
+      assert.equal(pending.me.companyApprovalStatus ?? 'pending', 'pending',
+        'a newly registered company must not start approved');
+
+      // A real problem of the approved company, and a real submission on it.
+      // The pending company may not read either, and may not find out which
+      // of the two it is: the refusal is identical for a real id and a guess.
+      const realProblemId = sharedChallengeId;
+      const realSubmission = await seedConnection.db.collection('submissions').findOne({});
+      const realSubmissionId = realSubmission ? realSubmission._id.toString() : '000000000000000000000001';
+      const guessedProblemId = '000000000000000000000002';
+      const guessedSubmissionId = '000000000000000000000003';
+
+      const submissionSurfaces = [
+        `/api/submissions/for-problem/${realProblemId}`,
+        `/api/submissions/for-problem/${guessedProblemId}`,
+        `/api/submissions/for-problem/${realProblemId}/${realSubmissionId}`,
+        `/api/submissions/for-problem/${guessedProblemId}/${guessedSubmissionId}`,
+        `/api/problems/${realProblemId}/export`,
+        `/api/problems/${guessedProblemId}/export`,
+        `/api/problems/${realProblemId}/similarity`,
+        `/api/problems/${realProblemId}/similarity?counts=1`,
+        `/api/stats/hiring-manager`,
+        `/api/problems/${realProblemId}`,
+        `/api/problems`,
+        `/api/db-submissions/for-problem/${realProblemId}`,
+      ];
+
+      const bodies = new Set();
+      for (const path of submissionSurfaces) {
+        const response = await fetch(`${apiOrigin}${path}`, { headers: { Cookie: pending.cookie } });
+        assert.equal(response.status, 403, `${path} answered HTTP ${response.status} to a pending company`);
+        const body = await response.json().catch(() => ({}));
+        assert.equal(body.code, 'COMPANY_APPROVAL_PENDING', `${path} refused without the approval code`);
+        // No student work, no name, no id of anything asked for.
+        const serialized = JSON.stringify(body);
+        assert.ok(!/[0-9a-f]{24}/.test(serialized), `${path} echoed an id back`);
+        bodies.add(serialized);
+      }
+      assert.equal(bodies.size, 1, 'the refusal differs between surfaces, which tells a company which ids exist');
+
+      // And it cannot post work either.
+      for (const [path, payload] of [
+        ['/api/problems/create', { title: 'x', description: 'y' }],
+        ['/api/problems/create-with-variants', { title: 'x', description: 'y' }],
+        ['/api/db-problems/create', { title: 'x', description: 'y' }],
+      ]) {
+        const response = await jsonRequest(path, payload, { cookie: pending.cookie });
+        assert.equal(response.status, 403, `${path} let a pending company post`);
+        assert.equal((await response.json()).code, 'COMPANY_APPROVAL_PENDING');
+      }
+
+      // A pending company can still see its own account and log out, or it
+      // would have no way to find out why it is blocked.
+      const me = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: pending.cookie } });
+      assert.equal(me.status, 200, 'a pending company cannot read its own account');
+    });
+
+    await probe('approving and revoking a company is admin-only, and revocation is immediate', async () => {
+      const subject = await registerAndLogin({
+        role: 'hiring_manager', email: `hm-approval-${runId}@example.test`, phone: randomPhone(14),
+      });
+
+      const listed = await fetch(`${apiOrigin}/api/admin/companies`, { headers: { Cookie: adminCookie } });
+      assert.equal(listed.status, 200);
+      const pendingList = await listed.json();
+      assert.ok(pendingList.companies.some((company) => company.email === subject.email),
+        'the pending company is not in the admin list');
+
+      // Nobody but an admin may approve: not the company itself, not a mentor,
+      // not a student, not an anonymous request.
+      for (const [who, cookie] of [
+        ['itself', subject.cookie],
+        ['an approved company', hmOne.cookie],
+        ['a mentor', mentorCookie],
+        ['a student', student.cookie],
+      ]) {
+        const attempt = await jsonRequest('/api/admin/companies/000000000000000000000001',
+          { decision: 'approve' }, { cookie, method: 'PATCH' });
+        assert.equal(attempt.status, 403, `${who} was allowed to approve a company`);
+        const listAttempt = await fetch(`${apiOrigin}/api/admin/companies`, { headers: { Cookie: cookie } });
+        assert.ok(listAttempt.status === 403 || listAttempt.status === 401,
+          `${who} could list pending companies (HTTP ${listAttempt.status})`);
+      }
+      const anonymous = await fetch(`${apiOrigin}/api/admin/companies`);
+      assert.equal(anonymous.status, 401);
+
+      // The id the admin acts on, read from the database rather than the client.
+      const subjectRow = await seedConnection.db.collection('users').findOne({ email: subject.email });
+      const subjectId = subjectRow._id.toString();
+
+      // Blocked before approval.
+      const before = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      assert.equal(before.status, 403);
+
+      const approved = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'approve' },
+        { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(approved.status, 200);
+      assert.equal((await approved.json()).company.companyApprovalStatus, 'approved');
+
+      // Working on the very next request, with the same session cookie: the
+      // status is read from the database, not from the token.
+      const after = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      assert.equal(after.status, 200, 'approval did not take effect on the next request');
+
+      const revoked = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'revoke' },
+        { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(revoked.status, 200);
+      assert.equal((await revoked.json()).company.companyApprovalStatus, 'pending');
+
+      const afterRevoke = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      assert.equal(afterRevoke.status, 403, 'a revoked company kept its access');
+      assert.equal((await afterRevoke.json()).code, 'COMPANY_APPROVAL_PENDING');
+
+      const rejected = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'reject' },
+        { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(rejected.status, 200);
+      assert.equal((await rejected.json()).company.companyApprovalStatus, 'rejected');
+      const afterReject = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      assert.equal(afterReject.status, 403);
+      assert.equal((await afterReject.json()).code, 'COMPANY_APPROVAL_REJECTED');
+
+      // A decision the schema does not allow, and a company that does not exist.
+      const bogus = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'maybe' },
+        { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(bogus.status, 400);
+      const missing = await jsonRequest('/api/admin/companies/000000000000000000000001', { decision: 'approve' },
+        { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(missing.status, 404);
+      // A mentor is not a company, so the company route must not touch one.
+      const mentorRow = await seedConnection.db.collection('users').findOne({ role: 'mentor' });
+      const notACompany = await jsonRequest(`/api/admin/companies/${mentorRow._id.toString()}`, { decision: 'approve' },
+        { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(notACompany.status, 404);
     });
 
     await probe('pilot metrics is admin-only for every role', async () => {

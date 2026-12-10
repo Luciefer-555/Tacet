@@ -100,6 +100,7 @@ export async function POST(request: Request) {
       role,
       emailVerified: false,
       ...(role === 'mentor' ? { mentorApprovalStatus: 'pending' as const } : {}),
+      ...(role === 'hiring_manager' ? { companyApprovalStatus: 'pending' as const } : {}),
       passwordHash,
     });
 
@@ -178,6 +179,7 @@ export async function POST(request: Request) {
         role: user.role,
         ...(user.role === 'student' ? { emailVerified: Boolean(user.emailVerified) } : {}),
         ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus } : {}),
+        ...(user.role === 'hiring_manager' ? { companyApprovalStatus: user.companyApprovalStatus } : {}),
         joinedAt: user.joinedAt,
         email: user.email,
       },

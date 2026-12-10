@@ -492,6 +492,46 @@ them.
    a Neo4j `ECONNREFUSED` because the graph sync is in the queue's module graph
    and no Neo4j is running — it is caught and does not affect the result.
 
+26. [x] **Company verification (step 7) — Done.** *Files: `lib/companyApproval.ts`, `lib/auth.ts`, `models/user.ts`, `app/api/user/register/route.ts`, `app/api/user/me/route.ts`, `app/api/admin/companies/route.ts`, `app/api/admin/companies/[hiringManagerId]/route.ts`, `scripts/company-approval.test.mjs`, `scripts/test-api.mjs`.*
+
+   An admin approves a company before it can post a challenge or see any
+   submission. The decision is one function, `companyApprovalRefusal`, called
+   from `requireAuth`, so no route can forget it and no route decides it twice.
+
+   **Default deny.** A hiring manager with no recorded status counts as
+   pending, because a company that was never reviewed has not been approved and
+   a missing field is exactly that case. Registration records `pending`
+   explicitly; an unrecognised value is not approved either.
+
+   **Revocation is immediate.** `getSession` re-reads the status from the
+   database on every request, never from the session token, so `revoke` and
+   `reject` take effect on the company's next request rather than at its next
+   login. Verified: the same cookie that worked before the revocation is
+   refused immediately after it.
+
+   The refusal names only the account's own state, so it is byte-identical for
+   a real problem or submission id and a guessed one — a company cannot use the
+   error to learn which ids exist. A pending company can still read its own
+   account (`/api/user/me` now reports `companyApprovalStatus`) and log out, or
+   it would have no way to find out why it is blocked.
+
+   Tests, seen red first: 11 unit cases (no status is pending, only `approved`
+   is approved, an unrecognised value is not, the gate applies to hiring
+   managers and nobody else, the pending and rejected refusals carry distinct
+   codes, the refusal says nothing about what was asked for, and `requireAuth`
+   calls the shared decision rather than deciding again) and two API probes:
+   twelve submission-returning surfaces plus three posting routes all refused
+   with `COMPANY_APPROVAL_PENDING` and one byte-identical body, and the admin
+   flow — only an admin may list, approve, revoke or reject; approval works on
+   the next request; revocation and rejection block on the next request;
+   a malformed decision is 400, a missing company 404, and a mentor id 404 on
+   the company route. Mutation-checked: removing the gate from `requireAuth`
+   makes both probes fail.
+
+   **Suite change:** the API suite's two long-standing test companies are now
+   approved at seed time, because they were implicitly approved before this
+   step existed. The step's own probes use companies kept unapproved on purpose.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.

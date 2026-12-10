@@ -19,6 +19,7 @@ export async function GET() {
       companyId: session.companyId,
       emailVerified: session.emailVerified,
       mentorApprovalStatus: session.role === 'mentor' ? session.mentorApprovalStatus : undefined,
+      companyApprovalStatus: session.role === 'hiring_manager' ? session.companyApprovalStatus : undefined,
     },
   });
 }

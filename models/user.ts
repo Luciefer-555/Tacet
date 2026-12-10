@@ -21,6 +21,7 @@ export interface UserDocument extends Document {
   credentialRecoveryExpires?: Date | null;
   emailVerified?: boolean;
   mentorApprovalStatus?: 'pending' | 'approved' | 'rejected';
+  companyApprovalStatus?: 'pending' | 'approved' | 'rejected';
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
   emailVerificationTokenIssuedAt?: Date | null;
@@ -104,6 +105,9 @@ const UserSchema = new Schema<UserDocument>(
       type: Boolean,
     },
     mentorApprovalStatus: { type: String, enum: ['pending', 'approved', 'rejected'] },
+    // A company must be approved before it can post a challenge or see any
+    // submission. Absent means pending (lib/companyApproval): default deny.
+    companyApprovalStatus: { type: String, enum: ['pending', 'approved', 'rejected'] },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: { type: Date },
     emailVerificationTokenIssuedAt: {
