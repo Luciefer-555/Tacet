@@ -276,7 +276,11 @@ function randomPhone(index) {
   return `+1${Date.now()}${index}`;
 }
 
-async function registerAndLogin({ role, email, phone, companyId }) {
+// An adult date of birth, so the age gate passes. The probes that exercise the
+// gate itself pass their own.
+const ADULT_DOB = '2000-01-01';
+
+async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = ADULT_DOB }) {
   const password = 'test-password-123';
   const registration = await jsonRequest('/api/user/register', {
     username: `Test ${role} ${randomUUID().slice(0, 8)}`,
@@ -284,6 +288,7 @@ async function registerAndLogin({ role, email, phone, companyId }) {
     phone,
     password,
     role,
+    dateOfBirth,
     ...(role === 'hiring_manager' ? { collegeName: 'Test Company' } : { collegeId: 'COLLEGE_TEST', collegeName: 'Test College' }),
     ...(companyId ? { companyId } : {}),
   });
@@ -1598,6 +1603,49 @@ async function run() {
         method: 'PATCH', headers: { Cookie: profileStudent.cookie, 'Content-Type': 'application/json' },
         body: JSON.stringify({ hiddenAxes: [] }),
       });
+    });
+
+    await probe('a student deletes their own account, with their password, and the data goes', async () => {
+      const doomedEmail = `doomed-${runId}@student.example.edu`;
+      const doomed = await registerAndLogin({ role: 'student', email: doomedEmail, phone: randomPhone(20) });
+      const doomedUser = await seedConnection.db.collection('users').findOne({ email: doomedEmail });
+      const doomedId = doomedUser._id;
+
+      const problemId = await insertCodingChallenge({
+        postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId,
+        collegeId: 'COLLEGE_TEST', title: 'Deletion path', shareCode: 'DELETE01',
+      });
+      await seedConnection.db.collection('submissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: doomedId,
+        content: 'print(1)', code: 'print(1)', language: 'python', testResults: [],
+        correctnessScore: 1, correctnessTier: 4, correctnessGatePassed: true,
+        status: 'scored', submittedAt: new Date(),
+      });
+
+      // An unauthenticated caller cannot delete anything.
+      assert.equal((await jsonRequest('/api/user/me', { password: 'test-password-123' }, { method: 'DELETE' })).status, 401);
+
+      // A session alone is not enough: the password is asked for again.
+      const noPassword = await jsonRequest('/api/user/me', {}, { cookie: doomed.cookie, method: 'DELETE' });
+      assert.equal(noPassword.status, 400);
+      const wrongPassword = await jsonRequest('/api/user/me', { password: 'not-the-password' }, { cookie: doomed.cookie, method: 'DELETE' });
+      assert.equal(wrongPassword.status, 403);
+      assert.ok(await seedConnection.db.collection('users').findOne({ _id: doomedId }), 'a wrong password deleted the account');
+
+      // A company account cannot use this path at all.
+      assert.equal((await jsonRequest('/api/user/me', { password: 'test-password-123' }, { cookie: hmOne.cookie, method: 'DELETE' })).status, 403);
+
+      const deleted = await jsonRequest('/api/user/me', { password: 'test-password-123' }, { cookie: doomed.cookie, method: 'DELETE' });
+      assert.equal(deleted.status, 200);
+      const summary = (await deleted.json()).deleted;
+      assert.ok(summary.documentsDeleted >= 2, `expected the account and its submission to go, got ${summary.documentsDeleted}`);
+      assert.ok(summary.untouched.includes('GradingAudit'), 'the summary does not say what it left behind');
+
+      assert.equal(await seedConnection.db.collection('users').findOne({ _id: doomedId }), null);
+      assert.equal(await seedConnection.db.collection('submissions').findOne({ studentId: doomedId }), null);
+      // The session is over: the cookie no longer opens anything.
+      const afterwards = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: doomed.cookie } });
+      assert.equal(afterwards.status, 401, 'the deleted account could still be used');
     });
 
     await probe('a company sees the work and not the student until it shortlists them', async () => {
