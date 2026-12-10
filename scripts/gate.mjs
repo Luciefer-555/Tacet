@@ -87,6 +87,9 @@ async function main() {
 
   // 1. TypeScript check
   console.log('\n[1/3] TypeScript...');
+  // `next typegen` first: next-env.d.ts is gitignored (Next generates it), and
+  // without it tsc fails on every image import in a fresh clone.
+  run('npx', ['next', 'typegen']);
   results.tsc = run('npx', ['tsc', '--noEmit']);
   console.log(`  TSC raw: status=${results.tsc.status}, duration=${results.tsc.durationMs}ms`);
   console.log(`  stderr: ${results.tsc.stderr.slice(0, 200)}`);

@@ -8,7 +8,7 @@ Goal: pilot-ready for one SVCE department before New Year 2027, then the new fea
 
 **Done:** The core pilot path works end to end. A mentor creates a restricted challenge, verifies it against a reference solution, shares an 8-character code, and sees a ranked list with a per-test breakdown. Students solve in a sandboxed workspace in Python, Java, C or C++, and SQL/Mongo challenges work through the same share code.
 
-**Biggest gaps for the pilot:** none of the original three remain. The pilot problem set is authored (item 9, eight problems; the two Rust ones await a reachable Judge0), the student portfolio ships as a download (item 10), and Rust is wired. The grading audit log and the security headers are now in place.
+**Biggest gaps for the pilot:** none of the original three remain. The pilot problem set is authored (item 9, eight coding problems plus four database problems in `problems/pilot/`; the two Rust ones await a reachable Judge0), the student portfolio ships as a download (item 10), and Rust is wired. The grading audit log and the security headers are now in place.
 
 **New features:** 1 of 8 is partly built (hints: flag only). Similarity flagging exists only as a phrase in an LLM prompt, not as real comparison. The other six are absent.
 
@@ -137,7 +137,7 @@ In order. Each item: implement, write or update a test that fails without it, ru
    **Scope:** Rust works for stdin/stdout challenges. Function-signature grading stays Java-only because `buildJavaHarness` emits Java — that was already true, and `FUNCTION_GRADING_LANGUAGES` now says so in one place instead of being implied by a hardcoded `'java'`.
    Tests, seen red first: `scripts/challenge-languages.test.mjs` (5 cases — Rust end to end through the helpers, every language has both a Judge0 id and a label and nothing in the Judge0 map is unoffered, function grading still Java-only, legacy single-`language` problems still resolve, and no file outside `lib/challengeLanguages.ts` declares its own copy of the list). The API probe runs Run + Submit **per language**, asserting the Judge0 `language_id` that actually went over the wire (73 for Rust, 71 for Python), that the stored submission records the language, and that a language the challenge does not offer is still refused with `LANGUAGE_NOT_ENABLED`.
    One test bug worth recording: the probe first asserted `stored.passRate`, which is undefined at the top level — `passRate` is per attempt and the top-level mirror is `correctnessScore`. Running the same probe with Python showed it failing identically, which is what proved the fault was the expectation and not Rust.
-9. [x] Pilot problem set: author 8–10 problems across AI, cybersecurity, SQL, MongoDB, Rust and Python, no pure DSA, each with a reference solution and hidden tests. *Files: `scripts/seed-open-problems/`. Test: the seeder applies them and each reference solution passes its own tests.* — **Done for the coding half; the SQL/Mongo half is item 9b below.** Eight problems are authored in `problems/open/`, none of them pure DSA — each one is a job a service actually does:
+9. [x] Pilot problem set: author 8–10 problems across AI, cybersecurity, SQL, MongoDB, Rust and Python, no pure DSA, each with a reference solution and hidden tests. *Files: `scripts/seed-open-problems/`. Test: the seeder applies them and each reference solution passes its own tests.* — **Done for the coding half; the SQL/Mongo half is item 9b below.** Eight coding problems are authored in `problems/pilot/` (six with a Python reference, two with a Rust reference), none of them pure DSA — each one is a job a service actually does:
    - **AI:** trim a transcript to a token budget (what to drop when the context will not fit), pick the top k nearest embeddings (the retrieval step that decides what a model is allowed to see).
    - **Cybersecurity:** accept or reject signed token records against an algorithm allowlist (a token that names its own algorithm can name `none`), and redact secrets from log lines (bearer tokens, API keys, email addresses, in a fixed rule order).
    - **Python:** report the bad rows in an ingest feed, and lay out a retry schedule with exponential backoff under a deadline.
@@ -278,7 +278,82 @@ In order. Each item: implement, write or update a test that fails without it, ru
 
 21. Let's Play Pac-Man (spec 8) — behind a feature flag, after everything above. **Not started, by your instruction.**
 
+## Freeze status, 2026-12-09
+
+Feature freeze. Pac-Man (spec 8) is post-pilot and not started. Every item below is as of commit `5d22307` on `feat/seeded-variants`, PR #19, unmerged.
+
+### Where each item stands
+
+| # | Item | State | What is left |
+|---|---|---|---|
+| 1 | ESLint ignores `.next-e2e/` | **Done** | — |
+| 2 | `tsc` stable across branch switches | **Done** | A running `next dev` still re-appends generated types to `tsconfig.json`; `git checkout -- tsconfig.json` before a commit. |
+| 3 | Source lint problems cleared | **Done** | — |
+| 4 | Grading audit log | **Done** | Never read by any UI: it is evidence, not a feature. |
+| 5 | Security headers, no CORS | **Done (partial)** | The CSP ships behind `TACET_CSP=on`, **off by default** — Next inlines its own bootstrap and a correct policy needs nonce middleware. Turn it on in staging and watch the console before the pilot. |
+| 6 | Zod on every body-taking route | **Done** | — |
+| 7 | Per-user rate limits on everything that executes | **Done** | — |
+| 8 | Rust support | **Done against the fake sandbox** | Judge0 language 73 is wired and a Rust submission grades end to end against the **fake** Judge0. No Rust has ever run in a real one. |
+| 9 | Pilot problem set | **Partial** | Twelve problem files in `problems/pilot/`: eight coding (six Python-reference, two Rust-reference) plus four database problems (two SQL, two MongoDB). The six Python references were executed. **The two Rust problems are blocked**: the seeder refuses to apply a non-Python problem without a reachable `JUDGE0_URL`, by design, so they cannot be verified from here. |
+| 9b | SQL / MongoDB problems | **Done** | Graded by a real `mongod` (see below). |
+| 10 | Student portfolio | **Done** | — |
+| 11 | Per-student seeded variants (spec 1) | **Done** | — |
+| 12 | Similarity flagging (spec 2) | **Done** | Reviewer rows now also show an owner-only count. |
+| 13 | Explain-your-code (spec 3) | **Done** | — |
+| 14 | AI-assisted round (spec 4) | **Done** | — |
+| 15 | Prompt-injection challenge (spec 5) | **Done** | — |
+| 16 | Hint bulb (spec 6) | **Done** | — |
+| 17 | Ranking load: queue, rate limit, cost | **Done** | Default panel is lean (D-47). |
+| 18 | Deployment files for one host | **Done, unexercised** | **No server was touched and `docker compose up` has never been run.** The compose file's security properties are asserted by `scripts/deployment.test.mjs` reading the file, not by a running stack. |
+| 19 | Mongo backups | **Done, unexercised** | `scripts/backup-mongo.sh` has never run against a real container. |
+| 20 | Skill profile (spec 7) | **Done** | — |
+| 21 | Final ranking: correctness tier first (D-48) | **Done** | `scripts/backfill-correctness-tier.mjs` is written and **not run** (it writes to a database); the ranked list derives the tier anyway, so it is optional. |
+| 22 | Let's Play Pac-Man (spec 8) | **Not started** | Post-pilot, by instruction. |
+
+### Verified for real, versus tested against fakes
+
+This is the list to read before trusting anything above. "Real" means the actual external system answered; "fake" means our own test double did.
+
+| Dependency | Verified for real? | What actually happened |
+|---|---|---|
+| **NVIDIA NIM (AI ranking)** | **Yes.** | Real model calls to `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` on 2026-12-09: two panels over two samples, both panels over the ten-submission calibration set, and three repeat lean runs. 120 model calls in total, counted at the transport with AutoGen's reply cache off, no 429s. Scores, timings, Spearman and the per-submission variance in `docs/MEMORY.md` 69, 74 and 77 are measurements, not estimates. |
+| **MongoDB (application data)** | **Real engine, not a real deployment.** | Every API test runs against `mongodb-memory-server` 7.0.14 — a genuine `mongod` binary, so queries, indexes, aggregations (including the ranked-list pipeline) and the unique constraints are really exercised. It is a fresh, empty, unauthenticated, single-node instance per run. No replica set, no auth, no migration against existing data, and **no deployed instance has ever been touched**. |
+| **MongoDB sandbox (SQL/Mongo problems)** | **Real engine, same caveat.** | `SANDBOX_MONGODB_URI` points at a second database on that same in-memory `mongod`, so a student's Mongo query is really executed and really isolated from the app database. Against a production cluster with auth and a read-only user: untested. |
+| **Judge0 (code execution)** | **No. Never reached.** | Every grading test — Run, Submit, auto-submit, re-grade, the concurrency pool, the auth token, time-outs, the busy-slot 503 — goes to a **local fake HTTP server** in `scripts/test-api.mjs`. It is a faithful double of the contract we use (token header, verdict shapes, per-case results), but it is ours. Nothing has ever been compiled or run by a real Judge0: not Python, not Rust. **This is the largest untested surface in the pilot.** |
+| **Rust end to end** | **No.** | Language wiring, starter code, highlighting and grading are tested against the fake only; the two Rust problems are not seeded because the seeder refuses to verify them without a real Judge0. |
+| **Neo4j (graph sync)** | **No.** | `scripts/graph-sync-submission.test.mjs` injects a fake driver and asserts the Cypher we send. No real Neo4j has run. |
+| **Email (Resend)** | **No.** | `lib/email.ts` falls back to the `dev` transport whenever `RESEND_API_KEY` is absent or `NODE_ENV=test`, which is every test. No message has been sent. |
+| **Browser / demo path** | **Yes, locally.** | 20 Playwright tests drive real Chromium against a real production build of the app, with the in-memory Mongo and the fake Judge0 and NIM behind it. So the UI and the flows are genuinely exercised; what sits behind the sandbox is not. |
+| **Docker / Caddy / HTTPS / `tacet.co.in`** | **No.** | Files only, asserted by reading them. No container has been built or started, no certificate issued, no DNS record pointed anywhere. |
+
+**What this means for the pilot, in one line:** everything the student and the mentor touch has been exercised in a real browser, and the AI ranking has been exercised against the real model — but **the thing that runs the student's code has only ever been a test double**, and it is the first thing to prove on a real host.
+
+### The fresh-clone check, 2026-12-10
+
+The branch was cloned from the remote into an empty temp folder, `.env.example`
+copied to `.env` and nothing else carried over, then every suite run from
+scratch. What happened:
+
+| Step | Fresh clone | Note |
+|---|---|---|
+| `npm ci` | pass | — |
+| `npx tsc --noEmit` | **fail, exit 2** | `components/ui/lanyard.tsx(20,21): error TS2307: Cannot find module './lanyard.png'`. **A real machine dependency, now fixed.** `next-env.d.ts` is gitignored (Next generates it) but `tsconfig.json` includes it, and it is what declares the image-import types; it existed here only because an earlier build had left it behind. `npm run typecheck` (`next typegen && tsc --noEmit`) is the command from now on, `scripts/gate.mjs` runs typegen, and `scripts/lint-ts-config-guard.test.mjs` fails if either stops. |
+| `npx eslint .` | pass | — |
+| `npm run test:unit` | **444 passed, 0 failed** | — |
+| `npm run test:api` | **222 passed, 0 failed** | Its Mongo, Judge0 and NIM are all started by the suite, so it needs nothing from the environment. |
+| `npx playwright test e2e/mentor.spec.ts e2e/student.spec.ts` | **20 passed** (3.9m) | Real Chromium against a real production build, in the clone. |
+| `npm run build` | **fail, then pass** | With only `.env.example` it fails with `<NAME> environment variable is missing.` while collecting `/api/problems/[id]`. That is rule 7 working as designed — the example file ships every key with an empty value and there is no secret fallback — not a machine dependency: filling the keys with throwaway placeholder values builds clean, exit 0. **The demo host needs real configuration before the build, not after.** |
+| `pytest` (ranking service) | **fail** | `ERROR: No matching distribution found for pyautogen==0.2.35`. The venv was built from this machine's default interpreter, CPython 3.13; the pinned AutoGen publishes nothing for 3.13. The container pins `python:3.12-slim-bookworm` and `scripts/deployment.test.mjs` guards that tag, so the deployed path is fine, but a bare-metal venv must be created with `py -3.12 -m venv .venv312`. Now written into `DEMO.md` prep step 3 and `docs/MEMORY.md` 80. |
+
+**Anything that only passed on this machine:** one thing, the typecheck, and it
+is fixed and guarded. The other two failures are a missing-configuration gate
+that is supposed to fire and an interpreter version that the container already
+pins; both are now documented where someone setting up the demo host will read
+them.
+
 ## Running the demo
+
+**The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.
 
 The path that must work at the end of every commit.
 

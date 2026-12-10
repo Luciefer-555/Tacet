@@ -32,3 +32,24 @@ test('the TypeScript project excludes e2e build output and lists no include twic
 
   assert.ok((tsconfig.exclude ?? []).includes('.next-e2e'), 'tsconfig must exclude .next-e2e');
 });
+
+test('a fresh clone can typecheck: the typecheck script generates next-env.d.ts first', () => {
+  const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const typecheck = packageJson.scripts?.typecheck;
+
+  // next-env.d.ts is gitignored, because Next generates it. tsconfig.json
+  // includes it, and it is what declares the image-import module types - so on
+  // a clone where no build has run, `tsc --noEmit` alone fails on
+  // `import './lanyard.png'`. It passed on the author's machine only because a
+  // previous build had left the file there.
+  assert.ok(typecheck, 'package.json needs a typecheck script');
+  assert.match(typecheck, /next typegen/, 'it has to generate the Next types before tsc');
+  assert.match(typecheck, /tsc --noEmit/);
+  assert.ok(
+    typecheck.indexOf('next typegen') < typecheck.indexOf('tsc'),
+    'generating the types after the typecheck would be pointless',
+  );
+
+  const gate = readFileSync(join(root, 'scripts/gate.mjs'), 'utf8');
+  assert.match(gate, /next['"], ['"]typegen/, 'the gate must generate the types too, or it gates on a stale tree');
+});

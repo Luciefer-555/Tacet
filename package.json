@@ -6,6 +6,7 @@
     "build": "next build",
     "dev": "next dev",
     "lint": "eslint .",
+    "typecheck": "next typegen && tsc --noEmit",
     "start": "next start",
     "test:api": "node scripts/test-api.mjs",
     "test:challenge-unit": "node --experimental-strip-types --test scripts/challenge-workspace-unit.test.mjs",
