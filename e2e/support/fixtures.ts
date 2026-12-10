@@ -86,7 +86,20 @@ export async function shot(page: Page, role: string, name: string): Promise<stri
   const directory = path.join(process.cwd(), 'e2e-artifacts', role, testSlug);
   const file = path.join(directory, `${String(number).padStart(2, '0')}-${slug}.png`);
   await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: file, fullPage: true });
+  try {
+    await page.screenshot({ path: file, fullPage: true });
+  } catch (error) {
+    // A screenshot is a diagnostic, never an assertion. Headless Chromium on a
+    // CI runner occasionally answers a full-page capture with "Protocol error
+    // (Page.captureScreenshot): Unable to capture screenshot", most often just
+    // after a viewport change. Failing the demo path because a picture of a
+    // passing page could not be taken would report a problem that does not
+    // exist — and, worse, train us to ignore this job. The miss is logged so
+    // it stays visible.
+    const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
+    console.log(`Screenshot skipped (${file}): ${reason}`);
+    return '';
+  }
   console.log(`Screenshot: ${file}`);
   return file;
 }
