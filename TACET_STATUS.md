@@ -619,6 +619,28 @@ them.
 
     Counts after: unit 543, API 238, e2e 20, tsc 0, eslint 0.
 
+30. [x] **Three problems from TACET's own work, and deletions counted — Done.** *Commits `f20cb1a`, `d0b552b`.*
+
+    `problems/pilot/tacet-shared-fingerprints.json`,
+    `tacet-hint-leak-check.json` and `tacet-stable-ranks.json`: a similarity
+    checker, a hint that must not give the answer away, and which ranks
+    survived repeated scoring. 21 cases, references executed through the
+    seeder, nothing seeded — every run printed "No database connection was
+    made". The seeder caught one wrong hand-derived answer key (two
+    submissions sharing rank 2 make that pair unstable: 5 of 6, not 6 of 6).
+
+    `models/deletionRecord.ts` is a tally with nobody in it: when, why, how
+    many documents. A test fails if an identifier ever becomes a field.
+    `/api/admin/pilot-metrics` reports `onRequest`, `afterRetention`,
+    `total`. The dry-run sweep writes no record, so the count can never
+    report a deletion that did not happen.
+
+    The policy draft now states plainly that age is self-declared and
+    unverified, and that deleting a submission removes it from any company's
+    ranked list and shortlist without asking that company.
+
+    Counts after: unit 550, API 238, e2e 20, tsc 0, eslint 0, pytest 60.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.

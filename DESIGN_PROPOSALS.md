@@ -216,6 +216,27 @@ answer to the guardian question below.
 > currently names no privacy policy at all, which is deliberate (`76ed232`).
 >
 > Every `[NAME/CONTACT TO FILL]` below is a placeholder a human must replace.
+>
+> **Two things the policy must say plainly, in its own words, not in a footnote.**
+>
+> **Age is self-declared and is not verified.** TACET asks for a date of birth
+> at registration, refuses anyone who enters a date under eighteen, and does
+> not store the date. That is all it does. Nobody checks the date against any
+> record, so a person under eighteen who enters a false date will be admitted,
+> and TACET will not know. The policy must not describe this as age
+> verification, age assurance, or a guarantee that users are adults. If the
+> department needs real assurance, it has to come from the department's own
+> enrolment records.
+>
+> **Deleting a submission removes it from any company's ranked list.** When a
+> student deletes their account or their data is deleted after twelve months
+> idle, their submissions are deleted too. A company that had ranked or
+> shortlisted that student loses the row: the ranked list is shorter, the
+> shortlist is shorter, and the company is not asked first. The policy must say
+> this to the student, because it is the consequence they are choosing, and to
+> the company, because it is the behaviour they must expect. What a company
+> already saw or exported before the deletion cannot be recalled, and the
+> policy must say that too.
 
 Written in the same voice as the rest of the product and short enough that a
 student reads it. Sections:
@@ -224,37 +245,43 @@ student reads it. Sections:
    them, run and attempt history, hint use, grading results, panel scores and
    rationales, similarity comparisons, and the technical fields that come with
    a request. Each with one line on why it exists.
-2. **Who sees what.** The four existing roles and the proposed fifth, each with
+2. **How we check age.** We ask for a date of birth, refuse a date under
+   eighteen, and do not keep the date. **We do not verify it against anything.**
+   A false date is accepted, and we will not know.
+3. **Who sees what.** The four existing roles and the proposed fifth, each with
    what they can read — the table above, written out, including that a mentor
    sees names and raw panel scores on their own challenges and a company does
    not until it shortlists.
-3. **What leaves the platform, and where.** Submitted code is sent to Judge0 to
+4. **What leaves the platform, and where.** Submitted code is sent to Judge0 to
    be run, and to NVIDIA's hosted model for ranking. **This is the disclosure
    most likely to surprise a student and it has to be unmissable**, including
    that the ranking provider is a third party outside the college and the
    country. Name the providers.
-4. **What we do not do.** No selling, no advertising, no sharing with a company
+5. **What we do not do.** No selling, no advertising, no sharing with a company
    the student has not submitted to, no using submissions to train a model.
    Each of those is a commitment, so each needs your explicit agreement before
    it is written down.
-5. **How long we keep it.** **Decided.** A student's submissions and account
+6. **How long we keep it, and what deletion reaches.** **Decided.** A student's submissions and account
    are deleted when they ask, and automatically twelve months after their last
    activity — last login, last logout, or last submission, whichever is most
    recent. Deletion removes the account, its submissions, its unlocks, hints,
    AI rounds, explain sessions, test sessions and progress. It does not reach
    the append-only grading audit, where a student id survives with no account
    behind it; the policy must say so in these words rather than claim deletion
-   reaches everything. Data controller of record: `[NAME/CONTACT TO FILL]`.
-6. **A student's rights.** See their own data, export it (the portfolio export
+   reaches everything. It also removes the submission from any company's ranked
+   list and shortlist, without asking that company, and it cannot recall what
+   the company had already seen or exported. Data controller of record:
+   `[NAME/CONTACT TO FILL]`.
+7. **A student's rights.** See their own data, export it (the portfolio export
    already does much of this), correct it, withdraw consent for switches 2 and
    3, and delete the account — with a plain statement of what deletion does and
    does not reach.
-7. **Who to contact.** `[NAME/CONTACT TO FILL]` at `[NAME/CONTACT TO FILL]`,
+8. **Who to contact.** `[NAME/CONTACT TO FILL]` at `[NAME/CONTACT TO FILL]`,
    answering within `[NAME/CONTACT TO FILL]` working days. A student who
    disputes what a placement officer can see writes to the same address. A
    policy with no human in it is not a policy, so these three placeholders
    block publication on their own.
-8. **Security, without overclaiming.** What is actually true: passwords hashed,
+9. **Security, without overclaiming.** What is actually true: passwords hashed,
    answer keys and hidden tests withheld by default, student code run in a
    sandbox with no network, every route authenticated and scoped. Not a word
    more, and nothing in the present tense that is only true after the Judge0
