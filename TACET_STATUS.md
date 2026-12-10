@@ -590,6 +590,35 @@ them.
     dashboard's three count-only panels, and to leave the named-student panel
     unbuilt until a placement officer says the counts are not enough.
 
+29. [x] **Four privacy decisions acted on — Done.** *Commits `76ed232`, `fa0f496`, `1ea8bb7`.*
+
+    The dead "Privacy Policy" text is gone from both footers, with a guard
+    test that fails if the interface ever names a document the product does
+    not have, or links to a route with no page. No real policy link yet: that
+    waits on legal review.
+
+    Retention: `DELETE /api/user/me` deletes a student's own account and
+    everything that exists only because of it, with the password asked for
+    again, because a session cookie must not be enough to erase an account.
+    `scripts/retention-sweep.mjs` finds accounts idle past twelve months; it
+    is a dry run by default and needs `--apply` and
+    `--yes-delete-student-data` together to write. **It has been run against
+    no database.** What deletion does not reach is written down with the
+    reason: the grading audit is append-only, which is what makes it evidence.
+
+    Registration admits adults only. The date of birth answers one question
+    and is dropped; the account keeps `adultVerifiedAt` and nothing else, and
+    a test fails if a date of birth ever becomes a field or reaches the
+    document. The check runs before any write, so a refused registration
+    leaves no record of who was refused. Honest limit: this is a gate, not
+    verification — a false date gets in.
+
+    `DESIGN_PROPOSALS.md` records the four decisions, marks the privacy
+    policy DRAFT — PENDING LEGAL REVIEW with four `[NAME/CONTACT TO FILL]`
+    placeholders, and keeps the lawyer question and the named contact open.
+
+    Counts after: unit 543, API 238, e2e 20, tsc 0, eslint 0.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.

@@ -1,14 +1,38 @@
 # Design proposals
 
-**Status:** proposals only. Nothing here is built, and nothing here should be
-built until the open questions at the end of each section have answers.
+**Status:** proposals. Four of the open questions now have answers, recorded
+below as **Decided**; what they called for is built and committed. The rest is
+still proposal only and should not be built until the remaining questions have
+answers.
 **Written:** 10 December 2026, against `feat/seeded-variants` at step 8.
+**Updated:** 10 December 2026, with the decisions in "Decisions taken" below.
 
 Two things are proposed: a read-only dashboard for a college's placement
 officer, and a data-consent screen with a privacy policy to stand behind it.
 They are in that order on the page but not in importance: **the consent screen
 is the one that cannot wait**, because the placement-officer dashboard shows a
 third party data that no student has yet agreed to share with them.
+
+### Decisions taken
+
+| # | Decision | State |
+|---|---|---|
+| 1 | Remove the dead "Privacy Policy" text; add no real link until the policy exists | **Built** — `76ed232`, with a guard test |
+| 2 | Retention: deletion on request, and automatically 12 months after last activity | **Built** — `fa0f496`, sweep is dry-run only and has been run against no database |
+| 3 | Admit 18+ only; collect a date of birth to check, store only the result | **Built** — `1ea8bb7` |
+| 4 | The privacy policy below is a DRAFT pending legal review, and is not published | Marked below |
+| — | Retention period, minors, third-party disclosure, named contact | Answered in part; what is still open is listed under B |
+
+What decision 2 means in practice, and is worth your eye: **deletion means the
+row leaves a company's ranked list.** A shortlisted candidate who deletes their
+account disappears from the list the company was working from. That is what
+deleting a submission is, and the alternative — keeping the work under a
+pseudonym — was not what you asked for.
+
+What decision 3 means in practice: the signup form now asks for a date of
+birth, uses it once, and does not store it. The account keeps only
+`adultVerifiedAt`. Nobody can later re-derive an age from the record, which is
+the point and also the cost.
 
 ---
 
@@ -184,9 +208,17 @@ answer to the guardian question below.
 
 ### The privacy policy draft
 
-A draft — **a lawyer has to read this before it is published**. Written in the
-same voice as the rest of the product and short enough that a student reads it.
-Sections:
+> ## DRAFT — PENDING LEGAL REVIEW. NOT PUBLISHED.
+>
+> This is an outline of what the policy must cover, not a policy. It has not
+> been reviewed by a lawyer and must not be published, linked, shown to a
+> student, or referred to as existing until it has been. The interface
+> currently names no privacy policy at all, which is deliberate (`76ed232`).
+>
+> Every `[NAME/CONTACT TO FILL]` below is a placeholder a human must replace.
+
+Written in the same voice as the rest of the product and short enough that a
+student reads it. Sections:
 
 1. **What we collect, by name.** Account details, submissions and the code in
    them, run and attempt history, hint use, grading results, panel scores and
@@ -205,13 +237,23 @@ Sections:
    the student has not submitted to, no using submissions to train a model.
    Each of those is a commitment, so each needs your explicit agreement before
    it is written down.
-5. **How long we keep it.** Needs an actual answer; see the questions below.
+5. **How long we keep it.** **Decided.** A student's submissions and account
+   are deleted when they ask, and automatically twelve months after their last
+   activity — last login, last logout, or last submission, whichever is most
+   recent. Deletion removes the account, its submissions, its unlocks, hints,
+   AI rounds, explain sessions, test sessions and progress. It does not reach
+   the append-only grading audit, where a student id survives with no account
+   behind it; the policy must say so in these words rather than claim deletion
+   reaches everything. Data controller of record: `[NAME/CONTACT TO FILL]`.
 6. **A student's rights.** See their own data, export it (the portfolio export
    already does much of this), correct it, withdraw consent for switches 2 and
    3, and delete the account — with a plain statement of what deletion does and
    does not reach.
-7. **Who to contact.** A real address and a named role, answering within a
-   stated number of days.
+7. **Who to contact.** `[NAME/CONTACT TO FILL]` at `[NAME/CONTACT TO FILL]`,
+   answering within `[NAME/CONTACT TO FILL]` working days. A student who
+   disputes what a placement officer can see writes to the same address. A
+   policy with no human in it is not a policy, so these three placeholders
+   block publication on their own.
 8. **Security, without overclaiming.** What is actually true: passwords hashed,
    answer keys and hidden tests withheld by default, student code run in a
    sandbox with no network, every route authenticated and scoped. Not a word
@@ -230,48 +272,72 @@ isolation describes a design and not an observed fact until a real Judge0 runs.
 dashboard needs it, there will be pressure to default it on "for the pilot".
 That pressure is the whole reason to write the default down now.
 
-**Minors.** Some first-year students will be 17. India's DPDP Act treats a
-child's data differently and requires verifiable guardian consent. I do not
-know how to do that well and I am not the right person to decide it.
+**Minors. Decided: 18+ only, and the gate is built (`1ea8bb7`).** Some
+first-year students will be 17; India's DPDP Act treats a child's data
+differently and requires verifiable guardian consent, which this platform has
+no way to obtain. Registration now asks for a date of birth, refuses anyone
+under eighteen before writing anything, and stores only `adultVerifiedAt` — not
+the date. A refused registration leaves no record of the person refused.
 
-**Deletion is harder than it looks.** A student's code sits inside a problem's
-submission history that a mentor has graded and a company may have ranked.
-Deleting the account cannot silently rewrite a company's shortlist. The policy
-has to describe what actually happens, which means deciding it first.
+The residual risk is honest and unsolved: **a 17-year-old who types a false
+date gets in, and nothing here detects that.** This is an age gate, not age
+verification, and the policy must not claim otherwise. If the department needs
+real assurance, it has to come from the department's own enrolment records, not
+from this form.
+
+**Deletion is harder than it looks. Decided and built (`fa0f496`).** A
+student's code sits inside a problem's submission history that a mentor has
+graded and a company may have ranked. The decision was deletion, so the row
+leaves the ranked list and the shortlist shrinks — visibly, not silently. The
+append-only grading audit is the one thing deletion does not reach, and the
+reason is recorded in code beside the exception rather than only here.
 
 ### What I need from you
 
-1. **Does a lawyer read this before any of it is published?** My
-   recommendation: yes, and before the pilot opens to real students, not after.
-   Everything else here can be built and reviewed internally; this cannot.
-2. **Retention.** How long is a submission kept after a student graduates or
-   deletes their account? I have no basis for guessing, and the policy cannot
-   say "as long as necessary" and mean anything.
-3. **The minor question.** Will the pilot admit students under 18, and if so,
-   what does guardian consent look like? If the answer is "we do not know",
-   the safest pilot answer is that the department confirms every participant is
-   18 or over.
+1. **Does a lawyer read this before any of it is published?** **Still open,
+   and now the blocking one.** My recommendation: yes, and before the pilot
+   opens to real students, not after. Everything else here can be built and
+   reviewed internally; this cannot. The draft is marked DRAFT — PENDING LEGAL
+   REVIEW and is not published or linked anywhere.
+2. ~~**Retention.**~~ **Answered: deletion on request, and twelve months after
+   last activity.** Built; the sweep is dry-run by default and has been run
+   against no database. Two things still need you: who runs the sweep and on
+   what schedule, and whether a student is warned before an automatic deletion.
+   My recommendation on the second is yes, by email, thirty days ahead.
+3. ~~**The minor question.**~~ **Answered: 18+ only.** Built. Still open: this
+   is a gate, not verification — a 17-year-old who types a false date gets in.
+   Whether the department cross-checks its own enrolment records is yours to
+   decide, and the policy must not claim more assurance than the form gives.
 4. **The third-party disclosure.** Are you comfortable telling students plainly
    that their code is sent to NVIDIA's hosted model to be ranked? If not, the
    answer is to change the architecture, not to soften the sentence.
-5. **Who is the named contact?** A policy with no human in it is not a policy.
-6. **Does the dead "Privacy Policy" text in the signup footer get removed
-   now?** My recommendation: yes, today, and independently of everything else
-   here. Text that implies a policy exists is worse than no text, and it is a
-   one-line change.
+5. **Who is the named contact?** **Still open, and it blocks publication.**
+   Four `[NAME/CONTACT TO FILL]` placeholders are waiting in the draft: the data
+   controller, the contact name, the contact address, and the response time.
+6. ~~**Does the dead "Privacy Policy" text in the signup footer get removed
+   now?**~~ **Answered: removed (`76ed232`).** It was in the login footer too,
+   which nobody had noticed. A guard test now fails if the interface names any
+   document the product does not have.
 
 ---
 
 ## What I would do next, if it were my call
 
-1. Remove the dead "Privacy Policy" span from the signup footer. One line, no
-   dependencies, stops the platform implying something untrue.
-2. Get the lawyer question answered, since it gates the pilot and nothing else
-   here gates on it.
+1. ~~Remove the dead "Privacy Policy" span.~~ **Done** (`76ed232`), in both
+   footers.
+2. **Get the lawyer question answered.** It gates the pilot and nothing else
+   here gates on it, so it is now the first thing.
 3. Build the consent screen with all three switches, switches 2 and 3 off by
    default — it is useful on its own and it is the precondition for anything
-   involving a placement officer.
+   involving a placement officer. Decisions 2 and 3 give it two things to say
+   that are now true rather than aspirational: what deletion reaches, and that
+   the date of birth is not kept.
 4. Build placement-officer panels 1 to 3. No student consent needed, because
    they are counts.
 5. Leave panel 4 unbuilt until a placement officer has used panels 1 to 3 and
    said what is missing.
+
+Not built, and not to be built without a word from you: a UI for account
+deletion. The route exists and is tested; nothing in the interface calls it
+yet, because a delete button next to a student's work deserves its own
+confirmation design rather than being slipped into a profile page.
