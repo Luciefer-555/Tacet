@@ -414,7 +414,8 @@ async function run() {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeJudge0 = await startFakeJudge0();
     const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login']);
-    server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
+    env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
+    server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3100'], {
       cwd: root,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -1181,6 +1182,62 @@ async function run() {
     });
     const submitAs = (problemId, code) => jsonRequest('/api/submissions/create', { problemId, code, language: 'python' }, { cookie: attemptsStudent.cookie });
     const storedSubmission = (problemId) => seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(attemptsStudent.me.userId) });
+
+    await probe('stages refuse direct bypass, preserve hidden cases, and unlock from graded attempts', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'STAGES23' });
+      await unlockFor(problemId, 'STAGES23');
+      const cases = [{ input: 'visible input', expectedOutput: 'visible output', hidden: false }, { input: 'hidden input', expectedOutput: 'hidden output', hidden: true }];
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: {
+        stages: [0, 1, 2].map(index => ({ title: `Stage ${index + 1}`, description: `Statement ${index + 1}`, starterCode: { python: '# stage starter' }, testCases: cases, unlockThreshold: 1, referenceSolution: '# PRIVATE_REFERENCE' })),
+      } });
+      for (const route of ['/api/submissions/run', '/api/submissions/create']) {
+        const refused = await jsonRequest(route, { problemId, stageIndex: 1, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
+        assert.equal(refused.status, 404, `${route} accepted a locked stage`);
+        assert.deepEqual(await refused.json(), { success: false, error: 'Problem not found.' });
+      }
+      const locked = await fetch(`${apiOrigin}/api/problems/${problemId}?stageIndex=1`, { headers: { cookie: attemptsStudent.cookie } });
+      assert.equal(locked.status, 404);
+      const submitStage = stageIndex => jsonRequest('/api/submissions/create', { problemId, stageIndex, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
+      const first = await submitStage(0);
+      assert.equal(first.status, 201);
+      const firstBody = await first.json();
+      assert.equal(firstBody.submission.stagesCompleted, 1);
+      assert.ok(!JSON.stringify(firstBody).includes('hidden output'));
+      assert.equal(firstBody.submission.stageProgress, undefined);
+      const opened = await fetch(`${apiOrigin}/api/problems/${problemId}?stageIndex=1`, { headers: { cookie: attemptsStudent.cookie } });
+      assert.equal(opened.status, 200);
+      const detail = await opened.json();
+      assert.equal(detail.problem.description, 'Statement 2');
+      assert.equal(detail.problem.starterCode.python, '# PASS_ALL');
+      assert.ok(!JSON.stringify(detail).includes('PRIVATE_REFERENCE'));
+      assert.ok(!JSON.stringify(detail).includes('hidden output'));
+      assert.equal((await submitStage(1)).status, 201);
+      assert.equal((await submitStage(2)).status, 201);
+      const stored = await storedSubmission(problemId);
+      assert.equal(stored.stagesCompleted, 3);
+      assert.equal(stored.deepestStageIndex, 2);
+      assert.deepEqual(stored.stageTiers, [4, 4, 4]);
+    });
+
+    await probe('staged practice isolates hint clocks, attempts and concurrent passes', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'hiring_manager', companyId: 'COMP_TEST', maxAttempts: 1 });
+      const cases = [{ input: 'visible input', expectedOutput: 'visible output', hidden: false }, { input: 'hidden input', expectedOutput: 'hidden output', hidden: true }];
+      const stages = [0, 1].map(index => ({ title: `Practice stage ${index}`, description: 'A staged practice fixture.', testCases: cases, starterCode: { python: '# independent' }, independent: index === 1, hints: { enabled: true, tiers: [{ tier: 1, text: 'Use a loop.' }] } }));
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { visibility: 'open', stages } });
+      const cookie = verifiedStudentCookie;
+      const hint = await fetch(`${apiOrigin}/api/hints/${problemId}?stageIndex=0`, { headers: { cookie } });
+      assert.equal(hint.status, 200);
+      const refused = await fetch(`${apiOrigin}/api/hints/${problemId}?stageIndex=1`, { headers: { cookie } });
+      assert.equal(refused.status, 404);
+      const send = () => jsonRequest('/api/submissions/create', { problemId, stageIndex: 0, code: '# PASS_ALL', language: 'python' }, { cookie });
+      const results = await Promise.all([send(), send()]);
+      assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+      const next = await fetch(`${apiOrigin}/api/problems/${problemId}?stageIndex=1`, { headers: { cookie } });
+      assert.equal((await next.json()).problem.starterCode.python, '# independent');
+      const hintNext = await fetch(`${apiOrigin}/api/hints/${problemId}?stageIndex=1`, { headers: { cookie } });
+      assert.equal(hintNext.status, 200);
+      assert.equal(await seedConnection.db.collection('stagehintrounds').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 2);
+    });
 
     await probe('resubmits keep one document, mirror the best attempt, and stop at the cap', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ATTEMPT3' });

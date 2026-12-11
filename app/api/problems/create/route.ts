@@ -15,6 +15,7 @@ import { executionBusyResponse } from '@/lib/executionSlots';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '@/lib/challengeLanguages';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
+import { verifyStageDefinitions } from '@/lib/stageAuthoring';
 
 export const runtime = 'nodejs';
 
@@ -75,6 +76,15 @@ export async function POST(req: Request) {
 
   // Coding-problem validation
   const problemFormat = body.problemFormat ?? 'open_ended';
+  let verifiedStages;
+  if (body.stages !== undefined) {
+    if (!await allowAuthoringAttempt(session.userId, req)) return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
+    const checked = await verifyStageDefinitions({ ...body, problemFormat }, body.stages);
+    if (!checked.ok) return NextResponse.json({ success: false, error: checked.error }, { status: checked.status });
+    verifiedStages = checked.stages;
+    Object.assign(body, checked.stages[0]);
+    Object.assign(validation.sanitizedInput!, { testCases: body.testCases, starterCode: body.starterCode });
+  }
   let normalizedEnabledLanguages: string[] | undefined;
   let verifiedReference: { referenceSolution: string; referenceLanguage: string } | undefined;
   if (problemFormat === 'coding') {
@@ -184,6 +194,7 @@ export async function POST(req: Request) {
   // Use sanitized input from validation (forces visibility='restricted', strips open-problem fields)
     const sanitized = validation.sanitizedInput!;
     const problem = await Problem.create({
+      stages: verifiedStages,
       title: sanitized.title,
       description: sanitized.description,
       archetype: sanitized.archetype ?? null,
@@ -242,7 +253,8 @@ export async function POST(req: Request) {
     console.error('Neo4j graph sync failed for problem:', err);
   });
 
-    return NextResponse.json({ success: true, problem: (problem as any).toObject() }, { status: 201 });
+    const { stages: _stages, referenceSolution: _reference, ...safeProblem } = (problem as any).toObject();
+    return NextResponse.json({ success: true, problem: safeProblem }, { status: 201 });
   } catch (error: any) {
     console.error('Error creating problem:', error);
     return NextResponse.json({ success: false, error: error.message || 'Internal server error' }, { status: 500 });

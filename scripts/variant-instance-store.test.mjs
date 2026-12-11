@@ -30,6 +30,21 @@ const execute = async (language, code, stdin) => ({ output: `ran:${stdin.trim()}
 /** A shared Judge0 slot that is always free. The real one needs a database. */
 const freeSlot = async () => async () => {};
 
+test('stages share a seed but keep separate cached expected outputs', async () => {
+  const saved = new Map();
+  const key = filter => `${filter.problemId}:${filter.studentId}:${filter.stageIndex}`;
+  const model = {
+    findOne: filter => ({ select: async () => saved.get(key(filter)) }),
+    create: async doc => { saved.set(key(doc), doc); return doc; },
+  };
+  const first = await getOrCreateVariantInstance(problem({ stageIndex: 0 }), STUDENT, { model, execute, acquireSlot: freeSlot });
+  const second = await getOrCreateVariantInstance(problem({ stageIndex: 1, description: 'Stage two {{window}}.' }), STUDENT, { model, execute, acquireSlot: freeSlot });
+  assert.equal(saved.size, 2);
+  assert.equal(first.seed, second.seed);
+  assert.deepEqual(first.slotValues, second.slotValues);
+  assert.notEqual(first.description, second.description);
+});
+
 /** A stand-in for the Mongoose model, with one row at most. */
 function fakeModel({ stored = null, failCreateWith = null } = {}) {
   const calls = { findOne: 0, create: 0 };

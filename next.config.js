@@ -25,6 +25,8 @@ const e2eDistDir = process.env.NEXT_DIST_DIR === '.next-e2e';
 
 const nextConfig = {
   reactStrictMode: true,
+  // sql.js initializes its own CommonJS module and WASM runtime.
+  serverExternalPackages: ['sql.js'],
   distDir: process.env.NEXT_DIST_DIR || '.next',
   typescript: {
     // Next appends its generated type paths to whichever tsconfig it is given.

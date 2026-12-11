@@ -6,6 +6,8 @@ import { connectToDatabase } from '@/lib/mongodb';
 import TestSession from '@/models/testSession';
 import Problem from '@/models/problem';
 import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWorkspace';
+import { loadStudentStageProblem } from '@/lib/stageStore';
+import { StageUnavailableError } from '@/lib/stageGrading';
 
 export const runtime = 'nodejs';
 
@@ -41,6 +43,7 @@ export async function PATCH(request: Request) {
     if (problem.problemFormat === 'coding' && (!language || !enabledLanguagesFor(problem).includes(language))) {
       return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
     }
+    if (problem.problemFormat === 'coding') await loadStudentStageProblem(problem, session, parsed.data.stageIndex);
 
     const testSession = await TestSession.findOne({
       problemId,
@@ -54,12 +57,14 @@ export async function PATCH(request: Request) {
 
     // Allow draft saves even slightly past deadline — the submission endpoint enforces the real cutoff
     testSession.draftCode = typeof draftCode === 'string' ? draftCode : '';
+    testSession.draftStageIndex = parsed.data.stageIndex;
     if (problem.problemFormat === 'coding') testSession.draftLanguage = language;
     testSession.lastDraftSavedAt = new Date();
     await testSession.save();
 
     return NextResponse.json({ success: true, savedAt: testSession.lastDraftSavedAt });
   } catch (err: any) {
+    if (err instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     console.error('Failed to save test draft:', err);
     return NextResponse.json({ success: false, error: 'Internal server error.' }, { status: 500 });
   }

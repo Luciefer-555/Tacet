@@ -60,9 +60,11 @@ export function tierLabel(rank: number | null | undefined): string {
  * submission. The raw pass rate is deliberately absent - including it would
  * order within a tier and undo the point of having tiers.
  */
-export const RANKED_LIST_SORT = { correctnessTier: -1, aiScore: -1, submittedAt: 1 } as const;
+export const RANKED_LIST_SORT = { stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiScore: -1, submittedAt: 1 } as const;
 
 interface RankableRow {
+  stagesCompleted?: number;
+  deepestStageIndex?: number;
   correctnessScore?: number | null;
   correctnessTier?: number | null;
   aiScore?: number | null;
@@ -77,8 +79,12 @@ interface RankableRow {
  */
 export function finalRankingOrder<T extends RankableRow>(rows: T[]): T[] {
   return [...rows].sort((left, right) => {
+    const completedDifference = (right.stagesCompleted ?? 0) - (left.stagesCompleted ?? 0);
+    if (completedDifference !== 0) return completedDifference;
     const tierDifference = tierFor(right) - tierFor(left);
     if (tierDifference !== 0) return tierDifference;
+    const stageDifference = (right.deepestStageIndex ?? 0) - (left.deepestStageIndex ?? 0);
+    if (stageDifference !== 0) return stageDifference;
 
     const leftScored = typeof left.aiScore === 'number';
     const rightScored = typeof right.aiScore === 'number';
@@ -159,6 +165,8 @@ export function publicScoreView<T extends ScoredFields>(submission: T) {
 export function correctnessTierStage() {
   return {
     $addFields: {
+      stagesCompleted: { $ifNull: ['$stagesCompleted', 0] },
+      deepestStageIndex: { $ifNull: ['$deepestStageIndex', 0] },
       correctnessTier: {
         $ifNull: [
           '$correctnessTier',

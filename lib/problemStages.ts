@@ -5,13 +5,14 @@ export const problemStageSchema = z.object({
   title: z.string().trim().min(1).max(160),
   description: z.string().min(1).max(64 * 1024),
   starterCode: z.record(z.string(), z.string().max(64 * 1024)),
-  testCases: z.array(z.object({ input: z.string().max(32 * 1024), expectedOutput: z.string().max(32 * 1024), hidden: z.boolean() })).min(2).max(100)
+  testCases: z.array(z.object({ input: z.string().max(32 * 1024), expectedOutput: z.string().max(32 * 1024), hidden: z.boolean() })).min(2).max(50)
     .refine(cases => cases.some(c => c.hidden) && cases.some(c => !c.hidden), 'Each stage needs visible and hidden cases.'),
   unlockThreshold: z.number().min(0.01).max(1).default(1),
   independent: z.boolean().default(false),
   referenceSolution: z.string().min(1).max(64 * 1024).optional(),
   referenceLanguage: z.string().optional(),
-  hints: z.object({ enabled: z.boolean(), tiers: z.array(z.object({ tier: z.number().int().min(1).max(3), text: z.string().min(1).max(4000) })).max(3) }).optional(),
+  hints: z.object({ enabled: z.boolean(), tiers: z.array(z.object({ tier: z.number().int().min(1).max(3), text: z.string().min(1).max(400) })).max(3)
+    .refine(tiers => tiers.every((tier, index) => tier.tier === index + 1), 'Hint tiers must start at one and be consecutive.') }).optional(),
 });
 export const stagesSchema = z.array(problemStageSchema).min(1).max(10);
 export type ProblemStage = z.infer<typeof problemStageSchema>;

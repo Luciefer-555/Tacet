@@ -33,6 +33,7 @@ const ExplainAnswerSchema = new Schema(
 
 const ExplainSessionSchema = new Schema(
   {
+    stageIndex: { type: Number, default: 0 },
     problemId: { type: Schema.Types.ObjectId, ref: 'Problem', required: true, index: true },
     studentId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     submissionId: { type: Schema.Types.ObjectId, ref: 'Submission', required: true },

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import Problem, { ProblemDocument } from '@/models/problem';
 import Submission from '@/models/submission';
 import TestSession, { ITestSession } from '@/models/testSession';
+import User from '@/models/user';
 import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { acquireJudge0Slot } from '@/lib/executionSlots';
@@ -13,6 +14,9 @@ import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
 import { recordGrade } from '@/lib/gradingAudit';
+import { loadStudentStageProblem, saveStageAttempt, type StageProblem } from '@/lib/stageStore';
+import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
+import { loadStudentVariantProblem } from '@/lib/variantInstanceStore';
 import { buildAttemptPushUpdate, maxAttemptsFor, statusForPassRate, type NewAttempt } from '@/lib/submissionAttempts';
 
 export const AUTO_PROMOTION_MESSAGE =
@@ -144,7 +148,14 @@ export async function gradeAndCreateCodingSubmission({
   let attemptNo = 1;
   let improved = true;
 
-  if (!await Submission.exists(match)) {
+  if (Number.isInteger(problem.stageIndex)) {
+    const saved = await saveStageAttempt(problem, studentId, attempt, cap);
+    submission = saved.submission;
+    attemptNo = saved.attemptNo;
+    improved = saved.improved;
+  }
+
+  if (!submission && !await Submission.exists(match)) {
     try {
       const created = await Submission.create({
         ...match,
@@ -191,6 +202,7 @@ export async function gradeAndCreateCodingSubmission({
     triggeredByRole: 'student',
     attemptNo,
     testsVersion: problem.testsVersion ?? 0,
+    stageIndex: problem.stageIndex ?? null,
     language: submittedLanguage,
     passedCases,
     totalCases,
@@ -252,7 +264,7 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
   }
 
   // Load problem details
-  const problem = await Problem.findById(testSession.problemId);
+  let problem = await Problem.findById(testSession.problemId).select('+stages').lean() as unknown as StageProblem | null;
   if (!problem) {
     testSession.status = 'expired';
     await testSession.save();
@@ -265,9 +277,26 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
     studentId: testSession.studentId,
   });
 
-  if (existingSub) {
+  if (existingSub && !problem.stages?.length) {
     await closeTestSession(testSession._id, existingSub._id);
     return { promoted: false, status: 'submitted', submission: existingSub };
+  }
+
+  if (problem.stages?.length) {
+    const student = await User.findById(testSession.studentId).select('collegeId emailVerified').lean() as { collegeId?: string; emailVerified?: boolean } | null;
+    try {
+      problem = await loadStudentStageProblem(problem, { userId: String(testSession.studentId), collegeId: student?.collegeId, emailVerified: student?.emailVerified }, testSession.draftStageIndex ?? 0);
+      if (existingSub && (problem.stageAttemptsUsed ?? 0) >= maxAttemptsFor(problem)) {
+        await closeTestSession(testSession._id, existingSub._id);
+        return { promoted: false, status: 'submitted', submission: existingSub };
+      }
+      problem = await loadStudentVariantProblem(problem, String(testSession.studentId));
+    } catch (error) {
+      if (!(error instanceof StageUnavailableError)) throw error;
+      testSession.status = 'expired';
+      await testSession.save();
+      return { promoted: false, status: 'expired' };
+    }
   }
 
   // One request promotes at a time: claim the session atomically. A claim older
@@ -304,7 +333,7 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
     }));
   } catch (err) {
     await TestSession.updateOne({ _id: testSession._id, promotionClaimedAt: claimedAt }, { $set: { promotionClaimedAt: null } });
-    if (err instanceof AttemptLimitError) {
+    if (err instanceof AttemptLimitError || err instanceof StageAttemptsError) {
       // A submission landed concurrently; the session belongs to it.
       const landed = await Submission.findOne({ problemId: testSession.problemId, studentId: testSession.studentId }).select('_id').lean();
       if (landed) await closeTestSession(testSession._id, (landed as any)._id);

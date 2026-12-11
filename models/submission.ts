@@ -204,5 +204,6 @@ SubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
 SubmissionSchema.index({ rankingStatus: 1, rankingRetryAt: 1 });
 // Ranked list order: pass rate, then AI score, then earliest best attempt.
 SubmissionSchema.index({ problemId: 1, correctnessTier: -1, aiScore: -1, submittedAt: 1 });
+SubmissionSchema.index({ problemId: 1, stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiScore: -1, submittedAt: 1 });
 
 export default mongoose.models.Submission || model('Submission', SubmissionSchema);

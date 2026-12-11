@@ -9,7 +9,7 @@
 
 import { Types } from 'mongoose';
 
-import HintRound from '@/models/hintRound';
+import HintRound, { StageHintRound } from '@/models/hintRound';
 import { hintAvailability, hintsUnavailableReason, type HintView } from './hints';
 
 const DUPLICATE_KEY = 11000;
@@ -26,27 +26,28 @@ function toObjectId(value: unknown): Types.ObjectId | string {
   return Types.ObjectId.isValid(text) ? new Types.ObjectId(text) : text;
 }
 
-function filterFor(problemId: unknown, studentId: string) {
-  return { problemId: toObjectId(problemId), studentId: toObjectId(studentId) };
+function modelFor(stageIndex?: number) { return Number.isInteger(stageIndex) ? StageHintRound : HintRound; }
+function filterFor(problemId: unknown, studentId: string, stageIndex?: number) {
+  return { problemId: toObjectId(problemId), studentId: toObjectId(studentId), ...(Number.isInteger(stageIndex) ? { stageIndex } : {}) };
 }
 
-async function read(problemId: unknown, studentId: string): Promise<StoredRound | null> {
-  return (await HintRound.findOne(filterFor(problemId, studentId))
+async function read(problemId: unknown, studentId: string, stageIndex?: number): Promise<StoredRound | null> {
+  return (await modelFor(stageIndex).findOne(filterFor(problemId, studentId, stageIndex))
     .select('startedAt unlocked')
     .lean()) as unknown as StoredRound | null;
 }
 
 /** This student's hint round, created on first look. Creating it starts the clock. */
-export async function openHintRound(problemId: unknown, studentId: string): Promise<StoredRound> {
-  const existing = await read(problemId, studentId);
+export async function openHintRound(problemId: unknown, studentId: string, stageIndex?: number): Promise<StoredRound> {
+  const existing = await read(problemId, studentId, stageIndex);
   if (existing) return existing;
 
   try {
-    await HintRound.create({ ...filterFor(problemId, studentId), startedAt: new Date(), unlocked: [] });
+    await modelFor(stageIndex).create({ ...filterFor(problemId, studentId, stageIndex), startedAt: new Date(), unlocked: [] });
   } catch (error) {
     if ((error as { code?: number })?.code !== DUPLICATE_KEY) throw error;
   }
-  return (await read(problemId, studentId)) ?? { startedAt: new Date(), unlocked: [] };
+  return (await read(problemId, studentId, stageIndex)) ?? { startedAt: new Date(), unlocked: [] };
 }
 
 export type HintOutcome =
@@ -58,7 +59,7 @@ export async function hintViewFor(problem: HintProblem, studentId: string): Prom
   const unavailable = hintsUnavailableReason(problem);
   if (unavailable) return { ok: false, code: 'HINTS_UNAVAILABLE', error: unavailable };
 
-  const round = await openHintRound(problem._id, studentId);
+  const round = await openHintRound(problem._id, studentId, problem.stageIndex);
   return { ok: true, view: hintAvailability(problem, round) };
 }
 
@@ -74,7 +75,7 @@ export async function takeHint(problem: HintProblem, studentId: string, tier: un
   const unavailable = hintsUnavailableReason(problem);
   if (unavailable) return { ok: false, code: 'HINTS_UNAVAILABLE', error: unavailable };
 
-  const round = await openHintRound(problem._id, studentId);
+  const round = await openHintRound(problem._id, studentId, problem.stageIndex);
   const view = hintAvailability(problem, round);
   const asked = view.tiers.find((entry) => entry.tier === tier);
 
@@ -91,15 +92,15 @@ export async function takeHint(problem: HintProblem, studentId: string, tier: un
     return { ok: false, code: 'EARLIER_HINT_FIRST', error: 'Take the earlier hint first.' };
   }
 
-  const written = await HintRound.updateOne(
-    { ...filterFor(problem._id, studentId), [`unlocked.${view.takenCount}`]: { $exists: false } },
+  const written = await modelFor(problem.stageIndex).updateOne(
+    { ...filterFor(problem._id, studentId, problem.stageIndex), [`unlocked.${view.takenCount}`]: { $exists: false } },
     { $push: { unlocked: { tier: asked.tier, takenAt: new Date() } } },
   );
   if (written.modifiedCount !== 1) {
     return { ok: false, code: 'HINT_RACED', error: 'That hint was not recorded. Reload and try again.' };
   }
 
-  const after = await read(problem._id, studentId);
+  const after = await read(problem._id, studentId, problem.stageIndex);
   return { ok: true, view: hintAvailability(problem, after ?? round) };
 }
 
@@ -109,5 +110,8 @@ export async function hintsTakenByStudent(studentId: string): Promise<Map<string
     .select('problemId unlocked')
     .limit(500)
     .lean()) as unknown as Array<{ problemId: unknown; unlocked?: unknown[] }>;
-  return new Map(rows.map((row) => [String(row.problemId), (row.unlocked ?? []).length]));
+  const staged = await StageHintRound.find({ studentId: toObjectId(studentId) }).select('problemId unlocked').limit(500).lean() as unknown as Array<{ problemId: unknown; unlocked?: unknown[] }>;
+  const totals = new Map<string, number>();
+  for (const row of [...rows, ...staged]) totals.set(String(row.problemId), (totals.get(String(row.problemId)) ?? 0) + (row.unlocked ?? []).length);
+  return totals;
 }

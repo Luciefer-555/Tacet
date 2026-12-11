@@ -22,9 +22,12 @@ import {
 import { injectionEditRefusal, injectionTestCaseOverride } from '@/lib/promptInjectionAuthoring';
 import { hintsEditRefusal, HINT_TEXT_MAX_CHARS, MAX_HINT_TIERS } from '@/lib/hints';
 import { dropVariantInstances } from '@/lib/variantInstanceStore';
+import { stagesSchema } from '@/lib/problemStages';
+import { verifyStageDefinitions } from '@/lib/stageAuthoring';
 
 /** Fields a challenge owner may change after publishing. Unknown fields are rejected. */
 export const challengeEditSchema = z.object({
+  stages: stagesSchema.optional(),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().min(1).max(20_000).optional(),
   testCases: stdinTestCasesSchema.optional(),
@@ -61,7 +64,7 @@ export async function findOwnedChallenge(user: Owner, problemId: string) {
   if (!ownerScope || !Types.ObjectId.isValid(problemId)) return null;
   // The reference solution is loaded only to re-verify edited tests; routes never return it.
   return Problem.findOne({ _id: problemId, problemFormat: 'coding', ...ownerScope })
-    .select('+referenceSolution +referenceLanguage')
+    .select('+referenceSolution +referenceLanguage +stages')
     .lean() as Promise<any>;
 }
 
@@ -78,6 +81,14 @@ type EditRefusal = { refused: true; status: number; body: Record<string, unknown
  * reference solution, when the challenge has one. Returns a refusal otherwise.
  */
 export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
+  if ((problem.stages?.length || edit.stages) && edit.promptInjection?.enabled) return { refused: true, status: 400, body: { success: false, error: 'Prompt-injection challenges use their own tests and cannot have ordered coding stages.' } } as EditRefusal;
+  if ((problem.stages?.length || edit.stages) && (edit.stages || edit.testCases || edit.functionTestCases || edit.seededVariants)) {
+    if (!edit.stages) return { refused: true, status: 400, body: { success: false, error: 'Edit the ordered stages together.' } } as EditRefusal;
+    if (await Submission.exists({ problemId: problem._id })) return { refused: true, status: 409, body: { success: false, error: 'Stages with submissions cannot be replaced. Create a new problem.' } } as EditRefusal;
+    const checked = await verifyStageDefinitions({ ...problem, ...edit }, edit.stages);
+    if (!checked.ok) return { refused: true, status: checked.status, body: { success: false, error: checked.error } } as EditRefusal;
+    edit.stages = checked.stages;
+  }
   const isFunction = problem.gradingMode === 'function_signature';
   if ((isFunction && edit.testCases) || (!isFunction && edit.functionTestCases)) {
     return { refused: true, status: 400, body: { success: false, error: 'These test cases do not match the challenge grading mode.' } } as EditRefusal;
@@ -120,6 +131,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   }
 
   const set: Record<string, unknown> = {};
+  if (edit.stages) set.stages = edit.stages;
   for (const key of ['title', 'description', 'testCases', 'functionTestCases', 'timeLimit', 'maxAttempts', 'seededVariants', 'aiRound', 'promptInjection', 'hints'] as const) {
     if (edit[key] !== undefined) set[key] = edit[key];
   }
@@ -131,7 +143,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   const injectionCases = injectionTestCaseOverride(problem, edit);
   if (injectionCases) set.testCases = injectionCases;
 
-  const testsChanged = edit.testCases !== undefined || edit.functionTestCases !== undefined || injectionCases !== null;
+  const testsChanged = edit.stages !== undefined || edit.testCases !== undefined || edit.functionTestCases !== undefined || injectionCases !== null;
   const updated = await Problem.findOneAndUpdate(
     { _id: problem._id },
     { $set: set, ...(testsChanged ? { $inc: { testsVersion: 1 } } : {}) },
@@ -140,7 +152,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   // Stored variants describe the statement, inputs and slots they were built
   // from. Once any of those change they describe a challenge that no longer
   // exists, so they go and are rebuilt on each student's next open.
-  const variantsDropped = variantsInvalidatedBy(problem, edit) ? await dropVariantInstances(problem._id) : 0;
+  const variantsDropped = edit.stages || variantsInvalidatedBy(problem, edit) ? await dropVariantInstances(problem._id) : 0;
   const staleSubmissions = updated ? await Submission.countDocuments(staleSubmissionFilter(updated)) : 0;
   return { refused: false as const, problem: updated, testsChanged, staleSubmissions, variantsDropped };
 }

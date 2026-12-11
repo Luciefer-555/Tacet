@@ -34,6 +34,7 @@ export interface GradingAuditDocument extends mongoose.Document {
   triggeredBy: Types.ObjectId;
   triggeredByRole: string;
   attemptNo: number | null;
+  stageIndex: number | null;
   testsVersion: number;
   language: string | null;
   passedCases: number;
@@ -63,6 +64,7 @@ const GradingAuditSchema = new Schema<GradingAuditDocument>(
     triggeredBy: { type: Schema.Types.ObjectId, required: true },
     triggeredByRole: { type: String, required: true },
     attemptNo: { type: Number, default: null },
+    stageIndex: { type: Number, default: null },
     testsVersion: { type: Number, required: true },
     language: { type: String, default: null },
     passedCases: { type: Number, required: true },

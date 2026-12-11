@@ -125,6 +125,6 @@ test('rank writes apply only to the attempt that was sent and never overwrite a 
   assert.deepEqual(filter.status, { $ne: 'scored' });
   assert.equal(filter.submittedAt.getTime(), sentAt.getTime());
   assert.deepEqual(update.$set, { aiScore: 80, aiRationale: 'r', aiFlags: ['f'], rankStale: false, status: 'scored' });
-  assert.deepEqual(rankingEligibility(true), { correctnessScore: { $gt: 0 }, status: { $in: ['submitted', 'failed_gate'] } });
+  assert.deepEqual(rankingEligibility(true), { $or: [{ correctnessScore: { $gt: 0 } }, { stagesCompleted: { $gt: 0 } }], status: { $in: ['submitted', 'failed_gate'] } });
   assert.deepEqual(rankingEligibility(false), { status: 'submitted' });
 });

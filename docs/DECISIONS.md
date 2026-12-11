@@ -4,6 +4,12 @@
 
 An absent stage list preserves the existing single-stage problem. Explicit stages are ordered and private by default, together with submission progress. Only a contiguous prefix of stages with a current test version and sufficient hidden-test correctness unlocks the next stage. The default threshold is 100%; authors may lower it. Access decisions live in `lib/access.ts`. Accepted code carries forward in its original language unless the destination stage is independent.
 
+Stage attempts use the existing Judge0 grader and a submission revision guard. Attempts are capped per stage; timed challenges retain one attempt per stage and one shared clock. The root submission mirrors the deepest attempted stage, while private progress retains every stage's attempts and accepted code. Ranked order is completed stages, deepest-stage correctness tier, stage index, then AI score: the stage index prevents AI scores from comparing different stages within a tied completion count and tier. Legacy rows default to stage zero. Blind review and similarity remain unchanged.
+
+Stage definitions may be replaced only before submissions exist; subsequent content revisions require a new problem. References are verified server-side on authoring. Stage variant and hint collections preserve the existing legacy unique indexes; variants derive their seed from the parent problem and student, never the stage index. Explain opens once after all stages pass or attempts on the deepest unfinished stage are exhausted. Its questions use that deepest submitted code.
+
+Verification uses real HTTP handlers, MongoDB, and browser journeys with local Judge0 and ranking doubles. Authored Python references are separately executed by the seeder. Production browser tests use webpack and externalize the existing `sql.js` runtime, whose CommonJS/WASM initialization failed when bundled.
+
 **Purpose:** Why things are the way they are, so nobody (including you in three months) relitigates them by accident.
 **Last updated:** 2026-09-21
 **Read this when:** you are about to change something that "looks wrong" or you are making a real trade-off.

@@ -14,6 +14,9 @@ import Problem from '@/models/problem';
 import Submission from '@/models/submission';
 import User from '@/models/user';
 import { studentCanAccessProblem } from './challengeWorkspace';
+import { stageExplainReady } from './stageGrading';
+import { maxAttemptsFor } from './submissionAttempts';
+import type { StageProblem } from './stageStore';
 import {
   buildQuestions,
   scoreSession,
@@ -26,7 +29,7 @@ import {
 const DUPLICATE_KEY = 11000;
 
 /** Only what the questions are drawn from. No test results, no scores. */
-const SUBMISSION_FIELDS = 'code language correctnessScore';
+const SUBMISSION_FIELDS = 'code language correctnessScore deepestStageIndex +stageProgress';
 
 export interface StudentExplainRound {
   status: 'unavailable' | 'open' | 'answered';
@@ -127,8 +130,12 @@ export async function openStudentRound(problemId: unknown, studentId: string): P
     studentId: toObjectId(studentId),
   })
     .select(SUBMISSION_FIELDS)
-    .lean()) as { _id: unknown; code?: string; language?: string } | null;
+    .lean()) as { _id: unknown; code?: string; language?: string; deepestStageIndex?: number; stageProgress?: Parameters<typeof stageExplainReady>[1] } | null;
   if (!submission?.code) return UNAVAILABLE;
+  if (submission.stageProgress?.length) {
+    const problem = await Problem.findById(problemId).select('+stages').lean() as unknown as StageProblem | null;
+    if (!problem || !stageExplainReady(problem, submission.stageProgress, maxAttemptsFor(problem))) return UNAVAILABLE;
+  }
 
   const questions = buildQuestions(submission.code, String(submission.language ?? ''));
   if (questions.length === 0) return UNAVAILABLE;
@@ -138,6 +145,7 @@ export async function openStudentRound(problemId: unknown, studentId: string): P
       problemId: toObjectId(problemId),
       studentId: toObjectId(studentId),
       submissionId: submission._id,
+      stageIndex: submission.deepestStageIndex ?? 0,
       questions,
     });
   } catch (error) {
