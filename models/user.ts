@@ -31,6 +31,17 @@ export interface UserDocument extends Document {
    * date of birth that answered the question is not kept: see lib/ageGate.
    */
   adultVerifiedAt?: Date | null;
+  /**
+   * The answer to the Pac-Man consent screen. Kept on the user document so a
+   * deletion that removes the user removes it too.
+   */
+  pacmanConsent?: {
+    version: number;
+    at: string;
+    model_processing: boolean;
+    voice_processing: boolean;
+    recording: boolean;
+  } | null;
   portfolio?: {
     enabled: boolean;
     headline: string;
@@ -121,6 +132,19 @@ const UserSchema = new Schema<UserDocument>(
     },
     adultVerifiedAt: {
       type: Date,
+      default: null,
+    },
+    // Three booleans and the version of the screen they answered.
+    // `lib/pacman/consent.ts` drops anything else a client sends, so this can
+    // never hold free text from a candidate.
+    pacmanConsent: {
+      type: new mongoose.Schema({
+        version: { type: Number, required: true },
+        at: { type: String, required: true },
+        model_processing: { type: Boolean, default: false },
+        voice_processing: { type: Boolean, default: false },
+        recording: { type: Boolean, default: false },
+      }, { _id: false }),
       default: null,
     },
     loggedOutAt: {

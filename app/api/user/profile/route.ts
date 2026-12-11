@@ -5,6 +5,7 @@ import { getSession, requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { isPilotMode } from '@/lib/pilotMode';
+import { pacmanEnabled } from '@/lib/pacman/config';
 
 export const runtime = 'nodejs';
 
@@ -46,6 +47,9 @@ export async function GET() {
       success: true,
       profile: sanitizeProfile(user),
       pilotMode: isPilotMode(process.env),
+      // The client needs to know whether to offer the debate round at all. The
+      // flag only decides what is shown; every Pac-Man route checks it again.
+      pacmanEnabled: pacmanEnabled(process.env),
     });
   } catch (error) {
     console.error('Error fetching user profile:', error);

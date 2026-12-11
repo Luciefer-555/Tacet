@@ -8,6 +8,7 @@
  */
 
 import { connectToDatabase } from '@/lib/mongodb';
+import PacmanSession from '@/models/pacmanSession';
 import { buildPilotMetrics, type PilotMetrics } from '@/lib/pilotMetrics';
 import Problem from '@/models/problem';
 import DeletionRecord from '@/models/deletionRecord';
@@ -44,6 +45,7 @@ export async function loadPilotMetrics(): Promise<PilotMetrics> {
     queuedSubmissions,
     companyGroups,
     deletionGroups,
+    pacmanRows,
   ] = await Promise.all([
     ProblemUnlock.countDocuments({}),
     Submission.countDocuments(gradedOnly),
@@ -68,6 +70,12 @@ export async function loadPilotMetrics(): Promise<PilotMetrics> {
     DeletionRecord.aggregate<{ _id: string; deletions: number }>([
       { $group: { _id: '$reason', deletions: { $sum: 1 } } },
     ]),
+    // Debate rounds, reduced to three fields before they leave the query. The
+    // transcript and the candidate are never read, so a metrics payload cannot
+    // become a second copy of a student's work.
+    PacmanSession.aggregate<{ status: string; endedReason: string | null; injectionAttempts: number }>([
+      { $project: { _id: 0, status: 1, endedReason: 1, injectionAttempts: { $size: { $ifNull: ['$injectionAttempts', []] } } } },
+    ]),
   ]);
 
   return buildPilotMetrics({
@@ -80,5 +88,6 @@ export async function loadPilotMetrics(): Promise<PilotMetrics> {
     queuedSubmissions,
     problemsPerCompany: companyGroups.map((group) => ({ companyId: group._id, problems: group.problems })),
     deletions: deletionGroups.map((group) => ({ reason: group._id, deletions: group.deletions })),
+    pacman: pacmanRows,
   });
 }

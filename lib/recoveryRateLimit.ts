@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
+import { pacmanLimits } from '@/lib/pacman/config';
 
 type LimitKind = 'request' | 'verify';
 
@@ -198,6 +199,26 @@ export async function allowAssistantAttempt(userId: string, request: Request): P
     consume(`assistant:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
   ]);
   return userAllowed && ipAllowed;
+}
+
+/**
+ * The debate round's share of the account's NIM budget.
+ *
+ * Service-wide on purpose: a per-student limit would let twenty students take
+ * twenty shares between them, which is exactly the case that starves ranking.
+ * Two gates, because they fail differently — a minute bucket smooths a burst
+ * and recovers on its own, and a daily counter is the outer stop that does not.
+ *
+ * The real token bucket for NIM lives in `ranking-service/nim_transport.py` and
+ * is per process, so this is a reservation against the documented 40 a minute
+ * rather than a limiter shared with it. `lib/pacman/config.ts` says why.
+ */
+export async function allowPacmanModelCall(): Promise<boolean> {
+  if (shouldBypassRateLimits('pacman')) return true;
+  const { nimPerMinute, dailyModelCalls } = pacmanLimits(process.env);
+  const minute = await consume('pacman:nim:minute', nimPerMinute, 60 * 1000, 60 * 1000);
+  if (!minute) return false;
+  return consume('pacman:nim:day', dailyModelCalls, 24 * 60 * 60 * 1000, 60 * 60 * 1000);
 }
 
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {

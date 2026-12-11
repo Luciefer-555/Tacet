@@ -37,6 +37,27 @@ function json(response: ServerResponse, status: number, body: unknown): void {
   response.end(JSON.stringify(body));
 }
 
+/**
+ * A local stand-in for NVIDIA NIM, so a debate round can be played in the
+ * browser without reaching an outside service. It answers every request with
+ * two sentences, which is the shape a ghost's reply has to be, and it refuses a
+ * request with no bearer credential so a probe can tell the difference between
+ * "the key was not sent" and "the model said nothing".
+ */
+export function startFakeNim(): Promise<LocalService> {
+  return listen(async (request, response) => {
+    if (!String(request.headers.authorization ?? '').startsWith('Bearer ')) {
+      request.resume();
+      json(response, 401, { error: 'Missing credential.' });
+      return;
+    }
+    await readJson(request);
+    json(response, 200, {
+      choices: [{ message: { content: 'That does not answer the question. Put a number on it.' } }],
+    });
+  });
+}
+
 export function startFakeRankingService(secret: string): Promise<LocalService> {
   // Background ranking jobs finish immediately; the app sees them on its next poll.
   const rankJobs = new Map<string, unknown[]>();
