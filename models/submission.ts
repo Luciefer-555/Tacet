@@ -29,6 +29,11 @@ const AttemptSchema = new Schema(
 
 const SubmissionSchema = new Schema(
   {
+    stageProgress: { type: [Schema.Types.Mixed], default: undefined, select: false },
+    stageRevision: { type: Number, default: 0, select: false },
+    stagesCompleted: { type: Number, default: 0 },
+    deepestStageIndex: { type: Number, default: 0 },
+    stageTiers: { type: [Number], default: undefined },
     problemId: {
       type: Schema.Types.ObjectId,
       ref: 'Problem',

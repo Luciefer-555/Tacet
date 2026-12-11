@@ -30,6 +30,7 @@ next-env.d.ts
 /e2e-artifacts/
 /screenshots/
 /playwright-report/
+/output/staged-problems/
 
 # local ranking runtime and cache
 ranking-service/venv/

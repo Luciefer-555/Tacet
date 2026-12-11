@@ -41,6 +41,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     CHALLENGE_RATE_LIMIT_USER_MAX: '5',
     CHALLENGE_RATE_LIMIT_IP_MAX: '1000',
     NEXT_TELEMETRY_DISABLED: '1',
+    NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(process.cwd(), 'e2e', 'support', 'font-responses.cjs'),
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
     JWT_SECRET: 'e2e-only-test-secret-that-is-at-least-32-characters',
@@ -109,7 +110,8 @@ async function killProcessTree(child: ChildProcess | undefined): Promise<void> {
 
 function runProductionBuild(env: NodeJS.ProcessEnv, onChild: (child: ChildProcess | undefined) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [nextCliPath, 'build'], {
+    // Webpack supports worktrees whose dependencies are directory junctions.
+    const child = spawn(process.execPath, [nextCliPath, 'build', '--webpack'], {
       cwd: process.cwd(), env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     });
     onChild(child);

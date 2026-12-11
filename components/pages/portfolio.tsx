@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlertCircle, CheckCircle2, Download, FolderGit2 } from "lucide-react"
-import { PORTFOLIO_HEADLINE_MAX } from "@/lib/portfolio"
+import { PORTFOLIO_HEADLINE_MAX } from "@/lib/portfolioLimits"
 import { SkillProfileRadar } from "@/components/skill-profile-radar"
 
 type Candidate = {
