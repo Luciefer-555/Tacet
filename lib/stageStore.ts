@@ -46,6 +46,7 @@ export async function loadStudentStageProblem(problem: { _id: unknown }, student
   const selected = stored.stages[requested];
   return {
     ...stored, ...selected, gradingMode: 'stdin_stdout', stageIndex: requested,
+    hints: selected.hints,
     starterCode: stageStarter(stored, progress, requested),
     stageSteps: stageSummary(stored, progress, requested),
     stagesCompleted: completedStages(stored, progress),

@@ -1,5 +1,14 @@
 # TACET status
 
+## Staged problems — 11 December 2026
+
+- Implemented on `feat/staged-problems`, based on `main`, in the isolated `staged-problems/tacet-staged` worktree. No merge, deployment, dependency additions, or sample seeding. Earlier entries below are historical snapshots.
+- Ordered private stages preserve legacy problems. Hidden-test thresholds gate stage access on the server; accepted code carries forward unless the next stage is independent. Judge0 grading, per-stage attempts and hints, seeded variants, ranking, reviewer tiers, and the student stepper are wired into practice and mentor/ranked workspaces. Explain runs once on the terminal deepest stage. See [authoring and behavior](docs/STAGED_PROBLEMS.md).
+- Phase commits: `08df8ce` (model/unlock), `12a7e4c` (grading/ranking), `7640d48` (workspace stepper). The sample/seeder phase is the commit containing this status update. Each phase has recorded failing tests before implementation and a green demo before committing.
+- Verification: **569 unit tests, 240 API checks, 80 browser tests, and 61 pytest tests passed**. TypeScript passed. ESLint: **0 errors, 267 existing warnings**. Full output lives in `output/staged-problems/`, including the initial browser fixture failures and the successful rerun. Company-isolation fixtures now explicitly approve their companies; production approval checks remain intact. A review-found parent-hint inheritance bug has a red/green regression.
+- Sample: **one three-stage Python standard-library problem**, tokenizer → adjacent-pair counts → next-token prediction. The verified seeder dry-run executed **24/24 cases**, including 15 hidden cases, and reported **created=0, updated=0** with no database connection. The numeric mini-transformer track remains deferred.
+- Real versus doubled: local Next.js HTTP handlers, MongoDB, Chromium, and sample Python executions are real. Judge0 and ranking HTTP services are local test doubles; Python AI calls are mocked. No live Judge0/NVIDIA inference or deployed service was tested. Browser verification uses a webpack production build and local font fixtures. No input is needed to use or review this branch; live sandbox/inference verification remains a separate integration check.
+
 ## Phase A continuation — 10 December 2026
 
 - **Step 1 / PR coverage:** PR #19 is open from `feat/seeded-variants` into `main`. At the start of this continuation, local HEAD, remote branch and PR head all matched `a748a80`. No missing commits required a push. The remote main tip was `6f16a82`; the working branch was 55 commits ahead. Local main was stale. Use `feat/seeded-variants`, not `feat/pilot-roadmap` (17 commits behind the working branch).

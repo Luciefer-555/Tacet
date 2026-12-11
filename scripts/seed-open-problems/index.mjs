@@ -41,6 +41,7 @@ function checkExampleFlag(parsed) {
 }
 
 function printDryRun(validated, normalizedUrl) {
+  if (validated.stages) console.log(`  ordered stages: ${validated.stages.length} (all references executed; no writes)`);
   console.log('DRY-RUN: would create/update open problem:');
   console.log(`  title: ${validated.title}`);
   console.log(`  statement: ${validated.statement}`);
@@ -166,6 +167,7 @@ async function upsertProblem(connection, validated, normalizedUrl, ownerId, isAp
   // every starter template in a language added later (Rust, most recently).
   const starterCodeLangs = Object.keys(validated.starterCode).filter((l) => CHALLENGE_LANGUAGES.includes(l));
   const problemDoc = {
+    ...(validated.stages ? { stages: validated.stages } : {}),
     title: validated.title,
     description: validated.statement,
     difficulty: validated.difficulty,

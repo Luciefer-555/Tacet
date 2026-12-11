@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CHALLENGE_LANGUAGES } from '../../lib/challengeLanguages.ts';
+import { stagesSchema } from '../../lib/problemStages.ts';
 
 const TestCaseSchema = z.object({
   input: z.string(),
@@ -8,6 +9,7 @@ const TestCaseSchema = z.object({
 });
 
 export const OpenProblemInputSchema = z.object({
+  stages: stagesSchema.optional(),
   title: z.string().min(1, 'title is required'),
   statement: z.string().min(1, 'statement is required'),
   difficulty: z.string().min(1, 'difficulty is required'),
@@ -41,6 +43,16 @@ export const OpenProblemInputSchema = z.object({
     'sourceFetchedAt must be an ISO date string',
   ),
 }).superRefine((value, ctx) => {
+  if (value.stages) {
+    if (value.problemFormat !== 'coding') ctx.addIssue({ code: 'custom', path: ['stages'], message: 'Only coding problems can have stages.' });
+    value.stages.forEach((stage, index) => {
+      if (!stage.referenceSolution || !CHALLENGE_LANGUAGES.includes(stage.referenceLanguage) ||
+        !Object.keys(stage.starterCode).includes(stage.referenceLanguage) ||
+        Object.keys(stage.starterCode).some(language => !Object.keys(value.starterCode ?? {}).includes(language))) {
+        ctx.addIssue({ code: 'custom', path: ['stages', index], message: 'Every stage needs a reference and starter code in a parent problem language.' });
+      }
+    });
+  }
   if (value.problemFormat === 'database') {
     for (const field of ['dbType', 'schemaDefinition', 'referenceQuery', 'expectedRowCount']) {
       if (value[field] === undefined) {
