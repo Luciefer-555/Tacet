@@ -24,6 +24,12 @@ The verified seeder executes every stage reference against that stage's cases, r
 
 ## Evidence
 
+- Direct bypass: `scripts/test-api.mjs`, “stages refuse direct bypass, preserve hidden cases, and unlock from graded attempts,” calls Run, Submit, and problem GET for stage 2 before passing stage 1. Each must return generic 404; Run and Submit bodies must be exactly `{success:false,error:'Problem not found.'}`.
+- Legacy behavior: `scripts/staged-problems.test.mjs`, “legacy problems are a single stage without changing their content,” checks `stageList(legacy)` equals the original object in a one-element array, stage 0 is accessible, and stage 1 is refused.
+- Pre-unlock content: the same API probe asserts 404 for locked stage GET and generic Run/Submit bodies; `scripts/staged-problems.test.mjs` checks the stepper summary contains only index, title, state, and tier. It does **not** prove absence from every API response. The probe checks hidden output and reference absence only in selected responses after unlock; a response-wide regression test is still needed.
+- Ranking: `scripts/staged-grading.test.mjs`, “ranking prioritizes completed stages and deepest tier; AI cannot compare different stages,” asserts completion, tier, and AI ordering; `ranking-service/tests/test_staged_ranking.py` checks stage-specific scoring context.
+- E2E count: 80 is the full `playwright test` suite (`playwright.config.ts` matches all `e2e/**/*.spec.ts`). Roughly 20 was an earlier mentor/student subset. The staged addition contributes two journeys; the final focused demo runs those plus the original pilot smoke (3 tests).
+
 Full output is saved under the ignored `output/staged-problems/` directory. Each phase has recorded red tests before implementation and a green mentor/student demo before its commit. Final logs use the `final-` prefix; `sample-dry-run.log` records the actual reference executions.
 
 Final counts: 569 unit tests, 240 API checks, 80 full-suite browser tests, and 61 pytest tests passed. TypeScript passed; ESLint reported zero errors and 267 existing warnings. After the final hint fix, a fresh production build and all three focused demo checks passed in `final-demo-reviewed.log`.
