@@ -14,6 +14,12 @@ test.afterAll(async () => { await connection?.close(); });
 
 for (const practice of [false, true]) {
   test(`${practice ? 'practice' : 'mentor'} stages unlock, carry code, isolate drafts, and survive reload`, async ({ page }) => {
+    const lockedMarker = 'E2E_LOCKED_STAGE_2_SENTINEL_Q7Z9';
+    const responses: string[] = [];
+    page.on('response', async response => {
+      if (!response.url().includes('/api/')) return;
+      try { responses.push(await response.text()); } catch { /* navigation can close a response */ }
+    });
     await resetChallengeLookupLimits(connection);
     const owner = await connection.collection('users').findOne({ profileId: e2eProfiles.mentor });
     const id = new mongoose.Types.ObjectId();
@@ -24,7 +30,7 @@ for (const practice of [false, true]) {
       postedBy: owner!._id, postedByRole: practice ? 'hiring_manager' : 'mentor',
       ...(practice ? {} : { shareCode: 'STAGE234', collegeId: 'E2E_TEST_COLLEGE' }),
       stages: ['Tokenize', 'Count pairs', 'Predict'].map((title, index) => ({
-        title, description: `Instructions for ${title}.`, starterCode: { python: index === 2 ? '# independent stage' : '# first starter' },
+        title, description: index === 1 ? lockedMarker : `Instructions for ${title}.`, starterCode: { python: index === 2 ? '# independent stage' : '# first starter' },
         independent: index === 2, unlockThreshold: 1,
         testCases: [{ input: '1 2', expectedOutput: '3', hidden: false }, { input: '2 1', expectedOutput: '3', hidden: true }],
       })),
@@ -43,6 +49,10 @@ for (const practice of [false, true]) {
     await expect(stepper).toBeVisible();
     const second = stepper.getByRole('button', { name: /Stage 2: Count pairs/ });
     await expect(second).toBeDisabled();
+    expect(await page.content()).not.toContain(lockedMarker);
+    expect(responses.join('\n')).not.toContain(lockedMarker);
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(lockedMarker);
+    expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(lockedMarker);
     const editor = page.locator('.cm-content[contenteditable="true"]').first();
     await editor.fill('print(3) # accepted first');
     const submit = page.getByRole('button', { name: practice ? /Submit/ : 'Submit', exact: !practice }).last();

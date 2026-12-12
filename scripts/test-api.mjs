@@ -94,7 +94,7 @@ async function startFakeJudge0() {
     judge0Load.inFlight -= 1;
     const source = String(body.source_code ?? '');
     const stdin = String(body.stdin ?? '');
-    const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? stdin)
+    const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
       : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
     // VERDICT_* markers make the fake answer like Judge0 does for those outcomes.
     const status = source.includes('VERDICT_TLE') ? { id: 5, description: 'Time Limit Exceeded' }
@@ -1217,6 +1217,69 @@ async function run() {
       assert.equal(stored.stagesCompleted, 3);
       assert.equal(stored.deepestStageIndex, 2);
       assert.deepEqual(stored.stageTiers, [4, 4, 4]);
+    });
+
+    await probe('staged responses never reveal locked content or current hidden cases', async () => {
+      const leakStudent = await registerAndLogin({ role: 'student', email: `stage-leak-${runId}@student.example.edu`, phone: randomPhone(91) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'STAGE235' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(leakStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'STAGE235' });
+      const marker = (stage, field) => `LEAK_STAGE_${stage}_${field}_Q7Z9`;
+      const stages = [1, 2, 3].map(stage => ({
+        title: `Stage ${stage}`, description: marker(stage, 'STATEMENT'),
+        starterCode: { python: `# ${marker(stage, 'STARTER')}` },
+        testCases: [
+          { input: marker(stage, 'VISIBLE_INPUT'), expectedOutput: marker(stage, 'VISIBLE_OUTPUT'), hidden: false },
+          { input: marker(stage, 'HIDDEN_INPUT'), expectedOutput: marker(stage, 'HIDDEN_OUTPUT'), hidden: true },
+        ],
+        hints: { enabled: true, tiers: [{ tier: 1, text: marker(stage, 'HINT') }] },
+        unlockThreshold: 1, referenceSolution: '# private',
+      }));
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { stages } });
+      const cookie = leakStudent.cookie;
+      const get = path => fetch(`${apiOrigin}${path}`, { headers: { cookie } });
+      const post = (path, body, method = 'POST') => fetch(`${apiOrigin}${path}`, { method, headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const deny = (body, forbidden, label) => {
+        const serialized = JSON.stringify(body);
+        for (const value of forbidden) assert.ok(!serialized.includes(value), `${label} leaked ${value}`);
+      };
+      const stageMarkers = stage => ['STATEMENT', 'STARTER', 'VISIBLE_INPUT', 'VISIBLE_OUTPUT', 'HIDDEN_INPUT', 'HIDDEN_OUTPUT', 'HINT'].map(field => marker(stage, field));
+      const inspect = async (unlocked, current) => {
+        const forbidden = [...(unlocked ? stageMarkers(3) : [...stageMarkers(2), ...stageMarkers(3)]), marker(current, 'HIDDEN_INPUT'), marker(current, 'HIDDEN_OUTPUT')];
+        const requests = [
+          ['problem', get(`/api/problems/${problemId}?stageIndex=${current - 1}`)],
+          ['challenge', get(`/api/challenges/STAGE235?stageIndex=${current - 1}`)],
+          ['locked problem', get(`/api/problems/${problemId}?stageIndex=${current}`)],
+          ['locked challenge', get(`/api/challenges/STAGE235?stageIndex=${current}`)],
+          ['draft', post('/api/test-sessions/draft', { problemId, stageIndex: current - 1, draftCode: '# draft', language: 'python' }, 'PATCH')],
+          ['run', post('/api/submissions/run', { problemId, stageIndex: current - 1, code: '# PASS_ALL', language: 'python' })],
+          ['locked run', post('/api/submissions/run', { problemId, stageIndex: current, code: '# PASS_ALL', language: 'python' })],
+          ['locked submit', post('/api/submissions/create', { problemId, stageIndex: current, code: '# PASS_ALL', language: 'python' })],
+          ['hint', get(`/api/hints/${problemId}?stageIndex=${current - 1}`)],
+          ['locked hint', get(`/api/hints/${problemId}?stageIndex=${current}`)],
+          ['problem list', get('/api/problems')],
+          ['mine', get('/api/submissions/mine')],
+          ['review list', get(`/api/submissions/for-problem/${problemId}`)],
+          ['ranking', get(`/api/submissions/rank/${problemId}`)],
+          ['export', get(`/api/problems/${problemId}/export`)],
+        ];
+        for (const [label, pending] of requests) {
+          const response = await pending;
+          const raw = await response.text();
+          deny(raw, forbidden, label);
+          if (label === 'problem' || label === 'challenge') {
+            assert.equal(response.status, 200, label);
+            assert.ok(raw.includes(marker(current, 'STATEMENT')), `${label} withheld current stage`);
+            assert.ok(raw.includes(marker(current, 'VISIBLE_INPUT')), `${label} withheld current visible input`);
+            assert.ok(raw.includes(marker(current, 'VISIBLE_OUTPUT')), `${label} withheld current visible output`);
+          }
+          if (label.startsWith('locked')) assert.equal(response.status, 404, label);
+        }
+      };
+      await inspect(false, 1);
+      const first = await post('/api/submissions/create', { problemId, stageIndex: 0, code: '# PASS_ALL', language: 'python' });
+      assert.equal(first.status, 201);
+      deny(await first.text(), [...stageMarkers(2), ...stageMarkers(3), marker(1, 'HIDDEN_INPUT'), marker(1, 'HIDDEN_OUTPUT')], 'stage 1 submit');
+      await inspect(true, 2);
     });
 
     await probe('staged practice isolates hint clocks, attempts and concurrent passes', async () => {
