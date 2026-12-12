@@ -18,10 +18,13 @@ import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProbl
 import { allowRunAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
+import { loadStudentStageProblem } from '@/lib/stageStore';
+import { StageUnavailableError } from '@/lib/stageGrading';
 
 export const runtime = 'nodejs';
 
 const runSchema = z.object({
+  stageIndex: z.number().int().min(0).max(9).default(0),
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
   language: z.enum(CHALLENGE_LANGUAGES).optional(),
@@ -86,6 +89,12 @@ export async function POST(req: Request) {
   }
 
   // Only between opensAt and closesAt.
+  let selected: StudentVariantProblem;
+  try { selected = await loadStudentStageProblem(problem, session, parseResult.data.stageIndex); }
+  catch (error) {
+    if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    throw error;
+  }
   const outsideWindow = scheduleRefusal(problem as any, 'run');
   if (outsideWindow) return NextResponse.json(outsideWindow.body, { status: outsideWindow.status });
 
@@ -113,10 +122,11 @@ export async function POST(req: Request) {
   // can never disagree about what the inputs are.
   let forStudent: StudentVariantProblem;
   try {
-    forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
+    forStudent = await loadStudentVariantProblem(selected as StudentVariantProblem, session.userId);
   } catch (error) {
     // Building a variant executes the reference solution, so it takes a shared
     // slot and answers the same 503 as Run itself when none is free.
+    if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     if (error instanceof ExecutionBusyError) return executionBusyResponse();
     throw error;
   }

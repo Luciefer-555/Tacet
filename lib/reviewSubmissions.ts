@@ -180,7 +180,7 @@ export async function exportRankedRows(
 ): Promise<RankedExportRow[]> {
   const rows = await rankedPage(
     { problemId: problem._id },
-    'studentId correctnessScore correctnessTier aiScore explainScore aiFlags status submittedAt shortlistedAt attempts.createdAt',
+    'studentId correctnessScore correctnessTier aiScore explainScore aiFlags status submittedAt shortlistedAt attempts.createdAt stagesCompleted deepestStageIndex stageTiers',
     0,
     MAX_EXPORT_ROWS,
     blindStudentFields(viewerRole) === '_id' ? '_id' : 'username email',
@@ -194,6 +194,9 @@ export async function exportRankedRows(
       .filter(Boolean)
       .map((value: Date | string) => new Date(value).getTime());
     return blindExportRow({
+      stagesCompleted: row.stagesCompleted ?? 0,
+      furthestStage: (row.deepestStageIndex ?? 0) + 1,
+      stageTiers: row.stageTiers,
       rank: row.rank,
       name: row.studentId?.username ?? '',
       contact: row.studentId?.email ?? '',

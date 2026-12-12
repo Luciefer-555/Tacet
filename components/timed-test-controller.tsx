@@ -10,6 +10,7 @@ export function TimedTestController({
   onAutoSubmit,
   currentCode,
   language,
+  stageIndex = 0,
   onStarted,
 }: {
   problemId: string
@@ -17,6 +18,7 @@ export function TimedTestController({
   onAutoSubmit: () => void
   currentCode: string
   language?: string
+  stageIndex?: number
   /** Called once the server has a running session (the challenge page then loads the problem). */
   onStarted?: () => void
 }) {
@@ -136,7 +138,7 @@ export function TimedTestController({
         await fetch("/api/test-sessions/draft", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ problemId, draftCode: currentCode, ...(language ? { language } : {}) }),
+          body: JSON.stringify({ problemId, draftCode: currentCode, stageIndex, ...(language ? { language } : {}) }),
         })
       } catch {
         // best-effort autosave
@@ -146,7 +148,7 @@ export function TimedTestController({
     return () => {
       if (autoSaveRef.current) clearInterval(autoSaveRef.current)
     }
-  }, [sessionState.started, sessionState.expired, problemId, currentCode, language])
+  }, [sessionState.started, sessionState.expired, problemId, currentCode, language, stageIndex])
 
   const formatTime = (ms: number) => {
     const totalSeconds = Math.max(0, Math.floor(ms / 1000))

@@ -37,8 +37,11 @@ import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProbl
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
+import { loadStudentStageProblem, type StageProblem } from '@/lib/stageStore';
+import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
 
 const codingSchema = z.object({
+  stageIndex: z.number().int().min(0).max(9).default(0),
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
   language: z.enum(CHALLENGE_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
@@ -76,6 +79,7 @@ export async function POST(req: Request) {
   let extractedContent: string | null = null;
   let codeFromPayload: string | null = null;
   let languageFromPayload: string | null = null;
+  let stageIndex = 0;
 
   try {
     await connectToDatabase();
@@ -175,6 +179,7 @@ export async function POST(req: Request) {
         }
         codeFromPayload = parseResult.data.code;
         languageFromPayload = parseResult.data.language ?? null;
+        stageIndex = parseResult.data.stageIndex;
       } else {
         // Text-only submission path
         const parseResult = textOnlySchema.safeParse(payload);
@@ -192,7 +197,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
     }
 
-    const problem = await Problem.findById(problemId).lean();
+    let problem = await Problem.findById(problemId).lean() as unknown as StageProblem | null;
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
@@ -220,6 +225,14 @@ export async function POST(req: Request) {
         )).allowed;
     if (!allowed) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+
+    if (isCodingProblem) {
+      try { problem = await loadStudentStageProblem(problem, session, stageIndex); }
+      catch (error) {
+        if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+        throw error;
+      }
     }
 
     // Only between opensAt and closesAt (Submit gets a short grace after closing).
@@ -288,7 +301,7 @@ export async function POST(req: Request) {
       const submittedCode = codeFromPayload;
       const submittedLanguage = languageFromPayload || (problem as any).language;
 
-      if (!enabledLanguagesFor(problem).includes(submittedLanguage)) {
+      if (!enabledLanguagesFor(problem!).includes(submittedLanguage)) {
         return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
       }
 
@@ -297,7 +310,8 @@ export async function POST(req: Request) {
       const existingSubmission = await Submission.findOne({ problemId: (problem as any)._id, studentId: session.userId })
         .select('attempts.attemptNo')
         .lean();
-      if (existingSubmission && attemptsUsed(existingSubmission as any) >= maxAttempts) {
+      const used = Number.isInteger(problem?.stageIndex) ? problem?.stageAttemptsUsed ?? 0 : attemptsUsed(existingSubmission as any);
+      if (used >= maxAttempts) {
         return NextResponse.json(
           { success: false, code: 'NO_ATTEMPTS_LEFT', error: new AttemptLimitError(maxAttempts).message, maxAttempts },
           { status: 409 }
@@ -327,6 +341,8 @@ export async function POST(req: Request) {
           language: submittedLanguage,
         });
       } catch (err: any) {
+        if (err instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+        if (err instanceof StageAttemptsError) return NextResponse.json({ success: false, code: 'NO_ATTEMPTS_LEFT', error: err.message, maxAttempts: err.cap }, { status: 409 });
         if (err instanceof AttemptLimitError) {
           return NextResponse.json(
             { success: false, code: 'NO_ATTEMPTS_LEFT', error: err.message, maxAttempts: err.maxAttempts },
@@ -348,7 +364,7 @@ export async function POST(req: Request) {
         attemptNo,
         improved,
       } = gradedResult;
-      if (timedSessionId) await closeTestSession(timedSessionId, submission._id);
+      if (timedSessionId && (!problem?.stages?.length || submission.stagesCompleted === problem.stages.length)) await closeTestSession(timedSessionId, submission._id);
 
       // This attempt's results, with hidden cases reduced to pass/fail.
       const safeTestResults = studentSafeTestResults(testResults);

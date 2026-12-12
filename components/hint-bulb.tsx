@@ -35,7 +35,7 @@ function waitLabel(seconds: number): string {
   return `${minutes} min`
 }
 
-export function HintBulb({ problemId }: { problemId: string }) {
+export function HintBulb({ problemId, stageIndex = 0 }: { problemId: string; stageIndex?: number }) {
   const [hints, setHints] = useState<HintView | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -43,7 +43,7 @@ export function HintBulb({ problemId }: { problemId: string }) {
   useEffect(() => {
     let cancelled = false
     const load = () => {
-      void fetch(`/api/hints/${problemId}`, { cache: "no-store" })
+      void fetch(`/api/hints/${problemId}?stageIndex=${stageIndex}`, { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => { if (!cancelled && json?.hints) setHints(json.hints as HintView) })
         .catch(() => {})
@@ -52,7 +52,7 @@ export function HintBulb({ problemId }: { problemId: string }) {
     // The tiers unlock on a clock, so the countdown has to move on its own.
     const timer = setInterval(load, 30_000)
     return () => { cancelled = true; clearInterval(timer) }
-  }, [problemId])
+  }, [problemId, stageIndex])
 
   async function take(tier: number) {
     setBusy(true)
@@ -61,7 +61,7 @@ export function HintBulb({ problemId }: { problemId: string }) {
       const res = await fetch(`/api/hints/${problemId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier }),
+        body: JSON.stringify({ tier, stageIndex }),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? "That hint could not be opened.")

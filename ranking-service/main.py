@@ -69,6 +69,9 @@ class Submission(BaseModel):
     code: Optional[str] = Field(default=None, max_length=MAX_SUBMISSION_CHARS)
     language: Optional[str] = None
     testResults: Optional[list] = []
+    stageIndex: Optional[int] = Field(default=None, ge=0, le=9)
+    stageTitle: Optional[str] = Field(default=None, max_length=160)
+    stageDescription: Optional[str] = Field(default=None, max_length=65536)
 
 
 class RankRequest(BaseModel):
@@ -82,7 +85,11 @@ def _score_batch(req: RankRequest) -> list:
 
     for i, submission in enumerate(req.submissions):
         siblings = [s for j, s in enumerate(all_submissions) if j != i]
-        score_result = score_submission(req.problem.dict(), submission.dict(), siblings)
+        problem = req.problem.dict()
+        if submission.stageIndex is not None:
+            problem = {**problem, 'title': submission.stageTitle or problem['title'],
+                       'description': submission.stageDescription or problem['description']}
+        score_result = score_submission(problem, submission.dict(), siblings)
         results.append({
             "submissionId": submission.id,
             "finalScore": score_result.get("finalScore"),

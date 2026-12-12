@@ -94,7 +94,7 @@ async function startFakeJudge0() {
     judge0Load.inFlight -= 1;
     const source = String(body.source_code ?? '');
     const stdin = String(body.stdin ?? '');
-    const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? stdin)
+    const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
       : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
     // VERDICT_* markers make the fake answer like Judge0 does for those outcomes.
     const status = source.includes('VERDICT_TLE') ? { id: 5, description: 'Time Limit Exceeded' }
@@ -414,7 +414,8 @@ async function run() {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeJudge0 = await startFakeJudge0();
     const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login']);
-    server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
+    env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
+    server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3100'], {
       cwd: root,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -1181,6 +1182,125 @@ async function run() {
     });
     const submitAs = (problemId, code) => jsonRequest('/api/submissions/create', { problemId, code, language: 'python' }, { cookie: attemptsStudent.cookie });
     const storedSubmission = (problemId) => seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(attemptsStudent.me.userId) });
+
+    await probe('stages refuse direct bypass, preserve hidden cases, and unlock from graded attempts', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'STAGES23' });
+      await unlockFor(problemId, 'STAGES23');
+      const cases = [{ input: 'visible input', expectedOutput: 'visible output', hidden: false }, { input: 'hidden input', expectedOutput: 'hidden output', hidden: true }];
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: {
+        stages: [0, 1, 2].map(index => ({ title: `Stage ${index + 1}`, description: `Statement ${index + 1}`, starterCode: { python: '# stage starter' }, testCases: cases, unlockThreshold: 1, referenceSolution: '# PRIVATE_REFERENCE' })),
+      } });
+      for (const route of ['/api/submissions/run', '/api/submissions/create']) {
+        const refused = await jsonRequest(route, { problemId, stageIndex: 1, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
+        assert.equal(refused.status, 404, `${route} accepted a locked stage`);
+        assert.deepEqual(await refused.json(), { success: false, error: 'Problem not found.' });
+      }
+      const locked = await fetch(`${apiOrigin}/api/problems/${problemId}?stageIndex=1`, { headers: { cookie: attemptsStudent.cookie } });
+      assert.equal(locked.status, 404);
+      const submitStage = stageIndex => jsonRequest('/api/submissions/create', { problemId, stageIndex, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
+      const first = await submitStage(0);
+      assert.equal(first.status, 201);
+      const firstBody = await first.json();
+      assert.equal(firstBody.submission.stagesCompleted, 1);
+      assert.ok(!JSON.stringify(firstBody).includes('hidden output'));
+      assert.equal(firstBody.submission.stageProgress, undefined);
+      const opened = await fetch(`${apiOrigin}/api/problems/${problemId}?stageIndex=1`, { headers: { cookie: attemptsStudent.cookie } });
+      assert.equal(opened.status, 200);
+      const detail = await opened.json();
+      assert.equal(detail.problem.description, 'Statement 2');
+      assert.equal(detail.problem.starterCode.python, '# PASS_ALL');
+      assert.ok(!JSON.stringify(detail).includes('PRIVATE_REFERENCE'));
+      assert.ok(!JSON.stringify(detail).includes('hidden output'));
+      assert.equal((await submitStage(1)).status, 201);
+      assert.equal((await submitStage(2)).status, 201);
+      const stored = await storedSubmission(problemId);
+      assert.equal(stored.stagesCompleted, 3);
+      assert.equal(stored.deepestStageIndex, 2);
+      assert.deepEqual(stored.stageTiers, [4, 4, 4]);
+    });
+
+    await probe('staged responses never reveal locked content or current hidden cases', async () => {
+      const leakStudent = await registerAndLogin({ role: 'student', email: `stage-leak-${runId}@student.example.edu`, phone: randomPhone(91) });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'STAGE235' });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(leakStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'STAGE235' });
+      const marker = (stage, field) => `LEAK_STAGE_${stage}_${field}_Q7Z9`;
+      const stages = [1, 2, 3].map(stage => ({
+        title: `Stage ${stage}`, description: marker(stage, 'STATEMENT'),
+        starterCode: { python: `# ${marker(stage, 'STARTER')}` },
+        testCases: [
+          { input: marker(stage, 'VISIBLE_INPUT'), expectedOutput: marker(stage, 'VISIBLE_OUTPUT'), hidden: false },
+          { input: marker(stage, 'HIDDEN_INPUT'), expectedOutput: marker(stage, 'HIDDEN_OUTPUT'), hidden: true },
+        ],
+        hints: { enabled: true, tiers: [{ tier: 1, text: marker(stage, 'HINT') }] },
+        unlockThreshold: 1, referenceSolution: '# private',
+      }));
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { stages } });
+      const cookie = leakStudent.cookie;
+      const get = path => fetch(`${apiOrigin}${path}`, { headers: { cookie } });
+      const post = (path, body, method = 'POST') => fetch(`${apiOrigin}${path}`, { method, headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const deny = (body, forbidden, label) => {
+        const serialized = JSON.stringify(body);
+        for (const value of forbidden) assert.ok(!serialized.includes(value), `${label} leaked ${value}`);
+      };
+      const stageMarkers = stage => ['STATEMENT', 'STARTER', 'VISIBLE_INPUT', 'VISIBLE_OUTPUT', 'HIDDEN_INPUT', 'HIDDEN_OUTPUT', 'HINT'].map(field => marker(stage, field));
+      const inspect = async (unlocked, current) => {
+        const forbidden = [...(unlocked ? stageMarkers(3) : [...stageMarkers(2), ...stageMarkers(3)]), marker(current, 'HIDDEN_INPUT'), marker(current, 'HIDDEN_OUTPUT')];
+        const requests = [
+          ['problem', get(`/api/problems/${problemId}?stageIndex=${current - 1}`)],
+          ['challenge', get(`/api/challenges/STAGE235?stageIndex=${current - 1}`)],
+          ['locked problem', get(`/api/problems/${problemId}?stageIndex=${current}`)],
+          ['locked challenge', get(`/api/challenges/STAGE235?stageIndex=${current}`)],
+          ['draft', post('/api/test-sessions/draft', { problemId, stageIndex: current - 1, draftCode: '# draft', language: 'python' }, 'PATCH')],
+          ['run', post('/api/submissions/run', { problemId, stageIndex: current - 1, code: '# PASS_ALL', language: 'python' })],
+          ['locked run', post('/api/submissions/run', { problemId, stageIndex: current, code: '# PASS_ALL', language: 'python' })],
+          ['locked submit', post('/api/submissions/create', { problemId, stageIndex: current, code: '# PASS_ALL', language: 'python' })],
+          ['hint', get(`/api/hints/${problemId}?stageIndex=${current - 1}`)],
+          ['locked hint', get(`/api/hints/${problemId}?stageIndex=${current}`)],
+          ['problem list', get('/api/problems')],
+          ['mine', get('/api/submissions/mine')],
+          ['review list', get(`/api/submissions/for-problem/${problemId}`)],
+          ['ranking', get(`/api/submissions/rank/${problemId}`)],
+          ['export', get(`/api/problems/${problemId}/export`)],
+        ];
+        for (const [label, pending] of requests) {
+          const response = await pending;
+          const raw = await response.text();
+          deny(raw, forbidden, label);
+          if (label === 'problem' || label === 'challenge') {
+            assert.equal(response.status, 200, label);
+            assert.ok(raw.includes(marker(current, 'STATEMENT')), `${label} withheld current stage`);
+            assert.ok(raw.includes(marker(current, 'VISIBLE_INPUT')), `${label} withheld current visible input`);
+            assert.ok(raw.includes(marker(current, 'VISIBLE_OUTPUT')), `${label} withheld current visible output`);
+          }
+          if (label.startsWith('locked')) assert.equal(response.status, 404, label);
+        }
+      };
+      await inspect(false, 1);
+      const first = await post('/api/submissions/create', { problemId, stageIndex: 0, code: '# PASS_ALL', language: 'python' });
+      assert.equal(first.status, 201);
+      deny(await first.text(), [...stageMarkers(2), ...stageMarkers(3), marker(1, 'HIDDEN_INPUT'), marker(1, 'HIDDEN_OUTPUT')], 'stage 1 submit');
+      await inspect(true, 2);
+    });
+
+    await probe('staged practice isolates hint clocks, attempts and concurrent passes', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'hiring_manager', companyId: 'COMP_TEST', maxAttempts: 1 });
+      const cases = [{ input: 'visible input', expectedOutput: 'visible output', hidden: false }, { input: 'hidden input', expectedOutput: 'hidden output', hidden: true }];
+      const stages = [0, 1].map(index => ({ title: `Practice stage ${index}`, description: 'A staged practice fixture.', testCases: cases, starterCode: { python: '# independent' }, independent: index === 1, hints: { enabled: true, tiers: [{ tier: 1, text: 'Use a loop.' }] } }));
+      await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { visibility: 'open', stages } });
+      const cookie = verifiedStudentCookie;
+      const hint = await fetch(`${apiOrigin}/api/hints/${problemId}?stageIndex=0`, { headers: { cookie } });
+      assert.equal(hint.status, 200);
+      const refused = await fetch(`${apiOrigin}/api/hints/${problemId}?stageIndex=1`, { headers: { cookie } });
+      assert.equal(refused.status, 404);
+      const send = () => jsonRequest('/api/submissions/create', { problemId, stageIndex: 0, code: '# PASS_ALL', language: 'python' }, { cookie });
+      const results = await Promise.all([send(), send()]);
+      assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+      const next = await fetch(`${apiOrigin}/api/problems/${problemId}?stageIndex=1`, { headers: { cookie } });
+      assert.equal((await next.json()).problem.starterCode.python, '# independent');
+      const hintNext = await fetch(`${apiOrigin}/api/hints/${problemId}?stageIndex=1`, { headers: { cookie } });
+      assert.equal(hintNext.status, 200);
+      assert.equal(await seedConnection.db.collection('stagehintrounds').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 2);
+    });
 
     await probe('resubmits keep one document, mirror the best attempt, and stop at the cap', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ATTEMPT3' });

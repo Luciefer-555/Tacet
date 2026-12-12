@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import Submission from '@/models/submission';
+import Problem from '@/models/problem';
 import RankJob from '@/models/rankJob';
 import { rankingServiceHeaders } from '@/lib/rankingService';
 import { buildRankWrites, filterRankingResults, rankingEligibility, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
@@ -93,8 +94,9 @@ export async function startRankJob(problem: any, requestedBy: string) {
   }
 
   const isCoding = problem.problemFormat === 'coding';
+  const stageDefinitions = await Problem.findById(problem._id).select('stages').lean();
   const candidates = await Submission.find({ problemId: problem._id, ...rankingEligibility(isCoding) })
-    .select('_id content code language testResults submittedAt rankingStatus rankingRetryAt rankingAttempts')
+    .select('_id content code language testResults submittedAt rankingStatus rankingRetryAt rankingAttempts deepestStageIndex stageTiers')
     .lean();
   // Queued-and-due or never ranked. One already being ranked belongs to a live
   // job, and ranked or given-up ones are finished.
@@ -135,6 +137,11 @@ export async function startRankJob(problem: any, requestedBy: string) {
           language: problem.language ?? null,
         },
         submissions: eligible.map((submission: any) => ({
+          ...(submission.stageTiers?.length ? {
+            stageIndex: submission.deepestStageIndex,
+            stageTitle: stageDefinitions?.stages?.[submission.deepestStageIndex]?.title,
+            stageDescription: stageDefinitions?.stages?.[submission.deepestStageIndex]?.description,
+          } : {}),
           id: submission._id.toString(),
           content: (isCoding ? (submission.code ?? '') : (submission.content ?? '')).slice(0, MAX_RANKED_CODE_CHARS),
           code: submission.code == null ? null : String(submission.code).slice(0, MAX_RANKED_CODE_CHARS),

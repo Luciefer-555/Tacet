@@ -8,6 +8,15 @@
 import { canAccessProblem } from './challengeAccessDecision';
 import { isOpenProblemAccessible } from './openProblemAccess';
 import { Types } from 'mongoose';
+import { completedStages, stageList, type StagedProblem, type StageProgress } from './problemStages';
+
+/** Parent access must already have been checked against the current stored problem. */
+export function canAccessProblemStage(parentAllowed: boolean, problem: StagedProblem, progress: StageProgress[], stageIndex: number): AccessResult {
+  if (!parentAllowed || !Number.isInteger(stageIndex) || stageIndex < 0 || stageIndex >= stageList(problem).length || stageIndex > completedStages(problem, progress)) {
+    return { allowed: false, status: 404, body: { success: false, error: 'Problem not found.' } };
+  }
+  return { allowed: true };
+}
 
 /** Minimal user shape for access decisions */
 export interface AccessUser {

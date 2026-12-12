@@ -1,6 +1,9 @@
 /** Ranked-list CSV for reviewers. Pure: no database access. */
 
 export type RankedExportRow = {
+  stagesCompleted?: number;
+  furthestStage?: number;
+  stageTiers?: number[];
   rank: number | null;
   name: string;
   contact: string;
@@ -27,11 +30,13 @@ export function csvCell(value: unknown): string {
 }
 
 export function rankedListCsv(rows: RankedExportRow[]): string {
-  const lines = [RANKED_EXPORT_HEADER.map(csvCell).join(',')];
+  const staged = rows.some(row => row.stageTiers?.length);
+  const lines = [[...RANKED_EXPORT_HEADER, ...(staged ? ['Stages completed', 'Furthest stage', 'Stage tiers'] : [])].map(csvCell).join(',')];
   for (const row of rows) {
     lines.push([
       row.rank, row.name, row.contact, row.passPercent, row.attemptsUsed, row.aiScore, row.explainScore,
       row.flags.join('; '), row.lastSubmittedAt ? row.lastSubmittedAt.toISOString() : '',
+      ...(staged ? [row.stagesCompleted ?? 0, row.furthestStage ?? 1, (row.stageTiers ?? []).join('; ')] : []),
     ].map(csvCell).join(','));
   }
   return lines.join('\r\n') + '\r\n';
