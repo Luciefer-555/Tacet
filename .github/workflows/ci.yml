@@ -46,7 +46,7 @@ jobs:
       # mongodb-memory-server's default, so a change in that default cannot
       # turn this cache into a silent miss that re-downloads mongod every run.
       - name: Cache MongoDB test binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.cache/mongodb-binaries
           key: mongodb-binaries-7.0.14-${{ runner.os }}
@@ -143,7 +143,7 @@ jobs:
         run: npm ci
 
       - name: Cache MongoDB test binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.cache/mongodb-binaries
           key: mongodb-binaries-7.0.14-${{ runner.os }}
@@ -152,7 +152,7 @@ jobs:
       # matching browser instead of running against a stale cached one.
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
