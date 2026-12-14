@@ -25,6 +25,8 @@ const e2eDistDir = process.env.NEXT_DIST_DIR === '.next-e2e';
 
 const nextConfig = {
   reactStrictMode: true,
+  // Keep the SQL.js CommonJS loader and its WASM asset together at runtime.
+  serverExternalPackages: ['sql.js'],
   distDir: process.env.NEXT_DIST_DIR || '.next',
   typescript: {
     // Next appends its generated type paths to whichever tsconfig it is given.
@@ -33,6 +35,7 @@ const nextConfig = {
     // with TS2307 on routes that no longer exist. The e2e build gets its own file
     // to patch instead.
     ...(e2eDistDir ? { tsconfigPath: 'tsconfig.e2e.json' } : {}),
+    ...(process.env.NEXT_DIST_DIR === '.next-api' ? { tsconfigPath: 'tsconfig.api.json' } : {}),
   },
   images: {
     domains: ['images.unsplash.com', 'source.unsplash.com'],

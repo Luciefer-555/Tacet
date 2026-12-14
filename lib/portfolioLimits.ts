@@ -1,0 +1,1 @@
+export const PORTFOLIO_HEADLINE_MAX = 160;

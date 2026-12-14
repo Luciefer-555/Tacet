@@ -1,5 +1,9 @@
 # DECISIONS — TACET
 
+## API CI exercises the production server
+
+The API harness builds once with webpack in production mode, starts that build on loopback, and runs the existing HTTP probes against fresh test databases. CI selects production mode so the suite exercises production headers, configuration validation, and bundled server code. Local runs default to dev. The production harness gives its local providers temporary HTTPS certificates and preserves certificate verification and the app's HTTPS requirement for NIM.
+
 **Purpose:** Why things are the way they are, so nobody (including you in three months) relitigates them by accident.
 **Last updated:** 2026-09-21
 **Read this when:** you are about to change something that "looks wrong" or you are making a real trade-off.

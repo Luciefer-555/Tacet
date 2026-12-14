@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createServer as createTcpServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -16,8 +18,16 @@ process.env.NODE_ENV = 'test';
 assertTestMode();
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const apiOrigin = 'http://127.0.0.1:3100';
-const testSecret = 'api-test-only-secret';
+const apiHost = '127.0.0.1';
+const apiPort = Number(process.env.TEST_API_PORT ?? 3100);
+if (!Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535) {
+  throw new Error('TEST_API_PORT must be an integer between 1 and 65535.');
+}
+const apiOrigin = `http://${apiHost}:${apiPort}`;
+const apiMode = process.env.TEST_API_MODE ?? 'dev';
+if (!['dev', 'prod'].includes(apiMode)) throw new Error('TEST_API_MODE must be dev or prod.');
+const nextCli = path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
+const testSecret = randomUUID();
 const objectId = '000000000000000000000001';
 const publicRoutes = new Set([
   'GET /api/healthcheck',
@@ -40,22 +50,42 @@ let startupOutput = '';
 let defaultLoginIpSequence = 0;
 
 let fakeJudge0;
+let fixtureTlsDir;
+let fixtureCaPath;
 const judge0Requests = [];
 const rankingRequests = [];
 const nimRequests = [];
 const fakeRankJobs = new Map();
 const judge0Load = { inFlight: 0, peak: 0 };
 const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
+const sqlExecutionFixture = {
+  query: 'SELECT score FROM results',
+  schema: 'CREATE TABLE results (score INTEGER); INSERT INTO results VALUES (7);',
+  rows: [{ score: 7 }],
+};
 
 // Local, offline stand-in for Judge0 (POST /submissions) and the ranking service
 // (POST /rank). Source containing PASS_ALL prints the expected output for every
 // fixture input; PASS_VISIBLE passes only the visible case.
 async function startFakeJudge0() {
-  const { createServer } = await import('node:http');
-  const instance = createServer(async (request, response) => {
+  const handleRequest = async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    if (request.method === 'POST' && request.url === '/emails') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ id: 'local-test-email' }));
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/grade-sql') {
+      const passed = request.headers['x-ranking-service-secret'] === 'test-only-ranking-secret'
+        && body.studentQuery === sqlExecutionFixture.query
+        && body.schemaDefinition === sqlExecutionFixture.schema
+        && JSON.stringify(body.expectedResult) === JSON.stringify(sqlExecutionFixture.rows);
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ passed, actualResult: passed ? sqlExecutionFixture.rows : [] }));
+      return;
+    }
     if (request.url.startsWith('/rank-jobs')) {
       const send = (status, payload) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(payload)); };
       if (request.headers['x-ranking-service-secret'] !== 'test-only-ranking-secret') return send(401, { error: 'Invalid ranking service secret.' });
@@ -104,13 +134,35 @@ async function startFakeJudge0() {
     const compileFailed = status.id === 6;
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ stdout: compileFailed ? null : `${stdout}\n`, stderr: null, compile_output: compileFailed ? 'main: syntax error' : null, message: null, time: '0.01', memory: 1024, status }));
-  });
+  };
+  let instance;
+  if (apiMode === 'prod') {
+    fixtureTlsDir = await mkdtemp(path.join(tmpdir(), 'tacet-api-tls-'));
+    fixtureCaPath = path.join(fixtureTlsDir, 'loopback.crt');
+    const keyPath = path.join(fixtureTlsDir, 'loopback.key');
+    let openssl = 'openssl';
+    if (process.platform === 'win32') {
+      const gitExecPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+      openssl = path.resolve(gitExecPath, '..', '..', '..', 'usr', 'bin', 'openssl.exe');
+    }
+    execFileSync(openssl, [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+      '-keyout', keyPath, '-out', fixtureCaPath,
+    ], { stdio: 'ignore', timeout: 15_000, windowsHide: true });
+    const { createServer } = await import('node:https');
+    instance = createServer({ key: await readFile(keyPath), cert: await readFile(fixtureCaPath) }, handleRequest);
+  } else {
+    const { createServer } = await import('node:http');
+    instance = createServer(handleRequest);
+  }
   await new Promise((resolve) => instance.listen(0, '127.0.0.1', resolve));
   return instance;
 }
 
 function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = []) {
   const env = {};
+  const fixtureOrigin = `${apiMode === 'prod' ? 'https' : 'http'}://127.0.0.1:${fakeJudge0.address().port}`;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
     'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'HOMEDRIVE', 'HOMEPATH', 'PROCESSOR_ARCHITECTURE',
@@ -136,13 +188,31 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     NEO4J_PASSWORD: 'test-only',
     NVIDIA_API_KEY: 'test-only-dummy-key',
     RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
-    RANKING_SERVICE_URL: `http://127.0.0.1:${fakeJudge0.address().port}`,
-    NVIDIA_NIM_URL: `http://127.0.0.1:${fakeJudge0.address().port}/nim/v1/chat/completions`,
-    JUDGE0_URL: `http://127.0.0.1:${fakeJudge0.address().port}/submissions?wait=true`,
+    RANKING_SERVICE_URL: fixtureOrigin,
+    NVIDIA_NIM_URL: `${fixtureOrigin}/nim/v1/chat/completions`,
+    JUDGE0_URL: `${fixtureOrigin}/submissions?wait=true`,
     JUDGE0_AUTH_TOKEN: 'test-only-judge0-token',
     PILOT_MODE: 'true',
     APP_BASE_URL: apiOrigin,
   });
+  if (apiMode === 'prod') {
+    Object.assign(env, {
+      NODE_ENV: 'production',
+      NEXT_DIST_DIR: '.next-api',
+      APP_BASE_URL: `https://${apiHost}:${apiPort}`,
+      RESEND_API_KEY: 'local-api-test-email-key',
+      EMAIL_FROM: 'TACET test <tacet@example.test>',
+      RESEND_BASE_URL: fixtureOrigin,
+      NODE_EXTRA_CA_CERTS: fixtureCaPath,
+      // Production always enforces limiters. Keep the narrow challenge, Run
+      // and login budgets exercised by this suite, and allow the shared fixture
+      // accounts and loopback IP to complete the unrelated probes.
+      REGISTER_RATE_LIMIT_IP_MAX: '1000',
+      RESEND_VERIFICATION_RATE_LIMIT_IP_MAX: '1000',
+      SUBMISSION_RATE_LIMIT_USER_MAX: '1000',
+      SUBMISSION_RATE_LIMIT_IP_MAX: '1000',
+    });
+  }
   return env;
 }
 
@@ -168,7 +238,7 @@ async function waitForApp() {
         .replaceAll(testSecret, '[test-secret]')
         .replaceAll('test-only-dummy-key', '[test-key]')
         .replaceAll('test-only-ranking-secret', '[test-secret]');
-      throw new Error(`Next dev server exited with code ${server.exitCode}. ${safeOutput.slice(-2500)}`);
+      throw new Error(`Next ${apiMode} server exited with code ${server.exitCode}. ${safeOutput.slice(-2500)}`);
     }
     try {
       const response = await fetch(apiOrigin, { signal: AbortSignal.timeout(2_000) });
@@ -179,7 +249,19 @@ async function waitForApp() {
     } catch { /* the server is not up yet; retry after the delay below */ }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error(`Next dev server did not become ready within 90 seconds. ${startupOutput.slice(-2500)}`);
+  throw new Error(`Next ${apiMode} server did not become ready within 90 seconds.`);
+}
+
+function assertApiPortFree() {
+  return new Promise((resolve, reject) => {
+    const probe = createTcpServer();
+    probe.once('error', error => {
+      reject(error.code === 'EADDRINUSE'
+        ? new Error(`API test port ${apiPort} is already in use. Choose another with TEST_API_PORT.`)
+        : error);
+    });
+    probe.listen(apiPort, apiHost, () => probe.close(resolve));
+  });
 }
 
 async function stopServer() {
@@ -404,6 +486,7 @@ async function submitMongoQuery(studentCookie, hm, query) {
 
 async function run() {
   try {
+    await assertApiPortFree();
     mongo = await MongoMemoryServer.create({ binary: { version: '7.0.14' }, instance: { dbName: 'tacet_test_app' } });
     const baseUri = mongo.getUri();
     const TEST_MONGODB_URI = asDatabaseUri(baseUri, 'tacet_test_app');
@@ -414,7 +497,18 @@ async function run() {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeJudge0 = await startFakeJudge0();
     const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login']);
-    server = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--hostname', '127.0.0.1', '--port', '3100'], {
+    env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'scripts', 'api-font-responses.cjs');
+    const startedAt = performance.now();
+    if (apiMode === 'prod') {
+      const buildStart = performance.now();
+      execFileSync(process.execPath, [nextCli, 'build', '--webpack'], {
+        cwd: root, env, stdio: 'inherit', timeout: 15 * 60_000, windowsHide: true,
+      });
+      console.log(`API production build: ${((performance.now() - buildStart) / 1000).toFixed(1)}s`);
+      await assertApiPortFree();
+    }
+    const command = apiMode === 'prod' ? ['start'] : ['dev', '--webpack'];
+    server = spawn(process.execPath, [nextCli, ...command, '--hostname', apiHost, '--port', String(apiPort)], {
       cwd: root,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -427,7 +521,8 @@ async function run() {
       });
     }
     await waitForApp();
-    console.log('Test app ready at 127.0.0.1:3100; MongoDB databases are isolated in-memory test databases.');
+    console.log(`API ${apiMode} startup including any build: ${((performance.now() - startedAt) / 1000).toFixed(1)}s`);
+    console.log(`Test app ready at ${apiOrigin}; MongoDB databases are isolated in-memory test databases.`);
 
     await probe('security headers reach a real response, and nothing is opened up cross-origin', async () => {
       for (const route of ['/api/healthcheck', '/']) {
@@ -442,8 +537,9 @@ async function run() {
         for (const cors of ['access-control-allow-origin', 'access-control-allow-credentials']) {
           assert.equal(header(cors), null, route + ' must not send ' + cors);
         }
-        // The suite runs the dev server, so HSTS must not appear over plain HTTP.
-        assert.equal(header('strict-transport-security'), null, route + ' sent HSTS outside production');
+        assert.equal(header('strict-transport-security'),
+          apiMode === 'prod' ? 'max-age=63072000; includeSubDomains' : null,
+          route + ' returned the wrong HSTS policy for ' + apiMode);
         // The policy is behind TACET_CSP, which the harness does not set.
         assert.equal(header('content-security-policy'), null, route + ' sent a CSP without the flag');
       }
@@ -2134,6 +2230,29 @@ async function run() {
       assert.equal((await fetch(apiOrigin + '/api/problems/' + hmDb + '/share', { headers: { Cookie: hmOne.cookie } })).status, 404);
     });
 
+    await probe('SQL reference execution publishes the expected rows and submit forwards them to grading', async () => {
+      const solver = await freshStudent('sql-execution', 93);
+      const { query, schema, rows } = sqlExecutionFixture;
+      const published = await jsonRequest('/api/db-problems/create', {
+        title: 'SQL execution fixture',
+        description: 'Select the score from the results table.',
+        difficulty: 'Easy',
+        dbType: 'sql',
+        schemaDefinition: schema,
+        referenceQuery: query,
+      }, { cookie: mentorCookie });
+      assert.equal(published.status, 201, 'SQL reference execution must allow publishing');
+      const { problem } = await published.json();
+      assert.deepEqual(problem.expectedResult, rows);
+      const problemId = problem._id;
+      const share = await fetch(`${apiOrigin}/api/problems/${problemId}/share`, { headers: { Cookie: mentorCookie } });
+      assert.equal(share.status, 200);
+      await unlockStudent(solver, problemId, (await share.json()).shareCode);
+      const submission = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
+      assert.equal(submission.status, 201);
+      assert.equal((await submission.json()).submission.passed, true);
+    });
+
     await probe('a Mongo preview spends the Run budget, and a database submit spends the Submit budget', async () => {
       // The sandbox bounds how much runs at once; it does not bound how often one
       // account can ask. Before this, a student holding down Preview could keep
@@ -3745,11 +3864,11 @@ async function doCleanup() {
   await stopServer();
   await new Promise((resolve) => fakeJudge0 ? fakeJudge0.close(() => resolve()) : resolve());
   fakeJudge0?.closeAllConnections?.();
+  if (fixtureTlsDir) await rm(fixtureTlsDir, { recursive: true, force: true }).catch(() => {});
   await seedConnection?.close().catch(() => {});
   const dbPath = mongo?.instanceInfo?.dbPath;
   await mongo?.stop().catch(() => {});
   if (dbPath) {
-    const { rm } = await import('node:fs/promises');
     await rm(dbPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
 }

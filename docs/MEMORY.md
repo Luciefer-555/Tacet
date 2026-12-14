@@ -12,6 +12,8 @@
 TACET (formerly SyncIn → SEBBY → Rhiley/TACET) is a Next.js + MongoDB + Neo4j platform. Companies and mentors post problems; students submit; AI (Seashell) ranks; hiring teams see the top. The college pays. Repo folder on the founder's machine: `Sync-in`. Founder: Sharu (solo, student, Bengaluru). Pilot path: HOD → IBM. Focus: tech jobs only.
 
 ## Current state (2026-12-01)
+
+- API CI runs `TEST_API_MODE=prod` against a webpack production build with temporary HTTPS doubles. Local `npm run test:api` defaults to dev. Use `TEST_API_PORT` if the default port is occupied.
 - Rebrand to TACET **done and verified**. Fonts migrated, **browser verification still open** (T-03).
 - Working: 3 roles (student, hiring_manager, mentor), 5 problem types (open-ended, coding stdin/stdout, coding function-signature [Java], SQL, Mongo), share-code challenges, timed tests, stats, logout. Notes and Classes are shelved from the mentor pilot branch.
 - Missing: HOD dashboard, shortlist flow, student proof pages, demo seed data, real email, more languages. See TASKS.md.
