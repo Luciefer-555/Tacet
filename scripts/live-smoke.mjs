@@ -200,15 +200,21 @@ async function main() {
     record('ranking service', { ok: false, ms: null, note: 'RANKING_SERVICE_URL is not set; skipped' });
   } else {
     try {
+      // Every route on the service, /health included, is behind
+      // require_ranking_service_secret, which reads one header. A Bearer token
+      // is not what it checks, so without this the check reports a 401 that
+      // says nothing about whether the service is up.
       const { value, ms } = await timed(() => fetch(`${rankingUrl.replace(/\/$/, '')}/health`, {
-        headers: process.env.RANKING_SERVICE_TOKEN
-          ? { Authorization: `Bearer ${process.env.RANKING_SERVICE_TOKEN}` }
+        headers: process.env.RANKING_SERVICE_SECRET
+          ? { 'X-Ranking-Service-Secret': process.env.RANKING_SERVICE_SECRET }
           : {},
       }));
       record('ranking service', {
         ok: value.ok,
         ms,
-        note: `GET /health returned ${value.status}`,
+        note: value.status === 401
+          ? 'GET /health returned 401: RANKING_SERVICE_SECRET is not set or does not match'
+          : `GET /health returned ${value.status}`,
       });
     } catch (error) {
       record('ranking service', { ok: false, ms: null, note: `unreachable: ${error?.name ?? 'error'}` });
