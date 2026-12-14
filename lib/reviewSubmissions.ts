@@ -11,6 +11,8 @@ import { REVIEW_ROW_FIELDS } from '@/lib/reviewPaging';
 import { blindExportRow, blindReviewRow, blindStudentFields, isShortlisted } from '@/lib/blindReview';
 import { companyJudgeView } from '@/lib/pacman/judgeViews';
 import { storedJudge } from '@/lib/pacmanJudgeStore';
+import { companyTranscriptView } from '@/lib/pacman/transcript';
+import { transcriptForStudent } from '@/lib/pacmanTranscriptStore';
 
 /**
  * One page of submissions in ranked order: correctness tier, then the panel's
@@ -146,12 +148,21 @@ export async function getProblemSubmission(problem: { _id: unknown }, submission
   // one anyway casts "undefined" to an ObjectId and throws. No id means no
   // band, which is the right answer for a candidate nobody has shortlisted.
   const studentId = studentIdOf(row as Record<string, unknown>);
-  const judged = studentId ? await storedJudge(studentId) : null;
+  // One pair of lookups for one submission. The transcript is the scrubbed
+  // company view: a candidate who opened with their own name and college put
+  // that into the text themselves, and no blind rule on the row around it
+  // would take it out.
+  const [judged, transcript] = studentId
+    ? await Promise.all([storedJudge(studentId), transcriptForStudent(studentId)])
+    : [null, null];
   const pacmanJudge = judged
     ? companyJudgeView(judged, { viewerRole, rank: null })
     : null;
+  const pacmanTranscript = transcript
+    ? companyTranscriptView(transcript, { viewerRole, rank: null })
+    : null;
 
-  return { ...blinded, pacmanJudge };
+  return { ...blinded, pacmanJudge, pacmanTranscript };
 }
 
 /**

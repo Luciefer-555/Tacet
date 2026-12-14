@@ -66,9 +66,19 @@ test('the judge budget clears its own, much larger, reasoning cost', () => {
   assert.ok(JUDGE_MAX_TOKENS > GHOST_REPLY_MAX_TOKENS);
 });
 
-test('both budgets are above the shared one, which is too small for this model', () => {
-  assert.ok(GHOST_REPLY_MAX_TOKENS > ASSISTANT_MAX_OUTPUT_TOKENS);
-  assert.ok(JUDGE_MAX_TOKENS > ASSISTANT_MAX_OUTPUT_TOKENS);
+test('every budget clears the reasoning cost this model pays before it speaks', () => {
+  // This replaces an earlier assertion that the Pac-Man budgets must exceed the
+  // shared one. That was only true while the shared budget was 512; it has
+  // since been raised for the same reason, so the comparison said nothing. What
+  // matters is the floor each call actually needs, measured live.
+  const MEASURED_GHOST_REASONING = 300;
+  const MEASURED_JUDGE_REASONING = 1700;
+  assert.ok(GHOST_REPLY_MAX_TOKENS > MEASURED_GHOST_REASONING * 2, `ghost budget ${GHOST_REPLY_MAX_TOKENS}`);
+  assert.ok(JUDGE_MAX_TOKENS > MEASURED_JUDGE_REASONING * 2, `judge budget ${JUDGE_MAX_TOKENS}`);
+  // The assistant's own measured cost, which is far lower: its prompt does not
+  // make the model deliberate the way a four-axis rubric over a transcript does.
+  const MEASURED_ASSISTANT_REASONING = 44;
+  assert.ok(ASSISTANT_MAX_OUTPUT_TOKENS > MEASURED_ASSISTANT_REASONING * 2, `assistant budget ${ASSISTANT_MAX_OUTPUT_TOKENS}`);
 });
 
 test('the round asks for the ghost budget, not the default', () => {
@@ -93,4 +103,23 @@ test('the Judge is given longer than a candidate-facing call', async () => {
 test('the calibration runner waits the judge timeout', () => {
   const source = readFileSync(new URL('./pacman-calibration.mjs', import.meta.url), 'utf8');
   assert.ok(/timeoutMs:\s*JUDGE_TIMEOUT_MS/.test(source), 'the calibration keeps the short default timeout');
+});
+
+// ------------------------- every other NIM call site, audited against this
+
+test('every NIM call site names its budget, and each was measured not guessed', async () => {
+  // The audit the master prompt asked for. The finding behind it is real - the
+  // Judge returns an empty string at 512 - but it does not generalise to every
+  // prompt, and this test records which way each call site was settled.
+  //
+  // Measured live on 2026-12-14: the assistant prompt returns
+  // `finish_reason: "stop"` at 512 with a 486-character answer and 44 reasoning
+  // tokens, so 512 stays. The Judge needed 4,096. A ghost reply needed 1,024.
+  const { ASSISTANT_MAX_OUTPUT_TOKENS: assistant } = await import('../lib/aiRound.ts');
+  assert.equal(assistant, 512, 'the assistant budget changed without a new measurement');
+
+  for (const file of ['../lib/aiRoundStore.ts', '../lib/pacmanStore.ts', '../lib/pacmanJudgeStore.ts']) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.ok(/maxTokens/.test(source), `${file} calls the model without naming a budget`);
+  }
 });

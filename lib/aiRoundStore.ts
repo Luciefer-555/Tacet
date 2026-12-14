@@ -15,6 +15,7 @@ import User from '@/models/user';
 import {
   advanceStage,
   assistantRefusal,
+  ASSISTANT_MAX_OUTPUT_TOKENS,
   buildAssistantMessages,
   type AiRoundStage,
   type AssistantRefusal,
@@ -125,7 +126,10 @@ export async function askAssistant(
 
   let response: string;
   try {
-    response = await ask(messages);
+    // Named rather than left to the default, so the figure this call depends on
+    // is visible at the call site. It was measured live against the real model:
+    // see the comment on the constant.
+    response = await ask(messages, { maxTokens: ASSISTANT_MAX_OUTPUT_TOKENS });
   } catch (error) {
     if (error instanceof AssistantUnavailableError) {
       return { ok: false, refusal: { code: error.code, error: error.message } };

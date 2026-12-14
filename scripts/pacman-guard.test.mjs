@@ -54,6 +54,22 @@ test('every Pac-Man route validates its body with a strict schema', () => {
     const source = readFileSync(file, 'utf8');
     if (!source.includes('export async function POST')) continue;
 
+    // An upload of audio has no JSON body to parse. It is validated all the
+    // same - by audioRefusal, which checks the declared size, the real size and
+    // the content type before anything reaches a provider - so the rule is that
+    // a body must be *validated*, not that it must be Zod.
+    if (/arrayBuffer\(\)/.test(source)) {
+      assert.ok(
+        /audioRefusal\(/.test(source),
+        `${repoPath(file)} reads a binary body without checking its size and type`,
+      );
+      assert.ok(
+        /content-length/.test(source),
+        `${repoPath(file)} buffers a binary body before checking its declared size`,
+      );
+      continue;
+    }
+
     // A POST that takes no body needs no schema, but then it must really take
     // none: no readJson, no req.json, and no request parameter to read one
     // from. A route that quietly grew a body later fails this.
