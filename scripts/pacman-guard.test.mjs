@@ -53,6 +53,19 @@ test('every Pac-Man route validates its body with a strict schema', () => {
   for (const file of PACMAN_ROUTES) {
     const source = readFileSync(file, 'utf8');
     if (!source.includes('export async function POST')) continue;
+
+    // A POST that takes no body needs no schema, but then it must really take
+    // none: no readJson, no req.json, and no request parameter to read one
+    // from. A route that quietly grew a body later fails this.
+    const readsBody = /readJson|req\.json\(|request\.json\(/.test(source);
+    if (!readsBody) {
+      assert.ok(
+        /export async function POST\(\s*\)/.test(source),
+        `${repoPath(file)} takes a request but validates no body`,
+      );
+      continue;
+    }
+
     assert.ok(source.includes('safeParse'), `${repoPath(file)} does not validate a body`);
     assert.ok(source.includes('.strict()'), `${repoPath(file)} does not use a strict schema`);
     assert.ok(source.includes('readJson'), `${repoPath(file)} does not use readJson`);

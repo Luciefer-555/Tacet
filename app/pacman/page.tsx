@@ -37,6 +37,14 @@ interface Turn {
   at: string;
 }
 
+interface JudgeView {
+  scored: boolean;
+  band: string | null;
+  advisory: boolean;
+  affectsCorrectness: boolean;
+  note: string;
+}
+
 interface Round {
   sessionId: string;
   status: 'active' | 'ended';
@@ -56,6 +64,8 @@ export default function PacmanPage() {
   const [answer, setAnswer] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [judge, setJudge] = useState<JudgeView | null>(null);
+  const [judgeWaiting, setJudgeWaiting] = useState(false);
 
   const load = useCallback(async () => {
     const consentResponse = await fetch('/api/pacman/consent');
@@ -91,6 +101,30 @@ export default function PacmanPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const askForNotes = useCallback(async () => {
+    setJudgeWaiting(true);
+    try {
+      const existing = await fetch('/api/pacman/judge');
+      const found = existing.ok ? await existing.json() : {};
+      if (found.judge?.scored) {
+        setJudge(found.judge);
+        return;
+      }
+      // Scoring is a model call that takes most of a minute, which is why it is
+      // not part of the turn that ended the round.
+      const scored = await fetch('/api/pacman/judge', { method: 'POST' });
+      const payload = await scored.json().catch(() => ({}));
+      if (scored.ok && payload.judge) setJudge(payload.judge);
+      else setJudge(null);
+    } finally {
+      setJudgeWaiting(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (round?.ended && !judge && !judgeWaiting) void askForNotes();
+  }, [round?.ended, judge, judgeWaiting, askForNotes]);
 
   async function agree() {
     setBusy(true);
@@ -240,9 +274,29 @@ export default function PacmanPage() {
       {error ? <p className="mt-4 text-destructive" role="alert">{error}</p> : null}
 
       {round?.ended ? (
-        <p className="mt-6" data-testid="pacman-ended">
-          That is the end of the round. Your answers have been recorded.
-        </p>
+        <div className="mt-6" data-testid="pacman-ended">
+          <p>That is the end of the round. Your answers have been recorded.</p>
+
+          {judgeWaiting ? (
+            <p className="mt-3 text-muted-foreground" data-testid="pacman-judge-waiting">
+              Writing the notes on this round. This takes a moment.
+            </p>
+          ) : null}
+
+          {judge?.scored && judge.band ? (
+            <div className="mt-4 border border-border rounded p-3">
+              <p className="text-sm font-medium">How the discussion went</p>
+              <p className="mt-1 text-2xl" data-testid="pacman-judge-band">{judge.band}</p>
+              <p className="mt-2 text-sm text-muted-foreground" data-testid="pacman-judge-note">{judge.note}</p>
+            </div>
+          ) : null}
+
+          {!judgeWaiting && !judge?.scored ? (
+            <p className="mt-3 text-muted-foreground" data-testid="pacman-judge-none">
+              No notes for this round. That does not affect anything you have submitted.
+            </p>
+          ) : null}
+        </div>
       ) : (
         <form
           className="mt-6"

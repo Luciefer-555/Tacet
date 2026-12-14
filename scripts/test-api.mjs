@@ -77,8 +77,21 @@ async function startFakeJudge0() {
       // so a probe can prove no hidden test or reference solution went out.
       nimRequests.push({ authorization: request.headers.authorization, body });
       response.writeHead(200, { 'content-type': 'application/json' });
+      // The Judge is asked for JSON and nothing else, so the stand-in answers
+      // a judge-shaped payload when it sees a transcript request and ordinary
+      // prose otherwise. The axis values are distinctive on purpose: a probe
+      // asserts none of them reaches the candidate.
+      const asked = JSON.stringify(body?.messages ?? '');
+      const isJudge = asked.includes('-----TRANSCRIPT-----');
+      const axes = { clarity: 77, reasoning: 66, evidence: 55, 'handling pressure': 44 };
       response.end(JSON.stringify({
-        choices: [{ message: { content: 'Look at what changes the counter inside your loop.' } }],
+        choices: [{
+          message: {
+            content: isJudge
+              ? JSON.stringify({ perGhost: { tech: axes, logic: axes, business: axes, scenario: axes } })
+              : 'Look at what changes the counter inside your loop.',
+          },
+        }],
       }));
       return;
     }
@@ -3879,6 +3892,98 @@ async function run() {
       for (const field of ['audio', 'audioUrl', 'recordingUrl']) {
         assert.ok(!(field in stored), `stored round has ${field}`);
       }
+    });
+
+    // ------------------------------------------------- the Judge, end to end
+
+    await probe('the notes on a round that has not ended are refused', async () => {
+      const response = await jsonRequest('/api/pacman/judge', {}, { cookie: pacmanStudent.cookie });
+      assert.equal(response.status, 409);
+      const body = await response.json();
+      assert.equal(body.code, 'PACMAN_ROUND_NOT_ENDED');
+    });
+
+    await probe('a candidate with no round reads no notes rather than an error', async () => {
+      const response = await fetch(apiOrigin + '/api/pacman/judge', { headers: { Cookie: pacmanOther.cookie } });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.judge, null);
+    });
+
+    await probe('a finished round is scored, and the candidate gets a band and no number', async () => {
+      const sessions = seedConnection.db.collection('pacmansessions');
+      const studentId = new mongoose.Types.ObjectId(pacmanStudent.me.userId);
+      await sessions.updateOne(
+        { studentId, status: 'active' },
+        { $set: { status: 'ended', endedReason: 'complete', judge: null, judgeClaimedAt: null } },
+      );
+
+      const response = await jsonRequest('/api/pacman/judge', {}, { cookie: pacmanStudent.cookie });
+      assert.equal(response.status, 200, `judge returned ${response.status}`);
+      const body = await response.json();
+      assert.equal(body.judge.scored, true);
+      assert.match(body.judge.band, /^\d+-\d+$/);
+      assert.equal(body.judge.advisory, true);
+      assert.equal(body.judge.affectsCorrectness, false);
+      // The fake NIM in this harness answers with fixed axis values; none of
+      // them may appear in what the candidate is sent.
+      const payload = JSON.stringify(body);
+      assert.ok(!/"clarity"/.test(payload), 'an axis name reached the candidate');
+      for (const secret of await pacmanSecrets()) {
+        assert.ok(!payload.includes(secret), `judge payload holds: ${secret.slice(0, 40)}`);
+      }
+    });
+
+    await probe('ending a round twice scores it once', async () => {
+      const sessions = seedConnection.db.collection('pacmansessions');
+      const studentId = new mongoose.Types.ObjectId(pacmanStudent.me.userId);
+      const before = await sessions.findOne({ studentId, status: 'ended' });
+      assert.ok(before?.judge?.scored, 'the round was not scored by the previous probe');
+
+      // Two more scoring calls on an already scored round must not change it
+      // and must not call the model again.
+      const callsBefore = nimRequests.length;
+      const again = await Promise.all([
+        jsonRequest('/api/pacman/judge', {}, { cookie: pacmanStudent.cookie }),
+        jsonRequest('/api/pacman/judge', {}, { cookie: pacmanStudent.cookie }),
+      ]);
+      for (const response of again) assert.equal(response.status, 200);
+      assert.equal(nimRequests.length, callsBefore, 'the model was called again for a scored round');
+
+      const after = await sessions.findOne({ studentId, status: 'ended' });
+      assert.deepEqual(after.judge, before.judge, 'a second scoring changed the stored result');
+    });
+
+    await probe('the claim is recorded, so a second end cannot score again', async () => {
+      // The harness talks to the database through the driver, not through the
+      // app's models, so `select: false` is covered by a unit test instead.
+      // What matters here is that the claim actually reached storage: without
+      // it, two concurrent ends would both pay for a model call.
+      const stored = await seedConnection.db.collection('pacmansessions')
+        .findOne({ studentId: new mongoose.Types.ObjectId(pacmanStudent.me.userId), status: 'ended' });
+      assert.ok(stored.judgeClaimedAt instanceof Date, 'the round was scored without being claimed');
+      assert.ok(stored.judgedAt instanceof Date, 'the round carries no judged time');
+    });
+
+    await probe('a mentor cannot read a candidate\'s notes', async () => {
+      const response = await fetch(apiOrigin + '/api/pacman/judge', { headers: { Cookie: mentorCookie } });
+      assert.equal(response.status, 403);
+    });
+
+    await probe('the notes route refuses an unauthenticated caller', async () => {
+      const response = await fetch(apiOrigin + '/api/pacman/judge');
+      assert.equal(response.status, 401);
+    });
+
+    await probe('pilot metrics count judged rounds and carry no score', async () => {
+      const response = await fetch(apiOrigin + '/api/admin/pilot-metrics', { headers: { Cookie: adminCookie } });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      const pacman = body.metrics?.pacman ?? body.pacman;
+      assert.ok(pacman, 'pilot metrics carry no pacman block');
+      assert.equal(typeof pacman.judged, 'number');
+      assert.ok(pacman.judged >= 1, `judged was ${pacman.judged}`);
+      for (const value of Object.values(pacman)) assert.equal(typeof value, 'number', 'a pacman metric is not a count');
     });
   } catch (error) {
     failures.push('API harness setup');

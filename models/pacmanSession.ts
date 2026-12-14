@@ -70,6 +70,13 @@ const pacmanSessionSchema = new mongoose.Schema(
 
     // The Judge's raw axis numbers are the owner's working notes, so they are
     // `select: false` and re-selected only on the owner's path.
+    /**
+     * Who is scoring this round. The claim that makes scoring happen once: a
+     * conditional update on `judgeClaimedAt: null` is the only thing that stops
+     * two concurrent ends both paying for a model call.
+     */
+    judgeClaimedAt: { type: Date, default: null, select: false },
+    judgedAt: { type: Date, default: null, select: false },
     judge: {
       type: {
         scored: { type: Boolean, default: false },

@@ -11,6 +11,8 @@ export interface PacmanSessionRow {
   readonly status: string;
   readonly endedReason: string | null;
   readonly injectionAttempts: number;
+  /** Whether the Judge has scored it. A boolean, never the score itself. */
+  readonly judged?: boolean;
 }
 
 export interface PacmanCounts {
@@ -19,6 +21,8 @@ export interface PacmanCounts {
   readonly completed: number;
   /** Ended because a turn, time or budget cap was reached, not because it finished. */
   readonly endedOnCap: number;
+  /** How many rounds the Judge has scored. A count, never a band or an axis. */
+  readonly judged: number;
   readonly injectionAttempts: number;
 }
 
@@ -28,14 +32,16 @@ export function pacmanCounts(rows: readonly PacmanSessionRow[]): PacmanCounts {
   let active = 0;
   let completed = 0;
   let endedOnCap = 0;
+  let judged = 0;
   let injectionAttempts = 0;
 
   for (const row of rows) {
     if (row.status === 'active') active += 1;
     if (row.endedReason === 'complete') completed += 1;
     else if (row.endedReason && CAP_REASONS.has(row.endedReason)) endedOnCap += 1;
+    if (row.judged === true) judged += 1;
     injectionAttempts += Number.isFinite(row.injectionAttempts) ? row.injectionAttempts : 0;
   }
 
-  return { total: rows.length, active, completed, endedOnCap, injectionAttempts };
+  return { total: rows.length, active, completed, endedOnCap, judged, injectionAttempts };
 }

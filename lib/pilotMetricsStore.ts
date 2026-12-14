@@ -73,8 +73,19 @@ export async function loadPilotMetrics(): Promise<PilotMetrics> {
     // Debate rounds, reduced to three fields before they leave the query. The
     // transcript and the candidate are never read, so a metrics payload cannot
     // become a second copy of a student's work.
-    PacmanSession.aggregate<{ status: string; endedReason: string | null; injectionAttempts: number }>([
-      { $project: { _id: 0, status: 1, endedReason: 1, injectionAttempts: { $size: { $ifNull: ['$injectionAttempts', []] } } } },
+    PacmanSession.aggregate<{ status: string; endedReason: string | null; injectionAttempts: number; judged: boolean }>([
+      // Counts and booleans only. No band, no axis, no transcript: an
+      // instrumentation row that held a score would be a second copy of a
+      // candidate's result that no deletion path was written for.
+      {
+        $project: {
+          _id: 0,
+          status: 1,
+          endedReason: 1,
+          injectionAttempts: { $size: { $ifNull: ['$injectionAttempts', []] } },
+          judged: { $eq: [{ $ifNull: ['$judge.scored', false] }, true] },
+        },
+      },
     ]),
   ]);
 
