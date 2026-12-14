@@ -34,6 +34,21 @@ import { scenarioForCandidate } from '../lib/pacman/scenarios.ts';
 import { routeToGhost } from '../lib/pacman/router.ts';
 import { GHOST_REPLY_MAX_TOKENS, JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS } from '../lib/pacman/config.ts';
 import { CALIBRATION_TRANSCRIPTS } from './pacman-calibration-set.mjs';
+import { speakAsGhost } from '../lib/pacman/elevenlabs.ts';
+import { transcribeChunk } from '../lib/pacman/gnani.ts';
+
+/**
+ * The voice checks are off unless asked for, because unlike the NIM calls they
+ * are billed per character and per second of audio and there is no free tier to
+ * absorb a mistake. Switch them on with PACMAN_LIVE_VOICE=true.
+ *
+ * The caps below are hard and deliberately mean: one short sentence and one
+ * second of audio is enough to prove a key works and a provider answers, and
+ * anything longer only proves it more expensively.
+ */
+const LIVE_VOICE = /^(true|1)$/i.test(process.env.PACMAN_LIVE_VOICE ?? '');
+const TTS_MAX_CHARACTERS = 80;
+const STT_MAX_SECONDS = 1;
 
 const results = [];
 
@@ -137,7 +152,49 @@ async function main() {
     undefined,
   );
 
-  // 5. The ranking service, over HTTP, as the app talks to it.
+  // 5. ElevenLabs, one short line. Off unless PACMAN_LIVE_VOICE is set.
+  if (!LIVE_VOICE) {
+    record('elevenlabs tts', { ok: null, ms: null, note: 'off; set PACMAN_LIVE_VOICE=true to make one real call' });
+    record('gnani stt', { ok: null, ms: null, note: 'off; set PACMAN_LIVE_VOICE=true to make one real call' });
+  } else if (!process.env.ELEVENLABS_API_KEY_1) {
+    record('elevenlabs tts', { ok: false, ms: null, note: 'ELEVENLABS_API_KEY_1 is not set; skipped' });
+  } else {
+    const line = 'Put a number on it.'.slice(0, TTS_MAX_CHARACTERS);
+    try {
+      const { value, ms } = await timed(() => speakAsGhost('tech', line));
+      const bytes = value?.audio?.byteLength ?? value?.byteLength ?? 0;
+      record('elevenlabs tts', {
+        ok: bytes > 0,
+        ms,
+        note: `${line.length} characters billed, ${bytes} bytes of audio back`,
+      });
+    } catch (error) {
+      record('elevenlabs tts', { ok: false, ms: null, note: `threw: ${error?.name ?? 'error'}` });
+    }
+  }
+
+  // 6. Gnani, one second of silence. Enough to prove the key and the endpoint:
+  //    an empty transcript from real silence is a pass, not a failure, so this
+  //    checks that the call was accepted rather than what came back.
+  if (LIVE_VOICE) {
+    if (!process.env.GNANI_API_KEY) {
+      record('gnani stt', { ok: false, ms: null, note: 'GNANI_API_KEY is not set; skipped' });
+    } else {
+      const audio = new Uint8Array(STT_MAX_SECONDS * 32_000);
+      try {
+        const { value, ms } = await timed(() => transcribeChunk(audio));
+        record('gnani stt', {
+          ok: typeof value === 'string',
+          ms,
+          note: `${STT_MAX_SECONDS}s of audio accepted, transcript length ${value?.length ?? 0}`,
+        });
+      } catch (error) {
+        record('gnani stt', { ok: false, ms: null, note: `threw: ${error?.name ?? 'error'}` });
+      }
+    }
+  }
+
+  // 7. The ranking service, over HTTP, as the app talks to it.
   const rankingUrl = (process.env.RANKING_SERVICE_URL ?? '').trim();
   if (!rankingUrl) {
     record('ranking service', { ok: false, ms: null, note: 'RANKING_SERVICE_URL is not set; skipped' });
@@ -158,8 +215,14 @@ async function main() {
     }
   }
 
+  // ok: null means "not run", which is not a failure. A run with the voice
+  // checks off should still exit 0.
   const failed = results.filter((result) => result.ok === false);
-  process.stdout.write(`\n${results.length - failed.length} of ${results.length} checks answered.\n`);
+  const skipped = results.filter((result) => result.ok === null);
+  process.stdout.write(
+    `\n${results.length - failed.length - skipped.length} of ${results.length - skipped.length} checks answered`
+    + `${skipped.length > 0 ? `, ${skipped.length} not run` : ''}.\n`,
+  );
   for (const failure of failed) process.stdout.write(`FAILED: ${failure.name} - ${failure.note}\n`);
   return failed.length === 0 ? 0 : 1;
 }

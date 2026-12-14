@@ -154,4 +154,90 @@ test.describe('pac-man debate round', () => {
     expect(response.status()).toBe(403);
     expect((await response.json()).code).toBe('PACMAN_CONSENT_REQUIRED');
   });
+
+/**
+ * The microphone gate, and the call UI at the sizes people really use.
+ *
+ * The gate is also asserted in `scripts/pacman-call-ui.test.mjs`, over the
+ * source, because that is the stronger claim: there is exactly one module that
+ * can open a microphone and it cannot be called without a consent record. What
+ * Playwright adds is the thing source cannot show - that the browser's own
+ * microphone prompt never appears while the consent screen is up.
+ */
+  test('no microphone is requested before consent is given', async ({ page }) => {
+    const asked: string[] = [];
+    // Replaced before any application code runs. If anything on the consent
+    // screen reaches for a microphone, it lands here instead of in the browser.
+    await page.addInitScript(() => {
+      const media = navigator.mediaDevices;
+      if (media) {
+        media.getUserMedia = async () => {
+          (window as unknown as { __micAsked: boolean }).__micAsked = true;
+          throw new Error('blocked by the test');
+        };
+      }
+    });
+    page.on('console', (message) => {
+      if (/getUserMedia/i.test(message.text())) asked.push(message.text());
+    });
+
+    await login(page);
+    await page.goto('/pacman');
+    await expect(page.getByRole('heading', { name: /before you start/i })).toBeVisible();
+
+    // The consent screen is up. Nothing has asked for a microphone.
+    expect(await page.evaluate(() => (window as unknown as { __micAsked?: boolean }).__micAsked === true)).toBe(false);
+    expect(asked).toEqual([]);
+
+    // Consent to the model only, not to voice. Start a round.
+    await page.getByTestId('consent-model_processing').check();
+    await page.getByRole('button', { name: /agree and continue/i }).click();
+    await page.getByTestId('pacman-start').click();
+    await expect(page.getByTestId('pacman-scenario-title')).toBeVisible();
+
+    // A round is running and still nothing has asked: voice was not consented
+    // to, so the call panel never mounts and text keeps working.
+    expect(await page.evaluate(() => (window as unknown as { __micAsked?: boolean }).__micAsked === true)).toBe(false);
+    await expect(page.getByTestId('pacman-call')).toHaveCount(0);
+    await expect(page.getByTestId('pacman-answer')).toBeVisible();
+  });
+
+  test('the round works at 390 px and on a desktop width', async ({ page }) => {
+    await login(page);
+    await page.goto('/pacman');
+    await page.getByTestId('consent-model_processing').check();
+    await page.getByRole('button', { name: /agree and continue/i }).click();
+    await page.getByTestId('pacman-start').click();
+
+    for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(size);
+      await expect(page.getByTestId('pacman-scenario-title')).toBeVisible();
+      const box = await page.getByTestId('pacman-answer').boundingBox();
+      expect(box).not.toBeNull();
+      // Nothing overflows the viewport at either width: a send button a phone
+      // cannot reach is a round a phone cannot finish.
+      expect(box!.x + box!.width).toBeLessThanOrEqual(size.width + 1);
+      await expect(page.getByRole('button', { name: /^send$/i })).toBeVisible();
+    }
+  });
+
+  // One test per setting rather than a loop: consent is stored per account, so
+  // a second pass inside one test would find it already given and never see the
+  // consent screen. The per-test reset is what makes each pass a fresh round.
+  for (const reducedMotion of ['reduce', 'no-preference'] as const) {
+    test(`every state is a word, so reduced motion loses nothing (${reducedMotion})`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion });
+      await login(page);
+      await page.goto('/pacman');
+      await page.getByTestId('consent-model_processing').check();
+      await page.getByRole('button', { name: /agree and continue/i }).click();
+      await page.getByTestId('pacman-start').click();
+      await expect(page.getByTestId('pacman-scenario-title')).toBeVisible();
+      // Neither the transcript nor the answer box depends on animation, so the
+      // round is finishable either way.
+      await expect(page.getByTestId('pacman-turn').first()).toBeVisible();
+      await expect(page.getByRole('button', { name: /^send$/i })).toBeVisible();
+    });
+  }
+
 });

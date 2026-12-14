@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { AuthError, requireAuth } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
-import { pacmanEnabled } from '@/lib/pacman/config';
+import { pacmanEnabled, voiceEnabled } from '@/lib/pacman/config';
 import { CONSENT_VERSION, PACMAN_PROVIDERS, consentItems } from '@/lib/pacman/consent';
 import { currentConsent, recordConsent } from '@/lib/pacmanConsentStore';
 import { readJson } from '@/lib/http';
@@ -43,6 +43,11 @@ export async function GET() {
     providers: PACMAN_PROVIDERS,
     items: consentItems(),
     given,
+    // Whether voice can work at all on this deployment. A candidate who
+    // consented to voice on an instance with no keys should be offered a text
+    // round and nothing else - an offer that fails is worse than no offer.
+    // This is a boolean about configuration; no variable name and no value.
+    voiceConfigured: voiceEnabled(process.env),
   });
 }
 

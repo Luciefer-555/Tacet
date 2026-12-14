@@ -771,6 +771,67 @@ unit 701, API 260, e2e 25 (five new, plus the mentor and student demo path),
 tsc 0, eslint 0 errors, pytest 60. The CI demo-path job now runs the Pac-Man
 spec too.
 
+## The Pac-Man voice UI, and the packages it does not install, 2026-12-14
+
+### The ElevenLabs UI audit, done before installing anything
+
+The brief allowed the ElevenLabs UI display components. Their React package was
+audited first, as asked, and **nothing was installed**. What `npm install
+@elevenlabs/react` would have added:
+
+| Package | Version | Licence | Unpacked |
+|---|---|---|---|
+| `@elevenlabs/react` | 1.26.4 | MIT | 0.3 MB |
+| `@elevenlabs/client` | 1.42.1 | MIT | 4.5 MB |
+| `@elevenlabs/types` | 0.34.0 | MIT | 0.1 MB |
+| `livekit-client` | 2.26.3 | Apache-2.0 | **17.4 MB** |
+| plus `livekit-client`'s own: `@livekit/protocol`, `@livekit/mutex`, `webrtc-adapter`, `sdp-transform`, `@types/sdp-transform`, `typed-emitter`, `machina`, `loglevel`, `events`, `jose`, `tslib` | | mixed MIT / Apache-2.0 | |
+
+That is about **22 MB unpacked across 15 packages**, and the bulk of it is
+`livekit-client`: a WebRTC conferencing client, with protobuf codecs, an SDP
+transformer, a browser-compatibility shim and a JWT library.
+
+This round uses none of it. Speech goes to Gnani as an ordinary HTTP POST of one
+finished utterance, and a ghost's audio comes back from `/api/pacman/voice` as
+an MP3 response. There is no peer connection, no signalling and no room, so
+every byte of the WebRTC stack would ship for nothing. `jose` in particular is a
+JWT implementation arriving in the client bundle, which is a security surface
+added for a feature that issues no tokens.
+
+The ElevenLabs UI *display* pieces are in any case a copy-in registry rather
+than a package — they are shadcn-style components you paste into your own tree —
+and the orb among them wants `three.js`.
+
+**Decision: no new dependency.** The orb, the waveform, the ghost tiles and the
+captions are SVG and CSS over the existing Tailwind tokens, in
+`app/pacman/CallPanel.tsx`. Bundle impact: **0 bytes of new dependency**; the
+Pac-Man route grows by its own component only, and that route is behind the
+flag and is not on the demo path. If the real ElevenLabs components are wanted
+later, the audit above is what it costs, and `three.js` would still have to be a
+dynamic import on this route alone.
+
+### What the UI is
+
+- The consent screen gates everything. `getUserMedia` appears in exactly one
+  module in the whole application, `lib/pacman/mic.ts`, it takes the consent
+  record as a required argument, and a unit test asserts both - that no second
+  module can open a microphone, and that the gate refuses before any browser
+  API is touched. A Playwright test additionally proves the browser's own
+  microphone prompt never appears on the consent screen.
+- The call screen is a view of `lib/pacman/turnTaking.ts` through the pure
+  `lib/pacman/callUi.ts`: a timer, a status line, four ghost tiles with idle,
+  thinking, speaking and conceded states, live captions of what was actually
+  heard, mute, end call, the headphones tip until the room has been measured,
+  and tap-to-interrupt as the fallback for a muted microphone or a loud room.
+- Text mode keeps working with voice off, with consent refused, with no keys
+  configured and with the microphone declined.
+
+### Still not real
+
+ElevenLabs and Gnani have never been called with a real key from here. The
+voice path is proven against local fake servers and the optional live checks in
+`scripts/live-smoke.mjs`, which are off by default.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.

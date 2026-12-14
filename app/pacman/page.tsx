@@ -14,7 +14,16 @@
  * this page that a hidden brief could reach even if one were added upstream.
  */
 
+import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useState } from 'react';
+
+/**
+ * Loaded only when a round is actually on screen. The panel reaches for an
+ * AudioContext and a MediaRecorder, and a candidate doing the round in text
+ * should not download either. If the orb ever becomes the real ElevenLabs one,
+ * this is also where `three.js` would stay confined to this route.
+ */
+const CallPanel = dynamic(() => import('./CallPanel'), { ssr: false });
 
 interface ConsentItem {
   id: string;
@@ -55,6 +64,14 @@ interface Round {
 
 type Screen = 'loading' | 'unavailable' | 'consent' | 'ready' | 'round';
 
+/** The index of the last turn a ghost took, which is the line to play. */
+function latestGhostTurn(turns: readonly Turn[]): number | null {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    if (turns[index].speaker !== 'candidate') return index;
+  }
+  return null;
+}
+
 export default function PacmanPage() {
   const [screen, setScreen] = useState<Screen>('loading');
   const [items, setItems] = useState<ConsentItem[]>([]);
@@ -66,6 +83,9 @@ export default function PacmanPage() {
   const [error, setError] = useState('');
   const [judge, setJudge] = useState<JudgeView | null>(null);
   const [judgeWaiting, setJudgeWaiting] = useState(false);
+  const [voiceGrant, setVoiceGrant] = useState<{ voice: boolean; consentVersion: number } | null>(null);
+  const [voiceConfigured, setVoiceConfigured] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
 
   const load = useCallback(async () => {
     const consentResponse = await fetch('/api/pacman/consent');
@@ -81,6 +101,15 @@ export default function PacmanPage() {
     const consent = await consentResponse.json();
     setItems(consent.items ?? []);
     setProviders(consent.providers ?? []);
+
+    // Taken from the server's record of what was ticked, never from the
+    // checkbox state in this component: the box is what was asked, the record
+    // is what was agreed, and only the record may open a microphone.
+    setVoiceGrant({
+      voice: consent.given?.voice_processing === true,
+      consentVersion: Number(consent.given?.version ?? 0),
+    });
+    setVoiceConfigured(consent.voiceConfigured === true);
 
     const agreed = consent.given?.model_processing === true && consent.given?.version === consent.version;
     if (!agreed) {
@@ -262,6 +291,19 @@ export default function PacmanPage() {
         {round?.scenario.title}
       </h1>
 
+      {/* Voice is offered only when the candidate consented to it AND the
+          server says the keys are configured. Either one missing and the round
+          is a text round, with nothing on screen hinting otherwise. */}
+      {!round?.ended && voiceGrant?.voice && voiceConfigured ? (
+        <CallPanel
+          grant={voiceGrant}
+          latestGhostTurn={latestGhostTurn(round?.turns ?? [])}
+          onTranscript={(text) => setAnswer((previous) => (previous ? `${previous} ${text}` : text))}
+          onError={setError}
+          onEnd={() => setError('')}
+        />
+      ) : null}
+
       <ol className="mt-6 space-y-4">
         {(round?.turns ?? []).map((turn, index) => (
           <li key={`${turn.at}-${index}`} data-testid="pacman-turn" className="border border-border rounded p-3">
@@ -295,6 +337,35 @@ export default function PacmanPage() {
             <p className="mt-3 text-muted-foreground" data-testid="pacman-judge-none">
               No notes for this round. That does not affect anything you have submitted.
             </p>
+          ) : null}
+
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              type="button"
+              data-testid="pacman-transcript-toggle"
+              onClick={() => setShowTranscript((previous) => !previous)}
+              className="px-3 py-2 rounded border border-border text-sm"
+            >
+              {showTranscript ? 'Hide the transcript' : 'Read the transcript'}
+            </button>
+            <a
+              href="/pacman/transcript"
+              data-testid="pacman-transcript-print"
+              className="px-3 py-2 rounded border border-border text-sm"
+            >
+              Save it as a PDF
+            </a>
+          </div>
+
+          {showTranscript ? (
+            <ol className="mt-4 space-y-3" data-testid="pacman-transcript-panel">
+              {(round?.turns ?? []).map((turn, index) => (
+                <li key={`t-${turn.at}-${index}`} className="border border-border rounded p-3">
+                  <p className="text-sm font-medium">{turn.name}</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm">{turn.text}</p>
+                </li>
+              ))}
+            </ol>
           ) : null}
         </div>
       ) : (
