@@ -2763,9 +2763,20 @@ async function run() {
       assert.equal(unlock.status, 200, 'share-code unlock returned HTTP ' + unlock.status);
 
       const url = '/api/explain/' + challengeId;
+      const readRoundResponse = async (response, method, step, expectedStatus) => {
+        const responseType = response.headers.get('content-type')?.split(';', 1)[0] ?? 'missing content type';
+        const context = `${method} ${response.url} (${step}): HTTP ${response.status}, ${responseType}`;
+        assert.equal(response.status, expectedStatus, context);
+        assert.equal(responseType, 'application/json', context);
+        try {
+          return await response.json();
+        } catch {
+          assert.fail(`${context}: invalid JSON`);
+        }
+      };
       const beforeSubmitting = await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } });
-      assert.equal(beforeSubmitting.status, 200);
-      assert.equal((await beforeSubmitting.json()).round.status, 'unavailable', 'nothing to ask about before any code is submitted');
+      const unavailable = await readRoundResponse(beforeSubmitting, 'GET', 'before submission', 200);
+      assert.equal(unavailable.round.status, 'unavailable', 'nothing to ask about before any code is submitted');
 
       const code = [
         'def solve(rows):',
@@ -2783,8 +2794,7 @@ async function run() {
       assert.equal(submit.status, 201, 'submit returned HTTP ' + submit.status);
 
       const opened = await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } });
-      assert.equal(opened.status, 200);
-      const round = (await opened.json()).round;
+      const { round } = await readRoundResponse(opened, 'GET', 'open round', 200);
       assert.equal(round.status, 'open');
       assert.ok(round.questions.length >= 2 && round.questions.length <= 3, 'got ' + round.questions.length + ' questions');
       assert.doesNotMatch(JSON.stringify(round), /expectedTerms/, 'the grading terms never reach the student');
@@ -2792,8 +2802,9 @@ async function run() {
         assert.ok(question.line >= 1, 'a question names a line of their own code');
       }
       // Asking again returns the same questions, not a fresh draw.
-      const reopened = (await (await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } })).json()).round;
-      assert.deepEqual(reopened.questions, round.questions);
+      const reopened = await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } });
+      const reopenedBody = await readRoundResponse(reopened, 'GET', 'reopen round', 200);
+      assert.deepEqual(reopenedBody.round.questions, round.questions);
 
       // Another student cannot read or answer this round.
       const otherStudent = await freshStudent('explain-other', 76);
@@ -2812,15 +2823,14 @@ async function run() {
       );
 
       const answered = await jsonRequest(url, { answers }, { cookie: explainStudent.cookie });
-      assert.equal(answered.status, 200, 'answering returned HTTP ' + answered.status);
-      const answeredBody = (await answered.json()).round;
+      const { round: answeredBody } = await readRoundResponse(answered, 'POST', 'submit answers', 200);
       assert.equal(answeredBody.status, 'answered');
       assert.ok(answeredBody.score > 0, 'an answer that explains the code scores above zero');
 
       // Once only: a second sitting after seeing a score would be a retry.
       const again = await jsonRequest(url, { answers }, { cookie: explainStudent.cookie });
-      assert.equal(again.status, 409);
-      assert.equal((await again.json()).code, 'ALREADY_ANSWERED');
+      const againBody = await readRoundResponse(again, 'POST', 'resubmit answers', 409);
+      assert.equal(againBody.code, 'ALREADY_ANSWERED');
 
       // Never changes a grade.
       const storedSubmission = await seedConnection.db.collection('submissions').findOne({
