@@ -146,8 +146,8 @@ test('the model budget is charged once per model call, not once per turn', () =>
   // second model call. Charging the minute share once a turn would let the
   // feature take up to twice its reserved share and starve the ranking panel.
   const source = readFileSync(join(ROOT, 'lib', 'pacmanStore.ts'), 'utf8');
-  const loop = source.slice(source.indexOf('for (const ghostId of wanted)'));
-  const beforeLoop = source.slice(0, source.indexOf('for (const ghostId of wanted)'));
+  const loop = source.slice(source.indexOf('for (const { ghostId, kind } of wanted)'));
+  const beforeLoop = source.slice(0, source.indexOf('for (const { ghostId, kind } of wanted)'));
   assert.ok(loop.includes('allowPacmanModelCall'), 'the budget is not checked inside the call loop');
   assert.ok(!beforeLoop.includes('allowPacmanModelCall()'), 'the budget is checked once before the loop');
 });
@@ -157,6 +157,6 @@ test('a turn is written only after every model call has returned', () => {
   // it was, not advanced with one ghost's line and the rest missing.
   const source = readFileSync(join(ROOT, 'lib', 'pacmanStore.ts'), 'utf8');
   const update = source.indexOf('PacmanSession.updateOne');
-  const lastCall = source.lastIndexOf('await askNim');
+  const lastCall = source.lastIndexOf('await askPacmanGhost');
   assert.ok(lastCall >= 0 && update > lastCall, 'a write happens before the model calls finish');
 });

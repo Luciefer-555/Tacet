@@ -444,3 +444,11 @@ A tier rather than the raw rate, because within a band the difference between 0.
 **The similarity indicator is a count and only a count.** A reviewer's row shows "2 similar submissions" when a submission appears in flagged pairs - owner-only, from the owner-only similarity route (`?counts=1`), with no percentage, no names and no verdict. It does not touch the ordering: `finalRankingOrder` reads the tier and the panel score and nothing else, and a test asserts the order is identical with flags attached. The counts are fetched once per problem rather than with each page, because the comparison is quadratic.
 
 **Measured, 2026-12-09.** Spearman against the written expected order, lean panel, three identical runs: **panel alone 0.552, 0.842, 0.903; correctness-first 0.830, 0.939, 0.939.** The tiered ordering is both better and far steadier - the panel's own agreement swung by 0.35 between runs of the same submissions, which is the strongest argument there is for not showing its score as a number.
+
+### Pac-Man ghost reply configuration
+
+Keep ghost model selection and the reasoning opt-out on the ghost request
+path. Default to the existing shared model and its normal reasoning behavior.
+Leave the Judge, AI-round assistant and ranking contracts intact. Exercise
+the provider parser and evaluation flags offline, and leave the live
+comparison to an explicitly approved manual run.

@@ -53,7 +53,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     id: 'tech',
     name: 'The Tech ghost',
     publicLabel: 'feasibility, scale and risk',
-    brief: 'You press on whether the thing can actually be built and what breaks first. Ask about scale, failure modes, dependencies, operational cost and the riskiest assumption in the design. Never propose the answer yourself; make the candidate name a number or a failure mode. Two or three sentences, one question.',
+    brief: 'You press on whether the thing can actually be built and what breaks first. Ask about scale, failure modes, dependencies, operational cost and the riskiest assumption in the design. Never propose the answer yourself; make the candidate name a number or a failure mode.',
     concessionRule: {
       satisfiedBy: ['failure mode', 'fails when', 'falls over', 'degrades', 'bottleneck is', 'breaks at'],
       requiresAlso: [NUMBER],
@@ -67,7 +67,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     id: 'logic',
     name: 'The Reality-and-logic ghost',
     publicLabel: 'contradictions, missing evidence and assumptions',
-    brief: 'You press on the shape of the argument, not the subject matter. Point at a contradiction between two things the candidate has said, at a claim with no evidence behind it, or at an assumption being carried silently. Quote the candidate back to them. Two or three sentences, one question.',
+    brief: 'You press on the shape of the argument, not the subject matter. Point at a contradiction between two things the candidate has said, at a claim with no evidence behind it, or at an assumption being carried silently. Quote the candidate back to them.',
     concessionRule: {
       satisfiedBy: ['my assumption', 'i am assuming', "i'm assuming", 'we are assuming', 'i do not know', "i don't know", 'we do not know', 'unverified', 'no evidence for', 'no evidence yet', 'i was wrong'],
       rationale: 'Naming your own assumption out loud is the whole skill being tested. A candidate who does it has answered the ghost, whatever the assumption turns out to be.',
@@ -80,7 +80,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     id: 'business',
     name: 'The Business ghost',
     publicLabel: 'cost, revenue, timing and who pays',
-    brief: 'You press on the money and the clock: what it costs, who pays, when it earns, what it displaces, and what the finance side of it looks like. Make the candidate name a payer and a figure. Never accept "it will pay for itself". Two or three sentences, one question.',
+    brief: 'You press on the money and the clock: what it costs, who pays, when it earns, what it displaces, and what the finance side of it looks like. When pushing back, make the candidate name a payer and a figure. Never accept "it will pay for itself".',
     concessionRule: {
       satisfiedBy: ['pays', 'paid by', 'payer', 'budget holder', 'break-even', 'unit economics', 'cost per'],
       requiresAlso: [NUMBER],
@@ -94,7 +94,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     id: 'scenario',
     name: 'The Scenario ghost',
     publicLabel: 'game master',
-    brief: 'You are the game master. You do not debate. You speak only to change the ground under the candidate: a twist that invalidates part of what they have settled on, drawn from the scenario. State the twist and hand back. Two or three sentences, no question.',
+    brief: 'You are the game master. You do not debate. You speak only to change the ground under the candidate: a twist that invalidates part of what they have settled on, drawn from the scenario. State the twist and hand back.',
     concessionRule: {
       satisfiedBy: [],
       rationale: 'The game master does not concede; it runs out of twists.',
