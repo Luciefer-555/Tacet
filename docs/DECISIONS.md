@@ -1,5 +1,9 @@
 # DECISIONS — TACET
 
+## API CI exercises the production server
+
+The API harness builds once with webpack in production mode, starts that build on loopback, and runs the existing HTTP probes against fresh test databases. CI selects production mode so the suite exercises production headers, configuration validation, and bundled server code. Local runs default to dev. The production harness gives its local providers temporary HTTPS certificates and preserves certificate verification and the app's HTTPS requirement for NIM.
+
 ## D-49 — Ordered problem stages (2026-12-11)
 
 An absent stage list preserves the existing single-stage problem. Explicit stages are ordered and private by default, together with submission progress. Only a contiguous prefix of stages with a current test version and sufficient hidden-test correctness unlocks the next stage. The default threshold is 100%; authors may lower it. Access decisions live in `lib/access.ts`. Accepted code carries forward in its original language unless the destination stage is independent.
