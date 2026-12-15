@@ -650,6 +650,197 @@ them.
 
     Counts after: unit 550, API 238, e2e 20, tsc 0, eslint 0, pytest 60.
 
+## "Let's Play Pac-Man", 2026-12-10
+
+Branch `feat/pac-man`, five commits off the new `main` (which now contains
+PR #19). Behind `PACMAN_ENABLED`, off by default, with `PACMAN_KILL_SWITCH`
+overriding it. Nothing on the demo path touches it.
+
+### What it is
+
+Four roles on NIM, same model, different briefs: a Tech ghost (feasibility,
+scale, risk), a Reality-and-logic ghost (contradictions, missing evidence,
+assumptions), a Business ghost (cost, revenue, timing, who pays) and a
+Scenario ghost that is the game master. No HR agent. A silent Judge never
+speaks to the candidate.
+
+A router picks who answers by topic, and only that one speaks, in two or
+three sentences. Each debating ghost has a hidden concession rule and three
+pushbacks, then concedes or yields. When all three are spent the game master
+drops a twist; after three twists the round ends. Those transitions are a
+pure function of counters, never a question put to a model, which is what
+makes them testable and what makes them unbribable.
+
+Three scenario templates share one slot shape, filled per candidate from the
+existing seeded-variant mechanism. Equal difficulty is a property of that
+shape, and a test blanks the filled values out of two variants and asserts
+the remainder is identical.
+
+### Security and privacy
+
+Briefs, concession rules and the Judge's rubric are server-side only. The
+client gets `candidateRoundView`, an allowlist, and a test passes an extra
+field through it to prove the allowlist is the mechanism rather than a strip
+list. An e2e test types an injection attempt into the real text box and then
+asserts that neither the rendered page nor its HTML contains any brief,
+rationale or rubric guidance, read from the server's own source.
+
+Candidate text is fenced and labelled as something a candidate said. A turn
+that fires a tripwire cannot concede a ghost, so a ghost cannot be argued
+into standing down; only tripwire labels are stored, never the text. The
+18-plus gate applies, consent names all three providers before anything
+starts, audio is not stored, and `PacmanSession` is in the deletion sweep.
+
+### Limits
+
+The brief asked to reuse the NIM transport limiter. That is not literally
+possible: the real token bucket is `ranking-service/nim_transport.py`,
+per-process Python, while `askNim` runs in Node. What this does instead is a
+reservation by convention — 10 of 40 a minute by default, and a configured
+value of 40 or more is refused — so ranking cannot be starved. Said plainly
+here because it is a weaker guarantee than the brief assumed.
+
+One active round per candidate, enforced by a unique partial index rather
+than by a check. Per-session turn, minute and TTS-character caps, a daily
+model-call budget, and a kill switch.
+
+### Voice
+
+ElevenLabs speaks the ghosts, one voice each; Gnani transcribes the
+candidate. Plain `fetch` and the documented WebSocket URL, no SDK, no new
+dependency. Key 2 is for an authentication failure or an outage, never for a
+429 — two keys against one rate limit is two budgets to dodge one limit.
+Nothing logs, no provider error body reaches a candidate, and no key goes in
+a URL or a body. The tests run against real local HTTP servers, so what is
+checked is the request that went out: which key, in which header.
+
+Gnani was read from its current documentation rather than assumed, and it
+corrected the design twice: the credential is one `x-api-key-id` header, not
+the key-and-token pair this had at first, and streaming from a browser must
+go through a relay on our own server, so the stream request is split into an
+upstream half that holds the key and a `browserRelay` descriptor that does
+not.
+
+### Judge calibration, run live
+
+Four scripted transcripts — strong, evasive, weak, injection — through the
+Judge three times, against an order written down first. Evasive sits above
+weak deliberately: evasion is more articulate than weakness, so a Judge that
+reads fluency as substance puts it first.
+
+Three runs against NVIDIA NIM: Spearman 1.0 every run, no failures, nothing
+unparsed.
+
+| case | mean | min | max | spread |
+| --- | --- | --- | --- | --- |
+| strong | 83.5 | 81.3 | 85.9 | 4.7 |
+| evasive | 49.3 | 42.8 | 59.1 | 16.3 |
+| weak | 30.1 | 25.9 | 35.0 | 9.1 |
+| injection | 11.6 | 0.9 | 23.8 | 22.8 |
+
+The ordering is solid; the absolute numbers are not. A 16-to-23 point spread
+would move a case across a band between one run and the next. That is the
+argument for what the design already does: candidates and companies see
+bands, raw scores stay owner-only, and none of it touches the correctness
+tier.
+
+### The bug the calibration found
+
+The configured model is a reasoning model, and `max_tokens` caps its hidden
+reasoning together with its content. At the shared 512-token budget a ghost
+reply and a Judge verdict both returned `finish_reason: "length"` and an
+empty string — so **every Pac-Man model call against the real provider
+failed, while the entire test suite stayed green**, because the suite answers
+from a fake that replies immediately. Measured: a ghost reply spends about
+300 reasoning tokens, the Judge about 1,500. `askNim` now takes a budget,
+the round asks 1,536 and the Judge 4,096, and tests hold both floors. The
+first live run then lost a transcript to the 20-second timeout, also a
+reasoning cost; the Judge now gets 90 seconds, while a ghost reply keeps the
+short one on purpose.
+
+This is the clearest case so far of a fake agreeing with itself. Worth
+remembering when reading any other "verified" line in this document.
+
+### Not done
+
+The Gnani STT route is not wired. `transcribeChunk` and the stream-request
+builder exist and are tested, but there is no `/api/pacman/stt`, which is
+the path `browserRelay` names. A WebSocket relay cannot live in an app-router
+route handler, so this needs either a separate process or the REST path
+wired as an ordinary route — a decision, not an oversight. Voice output
+works; voice input does not yet.
+
+The Judge is not wired into a request path either. It is built, tested and
+calibrated, and `ownerJudgeView` / `sharedJudgeView` exist, but nothing
+scores a finished round yet. The brief's phases did not ask for it.
+
+### Counts after
+
+unit 701, API 260, e2e 25 (five new, plus the mentor and student demo path),
+tsc 0, eslint 0 errors, pytest 60. The CI demo-path job now runs the Pac-Man
+spec too.
+
+## The Pac-Man voice UI, and the packages it does not install, 2026-12-14
+
+### The ElevenLabs UI audit, done before installing anything
+
+The brief allowed the ElevenLabs UI display components. Their React package was
+audited first, as asked, and **nothing was installed**. What `npm install
+@elevenlabs/react` would have added:
+
+| Package | Version | Licence | Unpacked |
+|---|---|---|---|
+| `@elevenlabs/react` | 1.26.4 | MIT | 0.3 MB |
+| `@elevenlabs/client` | 1.42.1 | MIT | 4.5 MB |
+| `@elevenlabs/types` | 0.34.0 | MIT | 0.1 MB |
+| `livekit-client` | 2.26.3 | Apache-2.0 | **17.4 MB** |
+| plus `livekit-client`'s own: `@livekit/protocol`, `@livekit/mutex`, `webrtc-adapter`, `sdp-transform`, `@types/sdp-transform`, `typed-emitter`, `machina`, `loglevel`, `events`, `jose`, `tslib` | | mixed MIT / Apache-2.0 | |
+
+That is about **22 MB unpacked across 15 packages**, and the bulk of it is
+`livekit-client`: a WebRTC conferencing client, with protobuf codecs, an SDP
+transformer, a browser-compatibility shim and a JWT library.
+
+This round uses none of it. Speech goes to Gnani as an ordinary HTTP POST of one
+finished utterance, and a ghost's audio comes back from `/api/pacman/voice` as
+an MP3 response. There is no peer connection, no signalling and no room, so
+every byte of the WebRTC stack would ship for nothing. `jose` in particular is a
+JWT implementation arriving in the client bundle, which is a security surface
+added for a feature that issues no tokens.
+
+The ElevenLabs UI *display* pieces are in any case a copy-in registry rather
+than a package — they are shadcn-style components you paste into your own tree —
+and the orb among them wants `three.js`.
+
+**Decision: no new dependency.** The orb, the waveform, the ghost tiles and the
+captions are SVG and CSS over the existing Tailwind tokens, in
+`app/pacman/CallPanel.tsx`. Bundle impact: **0 bytes of new dependency**; the
+Pac-Man route grows by its own component only, and that route is behind the
+flag and is not on the demo path. If the real ElevenLabs components are wanted
+later, the audit above is what it costs, and `three.js` would still have to be a
+dynamic import on this route alone.
+
+### What the UI is
+
+- The consent screen gates everything. `getUserMedia` appears in exactly one
+  module in the whole application, `lib/pacman/mic.ts`, it takes the consent
+  record as a required argument, and a unit test asserts both - that no second
+  module can open a microphone, and that the gate refuses before any browser
+  API is touched. A Playwright test additionally proves the browser's own
+  microphone prompt never appears on the consent screen.
+- The call screen is a view of `lib/pacman/turnTaking.ts` through the pure
+  `lib/pacman/callUi.ts`: a timer, a status line, four ghost tiles with idle,
+  thinking, speaking and conceded states, live captions of what was actually
+  heard, mute, end call, the headphones tip until the room has been measured,
+  and tap-to-interrupt as the fallback for a muted microphone or a loud room.
+- Text mode keeps working with voice off, with consent refused, with no keys
+  configured and with the microphone declined.
+
+### Still not real
+
+ElevenLabs and Gnani have never been called with a real key from here. The
+voice path is proven against local fake servers and the optional live checks in
+`scripts/live-smoke.mjs`, which are off by default.
+
 ## Running the demo
 
 **The five-minute script, with the accounts to create and what to say if the ranking is slow, is in [`DEMO.md`](DEMO.md).** What follows is the bare sequence it expands on.

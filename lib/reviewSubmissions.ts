@@ -9,6 +9,10 @@ import { correctnessTierStage, RANKED_LIST_SORT } from '@/lib/correctnessTier';
 import type { RankedExportRow } from '@/lib/rankedExport';
 import { REVIEW_ROW_FIELDS } from '@/lib/reviewPaging';
 import { blindExportRow, blindReviewRow, blindStudentFields, isShortlisted } from '@/lib/blindReview';
+import { companyJudgeView } from '@/lib/pacman/judgeViews';
+import { storedJudge } from '@/lib/pacmanJudgeStore';
+import { companyTranscriptView } from '@/lib/pacman/transcript';
+import { transcriptForStudent } from '@/lib/pacmanTranscriptStore';
 
 /**
  * One page of submissions in ranked order: correctness tier, then the panel's
@@ -134,7 +138,49 @@ export async function getProblemSubmission(problem: { _id: unknown }, submission
     .lean();
   if (!row) return null;
   const [withIdentity] = await attachShortlistedIdentities([row as Record<string, unknown>], viewerRole);
-  return blindReviewRow(withIdentity, { viewerRole });
+  const blinded = blindReviewRow(withIdentity, { viewerRole });
+
+  // The debate band, if this candidate has played a round. One lookup for one
+  // submission: attaching this to the list view instead would be a query per
+  // row, which is the thing AGENTS.md's performance rule forbids. The student's
+  // id is read from the row before blinding and is not passed on.
+  // A blinded row has no student id to look up, and asking the database for
+  // one anyway casts "undefined" to an ObjectId and throws. No id means no
+  // band, which is the right answer for a candidate nobody has shortlisted.
+  const studentId = studentIdOf(row as Record<string, unknown>);
+  // One pair of lookups for one submission. The transcript is the scrubbed
+  // company view: a candidate who opened with their own name and college put
+  // that into the text themselves, and no blind rule on the row around it
+  // would take it out.
+  const [judged, transcript] = studentId
+    ? await Promise.all([storedJudge(studentId), transcriptForStudent(studentId)])
+    : [null, null];
+  const pacmanJudge = judged
+    ? companyJudgeView(judged, { viewerRole, rank: null })
+    : null;
+  const pacmanTranscript = transcript
+    ? companyTranscriptView(transcript, { viewerRole, rank: null })
+    : null;
+
+  return { ...blinded, pacmanJudge, pacmanTranscript };
+}
+
+/**
+ * The student's own id from a populated row, as a string. Used only to look up
+ * their debate round and never returned: the row a company receives is the
+ * blinded one.
+ */
+function studentIdOf(row: Record<string, unknown>): string {
+  const student = row.studentId as { _id?: unknown } | string | null | undefined;
+  if (!student) return '';
+  if (typeof student === 'string') return /^[0-9a-f]{24}$/i.test(student) ? student : '';
+  const id = (student as { _id?: unknown })._id;
+  if (!id) return '';
+  const text = String(id);
+  // Only a real object id goes to the database. Anything else is a row whose
+  // identity was stripped, and a cast error there would be a 500 on a page
+  // that has nothing to do with debate rounds.
+  return /^[0-9a-f]{24}$/i.test(text) ? text : '';
 }
 
 /**

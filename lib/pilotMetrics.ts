@@ -17,6 +17,7 @@
  */
 
 import { CORRECTNESS_TIERS, tierLabel } from '@/lib/correctnessTier';
+import { pacmanCounts, type PacmanCounts } from '@/lib/pacman/metrics';
 
 export interface TierCount {
   tier: number | null;
@@ -42,6 +43,13 @@ export interface DeletionCounts {
   total: number;
 }
 
+/** One debate round, reduced to what a counter may know about it. */
+export interface PacmanRow {
+  status: string;
+  endedReason: string | null;
+  injectionAttempts: number;
+}
+
 export interface CompanyProblemCount {
   companyId: string | null | undefined;
   problems: number;
@@ -57,6 +65,7 @@ export interface PilotMetricsInput {
   queuedSubmissions: number;
   problemsPerCompany: CompanyProblemCount[];
   deletions?: DeletionGroup[];
+  pacman?: PacmanRow[];
 }
 
 export interface TierDistributionRow {
@@ -92,6 +101,7 @@ export interface PilotMetrics {
   };
   companies: RepeatCompanySummary;
   deletions: DeletionCounts;
+  pacman: PacmanCounts;
 }
 
 function whole(value: number): number {
@@ -236,6 +246,7 @@ export function buildPilotMetrics(input: PilotMetricsInput): PilotMetrics {
     },
     companies: repeatCompanyUse(input.problemsPerCompany ?? []),
     deletions: deletionCounts(input.deletions ?? []),
+    pacman: pacmanCounts(input.pacman ?? []),
   };
 }
 
@@ -251,6 +262,7 @@ export function emptyPilotMetrics(): PilotMetrics {
     queuedSubmissions: 0,
     problemsPerCompany: [],
     deletions: [],
+    pacman: [],
   });
 }
 

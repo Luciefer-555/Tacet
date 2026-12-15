@@ -42,6 +42,7 @@ export const DELETION_TARGETS: readonly DeletionTarget[] = Object.freeze([
   { model: 'VariantInstance', field: 'studentId' },
   { model: 'StageVariantInstance', field: 'studentId' },
   { model: 'InjectionAttempt', field: 'studentId' },
+  { model: 'PacmanSession', field: 'studentId' },
   { model: 'UserProgress', field: 'userId' },
   { model: 'User', field: '_id' },
 ]);
