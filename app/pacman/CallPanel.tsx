@@ -25,6 +25,8 @@ import { apply, createCall, DEFAULT_TIMING, type CallState } from '@/lib/pacman/
 import { callView, type CallView } from '@/lib/pacman/callUi';
 import { calibrateNoiseFloor, frameEnergy } from '@/lib/pacman/voiceClient';
 import { closeMicrophone, MicConsentError, openMicrophone } from '@/lib/pacman/mic';
+import { BarVisualizer, type AgentState } from '@/components/ui/bar-visualizer';
+import { ShimmeringText } from '@/components/ui/shimmering-text';
 
 /** Frames captured, before anyone speaks, to measure the room. */
 const CALIBRATION_FRAMES = 12;
@@ -49,6 +51,10 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
   const [level, setLevel] = useState(0);
   const [captions, setCaptions] = useState<string[]>([]);
   const [transcribing, setTranscribing] = useState(false);
+  // Held in state as well as in a ref so the visualiser re-renders once the
+  // stream exists. It is the same stream mic.ts opened - the visualiser never
+  // opens one, which is why it could be used here at all.
+  const [stream, setStream] = useState<MediaStream | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
@@ -98,8 +104,10 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
   /** Start the microphone. Reached only from a click, after consent. */
   const startCall = useCallback(async () => {
     try {
-      const stream = await openMicrophone(grant);
-      streamRef.current = stream;
+      const opened = await openMicrophone(grant);
+      streamRef.current = opened;
+      setStream(opened);
+      const stream = opened;
 
       const context = new AudioContext({ sampleRate: 16_000 });
       contextRef.current = context;
@@ -159,6 +167,7 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
     void contextRef.current?.close();
     streamRef.current = null;
     contextRef.current = null;
+    setStream(null);
     setLive(false);
     send({ type: 'hangup' });
     onEnd();
@@ -212,6 +221,16 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
     if (live && latestGhostTurn !== null) void speak(latestGhostTurn);
   }, [live, latestGhostTurn, speak]);
 
+  /** Our phases, named the way the visualiser names them. */
+  const agentState: AgentState =
+    state.phase === 'ghost_speaking'
+      ? 'speaking'
+      : state.phase === 'candidate_speaking'
+        ? 'listening'
+        : transcribing
+          ? 'thinking'
+          : 'listening';
+
   const view: CallView = callView(state, {
     now,
     startedAt,
@@ -255,8 +274,14 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
             <p className="font-medium" data-testid="pacman-call-status" aria-live="polite">{view.status}</p>
             <p className="text-sm text-muted-foreground">
               <span data-testid="pacman-call-timer">{view.elapsed}</span>
-              {transcribing ? ' · sending what you said' : null}
             </p>
+            {transcribing ? (
+              <ShimmeringText
+                text="Sending what you said"
+                className="text-sm text-muted-foreground"
+                data-testid="pacman-transcribing"
+              />
+            ) : null}
           </div>
         </div>
 
@@ -294,14 +319,18 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
         </div>
       </div>
 
-      {/* The level meter doubles as proof the microphone is live. */}
-      {live ? (
-        <div className="mt-3 h-1 bg-muted rounded overflow-hidden" aria-hidden="true">
-          <div
-            className="pacman-meter h-full bg-primary transition-[width] duration-100"
-            style={{ width: `${Math.min(100, Math.round(level * 300))}%` }}
-          />
-        </div>
+      {/* The visualiser doubles as proof the microphone is live. From the
+          ElevenLabs registry, MIT, vendored: see THIRD_PARTY_NOTICES.md. It is
+          handed the stream rather than opening one. */}
+      {live && stream ? (
+        <BarVisualizer
+          className="mt-3 h-8"
+          state={agentState}
+          mediaStream={stream}
+          barCount={24}
+          aria-hidden="true"
+          data-testid="pacman-visualizer"
+        />
       ) : null}
 
       {view.showHeadphonesTip ? (

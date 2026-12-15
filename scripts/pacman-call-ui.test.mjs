@@ -177,3 +177,57 @@ test('the view is a pure function of what it is given', () => {
   const options = { now: 500, startedAt: 0, pending: null, conceded: [] };
   assert.deepEqual(callView(state, options), callView(state, options));
 });
+
+// ------------------------------------------------- the vendored components
+
+test('the vendored registry components still open no microphone', () => {
+  // The single-call-site test above already covers this, since it walks
+  // components/ too. This one says out loud why those three files were allowed
+  // in: a registry component that opens its own microphone is a second,
+  // ungated path, and two of the ones on offer do exactly that.
+  for (const file of ['bar-visualizer', 'shimmering-text', 'message']) {
+    const source = readFileSync(new URL(`../components/ui/${file}.tsx`, import.meta.url), 'utf8');
+    assert.ok(!/getUserMedia/.test(source), `${file} opens a microphone`);
+  }
+});
+
+test('the vendored components keep their licence header and are accounted for', () => {
+  const notices = readFileSync(new URL('../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8');
+  for (const file of ['bar-visualizer', 'shimmering-text', 'message']) {
+    const source = readFileSync(new URL(`../components/ui/${file}.tsx`, import.meta.url), 'utf8');
+    assert.match(source.slice(0, 500), /MIT licensed/, `${file} lost its licence header`);
+    assert.match(source.slice(0, 500), /THIRD_PARTY_NOTICES\.md/, `${file} does not point at the notices`);
+    assert.ok(notices.includes(`components/ui/${file}.tsx`), `${file} is not listed in the notices`);
+  }
+  assert.match(notices, /MIT License/, 'the notices carry no licence text');
+});
+
+test('no vendored component fetches anything from a third-party host', () => {
+  // The Orb was rejected for exactly this: it pulls a texture from a Google
+  // CDN, which from a candidate's browser mid-assessment sends their IP and
+  // the timing of their session to a host outside this deployment.
+  for (const file of ['bar-visualizer', 'shimmering-text', 'message']) {
+    const source = readFileSync(new URL(`../components/ui/${file}.tsx`, import.meta.url), 'utf8');
+    // Only block comments and whole-line comments are stripped. Stripping from
+    // any `//` would delete the URLs this is looking for, since `https://`
+    // contains one - which is exactly what an earlier version of this test did,
+    // and it passed the Orb as a result.
+    const code = source
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    assert.ok(!/https?:\/\//.test(code), `${file} reaches an external host`);
+  }
+});
+
+test('no dependency was added for any of this', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const deps = { ...manifest.dependencies, ...manifest.devDependencies };
+  for (const banned of ['streamdown', '@elevenlabs/react', '@elevenlabs/client', 'livekit-client']) {
+    assert.ok(!(banned in deps), `${banned} was installed`);
+  }
+  // The ones the vendored components rely on were already here, which is the
+  // whole reason these three could be taken and the others could not.
+  for (const required of ['class-variance-authority', 'motion']) {
+    assert.ok(required in deps, `${required} is missing, so a vendored component will not build`);
+  }
+});
