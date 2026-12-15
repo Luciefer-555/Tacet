@@ -30,7 +30,7 @@ export function filterRankingResults(results: unknown, eligibleIds: Iterable<str
 /** Coding: best attempt passes at least one test and is unscored (or stale). Open-ended: unscored. */
 export function rankingEligibility(isCoding: boolean) {
   return isCoding
-    ? { correctnessScore: { $gt: 0 }, status: { $in: ['submitted', 'failed_gate'] } }
+    ? { $or: [{ correctnessScore: { $gt: 0 } }, { stagesCompleted: { $gt: 0 } }], status: { $in: ['submitted', 'failed_gate'] } }
     : { status: 'submitted' };
 }
 

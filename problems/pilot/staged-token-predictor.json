@@ -1,0 +1,269 @@
+{
+  "title": "From tokens to a next-token predictor",
+  "statement": "Build a small frequency-based next-token predictor in three stages: tokenize text, count adjacent token pairs, then predict the next token from those counts. Each stage builds on your accepted Python code. This is a standard-library programming exercise, not a neural-network or mini-transformer implementation.",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "{\"text\": \"Red red blue red.\"}",
+      "expectedOutput": "[\"red\", \"red\", \"blue\", \"red\"]",
+      "hidden": false
+    },
+    {
+      "input": "{\"text\": \"\"}",
+      "expectedOutput": "[]",
+      "hidden": false
+    },
+    {
+      "input": "{\"text\": \"A-b A b!\"}",
+      "expectedOutput": "[\"a\", \"b\", \"a\", \"b\"]",
+      "hidden": false
+    },
+    {
+      "input": "{\"text\": \"42 42 7\"}",
+      "expectedOutput": "[\"42\", \"42\", \"7\"]",
+      "hidden": true
+    },
+    {
+      "input": "{\"text\": \"It's rain; IT'S sun.\"}",
+      "expectedOutput": "[\"it\", \"s\", \"rain\", \"it\", \"s\", \"sun\"]",
+      "hidden": true
+    },
+    {
+      "input": "{\"text\": \"x\"}",
+      "expectedOutput": "[\"x\"]",
+      "hidden": true
+    },
+    {
+      "input": "{\"text\": \"one two one two three\"}",
+      "expectedOutput": "[\"one\", \"two\", \"one\", \"two\", \"three\"]",
+      "hidden": true
+    },
+    {
+      "input": "{\"text\": \"Z caf\\u00e9 Z\"}",
+      "expectedOutput": "[\"z\", \"caf\", \"z\"]",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import json\nimport re\nimport sys\n\n# Implement the functions described in this stage.\n"
+  },
+  "referenceSolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z0-9]+\", text.lower())\n\ndata = json.loads(sys.stdin.read())\nprint(json.dumps(tokenize(data[\"text\"])))\n",
+  "referenceLanguage": "python",
+  "stages": [
+    {
+      "title": "Tokenize text",
+      "description": "Build tokenize(text). Input: {\"text\": \"Red red blue red.\"}. Output: [\"red\", \"red\", \"blue\", \"red\"]. An empty input text produces [].\n\nTokenization rule: lowercase the text, then extract maximal runs matching the ASCII pattern [a-z0-9]+. Punctuation and other characters separate tokens. Read one JSON object from stdin. Print exactly one JSON value using Python json.dumps with its default separators. Input text has at most 100,000 characters. Use only the Python standard library.",
+      "starterCode": {
+        "python": "import json\nimport re\nimport sys\n\n# Implement the functions described in this stage.\n"
+      },
+      "testCases": [
+        {
+          "input": "{\"text\": \"Red red blue red.\"}",
+          "expectedOutput": "[\"red\", \"red\", \"blue\", \"red\"]",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"\"}",
+          "expectedOutput": "[]",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"A-b A b!\"}",
+          "expectedOutput": "[\"a\", \"b\", \"a\", \"b\"]",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"42 42 7\"}",
+          "expectedOutput": "[\"42\", \"42\", \"7\"]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"It's rain; IT'S sun.\"}",
+          "expectedOutput": "[\"it\", \"s\", \"rain\", \"it\", \"s\", \"sun\"]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"x\"}",
+          "expectedOutput": "[\"x\"]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"one two one two three\"}",
+          "expectedOutput": "[\"one\", \"two\", \"one\", \"two\", \"three\"]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"Z caf\\u00e9 Z\"}",
+          "expectedOutput": "[\"z\", \"caf\", \"z\"]",
+          "hidden": true
+        }
+      ],
+      "referenceSolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z0-9]+\", text.lower())\n\ndata = json.loads(sys.stdin.read())\nprint(json.dumps(tokenize(data[\"text\"])))\n",
+      "referenceLanguage": "python",
+      "unlockThreshold": 1,
+      "independent": false,
+      "hints": {
+        "enabled": true,
+        "tiers": [
+          {
+            "tier": 1,
+            "text": "Normalize case before extracting tokens."
+          },
+          {
+            "tier": 2,
+            "text": "The regex [a-z0-9]+ matches a whole token at a time."
+          },
+          {
+            "tier": 3,
+            "text": "Use re.findall and serialize the resulting list with json.dumps."
+          }
+        ]
+      }
+    },
+    {
+      "title": "Count adjacent pairs",
+      "description": "Reuse your tokenizer and implement count_pairs(tokens). Count each ordered pair of consecutive tokens, including overlapping pairs. Output a JSON array of [left, right, count] rows sorted lexicographically by left then right. Fewer than two tokens produces []. For {\"text\": \"A-b A b!\"}, output [[\"a\", \"b\", 2], [\"b\", \"a\", 1]]. Change the final output of your previous program to print these rows.\n\nTokenization rule: lowercase the text, then extract maximal runs matching the ASCII pattern [a-z0-9]+. Punctuation and other characters separate tokens. Read one JSON object from stdin. Print exactly one JSON value using Python json.dumps with its default separators. Input text has at most 100,000 characters. Use only the Python standard library.",
+      "starterCode": {
+        "python": "import json\nimport re\nimport sys\n\n# Implement the functions described in this stage.\n"
+      },
+      "testCases": [
+        {
+          "input": "{\"text\": \"Red red blue red.\"}",
+          "expectedOutput": "[[\"blue\", \"red\", 1], [\"red\", \"blue\", 1], [\"red\", \"red\", 1]]",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"\"}",
+          "expectedOutput": "[]",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"A-b A b!\"}",
+          "expectedOutput": "[[\"a\", \"b\", 2], [\"b\", \"a\", 1]]",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"42 42 7\"}",
+          "expectedOutput": "[[\"42\", \"42\", 1], [\"42\", \"7\", 1]]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"It's rain; IT'S sun.\"}",
+          "expectedOutput": "[[\"it\", \"s\", 2], [\"rain\", \"it\", 1], [\"s\", \"rain\", 1], [\"s\", \"sun\", 1]]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"x\"}",
+          "expectedOutput": "[]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"one two one two three\"}",
+          "expectedOutput": "[[\"one\", \"two\", 2], [\"two\", \"one\", 1], [\"two\", \"three\", 1]]",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"Z caf\\u00e9 Z\"}",
+          "expectedOutput": "[[\"caf\", \"z\", 1], [\"z\", \"caf\", 1]]",
+          "hidden": true
+        }
+      ],
+      "referenceSolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z0-9]+\", text.lower())\n\n\ndef count_pairs(tokens):\n    counts = {}\n    for left, right in zip(tokens, tokens[1:]):\n        pair = (left, right)\n        counts[pair] = counts.get(pair, 0) + 1\n    return counts\n\ndata = json.loads(sys.stdin.read())\ncounts = count_pairs(tokenize(data[\"text\"]))\nprint(json.dumps([[left, right, count] for (left, right), count in sorted(counts.items())]))\n",
+      "referenceLanguage": "python",
+      "unlockThreshold": 1,
+      "independent": false,
+      "hints": {
+        "enabled": true,
+        "tiers": [
+          {
+            "tier": 1,
+            "text": "Adjacent pairs overlap; a token can end one pair and begin the next."
+          },
+          {
+            "tier": 2,
+            "text": "zip(tokens, tokens[1:]) enumerates the pairs."
+          },
+          {
+            "tier": 3,
+            "text": "Count tuple keys in a dictionary, then sort the keys before building output rows."
+          }
+        ]
+      }
+    },
+    {
+      "title": "Predict the next token",
+      "description": "Reuse tokenize and count_pairs, then implement predict_next(counts, token). Input adds a token field that is already a normalized lowercase ASCII token. Choose the most frequent token immediately following it. Break ties by lexicographically smallest next token. Print the selected token as a JSON string, or null if no pair begins with the requested token. For {\"text\": \"Red red blue red.\", \"token\": \"red\"}, print \"blue\". Change the final output of your previous program to print the prediction.\n\nTokenization rule: lowercase the text, then extract maximal runs matching the ASCII pattern [a-z0-9]+. Punctuation and other characters separate tokens. Read one JSON object from stdin. Print exactly one JSON value using Python json.dumps with its default separators. Input text has at most 100,000 characters. Use only the Python standard library.",
+      "starterCode": {
+        "python": "import json\nimport re\nimport sys\n\n# Implement the functions described in this stage.\n"
+      },
+      "testCases": [
+        {
+          "input": "{\"text\": \"Red red blue red.\", \"token\": \"red\"}",
+          "expectedOutput": "\"blue\"",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"\", \"token\": \"x\"}",
+          "expectedOutput": "null",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"A-b A b!\", \"token\": \"a\"}",
+          "expectedOutput": "\"b\"",
+          "hidden": false
+        },
+        {
+          "input": "{\"text\": \"42 42 7\", \"token\": \"42\"}",
+          "expectedOutput": "\"42\"",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"It's rain; IT'S sun.\", \"token\": \"s\"}",
+          "expectedOutput": "\"rain\"",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"x\", \"token\": \"unknown\"}",
+          "expectedOutput": "null",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"one two one two three\", \"token\": \"two\"}",
+          "expectedOutput": "\"one\"",
+          "hidden": true
+        },
+        {
+          "input": "{\"text\": \"Z caf\\u00e9 Z\", \"token\": \"z\"}",
+          "expectedOutput": "\"caf\"",
+          "hidden": true
+        }
+      ],
+      "referenceSolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z0-9]+\", text.lower())\n\n\ndef count_pairs(tokens):\n    counts = {}\n    for left, right in zip(tokens, tokens[1:]):\n        pair = (left, right)\n        counts[pair] = counts.get(pair, 0) + 1\n    return counts\n\n\ndef predict_next(counts, token):\n    choices = [(right, count) for (left, right), count in counts.items() if left == token]\n    if not choices:\n        return None\n    return min(choices, key=lambda item: (-item[1], item[0]))[0]\n\ndata = json.loads(sys.stdin.read())\ncounts = count_pairs(tokenize(data[\"text\"]))\nprint(json.dumps(predict_next(counts, data[\"token\"])))\n",
+      "referenceLanguage": "python",
+      "unlockThreshold": 1,
+      "independent": false,
+      "hints": {
+        "enabled": true,
+        "tiers": [
+          {
+            "tier": 1,
+            "text": "Filter the pair counts to entries whose first token matches the query."
+          },
+          {
+            "tier": 2,
+            "text": "Choose the largest count, then use alphabetical order to break ties."
+          },
+          {
+            "tier": 3,
+            "text": "A sort key of (-count, next_token) implements both ordering rules. Return None when there are no candidates."
+          }
+        ]
+      }
+    }
+  ],
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://github.com/Luciefer-555/TACET/blob/feat/staged-problems/problems/pilot/staged-token-predictor.json",
+  "sourceLicence": "TACET original authored exercise",
+  "sourceFetchedAt": "2026-12-11T00:00:00Z"
+}

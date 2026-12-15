@@ -109,7 +109,8 @@ test('the whole calibration set orders correctness-first', () => {
 
 test('the database sort key is tier first, so a page boundary cannot reorder the list', () => {
   const keys = Object.keys(RANKED_LIST_SORT);
-  assert.equal(keys[0], 'correctnessTier', 'the tier has to be the first sort key, not the raw rate');
+  assert.equal(keys[0], 'stagesCompleted', 'completed stages come before deepest-stage correctness');
+  assert.equal(keys[1], 'correctnessTier', 'the deepest stage tier comes before the panel score');
   assert.equal(RANKED_LIST_SORT.correctnessTier, -1);
   assert.equal(RANKED_LIST_SORT.aiScore, -1);
   assert.equal(RANKED_LIST_SORT.submittedAt, 1);

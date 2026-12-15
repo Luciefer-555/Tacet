@@ -1,6 +1,7 @@
 import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 import { TAGGABLE_AXES } from '@/lib/skillProfile';
 import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
+import { stagesSchema, type ProblemStage } from '@/lib/problemStages';
 
 export interface RequiredSkill {
   name: string;
@@ -21,6 +22,7 @@ export interface TestCase {
 }
 
 export interface ProblemDocument extends Document {
+  stages?: ProblemStage[];
   title: string;
   description: string;
   archetype?: string;
@@ -89,6 +91,8 @@ const RequiredSkillSchema = new Schema<RequiredSkill>(
 
 const ProblemSchema = new Schema<ProblemDocument>(
   {
+    stages: { type: [Schema.Types.Mixed], default: undefined, select: false,
+      validate: { validator: (value: unknown) => value === undefined || stagesSchema.safeParse(value).success, message: 'Invalid ordered stages.' } },
     title: { type: String, required: true, trim: true },
     description: { type: String, required: true },
     archetype: { type: String, trim: true },

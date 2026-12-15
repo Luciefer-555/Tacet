@@ -41,3 +41,10 @@ const VariantInstance =
   mongoose.models.VariantInstance || mongoose.model('VariantInstance', VariantInstanceSchema);
 
 export default VariantInstance;
+
+// A separate collection preserves the existing legacy unique index unchanged.
+const StageVariantSchema = VariantInstanceSchema.clone();
+StageVariantSchema.add({ stageIndex: { type: Number, required: true } });
+StageVariantSchema.clearIndexes();
+StageVariantSchema.index({ problemId: 1, studentId: 1, stageIndex: 1 }, { unique: true });
+export const StageVariantInstance = mongoose.models.StageVariantInstance || mongoose.model('StageVariantInstance', StageVariantSchema);

@@ -32,3 +32,9 @@ HintRoundSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
 const HintRound = mongoose.models.HintRound || mongoose.model('HintRound', HintRoundSchema);
 
 export default HintRound;
+
+const StageHintSchema = HintRoundSchema.clone();
+StageHintSchema.add({ stageIndex: { type: Number, required: true } });
+StageHintSchema.clearIndexes();
+StageHintSchema.index({ problemId: 1, studentId: 1, stageIndex: 1 }, { unique: true });
+export const StageHintRound = mongoose.models.StageHintRound || mongoose.model('StageHintRound', StageHintSchema);
