@@ -67,6 +67,26 @@ to the shared NIM model, and reasoning defaults to on.
   sentence rather than two, which is why the prompt now states the shape of the
   reply and not only its length.
 
+### When a ghost returns nothing
+
+The model caps its hidden reasoning and its visible content under one
+`max_tokens`, so a long think can leave nothing for the reply. The debate path
+handles that itself: an empty or truncated ghost reply is retried once with the
+reasoning off, and if that is also empty the ghost says a fixed in-character
+line that carries no number, currency or company. A provider that refuses,
+times out or cannot be reached is **not** covered by this and still surfaces as
+an error, because a ghost talking with nothing behind it is worse than an honest
+failure.
+
+Two counters record it, as counts and never as content:
+
+- `ghostReplyRetries` - replies that needed a second attempt.
+- `ghostReplyFallbacks` - replies that ended in the fixed line.
+
+A fallback count that climbs is the signal to look at `PACMAN_GHOST_THINKING`
+and the ghost token budget. A retry is a second request, so it is also counted
+in `modelCalls` and charged against the daily cap.
+
 Ghost replies use the exact scenario figures and units, with two short
 sentences and at most one question. The round engine still decides concessions.
 
