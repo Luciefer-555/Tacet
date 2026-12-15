@@ -35,6 +35,7 @@ const nextConfig = {
     // with TS2307 on routes that no longer exist. The e2e build gets its own file
     // to patch instead.
     ...(e2eDistDir ? { tsconfigPath: 'tsconfig.e2e.json' } : {}),
+    ...(process.env.NEXT_DIST_DIR === '.next-api' ? { tsconfigPath: 'tsconfig.api.json' } : {}),
   },
   images: {
     domains: ['images.unsplash.com', 'source.unsplash.com'],

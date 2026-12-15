@@ -5,7 +5,7 @@ import globals from "globals";
 
 export default tseslint.config(
   {
-    ignores: ["node_modules/**", ".next/**", ".next-e2e/**", "out/**"],
+    ignores: ["node_modules/**", ".next/**", ".next-e2e/**", ".next-api/**", "out/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

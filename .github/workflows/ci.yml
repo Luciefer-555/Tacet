@@ -66,6 +66,7 @@ jobs:
       - name: API tests (in-memory MongoDB, fake Judge0, fake ranking service)
         run: npm run test:api
         env:
+          TEST_API_MODE: prod
           NEXT_TELEMETRY_DISABLED: '1'
           MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
           MONGOMS_VERSION: 7.0.14

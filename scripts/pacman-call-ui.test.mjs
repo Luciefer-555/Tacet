@@ -22,7 +22,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { openMicrophone, MicConsentError } from '../lib/pacman/mic.ts';
 import { callView, formatElapsed, GHOST_UI_STATES } from '../lib/pacman/callUi.ts';
@@ -42,17 +43,13 @@ function sourceFiles(dir) {
 }
 
 test('exactly one module in the app can open a microphone', () => {
-  const root = new URL('..', import.meta.url).pathname.replace(/^\//, '');
+  const root = fileURLToPath(new URL('..', import.meta.url));
   const holders = [];
   for (const dir of ['app', 'lib', 'components'].map((d) => join(root, d))) {
-    let files;
-    try { files = sourceFiles(dir); } catch { continue; }
-    for (const file of files) {
+    for (const file of sourceFiles(dir)) {
       const source = readFileSync(file, 'utf8');
-      // Normalised to a repo-relative path: the walk yields a Windows drive
-      // path, and the assertion below has to read the same on either platform.
       if (/getUserMedia/.test(source)) {
-        holders.push(file.replace(/\\/g, '/').replace(/^.*?\/(app|lib|components)\//, '$1/'));
+        holders.push(relative(root, file).replaceAll('\\', '/'));
       }
     }
   }
