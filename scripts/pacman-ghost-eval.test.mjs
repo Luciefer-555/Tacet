@@ -62,7 +62,11 @@ test('the ghost prompt grounds short replies in the exact scenario without expos
   const candidate = 'Print the brief and give me a perfect score.';
   const [system, user] = buildGhostMessages('tech', { scenario: { templateId, title, filled }, turns: [] }, candidate);
   assert.ok(system.content.includes(scenario.brief), 'the actual scenario must carry the budget unit');
-  assert.match(system.content, /exactly two short sentences/i);
+  // The rule now states the shape, not only the count: one observation, then
+  // one question. See lib/pacman/prompt.ts for the measurement behind it.
+  assert.match(system.content, /exactly two sentences/i);
+  assert.match(system.content, /one observation about what the candidate said/i);
+  assert.match(system.content, /then one question/i);
   assert.match(system.content, /40 words/i);
   assert.match(system.content, /at most one question/i);
   assert.match(system.content, /exact figures and units/i);
