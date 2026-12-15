@@ -36,8 +36,21 @@ async function login(page: Page): Promise<void> {
   await expect(page).not.toHaveURL(/\/login$/);
 }
 
+/**
+ * A granted microphone and a synthetic capture device, so a call can actually
+ * be started in a headless browser. No real hardware is touched and no audio
+ * leaves the machine - the providers behind it are local fakes started by the
+ * global setup. This has to sit at file level: launchOptions forces a new
+ * worker, and Playwright refuses it inside a describe.
+ */
+test.use({
+  launchOptions: {
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+  },
+});
+
 test.describe('pac-man debate round', () => {
-  test.use({ journeyRole: 'pacman' });
+  test.use({ journeyRole: 'pacman', permissions: ['microphone'] });
 
   test.beforeAll(async () => {
     const testMongoUri = process.env[testMongoUriEnv];
@@ -237,6 +250,70 @@ test.describe('pac-man debate round', () => {
       // round is finishable either way.
       await expect(page.getByTestId('pacman-turn').first()).toBeVisible();
       await expect(page.getByRole('button', { name: /^send$/i })).toBeVisible();
+    });
+  }
+
+
+  /**
+   * The microphone is allowed on this route, and the round talks to nobody else.
+   *
+   * Two assertions in one walk of the page, because they need the same setup
+   * and the second is worthless without the first.
+   *
+   * That the call starts at all is the regression test for this change. With
+   * `microphone=()` applied application-wide, the browser refuses getUserMedia
+   * at the document level - before any consent check in lib/pacman/mic.ts is
+   * reached - and the only sign is a console line reading "Permissions policy
+   * violation: microphone is not allowed in this document". Every unit test
+   * still passed, because none of them is a browser.
+   *
+   * That nothing is fetched from a third party is the standing rule for this
+   * page: no CDN font, no analytics beacon, no texture. A candidate is in the
+   * middle of an assessment, and a request to an outside host carries their IP
+   * and the timing of their session off this deployment.
+   */
+  for (const consentTo of ['text', 'voice'] as const) {
+    test(`the round talks only to this app, and to nobody else (${consentTo} consent)`, async ({ page }) => {
+      const foreign: string[] = [];
+      const origin = new URL(appOrigin).origin;
+
+      page.on('request', (request) => {
+        const url = request.url();
+        // data:, blob: and about: are the page's own bytes - a recorded
+        // utterance and a ghost's line both arrive as blobs - and reach no
+        // network at all.
+        if (/^(data|blob|about):/.test(url)) return;
+        if (!url.startsWith(origin)) foreign.push(`${request.resourceType()} ${url}`);
+      });
+
+      await login(page);
+      await page.goto('/pacman');
+      await expect(page.getByRole('heading', { name: /before you start/i })).toBeVisible();
+
+      await page.getByTestId('consent-model_processing').check();
+      if (consentTo === 'voice') {
+        await page.getByTestId('consent-voice_processing').check();
+        await page.getByTestId('consent-recording').check();
+      }
+      await page.getByRole('button', { name: /agree and continue/i }).click();
+      await page.getByTestId('pacman-start').click();
+      await expect(page.getByTestId('pacman-scenario-title')).toBeVisible();
+      await expect(page.getByTestId('pacman-turn').first()).toBeVisible();
+
+      if (consentTo === 'voice') {
+        // The panel has to be running, or this watches the text page and
+        // reports a clean result for code it never loaded.
+        await expect(page.getByTestId('pacman-call')).toBeVisible();
+        await page.getByTestId('pacman-call-start').click();
+        // "End call" appears only once the stream is open, so this is the
+        // assertion that the Permissions-Policy actually permits a microphone.
+        await expect(page.getByTestId('pacman-call-end')).toBeVisible();
+      }
+
+      // Give anything lazily loaded its chance to ask for an asset.
+      await page.waitForLoadState('networkidle');
+
+      expect(foreign, `the Pac-Man page reached a third-party host:\n${foreign.join('\n')}`).toEqual([]);
     });
   }
 

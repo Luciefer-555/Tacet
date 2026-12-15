@@ -58,6 +58,49 @@ export function startFakeNim(): Promise<LocalService> {
   });
 }
 
+/**
+ * A local stand-in for ElevenLabs, so the call panel can be driven in the
+ * browser without a key and without spending anything. It answers with a few
+ * bytes that begin with an MP3 frame header, which is all the page does with
+ * the response - it hands it to an <audio> element as a blob.
+ *
+ * It refuses a request without the `xi-api-key` header, so a test can tell the
+ * difference between "the key was not sent" and "the provider said nothing".
+ */
+export function startFakeElevenLabs(): Promise<LocalService> {
+  return listen(async (request, response) => {
+    if (!request.headers['xi-api-key']) {
+      request.resume();
+      json(response, 401, { detail: 'Missing credential.' });
+      return;
+    }
+    await readJson(request);
+    // ID3 header followed by one silent frame: enough to be audio, small
+    // enough to cost nothing.
+    const mp3 = Buffer.from('494433030000000000005454414c4c000000010000fffb9064000000000000', 'hex');
+    response.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': String(mp3.length) });
+    response.end(mp3);
+  });
+}
+
+/**
+ * A local stand-in for Gnani. Returns a fixed transcript for whatever audio it
+ * is given, which is enough to exercise the upload path and the caption that
+ * follows it.
+ */
+export function startFakeGnani(): Promise<LocalService> {
+  return listen(async (request, response) => {
+    if (!request.headers['x-api-key-id']) {
+      request.resume();
+      json(response, 401, { error: 'Missing credential.' });
+      return;
+    }
+    // The body is audio, not JSON; drain it rather than parse it.
+    for await (const chunk of request) void chunk;
+    json(response, 200, { transcript: 'the failure mode is a cold cache stampede' });
+  });
+}
+
 export function startFakeRankingService(secret: string): Promise<LocalService> {
   // Background ranking jobs finish immediately; the app sees them on its next poll.
   const rankJobs = new Map<string, unknown[]>();

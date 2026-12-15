@@ -19,7 +19,7 @@ if (!fs.existsSync(fontPath)) {
   try { fs.unlinkSync(fallbackMarker); } catch { /* the marker may already be gone; nothing to clean up */ }
 }
 
-const { securityHeaders } = require('./lib/securityHeaders.cjs');
+const { securityHeaders, pacmanHeaders } = require('./lib/securityHeaders.cjs');
 
 const e2eDistDir = process.env.NEXT_DIST_DIR === '.next-e2e';
 
@@ -35,7 +35,6 @@ const nextConfig = {
     // with TS2307 on routes that no longer exist. The e2e build gets its own file
     // to patch instead.
     ...(e2eDistDir ? { tsconfigPath: 'tsconfig.e2e.json' } : {}),
-    ...(process.env.NEXT_DIST_DIR === '.next-api' ? { tsconfigPath: 'tsconfig.api.json' } : {}),
   },
   images: {
     domains: ['images.unsplash.com', 'source.unsplash.com'],
@@ -46,7 +45,15 @@ const nextConfig = {
   // Every route, pages and API alike. No CORS header is set anywhere: the API is
   // same-origin only. See lib/securityHeaders.cjs.
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders(process.env) }];
+    return [
+      { source: '/:path*', headers: securityHeaders(process.env) },
+      // More specific last: Next applies every matching entry in order, so this
+      // overrides the Permissions-Policy above for the debate round alone. It
+      // is the only route in the application allowed to open a microphone, and
+      // only to this origin. See lib/securityHeaders.cjs for why.
+      { source: '/pacman/:path*', headers: pacmanHeaders(process.env) },
+      { source: '/pacman', headers: pacmanHeaders(process.env) },
+    ];
   },
   // Add any other Next.js config options here
 };

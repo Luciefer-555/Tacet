@@ -5,7 +5,7 @@ import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { appOrigin, e2eHost, e2ePort } from './env';
-import { E2E_JUDGE0_TOKEN, startFakeCodeRunner, startFakeNim, startFakeRankingService, type LocalService } from './support/fakes';
+import { E2E_JUDGE0_TOKEN, startFakeCodeRunner, startFakeElevenLabs, startFakeGnani, startFakeNim, startFakeRankingService, type LocalService } from './support/fakes';
 import { resetAndSeedE2eDatabase } from './support/seed';
 
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -25,7 +25,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nimUrl: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nimUrl: string, ttsUrl: string, sttUrl: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -58,6 +58,15 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     // turn it on. Its model calls go to a local stand-in, never to NVIDIA.
     PACMAN_ENABLED: 'true',
     NVIDIA_NIM_URL: `${nimUrl}/v1/chat/completions`,
+    // Voice on, pointed at local fakes. Without these the call panel never
+    // mounts, and a test that means to exercise it silently tests the text
+    // page instead - which is exactly what happened before these were added.
+    // The values are placeholders; nothing outside this machine is reachable.
+    ELEVENLABS_API_KEY_1: 'e2e-only-tts-key',
+    ELEVENLABS_API_KEY_2: 'e2e-only-tts-key-2',
+    ELEVENLABS_URL: ttsUrl,
+    GNANI_API_KEY: 'e2e-only-stt-key',
+    GNANI_STT_URL: `${sttUrl}/stt/v3/transcribe`,
   });
   return env;
 }
@@ -148,6 +157,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let appProcess: ChildProcess | undefined;
   let fakeRankingService: LocalService | undefined;
   let fakeNim: LocalService | undefined;
+  let fakeElevenLabs: LocalService | undefined;
+  let fakeGnani: LocalService | undefined;
   let fakeCodeRunner: LocalService | undefined;
   let startupOutput = '';
   let ownsTestUri = false;
@@ -176,6 +187,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await fakeCodeRunner?.close().catch(() => {});
     await fakeRankingService?.close().catch(() => {});
     await fakeNim?.close().catch(() => {});
+    await fakeElevenLabs?.close().catch(() => {});
+    await fakeGnani?.close().catch(() => {});
     if (ownsTestUri) delete process.env[setupMongoUriEnv];
   })();
 
@@ -197,6 +210,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     fakeRankingService = await startFakeRankingService(rankingSecret);
     fakeNim = await startFakeNim();
     fakeCodeRunner = await startFakeCodeRunner();
+    fakeElevenLabs = await startFakeElevenLabs();
+    fakeGnani = await startFakeGnani();
     mongo = new MongoMemoryServer({
       binary: { version: '7.0.14' },
       instance: { dbName: 'tacet_test_e2e_app' },
@@ -212,7 +227,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     await resetAndSeedE2eDatabase(seedConnection);
 
-    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/submissions?wait=true`, fakeNim.url);
+    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/submissions?wait=true`, fakeNim.url, fakeElevenLabs.url, fakeGnani.url);
     appEnv.NEXT_DIST_DIR = '.next-e2e';
     await runProductionBuild(appEnv, (child) => { buildProcess = child; });
 
