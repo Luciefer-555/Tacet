@@ -12,6 +12,7 @@ export const startSessionSchema = z.object({ problemId: objectId });
 
 /** Body of PATCH /api/test-sessions/draft (64 KB draft, the same cap as submitted code). */
 export const saveDraftSchema = z.object({
+  stageIndex: z.number().int().min(0).max(9).default(0),
   problemId: objectId,
   draftCode: z.string().max(64 * 1024).optional(),
   language: z.enum(CHALLENGE_LANGUAGES).optional(),

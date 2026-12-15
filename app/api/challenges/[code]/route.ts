@@ -11,6 +11,10 @@ import { Types } from 'mongoose';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { maxAttemptsFor } from '@/lib/submissionAttempts';
 import { findDbChallengeByCode } from '@/lib/challengeSharing';
+import { z } from 'zod';
+import { loadStudentStageProblem, stagePublicFields } from '@/lib/stageStore';
+import { StageUnavailableError } from '@/lib/stageGrading';
+import { ExecutionBusyError, loadStudentVariantProblem } from '@/lib/variantInstanceStore';
 
 export const runtime = 'nodejs';
 
@@ -32,7 +36,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     $or: [{ problemFormat: 'coding' }, { postedByRole: 'mentor' }],
   }).lean() as any;
   const database = standard ? null : await findDbChallengeByCode(code) as any;
-  const problem = standard ?? database;
+  let problem = standard ?? database;
   const now = new Date();
   if (!problem) return challengeUnavailableResponse();
   const owner = Types.ObjectId.isValid(session.userId) &&
@@ -95,7 +99,20 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const schedule = scheduleState(problem);
   const locked = viewerMode === 'student' && (schedule === 'not_open' || (timeLimit !== null &&
     !(await TestSession.exists({ problemId: problem._id, studentId: session.userId }))));
+  if (viewerMode === 'student' && !locked) {
+    const index = z.coerce.number().int().min(0).max(9).safeParse(new URL(request.url).searchParams.get('stageIndex') ?? 0);
+    if (!index.success) return NextResponse.json({ success: false, error: 'Invalid stage.' }, { status: 400 });
+    try {
+      problem = await loadStudentStageProblem(problem, session, index.data);
+      problem = await loadStudentVariantProblem(problem, session.userId);
+    } catch (error) {
+      if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+      if (error instanceof ExecutionBusyError) return NextResponse.json({ success: false, error: 'The code runner is busy. Try again shortly.' }, { status: 503 });
+      throw error;
+    }
+  }
   const detail = {
+    ...stagePublicFields(problem),
     _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description,
     locked, opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null, closed: schedule === 'closed',
     difficulty: problem.difficulty, problemFormat: 'coding', gradingMode: problem.gradingMode ?? 'stdin_stdout',

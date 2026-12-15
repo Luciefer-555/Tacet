@@ -5,7 +5,7 @@ import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { appOrigin, e2eHost, e2ePort } from './env';
-import { E2E_JUDGE0_TOKEN, startFakeCodeRunner, startFakeRankingService, type LocalService } from './support/fakes';
+import { E2E_JUDGE0_TOKEN, startFakeCodeRunner, startFakeNim, startFakeRankingService, type LocalService } from './support/fakes';
 import { resetAndSeedE2eDatabase } from './support/seed';
 
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -25,7 +25,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nimUrl: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -41,6 +41,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     CHALLENGE_RATE_LIMIT_USER_MAX: '5',
     CHALLENGE_RATE_LIMIT_IP_MAX: '1000',
     NEXT_TELEMETRY_DISABLED: '1',
+    NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(process.cwd(), 'e2e', 'support', 'font-responses.cjs'),
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
     JWT_SECRET: 'e2e-only-test-secret-that-is-at-least-32-characters',
@@ -53,6 +54,10 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     JUDGE0_URL: judge0Url,
     JUDGE0_AUTH_TOKEN: E2E_JUDGE0_TOKEN,
     APP_BASE_URL: appOrigin,
+    // The debate round is off by default, so the suite that exercises it has to
+    // turn it on. Its model calls go to a local stand-in, never to NVIDIA.
+    PACMAN_ENABLED: 'true',
+    NVIDIA_NIM_URL: `${nimUrl}/v1/chat/completions`,
   });
   return env;
 }
@@ -109,7 +114,8 @@ async function killProcessTree(child: ChildProcess | undefined): Promise<void> {
 
 function runProductionBuild(env: NodeJS.ProcessEnv, onChild: (child: ChildProcess | undefined) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [nextCliPath, 'build'], {
+    // Webpack supports worktrees whose dependencies are directory junctions.
+    const child = spawn(process.execPath, [nextCliPath, 'build', '--webpack'], {
       cwd: process.cwd(), env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     });
     onChild(child);
@@ -141,6 +147,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let buildProcess: ChildProcess | undefined;
   let appProcess: ChildProcess | undefined;
   let fakeRankingService: LocalService | undefined;
+  let fakeNim: LocalService | undefined;
   let fakeCodeRunner: LocalService | undefined;
   let startupOutput = '';
   let ownsTestUri = false;
@@ -168,6 +175,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     }
     await fakeCodeRunner?.close().catch(() => {});
     await fakeRankingService?.close().catch(() => {});
+    await fakeNim?.close().catch(() => {});
     if (ownsTestUri) delete process.env[setupMongoUriEnv];
   })();
 
@@ -187,6 +195,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await assertPortFree(e2ePort);
     const rankingSecret = 'e2e-only-ranking-secret';
     fakeRankingService = await startFakeRankingService(rankingSecret);
+    fakeNim = await startFakeNim();
     fakeCodeRunner = await startFakeCodeRunner();
     mongo = new MongoMemoryServer({
       binary: { version: '7.0.14' },
@@ -203,7 +212,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     await resetAndSeedE2eDatabase(seedConnection);
 
-    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/submissions?wait=true`);
+    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/submissions?wait=true`, fakeNim.url);
     appEnv.NEXT_DIST_DIR = '.next-e2e';
     await runProductionBuild(appEnv, (child) => { buildProcess = child; });
 

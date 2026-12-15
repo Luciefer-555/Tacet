@@ -14,7 +14,7 @@
 import { Types } from 'mongoose';
 
 import Problem from '@/models/problem';
-import VariantInstance from '@/models/variantInstance';
+import VariantInstance, { StageVariantInstance } from '@/models/variantInstance';
 import { executeSnippet } from './codeExecutor';
 import { acquireJudge0Slot } from './executionSlots';
 import { seededVariantsActive } from './seededVariants';
@@ -97,7 +97,9 @@ export async function getOrCreateVariantInstance(
 ): Promise<BuiltVariant | null> {
   if (!seededVariantsActive(problem)) return null;
 
-  const filter = { problemId: toObjectId(problem._id), studentId: toObjectId(studentId) };
+  const stageIndex = (problem as typeof problem & { stageIndex?: number }).stageIndex;
+  if (Number.isInteger(stageIndex) && model === VariantInstance as unknown as VariantModel) model = StageVariantInstance as unknown as VariantModel;
+  const filter = { problemId: toObjectId(problem._id), studentId: toObjectId(studentId), ...(Number.isInteger(stageIndex) ? { stageIndex } : {}) };
 
   const existing = toInstance(await model.findOne(filter).select(INSTANCE_FIELDS));
   if (existing) return existing;
@@ -186,6 +188,7 @@ export async function loadStudentVariantProblem<T extends Parameters<typeof buil
  * rebuilt on their next open.
  */
 export async function dropVariantInstances(problemId: unknown): Promise<number> {
+  await StageVariantInstance.deleteMany({ problemId: toObjectId(problemId) });
   const result = await VariantInstance.deleteMany({ problemId: toObjectId(problemId) });
   return result?.deletedCount ?? 0;
 }

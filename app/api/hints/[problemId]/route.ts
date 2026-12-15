@@ -7,6 +7,8 @@ import { connectToDatabase } from '@/lib/mongodb';
 import { problemForStudent } from '@/lib/explainStore';
 import { hintViewFor, takeHint } from '@/lib/hintStore';
 import { MAX_HINT_TIERS } from '@/lib/hints';
+import { loadStudentStageProblem } from '@/lib/stageStore';
+import { StageUnavailableError } from '@/lib/stageGrading';
 
 /**
  * The hint bulb (spec 6). GET returns what this student may see; POST takes one
@@ -17,7 +19,8 @@ import { MAX_HINT_TIERS } from '@/lib/hints';
  * refused rather than obeyed. A problem with no bulb answers 409 with the
  * reason, which the panel uses to show nothing at all.
  */
-const takeSchema = z.object({ tier: z.number().int().min(1).max(MAX_HINT_TIERS) }).strict();
+const stageSchema = z.coerce.number().int().min(0).max(9);
+const takeSchema = z.object({ tier: z.number().int().min(1).max(MAX_HINT_TIERS), stageIndex: z.number().int().min(0).max(9).default(0) }).strict();
 
 export async function GET(_req: Request, context: { params: Promise<{ problemId: string }> }) {
   let session;
@@ -34,12 +37,16 @@ export async function GET(_req: Request, context: { params: Promise<{ problemId:
     const problem = await problemForStudent(problemId, session);
     if (!problem) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
 
-    const outcome = await hintViewFor(problem, session.userId);
+    const index = stageSchema.safeParse(new URL(_req.url).searchParams.get('stageIndex') ?? 0);
+    if (!index.success) return NextResponse.json({ success: false, error: 'Invalid stage.' }, { status: 400 });
+    const selected = await loadStudentStageProblem(problem, session, index.data);
+    const outcome = await hintViewFor(selected, session.userId);
     if (!outcome.ok) {
       return NextResponse.json({ success: false, code: outcome.code, error: outcome.error }, { status: 409 });
     }
     return NextResponse.json({ success: true, hints: outcome.view });
   } catch (error) {
+    if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     console.error('Error reading hints:', error);
     return NextResponse.json({ success: false, error: 'Failed to load the hints.' }, { status: 500 });
   }
@@ -67,12 +74,14 @@ export async function POST(req: Request, context: { params: Promise<{ problemId:
     const problem = await problemForStudent(problemId, session);
     if (!problem) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
 
-    const outcome = await takeHint(problem, session.userId, parsed.data.tier);
+    const selected = await loadStudentStageProblem(problem, session, parsed.data.stageIndex);
+    const outcome = await takeHint(selected, session.userId, parsed.data.tier);
     if (!outcome.ok) {
       return NextResponse.json({ success: false, code: outcome.code, error: outcome.error }, { status: 409 });
     }
     return NextResponse.json({ success: true, hints: outcome.view });
   } catch (error) {
+    if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     console.error('Error taking a hint:', error);
     return NextResponse.json({ success: false, error: 'Failed to take the hint.' }, { status: 500 });
   }

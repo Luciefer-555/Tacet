@@ -1,4 +1,4 @@
-// API tests need a build, but never use the rendered fonts.
+// Browser tests exercise layout and behavior without depending on Google Fonts.
 module.exports = Object.fromEntries([
   ['Geist', '100..900'], ['Geist+Mono', '100..900'], ['Instrument+Serif', '400'],
 ].map(([family, weight]) => [

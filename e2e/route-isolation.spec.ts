@@ -36,6 +36,11 @@ test.beforeAll(async () => {
   assertTestDatabase(testMongoUri);
   seedConnection = await mongoose.createConnection(testMongoUri).asPromise();
   await resetAndSeedE2eDatabase(seedConnection);
+  // Isolation checks require an approved company; approval itself has separate tests.
+  await seedConnection.collection('users').updateOne(
+    { profileId: e2eProfiles.hiringManager },
+    { $set: { companyApprovalStatus: 'approved' } },
+  );
 
   for (const key of ['student', 'hiringManager', 'mentor'] as const) {
     const profileKey = key === 'hiringManager' ? 'hiringManager' : key;
@@ -139,6 +144,7 @@ test.describe('@smoke Company isolation: Company A problem invisible to Company 
       phone: '+15550000008',
       role: 'hiring_manager',
       companyId: 'COMP_E2E_COMPANY_B',
+      companyApprovalStatus: 'approved',
       passwordHash,
       emailVerified: true,
       joinedAt: new Date(),

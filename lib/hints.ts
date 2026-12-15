@@ -39,6 +39,7 @@ export interface HintsSpec {
  * not look at the id.
  */
 export interface HintProblem extends Omit<AccessProblem, '_id' | 'postedBy'> {
+  stageIndex?: number;
   _id: unknown;
   postedBy?: unknown;
   timeLimit?: number | null;

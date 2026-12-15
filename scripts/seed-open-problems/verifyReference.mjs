@@ -90,6 +90,18 @@ async function runOnJudge0(language, code, stdin) {
  * a verification log that prints answer keys is an answer key (AGENTS rule 4).
  */
 export async function verifySeedReference(problem, { env = process.env } = {}) {
+  if (problem.stages?.length) {
+    const results = [];
+    const failures = [];
+    let unverifiable = false;
+    for (const [stageIndex, stage] of problem.stages.entries()) {
+      const verification = await verifySeedReference(stage, { env });
+      if (!verification.verified) failures.push(`Stage ${stageIndex + 1} failed verification.`);
+      unverifiable ||= verification.unverifiable;
+      for (const result of verification.results) results.push({ ...result, stageIndex, caseIndex: result.index, index: results.length });
+    }
+    return { verified: failures.length === 0, unverifiable, reason: failures.length ? failures.join(' ') : null, results };
+  }
   const language = problem.referenceLanguage;
   const code = problem.referenceSolution;
   const cases = problem.testCases ?? [];

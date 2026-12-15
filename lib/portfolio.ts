@@ -18,8 +18,8 @@ import { createZip, type ZipEntry } from './zipWriter';
 
 /** How many solutions one export may carry. Keeps a download bounded. */
 export const PORTFOLIO_MAX_ITEMS = 25;
-export { PORTFOLIO_HEADLINE_MAX } from './portfolioLimits';
 
+export { PORTFOLIO_HEADLINE_MAX } from './portfolioLimits';
 
 export interface PortfolioSettings {
   enabled: boolean;

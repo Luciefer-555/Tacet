@@ -45,6 +45,9 @@ import { python } from "@codemirror/lang-python"
 import { java } from "@codemirror/lang-java"
 import { buildChallengeShareUrl, generateChallengeShareQr } from "@/lib/challengeQr"
 import { TimedTestController } from "@/components/timed-test-controller"
+import { StageStepper, type StageStep } from "@/components/stage-stepper"
+import { HintBulb } from "@/components/hint-bulb"
+import { ExplainYourCodePanel } from "@/components/explain-your-code-panel"
 import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
 import { EditChallengePanel } from "@/components/edit-challenge-panel"
 import { ReferenceVerifier, type VerifyCaseResult } from "@/components/reference-verifier"
@@ -67,6 +70,9 @@ type TestResult = {
 }
 
 type Submission = {
+  stagesCompleted?: number
+  deepestStageIndex?: number
+  stageTiers?: number[]
   _id: string
   problemId: string | { _id: string; title?: string; difficulty?: string; status?: string; problemFormat?: string }
   content?: string
@@ -200,6 +206,9 @@ function StudentView() {
 
   // — Problem metadata (for detecting coding, function_signature, or db_query format) —
   const [problemMeta, setProblemMeta] = useState<{
+    stageIndex?: number
+    stageSteps?: StageStep[]
+    starterCode?: Record<string, string>
     problemFormat: string
     gradingMode?: 'stdin_stdout' | 'function_signature'
     functionName?: string
@@ -240,7 +249,7 @@ function StudentView() {
             const lang = json.problem.language || "python"
             setCodeContent((prev) => {
               const isBoilerplate = !prev.trim() || Object.values(BOILERPLATES).some((b) => b.trim() === prev.trim())
-              return isBoilerplate ? (BOILERPLATES[lang] ?? "") : prev
+              return json.problem.stageSteps || isBoilerplate ? (json.problem.starterCode?.[lang] ?? BOILERPLATES[lang] ?? "") : prev
             })
           }
         } else {
@@ -264,6 +273,27 @@ function StudentView() {
   }, [problemId])
 
   const isCodingProblem = problemMeta?.problemFormat === "coding"
+  const stageDrafts = useRef(new Map<string, string>())
+
+  async function loadStage(index: number, changeEditor: boolean) {
+    const response = await fetch(`/api/problems/${problemId.trim()}?stageIndex=${index}`)
+    const body = await response.json()
+    if (!response.ok) throw new Error(body.error ?? "Unable to load stage.")
+    if (changeEditor) {
+      stageDrafts.current.set(`${problemId}:${problemMeta?.stageIndex ?? 0}`, codeContent)
+      setCodeContent(stageDrafts.current.get(`${problemId}:${index}`) ?? body.problem.starterCode?.[body.problem.language ?? "python"] ?? "")
+      setCodingResult(null); setSubmitStatus(null)
+    }
+    setProblemMeta(body.problem)
+  }
+
+  async function selectStage(index: number) {
+    if (loadingMeta || submitting || running || index === (problemMeta?.stageIndex ?? 0)) return
+    setLoadingMeta(true)
+    try { await loadStage(index, true) }
+    catch (error) { setSubmitStatus({ kind: "error", message: error instanceof Error ? error.message : "Unable to load stage." }) }
+    finally { setLoadingMeta(false) }
+  }
 
   // — My submissions —
   const [mySubmissions, setMySubmissions] = useState<Submission[]>([])
@@ -368,6 +398,7 @@ function StudentView() {
           body: JSON.stringify({
             problemId: problemId.trim(),
             code: codeContent,
+            stageIndex: problemMeta?.stageIndex ?? 0,
             language: problemMeta?.language ?? "python",
           }),
         })
@@ -430,7 +461,8 @@ function StudentView() {
       }
 
       setTextContent("")
-      setCodeContent("")
+      if (problemMeta?.stageSteps) await loadStage(problemMeta.stageIndex ?? 0, false)
+      else setCodeContent("")
       setSelectedFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ""
       // Refresh list
@@ -463,6 +495,7 @@ function StudentView() {
         body: JSON.stringify({
           problemId: problemId.trim(),
           code: codeContent,
+          stageIndex: problemMeta?.stageIndex ?? 0,
           language: problemMeta?.language ?? "python",
         }),
       })
@@ -556,6 +589,7 @@ function StudentView() {
                 handleSubmit(fakeEvent)
               }}
               currentCode={codeContent}
+              stageIndex={problemMeta?.stageIndex ?? 0}
               language={problemMeta?.language ?? undefined}
             />
           )}
@@ -591,6 +625,12 @@ function StudentView() {
           </div>
 
           {/* DB Query editor OR Coding editor OR text/file tabs */}
+          {problemMeta?.stageSteps && <>
+            <StageStepper steps={problemMeta.stageSteps} current={problemMeta.stageIndex ?? 0} busy={submitting || running || loadingMeta} onSelect={index => void selectStage(index)} />
+            <p className="whitespace-pre-wrap text-sm">{problemMeta.description}</p>
+            <HintBulb key={`${problemId}:${problemMeta.stageIndex ?? 0}`} problemId={problemId.trim()} stageIndex={problemMeta.stageIndex ?? 0} />
+            <ExplainYourCodePanel key={`${problemId}:${mySubmissions[0]?.submittedAt ?? ""}`} problemId={problemId.trim()} />
+          </>}
           {problemMeta?.problemFormat === "db_query" ? (
             <div className="space-y-4">
               <DbProblemEditor dbType={problemMeta.dbType === "mongodb" ? "mongodb" : "sql"} schemaDefinition={problemMeta.schemaDefinition || ""} problemId={problemId.trim()} value={codeContent} onChange={setCodeContent} />
@@ -2983,6 +3023,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                     {sub.correctnessGatePassed !== null && sub.correctnessGatePassed !== undefined && (
                       <Badge className={`text-xs border ${sub.correctnessGatePassed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"}`}>
                         {sub.correctnessScore !== undefined ? `${Math.round(sub.correctnessScore * 100)}% tests` : sub.correctnessGatePassed ? "✓ gate" : "✗ gate"}
+                        {sub.stageTiers?.length ? <p className="mt-1 text-xs font-normal">{sub.stagesCompleted ?? 0} stages completed · Reached stage {(sub.deepestStageIndex ?? 0) + 1}<br />{sub.stageTiers.map((tier, index) => `Stage ${index + 1}: tier ${tier}`).join(" · ")}</p> : null}
                       </Badge>
                     )}
                     <Badge

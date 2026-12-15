@@ -1,5 +1,7 @@
 # MEMORY — TACET
 
+- Staged problems: definitions and detailed progress are private Mongo fields. `lib/problemStages.ts` supplies legacy one-stage fallback; `lib/access.ts` owns stage gating. See D-49. Browser portfolio code imports limits from `portfolioLimits.ts`, never the server ZIP builder. E2E uses webpack and offline font responses so linked worktree dependencies work without Google Fonts.
+
 **Purpose:** Dense, day-one facts for any new agent or session.
 **Last updated:** 2026-12-08
 **Read this when:** at the start of every session.

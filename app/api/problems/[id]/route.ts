@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { Types } from 'mongoose';
+import { z } from 'zod';
+import { loadStudentStageProblem, stagePublicFields } from '@/lib/stageStore';
+import { StageUnavailableError } from '@/lib/stageGrading';
 
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
@@ -66,8 +69,12 @@ export async function GET(
     let forStudent = p;
     if (session.role === 'student') {
       try {
-        forStudent = await loadStudentVariantProblem(p, session.userId);
+        const index = z.coerce.number().int().min(0).max(9).safeParse(new URL(_req.url).searchParams.get('stageIndex') ?? 0);
+        if (!index.success) return NextResponse.json({ success: false, error: 'Invalid stage.' }, { status: 400 });
+        const selected = await loadStudentStageProblem(p, session, index.data);
+        forStudent = await loadStudentVariantProblem(selected, session.userId);
       } catch (error) {
+        if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
         // A first open builds the variant, which executes the reference
         // solution. With no shared slot free the student is asked to retry
         // rather than being shown a statement with placeholders in it.
@@ -89,6 +96,7 @@ export async function GET(
     return NextResponse.json({
       success: true,
       problem: {
+        ...stagePublicFields(forStudent),
         _id: p._id,
         title: p.title,
         description: forStudent.description,
@@ -102,7 +110,7 @@ export async function GET(
         problemFormat: p.problemFormat ?? 'open_ended',
         language: p.language ?? null,
         enabledLanguages: p.problemFormat === 'coding' ? enabledLanguagesFor(p) : undefined,
-        starterCode: p.problemFormat === 'coding' ? p.starterCode ?? {} : undefined,
+        starterCode: p.problemFormat === 'coding' ? forStudent.starterCode ?? {} : undefined,
         gradingMode: p.gradingMode,
         functionName: p.functionName,
         parameters: p.parameters,

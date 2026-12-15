@@ -21,6 +21,21 @@ export type AiRoundStage = (typeof AI_ROUND_STAGES)[number];
 /** Caps on one request to the assistant. */
 export const ASSISTANT_PROMPT_MAX_CHARS = 2000;
 export const ASSISTANT_CODE_MAX_CHARS = 8000;
+/**
+ * The output budget for an assistant answer.
+ *
+ * Audited against the Pac-Man finding that the configured model is a reasoning
+ * model whose `max_tokens` caps hidden reasoning together with content, so a
+ * budget that only covers the reasoning returns `finish_reason: "length"` and
+ * an empty string. That is what happens to the Judge at 512.
+ *
+ * This call site was measured live on 2026-12-14 rather than assumed: at 512
+ * the assistant returns `finish_reason: "stop"` with a 486-character answer,
+ * spending 44 reasoning tokens and 157 in all. An assistant prompt does not
+ * make the model deliberate the way a four-axis rubric over a whole transcript
+ * does, so the figure stays where it was, and the ceiling below stays a real
+ * cost control rather than a number raised on a guess.
+ */
 export const ASSISTANT_MAX_OUTPUT_TOKENS = 512;
 /** Most prompts one student may send in one round, whatever the rate limit allows. */
 export const ASSISTANT_MAX_PROMPTS_PER_ROUND = 12;

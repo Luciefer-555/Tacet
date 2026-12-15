@@ -20,6 +20,7 @@ export interface RecordGradeParams {
   triggeredBy: unknown;
   triggeredByRole: string;
   attemptNo?: number | null;
+  stageIndex?: number | null;
   testsVersion?: number | null;
   language?: string | null;
   passedCases: number;
@@ -76,6 +77,7 @@ export async function recordGrade(params: RecordGradeParams): Promise<void> {
       triggeredBy,
       triggeredByRole: params.triggeredByRole,
       attemptNo: params.attemptNo ?? null,
+      stageIndex: params.stageIndex ?? null,
       testsVersion: params.testsVersion ?? 0,
       language: params.language ?? null,
       passedCases: params.passedCases,

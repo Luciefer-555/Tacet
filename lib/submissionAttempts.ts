@@ -137,7 +137,8 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
   // The attempt count and the retry time are our scheduling, not theirs.
   const {
     attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale,
-    rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt, ...rest
+    rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt,
+    stageProgress: _stageProgress, stageRevision: _stageRevision, ...rest
   } = submission;
   // publicScoreView removes the raw panel score and leaves the tier and a band:
   // a student is told where their work stands, not handed a number to argue
@@ -166,14 +167,14 @@ export { RANKED_LIST_SORT } from '@/lib/correctnessTier';
  * Number the already-sorted list (or one page of it, starting after `offset` rows). Coding submissions rank once they pass at least
  * one test; open-ended ones once the agents scored them. Others get rank null.
  */
-export function assignRanks<T extends { correctnessScore?: number | null; status?: string | null }>(
+export function assignRanks<T extends { correctnessScore?: number | null; status?: string | null; stagesCompleted?: number }>(
   sortedSubmissions: T[], isCoding: boolean, offset = 0,
 ): Array<T & { rank: number | null }> {
   // Rankable rows sort before unranked ones, so on a later page numbering
   // continues from the number of rows skipped.
   let next = offset + 1;
   return sortedSubmissions.map((submission) => {
-    const rankable = isCoding ? (submission.correctnessScore ?? 0) > 0 : submission.status === 'scored';
+    const rankable = isCoding ? (submission.stagesCompleted ?? 0) > 0 || (submission.correctnessScore ?? 0) > 0 : submission.status === 'scored';
     return { ...submission, rank: rankable ? next++ : null };
   });
 }
