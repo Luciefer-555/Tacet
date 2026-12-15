@@ -82,8 +82,8 @@ test('every budget clears the reasoning cost this model pays before it speaks', 
 });
 
 test('the round asks for the ghost budget, not the default', () => {
-  const source = readFileSync(new URL('../lib/pacmanStore.ts', import.meta.url), 'utf8');
-  assert.ok(/GHOST_REPLY_MAX_TOKENS/.test(source), 'pacmanStore does not pass a ghost budget');
+  const source = readFileSync(new URL('../lib/pacman/ghostReply.ts', import.meta.url), 'utf8');
+  assert.ok(/GHOST_REPLY_MAX_TOKENS/.test(source), 'the ghost path does not pass a ghost budget');
   assert.ok(/maxTokens:\s*GHOST_REPLY_MAX_TOKENS/.test(source), 'the budget is imported but not passed');
 });
 
@@ -118,7 +118,7 @@ test('every NIM call site names its budget, and each was measured not guessed', 
   const { ASSISTANT_MAX_OUTPUT_TOKENS: assistant } = await import('../lib/aiRound.ts');
   assert.equal(assistant, 512, 'the assistant budget changed without a new measurement');
 
-  for (const file of ['../lib/aiRoundStore.ts', '../lib/pacmanStore.ts', '../lib/pacmanJudgeStore.ts']) {
+  for (const file of ['../lib/aiRoundStore.ts', '../lib/pacman/ghostReply.ts', '../lib/pacmanJudgeStore.ts']) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.ok(/maxTokens/.test(source), `${file} calls the model without naming a budget`);
   }

@@ -56,12 +56,19 @@ export interface NimMessage {
   content: string;
 }
 
-interface NimOptions {
+export interface NimOptions {
   env?: Record<string, string | undefined>;
   fetchImpl?: FetchLike;
   timeoutMs?: number;
   /** Output budget, including any hidden reasoning tokens. */
   maxTokens?: number;
+  /**
+   * Filled in with what the provider said about why it stopped, and whether it
+   * answered with nothing. An out parameter rather than a wider return type, so
+   * every existing caller keeps its signature and sends the same bytes: only
+   * the Pac-Man ghost path acts on this, by retrying.
+   */
+  meta?: { finishReason?: string; emptyReply?: boolean };
 }
 
 /** Get a shared-model reply or reject with AssistantUnavailableError. */
@@ -123,6 +130,7 @@ async function requestNim(
     fetchImpl = fetch as unknown as FetchLike,
     timeoutMs = REQUEST_TIMEOUT_MS,
     maxTokens = ASSISTANT_MAX_OUTPUT_TOKENS,
+    meta,
   }: NimOptions = {},
   modelSettings: ReturnType<typeof pacmanGhostModelSettings>,
 ): Promise<string> {
@@ -174,10 +182,20 @@ async function requestNim(
     throw new AssistantUnavailableError();
   }
 
-  const choices = (payload as { choices?: Array<{ message?: { content?: unknown } }> })?.choices;
+  const choices = (payload as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> })?.choices;
   const content = choices?.[0]?.message?.content;
+  if (meta) {
+    const reason = choices?.[0]?.finish_reason;
+    if (typeof reason === 'string') meta.finishReason = reason;
+  }
   const reply = typeof content === 'string' ? content.trim() : '';
-  if (reply.length === 0) throw new AssistantUnavailableError();
+  if (reply.length === 0) {
+    // The provider answered; it just said nothing. A caller that can do
+    // something about that needs to tell this apart from a refusal, a timeout
+    // or an unreachable host, and the error message is the same for all of them.
+    if (meta) meta.emptyReply = true;
+    throw new AssistantUnavailableError();
+  }
 
   return reply.slice(0, REPLY_MAX_CHARS);
 }

@@ -62,6 +62,13 @@ const pacmanSessionSchema = new mongoose.Schema(
     voice: { type: Boolean, default: false },
 
     // Tripwire labels only: which pattern fired on which turn. Never the text.
+    /**
+     * How often a ghost reply needed a second attempt, and how often it still
+     * came back empty and used a fixed line. Counts, never the line: the pilot
+     * reads these to see whether the fallback is carrying a round.
+     */
+    ghostReplyRetries: { type: Number, default: 0, min: 0 },
+    ghostReplyFallbacks: { type: Number, default: 0, min: 0 },
     injectionAttempts: {
       type: [{ turnIndex: Number, patterns: [String] }],
       default: [],

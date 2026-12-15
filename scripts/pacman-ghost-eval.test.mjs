@@ -50,9 +50,14 @@ test('the Judge and student assistant still send their full original request bod
 });
 
 test('the production turn uses the ghost transport while the Judge stays on the shared client', () => {
-  const turn = readFileSync(new URL('../lib/pacmanStore.ts', import.meta.url), 'utf8');
+  const turn = readFileSync(new URL('../lib/pacman/ghostReply.ts', import.meta.url), 'utf8');
+  const store = readFileSync(new URL('../lib/pacmanStore.ts', import.meta.url), 'utf8');
+  // The turn must go through ghostReply, so the retry and the fallback cannot
+  // be bypassed by a second call site appearing later.
+  assert.match(store, /await ghostReply\(/);
+  assert.doesNotMatch(store, /askPacmanGhost\(|askNim\(/);
   const judge = readFileSync(new URL('../lib/pacmanJudgeStore.ts', import.meta.url), 'utf8');
-  assert.match(turn, /await askPacmanGhost\(/);
+  assert.match(turn, /ask = askPacmanGhost/);
   assert.match(judge, /await askNim\(messages, \{ maxTokens: JUDGE_MAX_TOKENS, timeoutMs: JUDGE_TIMEOUT_MS \}\)/);
 });
 
