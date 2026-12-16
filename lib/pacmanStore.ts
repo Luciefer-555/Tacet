@@ -9,13 +9,13 @@
  */
 
 import PacmanSession from '@/models/pacmanSession';
-import { askNim, AssistantUnavailableError } from '@/lib/nimClient';
+import { askPacmanGhost, AssistantUnavailableError } from '@/lib/nimClient';
 import { GHOST_REPLY_MAX_TOKENS } from '@/lib/pacman/config';
 import { allowPacmanModelCall } from '@/lib/recoveryRateLimit';
 import { applyCandidateTurn, startRound, type RoundState, type ReplyFor } from '@/lib/pacman/engine';
 import { buildGhostMessages } from '@/lib/pacman/prompt';
 import { scenarioForCandidate, SCENARIO_TEMPLATES } from '@/lib/pacman/scenarios';
-import { GHOST_IDS, type GhostId } from '@/lib/pacman/roles';
+import { GHOST_IDS } from '@/lib/pacman/roles';
 import { variantSeed } from '@/lib/seededVariants';
 
 export class PacmanBusyError extends Error {
@@ -183,10 +183,10 @@ export async function takeTurn(studentId: string, text: string): Promise<RoundSt
   // budget once a turn would let this feature take up to twice its share, which
   // is the whole thing the share exists to prevent.
   const lines: string[] = [];
-  for (const ghostId of wanted) {
+  for (const { ghostId, kind } of wanted) {
     if (!await allowPacmanModelCall()) throw new PacmanBudgetError();
-    const messages = buildGhostMessages(ghostId, before, text);
-    lines.push(await askNim(
+    const messages = buildGhostMessages(ghostId, before, text, kind);
+    lines.push(await askPacmanGhost(
       messages.map((message) => ({ role: message.role, content: message.content })),
       // This model reasons before it speaks, and the shared budget is spent on
       // that reasoning alone, leaving an empty reply. See GHOST_REPLY_MAX_TOKENS.
@@ -230,15 +230,17 @@ export async function takeTurn(studentId: string, text: string): Promise<RoundSt
   return after;
 }
 
+type PlannedReply = Pick<Parameters<ReplyFor>[0], 'ghostId' | 'kind'>;
+
 /**
  * Which ghosts speak on this turn, in order. A dry run of the same pure
  * transition the real one uses, so the plan cannot drift from what happens.
  */
-function plannedReplies(state: RoundState, text: string): readonly GhostId[] {
-  const wanted: GhostId[] = [];
+function plannedReplies(state: RoundState, text: string): readonly PlannedReply[] {
+  const wanted: PlannedReply[] = [];
   applyCandidateTurn(state, text, {
-    replyFor: ({ ghostId }) => {
-      wanted.push(ghostId);
+    replyFor: ({ ghostId, kind }) => {
+      wanted.push({ ghostId, kind });
       return 'probe. probe.';
     },
   });

@@ -83,3 +83,42 @@ def test_the_service_starts_when_the_key_is_configured(monkeypatch):
     monkeypatch.setenv("NVIDIA_API_KEY", "test-only-value")
     monkeypatch.setenv("RANKING_SERVICE_SECRET", "test-only-ranking-secret")
     asyncio.run(main.validate_production_environment())
+
+def test_ranking_request_body_ignores_pacman_ghost_settings(monkeypatch):
+    import json
+
+    import httpx
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-only-value")
+    monkeypatch.setenv("PACMAN_GHOST_MODEL", "example/ghost")
+    monkeypatch.setenv("PACMAN_GHOST_THINKING", "off")
+    messages = [{"role": "user", "content": "Evaluate this synthetic submission."}]
+    sent = []
+
+    def reply(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "id": "fake-completion",
+            "object": "chat.completion",
+            "created": 0,
+            "model": agents.NVIDIA_MODEL,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "TECHNICAL_SCORE: 90"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 6, "completion_tokens": 6, "total_tokens": 12},
+        })
+
+    class SharedTestClient(httpx.Client):
+        def __deepcopy__(self, _memo):
+            return self
+
+    with SharedTestClient(transport=httpx.MockTransport(reply)) as client:
+        monkeypatch.setattr(agents, "nim_shared_client", lambda: client)
+        evaluators, _, _ = agents.build_agents(panel=agents.PANELS["lean"])
+        evaluators[0].client.create(messages=messages, cache_seed=None)
+
+    assert sent == [{
+        "model": agents.NVIDIA_MODEL,
+        "messages": messages,
+        "temperature": 0.2,
+        "stream": False,
+    }]

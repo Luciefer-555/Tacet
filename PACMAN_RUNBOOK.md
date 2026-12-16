@@ -47,6 +47,35 @@ NVIDIA_API_KEY
 and the AI-assisted round; the debate round shares it and takes a reserved
 slice of its rate limit.
 
+### Ghost reply settings
+
+The following optional settings apply only to ghost replies. The model defaults
+to the shared NIM model, and reasoning defaults to on.
+
+- **PACMAN_GHOST_MODEL** selects the NIM model for the ghosts.
+- **PACMAN_GHOST_THINKING** can turn off reasoning for a ghost model that supports
+  NVIDIA’s documented chat template switch. The Judge, AI-round assistant and
+  ranking service retain their usual settings and token budgets.
+
+Ghost replies use the exact scenario figures and units, with two short
+sentences and at most one question. The round engine still decides concessions.
+
+### Manual ghost evaluation
+
+Run only after approving live NIM calls. Provide **NVIDIA_API_KEY** through the
+process environment. The script compares thinking off with thinking on using
+the selected ghost model. It makes at most 20 calls per minute, calls no
+voice provider and writes its results to a private local plain-text report.
+CI tests its scoring and stream parsing with fixtures and never runs the live
+entry point.
+
+```powershell
+node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/ghost-eval.mjs --live
+```
+
+See the [NVIDIA model card](https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning/modelcard)
+for the supported reasoning switch.
+
 ### Full voice
 
 Everything above, plus all three of:

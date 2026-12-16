@@ -191,3 +191,12 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 
 
 81. **The full seed round-trip e2e fixture must include an executable reference.** The seeder now requires referenceLanguage and referenceSolution; a reversal fixture must also use the actual reversed hidden input. Direct database reads retain the reference solution for grading; student API responses must redact it. The old fixture failed before any test ran; corrected on 2026-12-10, with all 78 e2e tests passing.
+
+### Pac-Man ghost model settings
+
+The ghost transport alone reads the ghost model and thinking settings. Turning
+thinking off adds NVIDIA's documented template switch. The local engine
+still decides concessions, and the prompt renders the scenario from its
+stored template and slots so it preserves units. The manual evaluator uses
+streaming for measurement and is outside CI. The production turn still waits
+for the full reply.

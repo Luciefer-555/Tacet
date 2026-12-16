@@ -56,30 +56,42 @@ export interface NimMessage {
   content: string;
 }
 
-/**
- * One question to the assistant. Returns its reply, or throws
- * `AssistantUnavailableError`.
- */
-export async function askNim(
+interface NimOptions {
+  env?: Record<string, string | undefined>;
+  fetchImpl?: FetchLike;
+  timeoutMs?: number;
+  /** Output budget, including any hidden reasoning tokens. */
+  maxTokens?: number;
+}
+
+/** Get a shared-model reply or reject with AssistantUnavailableError. */
+export function askNim(messages: NimMessage[], options?: NimOptions): Promise<string> {
+  return requestNim(messages, options, { model: NIM_MODEL });
+}
+
+/** The shared client and its other callers never read Pac-Man's overrides. */
+export function pacmanGhostModelSettings(env: Record<string, string | undefined>) {
+  return {
+    model: env.PACMAN_GHOST_MODEL?.trim() || NIM_MODEL,
+    ...(env.PACMAN_GHOST_THINKING?.trim().toLowerCase() === 'off'
+      ? { chat_template_kwargs: { enable_thinking: false } }
+      : {}),
+  };
+}
+
+export function askPacmanGhost(messages: NimMessage[], options?: NimOptions): Promise<string> {
+  return requestNim(messages, options, pacmanGhostModelSettings(options?.env ?? process.env));
+}
+
+async function requestNim(
   messages: NimMessage[],
   {
-    env = process.env as Record<string, string | undefined>,
+    env = process.env,
     fetchImpl = fetch as unknown as FetchLike,
     timeoutMs = REQUEST_TIMEOUT_MS,
     maxTokens = ASSISTANT_MAX_OUTPUT_TOKENS,
-  }: {
-    env?: Record<string, string | undefined>;
-    fetchImpl?: FetchLike;
-    timeoutMs?: number;
-    /**
-     * The output budget. It exists because the configured model is a reasoning
-     * model: `max_tokens` caps hidden reasoning and visible content together,
-     * so a caller whose answer is long, or whose question makes the model think
-     * for longer, must ask for more or it gets an empty string. A nonsense
-     * value falls back to the shared budget rather than to zero.
-     */
-    maxTokens?: number;
-  } = {}
+  }: NimOptions = {},
+  modelSettings: ReturnType<typeof pacmanGhostModelSettings>,
 ): Promise<string> {
   // No hardcoded fallback, and no request attempted without a key (AGENTS rule 7).
   const key = (env.NVIDIA_API_KEY ?? '').trim();
@@ -102,7 +114,7 @@ export async function askNim(
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        model: NIM_MODEL,
+        ...modelSettings,
         messages,
         temperature: 0.2,
         max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : ASSISTANT_MAX_OUTPUT_TOKENS,
