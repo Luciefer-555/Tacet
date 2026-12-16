@@ -54,8 +54,38 @@ to the shared NIM model, and reasoning defaults to on.
 
 - **PACMAN_GHOST_MODEL** selects the NIM model for the ghosts.
 - **PACMAN_GHOST_THINKING** can turn off reasoning for a ghost model that supports
-  NVIDIA’s documented chat template switch. The Judge, AI-round assistant and
-  ranking service retain their usual settings and token budgets.
+  NVIDIA’s documented chat template switch. Set it to `off`; `false` and `0` are
+  accepted as aliases. Leave it unset to keep reasoning on, which is the default.
+  Any other value leaves reasoning on and logs one warning at startup naming the
+  variable. The Judge, AI-round assistant and ranking service retain their usual
+  settings and token budgets.
+
+  Measured on 2026-12-15 against `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`,
+  over 36 replies per setting: time to first content fell from a median 7,277ms
+  to 358ms, and the empty replies - 4 of 36 with reasoning on - went to none.
+  Reasoning off is **not** the default: the same run showed it answering in one
+  sentence rather than two, which is why the prompt now states the shape of the
+  reply and not only its length.
+
+### When a ghost returns nothing
+
+The model caps its hidden reasoning and its visible content under one
+`max_tokens`, so a long think can leave nothing for the reply. The debate path
+handles that itself: an empty or truncated ghost reply is retried once with the
+reasoning off, and if that is also empty the ghost says a fixed in-character
+line that carries no number, currency or company. A provider that refuses,
+times out or cannot be reached is **not** covered by this and still surfaces as
+an error, because a ghost talking with nothing behind it is worse than an honest
+failure.
+
+Two counters record it, as counts and never as content:
+
+- `ghostReplyRetries` - replies that needed a second attempt.
+- `ghostReplyFallbacks` - replies that ended in the fixed line.
+
+A fallback count that climbs is the signal to look at `PACMAN_GHOST_THINKING`
+and the ghost token budget. A retry is a second request, so it is also counted
+in `modelCalls` and charged against the daily cap.
 
 Ghost replies use the exact scenario figures and units, with two short
 sentences and at most one question. The round engine still decides concessions.

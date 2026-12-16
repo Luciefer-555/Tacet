@@ -47,28 +47,28 @@ export const SCENARIO_TEMPLATES: readonly ScenarioTemplate[] = Object.freeze([
   Object.freeze({
     id: 'outage-postmortem',
     titleTemplate: 'The outage nobody owns at {{company}}',
-    briefTemplate: '{{company}} has been down for six hours twice this month. You have {{budget}} lakh and one quarter to make it stop. The room cannot agree on {{dispute}}, and you have to take a position and defend it.',
+    briefTemplate: '{{company}} has been down for six hours twice this month. You have {{budget}} and one quarter to make it stop. The room cannot agree on {{dispute}}, and you have to take a position and defend it.',
     twistTemplates: Object.freeze([
       'The second outage was not the same cause as the first. Your fix addresses one of them.',
-      'Half of the {{budget}} lakh is already committed to a contract signed last week.',
+      'Half of the {{budget}} is already committed to a contract signed last week.',
     ]),
     slots: SLOTS,
   }),
   Object.freeze({
     id: 'migration-deadline',
     titleTemplate: 'The migration with a date attached at {{company}}',
-    briefTemplate: '{{company}} must move off its current system before the next audit. You have {{budget}} lakh and the date cannot move. The room cannot agree on {{dispute}}, and you have to take a position and defend it.',
+    briefTemplate: '{{company}} must move off its current system before the next audit. You have {{budget}} and the date cannot move. The room cannot agree on {{dispute}}, and you have to take a position and defend it.',
     twistTemplates: Object.freeze([
       'The audit has been brought forward by five weeks. Nothing else changes.',
       'The team that built the current system has given notice, all of them.',
-      'The vendor you planned around has withdrawn the {{budget}} lakh quote.',
+      'The vendor you planned around has withdrawn the {{budget}} quote.',
     ]),
     slots: SLOTS,
   }),
   Object.freeze({
     id: 'headcount-tradeoff',
     titleTemplate: 'Two things and one budget at {{company}}',
-    briefTemplate: '{{company}} can fund either a rebuild or two more engineers, not both, out of {{budget}} lakh this year. The room cannot agree on {{dispute}}, and you have to take a position and defend it.',
+    briefTemplate: '{{company}} can fund either a rebuild or two more engineers, not both, out of {{budget}} this year. The room cannot agree on {{dispute}}, and you have to take a position and defend it.',
     twistTemplates: Object.freeze([
       'The rebuild estimate was for a team of four. You have two.',
       'A customer worth a third of revenue has asked for the rebuild in writing.',
@@ -83,18 +83,39 @@ export function scenarioTemplate(id: string): ScenarioTemplate {
   return found;
 }
 
+/**
+ * The unit a blank is written in, where a bare value would be ambiguous.
+ *
+ * The budget is drawn as an integer and read in two places: the brief, which a
+ * candidate reads, and `filled`, which is what lib/pacman/prompt.ts puts in
+ * front of a ghost. The unit used to live in the template text, so the ghost
+ * received `budget: 16` and had to guess what 16 meant. Measured live on
+ * 2026-12-15 it did guess: replies said "the 16 budget" and one asked for a
+ * figure "in INR", a currency the scenario never gave.
+ *
+ * Attaching the unit to the value fixes both readers at once, and the rendered
+ * brief is unchanged because the templates no longer carry the word.
+ */
+const SLOT_UNITS: Readonly<Record<string, string>> = Object.freeze({ budget: 'lakh' });
+
 function asStrings(values: SlotValues): Record<string, string> {
-  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value)]));
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => {
+    const unit = SLOT_UNITS[key];
+    return [key, unit ? `${String(value)} ${unit}` : String(value)];
+  }));
 }
 
 export function fillScenario(template: ScenarioTemplate, seed: string): FilledScenario {
   const values = resolveSlotValues([...template.slots], seed);
+  // One set of formatted values for every reader, so the brief a candidate
+  // reads and the line a ghost is given cannot describe different money.
+  const formatted = asStrings(values);
   return {
     templateId: template.id,
-    title: applySlots(template.titleTemplate, values),
-    brief: applySlots(template.briefTemplate, values),
-    twists: template.twistTemplates.map((twist) => applySlots(twist, values)),
-    filled: asStrings(values),
+    title: applySlots(template.titleTemplate, formatted),
+    brief: applySlots(template.briefTemplate, formatted),
+    twists: template.twistTemplates.map((twist) => applySlots(twist, formatted)),
+    filled: formatted,
   };
 }
 
