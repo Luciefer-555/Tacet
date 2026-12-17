@@ -46,7 +46,24 @@ export interface Ghost {
   readonly gameMaster: boolean;
 }
 
-const NUMBER = '\\d';
+/**
+ * A figure, typed or spoken. Speech-to-text writes "three thousand" and
+ * "sixteen lakhs", so a digit alone refused candidates for how they said it.
+ *
+ * "two" to "ninety" count by themselves. "one" is also a pronoun ("no one",
+ * "that one"), and "lakhs" or "thousands" alone name no amount, so those count
+ * only as "a lakh", "one crore", "one second". "a hundred percent" is
+ * agreement, not a figure.
+ */
+const NUMBER_WORDS = 'two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+const SCALES = 'hundred|thousand|lakhs?|crores?|million|billion';
+const UNITS = 'rupees?|seconds?|minutes?|hours?|days?|weeks?|months?|quarters?|years?';
+const NUMBER = [
+  '\\d',
+  `\\b(?:${NUMBER_WORDS})\\b`,
+  `\\b(?:a|one)[\\s-]+(?:${SCALES})\\b(?![\\s-]+(?:percent|per cent))`,
+  `\\bone[\\s-]+(?:${UNITS})\\b`,
+].join('|');
 
 export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
   tech: {
@@ -55,7 +72,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     publicLabel: 'feasibility, scale and risk',
     brief: 'You press on whether the thing can actually be built and what breaks first. Ask about scale, failure modes, dependencies, operational cost and the riskiest assumption in the design. Never propose the answer yourself; make the candidate name a number or a failure mode.',
     concessionRule: {
-      satisfiedBy: ['failure mode', 'fails when', 'falls over', 'degrades', 'bottleneck is', 'breaks at'],
+      satisfiedBy: ['failure mode', 'fails when', 'falls over', 'degrades', 'bottleneck is', 'breaks at', 'break at', 'thing that breaks'],
       requiresAlso: [NUMBER],
       rationale: 'A named failure mode with a figure attached is the point where feasibility talk stops being a vibe. Without a number it is still a vibe.',
     },
@@ -82,7 +99,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     publicLabel: 'cost, revenue, timing and who pays',
     brief: 'You press on the money and the clock: what it costs, who pays, when it earns, what it displaces, and what the finance side of it looks like. When pushing back, make the candidate name a payer and a figure. Never accept "it will pay for itself".',
     concessionRule: {
-      satisfiedBy: ['pays', 'paid by', 'payer', 'budget holder', 'break-even', 'unit economics', 'cost per'],
+      satisfiedBy: ['pays', 'paid by', 'payer', 'budget holder', 'break-even', 'break even', 'breakeven', 'unit economics', 'cost per'],
       requiresAlso: [NUMBER],
       rationale: 'A named payer plus a figure is the smallest honest answer about money. Either alone is a slogan.',
     },
