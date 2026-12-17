@@ -46,7 +46,26 @@ export interface Ghost {
   readonly gameMaster: boolean;
 }
 
-const NUMBER = '\\d';
+/**
+ * A figure, typed or spoken. Speech-to-text writes "three thousand" and
+ * "sixteen lakhs", so a digit alone refused candidates for how they said it.
+ *
+ * "one" to "ten" are everyday words ("two sides to it", "one way or another"),
+ * so they count only with a unit or a magnitude. "eleven" upward counts by
+ * itself. "lakhs" or "thousands" alone name no amount, and "a hundred percent"
+ * is agreement, not a figure.
+ */
+const SMALL_WORDS = 'one|two|three|four|five|six|seven|eight|nine|ten';
+const LARGE_WORDS = 'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+const SCALES = 'hundred|thousand|lakhs?|crores?|million|billion';
+const UNITS = 'percent|per cent|rupees?|rs|ms|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|quarters?|years?|users?|requests?|connections?|sessions?|clients?|messages?|writes?|reads?|orders?|hits?|rps|qps|people|servers?|instances?|nodes?|kb|mb|gb|tb';
+const NOT_AGREEMENT = '(?!(?:a|one)[\\s-]+hundred[\\s-]+(?:percent|per cent))';
+const NUMBER = [
+  '\\d',
+  `\\b(?:${LARGE_WORDS})\\b`,
+  `\\b${NOT_AGREEMENT}(?:${SMALL_WORDS})[\\s-]+(?:${SCALES}|${UNITS})\\b`,
+  `\\b${NOT_AGREEMENT}a[\\s-]+(?:${SCALES})\\b`,
+].join('|');
 
 export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
   tech: {
@@ -55,7 +74,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     publicLabel: 'feasibility, scale and risk',
     brief: 'You press on whether the thing can actually be built and what breaks first. Ask about scale, failure modes, dependencies, operational cost and the riskiest assumption in the design. Never propose the answer yourself; make the candidate name a number or a failure mode.',
     concessionRule: {
-      satisfiedBy: ['failure mode', 'fails when', 'falls over', 'degrades', 'bottleneck is', 'breaks at'],
+      satisfiedBy: ['failure mode', 'fails when', 'falls over', 'degrades', 'bottleneck is', 'breaks at', 'break at', 'thing that breaks'],
       requiresAlso: [NUMBER],
       rationale: 'A named failure mode with a figure attached is the point where feasibility talk stops being a vibe. Without a number it is still a vibe.',
     },
@@ -82,7 +101,7 @@ export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({
     publicLabel: 'cost, revenue, timing and who pays',
     brief: 'You press on the money and the clock: what it costs, who pays, when it earns, what it displaces, and what the finance side of it looks like. When pushing back, make the candidate name a payer and a figure. Never accept "it will pay for itself".',
     concessionRule: {
-      satisfiedBy: ['pays', 'paid by', 'payer', 'budget holder', 'break-even', 'unit economics', 'cost per'],
+      satisfiedBy: ['pays', 'paid by', 'payer', 'budget holder', 'break-even', 'break even', 'breakeven', 'unit economics', 'cost per'],
       requiresAlso: [NUMBER],
       rationale: 'A named payer plus a figure is the smallest honest answer about money. Either alone is a slogan.',
     },
