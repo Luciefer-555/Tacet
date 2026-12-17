@@ -9,8 +9,8 @@
  */
 
 import PacmanSession from '@/models/pacmanSession';
-import { askPacmanGhost, AssistantUnavailableError } from '@/lib/nimClient';
-import { GHOST_REPLY_MAX_TOKENS } from '@/lib/pacman/config';
+import { AssistantUnavailableError } from '@/lib/nimClient';
+import { ghostReply } from '@/lib/pacman/ghostReply';
 import { allowPacmanModelCall } from '@/lib/recoveryRateLimit';
 import { applyCandidateTurn, startRound, type RoundState, type ReplyFor } from '@/lib/pacman/engine';
 import { buildGhostMessages } from '@/lib/pacman/prompt';
@@ -183,15 +183,22 @@ export async function takeTurn(studentId: string, text: string): Promise<RoundSt
   // budget once a turn would let this feature take up to twice its share, which
   // is the whole thing the share exists to prevent.
   const lines: string[] = [];
+  // Counted, not logged: how often the model had to be asked twice, and how
+  // often it still said nothing. See lib/pacman/ghostReply.ts.
+  let replyRetries = 0;
+  let replyFallbacks = 0;
   for (const { ghostId, kind } of wanted) {
     if (!await allowPacmanModelCall()) throw new PacmanBudgetError();
     const messages = buildGhostMessages(ghostId, before, text, kind);
-    lines.push(await askPacmanGhost(
+    // ghostReply owns the call, the one retry with reasoning off and the fixed
+    // line. The budget above is charged per ghost; a retry is charged below.
+    const outcome = await ghostReply(
+      ghostId,
       messages.map((message) => ({ role: message.role, content: message.content })),
-      // This model reasons before it speaks, and the shared budget is spent on
-      // that reasoning alone, leaving an empty reply. See GHOST_REPLY_MAX_TOKENS.
-      { maxTokens: GHOST_REPLY_MAX_TOKENS },
-    ));
+    );
+    if (outcome.retried) replyRetries += 1;
+    if (outcome.fellBack) replyFallbacks += 1;
+    lines.push(outcome.text);
   }
 
   // Every model call has returned before anything is written, so a provider
@@ -223,7 +230,12 @@ export async function takeTurn(studentId: string, text: string): Promise<RoundSt
         injectionAttempts: after.injectionAttempts,
         lastTurnAt: new Date(),
       },
-      $inc: { modelCalls: lines.length },
+      // Counts only. A retry is a second request, so it is a model call too.
+      $inc: {
+        modelCalls: lines.length + replyRetries,
+        ghostReplyRetries: replyRetries,
+        ghostReplyFallbacks: replyFallbacks,
+      },
     }
   );
 

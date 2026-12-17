@@ -157,6 +157,7 @@ test('a turn is written only after every model call has returned', () => {
   // it was, not advanced with one ghost's line and the rest missing.
   const source = readFileSync(join(ROOT, 'lib', 'pacmanStore.ts'), 'utf8');
   const update = source.indexOf('PacmanSession.updateOne');
-  const lastCall = source.lastIndexOf('await askPacmanGhost');
+  // The model call is made through ghostReply now; the invariant is the same.
+  const lastCall = Math.max(source.lastIndexOf('await askPacmanGhost'), source.lastIndexOf('await ghostReply'));
   assert.ok(lastCall >= 0 && update > lastCall, 'a write happens before the model calls finish');
 });

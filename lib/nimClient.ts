@@ -56,12 +56,19 @@ export interface NimMessage {
   content: string;
 }
 
-interface NimOptions {
+export interface NimOptions {
   env?: Record<string, string | undefined>;
   fetchImpl?: FetchLike;
   timeoutMs?: number;
   /** Output budget, including any hidden reasoning tokens. */
   maxTokens?: number;
+  /**
+   * Filled in with what the provider said about why it stopped, and whether it
+   * answered with nothing. An out parameter rather than a wider return type, so
+   * every existing caller keeps its signature and sends the same bytes: only
+   * the Pac-Man ghost path acts on this, by retrying.
+   */
+  meta?: { finishReason?: string; emptyReply?: boolean };
 }
 
 /** Get a shared-model reply or reject with AssistantUnavailableError. */
@@ -69,13 +76,46 @@ export function askNim(messages: NimMessage[], options?: NimOptions): Promise<st
   return requestNim(messages, options, { model: NIM_MODEL });
 }
 
+/**
+ * Values that turn the ghost's reasoning off.
+ *
+ * `off` is canonical and the one PACMAN_RUNBOOK.md documents. `false` and `0`
+ * are accepted because an operator who has set a dozen other boolean variables
+ * will reach for them, and a switch that silently means its opposite is worse
+ * than one that is strict about spelling.
+ */
+const THINKING_OFF_VALUES: ReadonlySet<string> = new Set(['off', 'false', '0']);
+
+/**
+ * One warning per process for a value nobody recognises. Module-level, so a
+ * mis-set variable does not print on every ghost turn of every round - a
+ * warning that repeats is one an operator learns to scroll past.
+ */
+let warnedAboutThinking = false;
+
+/** Clears the once-per-process warning. For tests only. */
+export function resetGhostThinkingWarning(): void {
+  warnedAboutThinking = false;
+}
+
 /** The shared client and its other callers never read Pac-Man's overrides. */
 export function pacmanGhostModelSettings(env: Record<string, string | undefined>) {
+  const raw = env.PACMAN_GHOST_THINKING?.trim().toLowerCase() ?? '';
+  const thinkingOff = THINKING_OFF_VALUES.has(raw);
+  // Unset is the default and says nothing. A value we do not recognise leaves
+  // the reasoning on - the safe reading of an unknown setting is "change
+  // nothing" - but it is a configuration mistake, and an operator who sees no
+  // warning assumes it took effect. The variable is named, the value never is:
+  // it is operator-supplied text and this line goes to the server log.
+  if (raw !== '' && !thinkingOff && !warnedAboutThinking) {
+    warnedAboutThinking = true;
+    console.warn(
+      'PACMAN_GHOST_THINKING is set to a value this build does not recognise, so the ghost reasoning is left on. Use "off" to turn it off.',
+    );
+  }
   return {
     model: env.PACMAN_GHOST_MODEL?.trim() || NIM_MODEL,
-    ...(env.PACMAN_GHOST_THINKING?.trim().toLowerCase() === 'off'
-      ? { chat_template_kwargs: { enable_thinking: false } }
-      : {}),
+    ...(thinkingOff ? { chat_template_kwargs: { enable_thinking: false } } : {}),
   };
 }
 
@@ -90,6 +130,7 @@ async function requestNim(
     fetchImpl = fetch as unknown as FetchLike,
     timeoutMs = REQUEST_TIMEOUT_MS,
     maxTokens = ASSISTANT_MAX_OUTPUT_TOKENS,
+    meta,
   }: NimOptions = {},
   modelSettings: ReturnType<typeof pacmanGhostModelSettings>,
 ): Promise<string> {
@@ -141,10 +182,20 @@ async function requestNim(
     throw new AssistantUnavailableError();
   }
 
-  const choices = (payload as { choices?: Array<{ message?: { content?: unknown } }> })?.choices;
+  const choices = (payload as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> })?.choices;
   const content = choices?.[0]?.message?.content;
+  if (meta) {
+    const reason = choices?.[0]?.finish_reason;
+    if (typeof reason === 'string') meta.finishReason = reason;
+  }
   const reply = typeof content === 'string' ? content.trim() : '';
-  if (reply.length === 0) throw new AssistantUnavailableError();
+  if (reply.length === 0) {
+    // The provider answered; it just said nothing. A caller that can do
+    // something about that needs to tell this apart from a refusal, a timeout
+    // or an unreachable host, and the error message is the same for all of them.
+    if (meta) meta.emptyReply = true;
+    throw new AssistantUnavailableError();
+  }
 
   return reply.slice(0, REPLY_MAX_CHARS);
 }
