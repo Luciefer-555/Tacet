@@ -48,7 +48,7 @@ test('the ghost client reports the finish reason without changing what it sends'
   let sent = null;
   const meta = {};
   await askPacmanGhost(MESSAGES, {
-    env: { NVIDIA_API_KEY: 'test-only-key' },
+    env: { NVIDIA_API_KEY: 'test-only-key', PACMAN_GHOST_THINKING: 'on' },
     fetchImpl: async (_u, init) => { sent = JSON.parse(init.body); return reply('two sentences. and a question?', 'length')(); },
     meta,
   });
@@ -77,7 +77,7 @@ test('a reply that arrives is used, and nothing is retried', async () => {
 test('an empty reply is retried once, with the reasoning turned off', async () => {
   const fake = sequence(reply(''), reply('You named a figure. Which component fails first?'));
   const result = await ghostReply('tech', MESSAGES, {
-    env: { NVIDIA_API_KEY: 'test-only-key' },
+    env: { NVIDIA_API_KEY: 'test-only-key', PACMAN_GHOST_THINKING: 'on' },
     fetchImpl: fake.impl,
   });
   assert.equal(fake.calls(), 2, 'an empty reply was not retried');

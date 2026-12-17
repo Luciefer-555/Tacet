@@ -27,7 +27,7 @@ function request(model, maxTokens) {
   return { model, messages, temperature: 0.2, max_tokens: maxTokens, stream: false };
 }
 
-test('ghost requests use the selected model and send the documented switch only when off', async () => {
+test('ghost requests use the selected model and send the documented switch unless turned on', async () => {
   const off = capture(env);
   const on = capture({ ...env, PACMAN_GHOST_THINKING: 'on' });
   const defaults = capture({ NVIDIA_API_KEY: 'fixture' });
@@ -39,7 +39,10 @@ test('ghost requests use the selected model and send the documented switch only 
     chat_template_kwargs: { enable_thinking: false },
   }]);
   assert.deepEqual(on.bodies, [request('example/ghost', 1536)]);
-  assert.deepEqual(defaults.bodies, [request(nim.NIM_MODEL, 1536)]);
+  assert.deepEqual(defaults.bodies, [{
+    ...request(nim.NIM_MODEL, 1536),
+    chat_template_kwargs: { enable_thinking: false },
+  }]);
 });
 
 test('the Judge and student assistant still send their full original request bodies with ghost config set', async () => {

@@ -77,13 +77,15 @@ export function askNim(messages: NimMessage[], options?: NimOptions): Promise<st
 }
 
 /**
- * Values that turn the ghost's reasoning off.
+ * The ghost's reasoning is off by default: the live eval on a6a7099 showed
+ * median time to first content of 465ms off against 5,731ms on, too slow for a
+ * spoken debate.
  *
- * `off` is canonical and the one PACMAN_RUNBOOK.md documents. `false` and `0`
- * are accepted because an operator who has set a dozen other boolean variables
- * will reach for them, and a switch that silently means its opposite is worse
- * than one that is strict about spelling.
+ * `on` and `off` are canonical and the ones PACMAN_RUNBOOK.md documents.
+ * `true`/`1` and `false`/`0` are accepted because an operator who has set a
+ * dozen other boolean variables will reach for them.
  */
+const THINKING_ON_VALUES: ReadonlySet<string> = new Set(['on', 'true', '1']);
 const THINKING_OFF_VALUES: ReadonlySet<string> = new Set(['off', 'false', '0']);
 
 /**
@@ -101,21 +103,20 @@ export function resetGhostThinkingWarning(): void {
 /** The shared client and its other callers never read Pac-Man's overrides. */
 export function pacmanGhostModelSettings(env: Record<string, string | undefined>) {
   const raw = env.PACMAN_GHOST_THINKING?.trim().toLowerCase() ?? '';
-  const thinkingOff = THINKING_OFF_VALUES.has(raw);
-  // Unset is the default and says nothing. A value we do not recognise leaves
-  // the reasoning on - the safe reading of an unknown setting is "change
-  // nothing" - but it is a configuration mistake, and an operator who sees no
+  const thinkingOn = THINKING_ON_VALUES.has(raw);
+  // Unset is the default and says nothing. A value we do not recognise gets the
+  // default too, but it is a configuration mistake, and an operator who sees no
   // warning assumes it took effect. The variable is named, the value never is:
   // it is operator-supplied text and this line goes to the server log.
-  if (raw !== '' && !thinkingOff && !warnedAboutThinking) {
+  if (raw !== '' && !thinkingOn && !THINKING_OFF_VALUES.has(raw) && !warnedAboutThinking) {
     warnedAboutThinking = true;
     console.warn(
-      'PACMAN_GHOST_THINKING is set to a value this build does not recognise, so the ghost reasoning is left on. Use "off" to turn it off.',
+      'PACMAN_GHOST_THINKING is set to a value this build does not recognise, so the ghost reasoning is left off. Use "on" to turn it on.',
     );
   }
   return {
     model: env.PACMAN_GHOST_MODEL?.trim() || NIM_MODEL,
-    ...(thinkingOff ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+    ...(thinkingOn ? {} : { chat_template_kwargs: { enable_thinking: false } }),
   };
 }
 
