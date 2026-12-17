@@ -50,22 +50,17 @@ slice of its rate limit.
 ### Ghost reply settings
 
 The following optional settings apply only to ghost replies. The model defaults
-to the shared NIM model, and reasoning defaults to on.
+to the shared NIM model, and reasoning defaults to off.
 
 - **PACMAN_GHOST_MODEL** selects the NIM model for the ghosts.
-- **PACMAN_GHOST_THINKING** can turn off reasoning for a ghost model that supports
-  NVIDIA’s documented chat template switch. Set it to `off`; `false` and `0` are
-  accepted as aliases. Leave it unset to keep reasoning on, which is the default.
-  Any other value leaves reasoning on and logs one warning at startup naming the
-  variable. The Judge, AI-round assistant and ranking service retain their usual
-  settings and token budgets.
-
-  Measured on 2026-12-15 against `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`,
-  over 36 replies per setting: time to first content fell from a median 7,277ms
-  to 358ms, and the empty replies - 4 of 36 with reasoning on - went to none.
-  Reasoning off is **not** the default: the same run showed it answering in one
-  sentence rather than two, which is why the prompt now states the shape of the
-  reply and not only its length.
+- **PACMAN_GHOST_THINKING** controls reasoning through NVIDIA’s documented chat
+  template switch. It is off by default: live eval on a6a7099 showed
+  first-content median 465 ms off vs 5,731 ms on. Set it to `on` (`true` and `1`
+  are aliases) to turn reasoning on; `off`, `false` and `0` keep it off. Any
+  other value keeps it off and logs one warning naming the variable. The switch
+  is sent with whatever **PACMAN_GHOST_MODEL** selects, so that model must
+  accept it, or set this to `on`. The Judge, AI-round assistant and ranking
+  service retain their usual settings and token budgets.
 
 ### When a ghost returns nothing
 

@@ -9,9 +9,9 @@
  *
  * Two steps, in order:
  *
- * 1. Retry once with the reasoning turned off. That is the condition which
- *    caused it, so it is the one retry worth making, and it is fast: the same
- *    run measured 358ms to first content against 7,277ms.
+ * 1. Retry once with the reasoning off. It is off by default; when an operator
+ *    has turned it on, it is the condition which caused the empty reply, and
+ *    off is fast: the same run measured 358ms to first content against 7,277ms.
  * 2. If that is also empty, use a fixed in-character line.
  *
  * The fallback lines carry no number, currency or company. A ghost that invents
