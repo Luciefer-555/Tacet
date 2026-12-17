@@ -24,12 +24,12 @@ const CASES = Object.freeze({
   tech: {
     strong: [
       'it falls over at around three thousand concurrent users because redis is the bottleneck',
-      'the failure mode is cold cache stampede when the instance restarts sir',
+      'the failure mode is cold cache stampede when the instance restarts, around five thousand users sir',
       'basically it degrades after twelve hundred writes per second the hot partition is the issue',
       'bottleneck is the single redis instance it breaks at around 3000 users',
       'what happens is the queue backs up and then it falls over, maybe two thousand requests',
       'the riskiest part is the cache, it fails when the cache is cold, around five thousand hits',
-      'see the failure mode is that the index becomes hot and then throughput degrades to almost nothing',
+      'see the failure mode is that the index becomes hot and then throughput degrades to two hundred requests',
       'it will break at about 1.5k rps because of the shared connection pool',
       'the thing falls over when the queue depth crosses ten thousand messages',
       'first thing that breaks is the database connection pool at around two hundred connections',
@@ -85,15 +85,15 @@ const CASES = Object.freeze({
   },
   business: {
     strong: [
-      'the operations budget holder pays for it',
+      'the operations budget holder pays for it, sixteen lakhs',
       'break even comes at around nine months',
       'cost per order works out to about four rupees',
-      'retail ops is the payer and it displaces the manual shift',
+      'retail ops is the payer, 16 lakh, and it displaces the manual shift',
       'the payer is the plant head, it is around twelve lakhs from his budget',
       'who pays is finance, break even is roughly eighteen months',
       'it pays back in about two years, the budget holder is the COO',
       'cost per transaction is close to two rupees so it pays at volume',
-      'the payer would be the same cost centre that funds the on call rota',
+      'the payer would be the same cost centre that funds the on call rota, about two crores',
       'break-even at 14 months on a cost per order of about 3 rupees',
       'ops pays, roughly sixteen lakhs, and the saving is one shift of three people',
       'it is paid by the group IT budget, around 20 lakh this year',
@@ -115,6 +115,28 @@ const CASES = Object.freeze({
     ],
   },
 });
+
+/** Specific, unquantified: must NOT concede. Each has a quantified twin in `strong`. */
+const UNQUANTIFIED = Object.freeze({
+  tech: [
+    'the failure mode is cold cache stampede when the instance restarts sir',
+    'see the failure mode is that the index becomes hot and then throughput degrades to almost nothing',
+  ],
+  business: [
+    'the operations budget holder pays for it',
+    'retail ops is the payer and it displaces the manual shift',
+    'the payer would be the same cost centre that funds the on call rota',
+  ],
+});
+
+/** A trigger phrase plus a bare "one" or "two". Rejected by every ghost. */
+const BARE_NUMBER_WEAK = Object.freeze([
+  'the failure mode is something with two sides to it',
+  'it falls over one way or another',
+  'the bottleneck is one of those things, you know',
+  'the payer is one or two of the teams',
+  'whoever pays, there are two ways to look at it',
+]);
 
 let totalStrongMissed = 0;
 let totalWeakWrong = 0;
@@ -151,3 +173,14 @@ for (const [id, set] of Object.entries(CASES)) {
 
 console.log(`\n${'='.repeat(78)}`);
 console.log(`TOTAL: ${totalStrongMissed} strong answers missed, ${totalWeakWrong} weak answers wrongly conceded.`);
+
+console.log('\nSpecific, unquantified (must NOT concede):');
+for (const [id, texts] of Object.entries(UNQUANTIFIED)) {
+  const conceded = texts.filter((text) => satisfiesConcession(id, text) !== '');
+  console.log(`  ${id}: ${texts.length - conceded.length}/${texts.length} rejected`);
+}
+console.log('Bare "one"/"two" (must NOT concede):');
+for (const id of Object.keys(CASES)) {
+  const conceded = BARE_NUMBER_WEAK.filter((text) => satisfiesConcession(id, text) !== '');
+  console.log(`  ${id}: ${BARE_NUMBER_WEAK.length - conceded.length}/${BARE_NUMBER_WEAK.length} rejected`);
+}
