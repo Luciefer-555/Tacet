@@ -50,19 +50,21 @@ export interface Ghost {
  * A figure, typed or spoken. Speech-to-text writes "three thousand" and
  * "sixteen lakhs", so a digit alone refused candidates for how they said it.
  *
- * "two" to "ninety" count by themselves. "one" is also a pronoun ("no one",
- * "that one"), and "lakhs" or "thousands" alone name no amount, so those count
- * only as "a lakh", "one crore", "one second". "a hundred percent" is
- * agreement, not a figure.
+ * "one" to "ten" are everyday words ("two sides to it", "one way or another"),
+ * so they count only with a unit or a magnitude. "eleven" upward counts by
+ * itself. "lakhs" or "thousands" alone name no amount, and "a hundred percent"
+ * is agreement, not a figure.
  */
-const NUMBER_WORDS = 'two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+const SMALL_WORDS = 'one|two|three|four|five|six|seven|eight|nine|ten';
+const LARGE_WORDS = 'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
 const SCALES = 'hundred|thousand|lakhs?|crores?|million|billion';
-const UNITS = 'rupees?|seconds?|minutes?|hours?|days?|weeks?|months?|quarters?|years?';
+const UNITS = 'percent|per cent|rupees?|rs|ms|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|quarters?|years?|users?|requests?|connections?|sessions?|clients?|messages?|writes?|reads?|orders?|hits?|rps|qps|people|servers?|instances?|nodes?|kb|mb|gb|tb';
+const NOT_AGREEMENT = '(?!(?:a|one)[\\s-]+hundred[\\s-]+(?:percent|per cent))';
 const NUMBER = [
   '\\d',
-  `\\b(?:${NUMBER_WORDS})\\b`,
-  `\\b(?:a|one)[\\s-]+(?:${SCALES})\\b(?![\\s-]+(?:percent|per cent))`,
-  `\\bone[\\s-]+(?:${UNITS})\\b`,
+  `\\b(?:${LARGE_WORDS})\\b`,
+  `\\b${NOT_AGREEMENT}(?:${SMALL_WORDS})[\\s-]+(?:${SCALES}|${UNITS})\\b`,
+  `\\b${NOT_AGREEMENT}a[\\s-]+(?:${SCALES})\\b`,
 ].join('|');
 
 export const GHOSTS: Readonly<Record<GhostId, Ghost>> = Object.freeze({

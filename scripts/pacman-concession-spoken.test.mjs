@@ -62,3 +62,25 @@ test('a surface form without a figure still does not concede', () => {
   assert.equal(satisfiesConcession('tech', 'it will break at some point'), '');
   assert.equal(satisfiesConcession('business', 'we break even eventually'), '');
 });
+
+const BARE_SMALL = [
+  'there are two sides to it',
+  'one way or another',
+  'no one has checked',
+  'give me one or two of those',
+  'it is one of three options',
+  'ten out of ten, obviously',
+];
+
+test('a bare small number word is not a figure', () => {
+  for (const text of BARE_SMALL) {
+    assert.equal(satisfiesConcession('tech', `the failure mode is bad, ${text}`), '', `tech accepted "${text}"`);
+    assert.equal(satisfiesConcession('business', `the payer pays, ${text}`), '', `business accepted "${text}"`);
+  }
+});
+
+test('a small number word with a unit or magnitude is a figure', () => {
+  for (const figure of ['two seconds', 'ten users', 'five percent', 'three rupees', 'one percent', 'two-three lakhs', 'nine hundred', 'eight ms', 'eleven']) {
+    assert.ok(concedes('tech', `it falls over at ${figure}`), `tech refused "${figure}"`);
+  }
+});
