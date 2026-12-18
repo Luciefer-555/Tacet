@@ -1,7 +1,7 @@
 # PRD — TACET
 
 **Purpose:** What TACET is, who it is for, what is built vs planned, and how it makes money.
-**Last updated:** 2026-09-21
+**Last updated:** 2026-12-19
 **Read this when:** you need to explain the product, decide what to build next, or prep a pitch.
 
 > **Source note.** Written from the project history (what has been built and verified so far), not from a fresh read of the repo. Anything I could not confirm is marked `UNVERIFIED`. A coding agent should verify these against the code before they are treated as fact (see TASKS T-01).
@@ -20,7 +20,7 @@ Name history: SyncIn → SEBBY → TACET. The logo (a ring of sharp four-point s
 |---|---|
 | **Students** | Résumés and campus tests say little about real ability. Interns need ~1 week of ramp-up before they are useful. |
 | **Companies** | Campus hiring is noisy. Screening hundreds of applicants for a few interns is expensive. |
-| **Colleges** | Placement outcomes and industry links are what they compete on, and they have no proof-of-skill layer. |
+| **Colleges** | Placement outcomes and industry links are what they compete on, and they have no proof-of-skill layer. Colleges are partners and pilot hosts today, not customers. |
 
 **Pitch angle (Bengaluru Tech Week):** students prove themselves on real problems *before* the internship starts, which removes most of the ramp-up week.
 
@@ -31,7 +31,7 @@ Name history: SyncIn → SEBBY → TACET. The logo (a ring of sharp four-point s
 | **Student** | Built | College-scoped (`collegeId`) | Solve open problems and restricted challenges unlocked by share code, take timed tests, see own stats |
 | **Hiring manager** | Built | Company-scoped (`companyId`) | Complete company onboarding, verify email, post problems, view ranked submissions |
 | **Mentor** | Built | Own challenges in their college | Create restricted challenges, share a link/code, and review ranked submissions for challenges they created |
-| **College admin / HOD** | **Planned** | College-wide | See participation, top students, active companies (the buyer's dashboard) |
+| **College admin / HOD** | **Planned** | College-wide | See participation, top students, active companies. Not a revenue feature: colleges come later as a paying segment. `/api/admin/pilot-metrics` exists as an API only, with no dashboard UI |
 
 Accounts use a **Profile ID**: new ones are `tacet@XXX000`, legacy ones are `syncin@XXX000` (both valid).
 
@@ -52,7 +52,7 @@ Status: **Built** = implemented and verified at least once end to end. **Partial
 | Feature | Status | Notes |
 |---|---|---|
 | Open-ended problems (text/file answer) | Built | Ranked by Seashell |
-| Coding problems, stdin/stdout grading | Built | Python, Java, C, C++ via Judge0 |
+| Coding problems, stdin/stdout grading | Built | Python, Java, C, C++ and Rust via Judge0 (`lib/challengeLanguages.ts`). Rust is tested against a fake Judge0 only |
 | Coding problems, function-signature grading (LeetCode-style) | **Partial** | Java only. Python/C++ not built |
 | SQL problems | Built | Separate `DbProblem`/`DbSubmission` system, sqlite in-memory |
 | MongoDB query problems | Built | Ephemeral collections on the app's Atlas cluster (see risks) |
@@ -78,7 +78,7 @@ Status: **Built** = implemented and verified at least once end to end. **Partial
 |---|---|---|
 | Signup/login with JWT session cookie | Built | Cookie `tacet_session` |
 | Server-side logout (revokes all sessions) | Built | `loggedOutAt` check against token `iat` |
-| Hiring-manager and mentor email verification | **Partial** | Flow works; `lib/email.ts` is a console-log stub, no real emails sent |
+| Hiring-manager and mentor email verification | **Partial** | Flow works; `lib/email.ts` uses a console-log transport unless `RESEND_API_KEY` is set. The Resend path has never sent a real email |
 | Company onboarding gate | Built | Enforced on all problem-creation routes |
 | Profile page (name, college, branch, year, skills, avatar) | Built | |
 | Password reset / recovery | `UNVERIFIED` | Pages exist (`forgot-password`, `recover-credentials`); depth of backend not checked |
@@ -93,24 +93,38 @@ Status: **Built** = implemented and verified at least once end to end. **Partial
 | Landing page (dither background, 3D lanyard, splash video) | Built | Dark theme, separate from the app |
 | App shell (warm cream theme) | Built | Dashboard, Problem Statements, Profile |
 
+### Built since the first version of this document
+
+Each row was checked against the code on `main` (route, library and UI component all exist). "Built" here means the code is present and wired; it does not mean it has run against live Judge0, NVIDIA or a deployment (see `TACET_STATUS.md`, "Verified for real, versus tested against fakes").
+
+| Feature | Status | Where |
+|---|---|---|
+| Explain-your-code | Built | `lib/explainYourCode.ts`, `/api/explain/[problemId]`, `/api/problems/[id]/explain`, `ExplainYourCodePanel`, `ExplainAnswersPanel` |
+| Code similarity flagging | Built | `lib/codeSimilarity.ts`, `lib/similarityStore.ts`, `/api/problems/[id]/similarity`, `SimilarityPanel` |
+| AI-assisted round with prompt log | Built | `lib/aiRound.ts`, `/api/ai-round/[problemId]`, `/api/problems/[id]/ai-round`, `AiRoundPanel`, `AiPromptLogPanel` |
+| Prompt-injection challenge | Built | `lib/promptInjection.ts`, `/api/injection/[problemId]`, `/api/problems/[id]/injection`, `InjectionAttackPanel`, `InjectionAttemptsPanel` |
+| Ranked list CSV export | Built | `lib/rankedExport.ts`, `/api/problems/[id]/export`, linked from `problem-statements.tsx` |
+| Student portfolio export | Built | `lib/portfolio.ts`, `POST /api/user/portfolio/export`, `/portfolio` page. A downloaded git repository; nothing is pushed to GitHub |
+| Pilot problem set | Built as files | 16 JSON files in `problems/pilot/`. Whether they are seeded into any database is not verified |
+
 ### Not built yet
 
 | Feature | Why it matters |
 |---|---|
-| **College/HOD dashboard** | The buyer has no view; this is the subscription's value |
-| **Company shortlist / invite / export top-N** | The loop ends at "ranked"; the pitch promises "hired" |
-| **Ranking transparency for students** | Seashell rationales exist; students don't see why they scored what they did |
-| **Public student proof pages** | Shareable proof of skill; free growth channel |
-| **Demo/seed data and empty states** | Fresh accounts look empty, which weakens demos |
-| **More languages** (JS, TS, Go, Rust, Kotlin, C#) | Judge0 supports them; needs IDs, templates, allowlist changes |
-| **Real email provider** | Verification emails are not actually sent |
-| **Landing "proof" section** | Shows the loop working instead of describing it |
+| **College/HOD dashboard** | Colleges have no view of participation. Needed before colleges become a paying segment, not before the pilot. The admin pilot-metrics endpoint exists with no UI |
+| **Company shortlist UI** | The shortlist API exists (`POST .../shortlist`, blind-review reveal in `lib/blindReview.ts`), but no component calls it. The loop still ends at "ranked" in the UI. The ranked CSV export is the only way to take the top-N out |
+| **Ranking transparency for students** | Students never receive `aiRationale` (asserted by an API probe in `scripts/test-api.mjs`) |
+| **Public student proof pages** | Portfolio is a private download. No public route was found |
+| **More languages** (JS, TS, Go, Kotlin, C#) | Judge0 supports them; needs IDs, templates, allowlist changes. Python, Java, C, C++ and Rust are done |
+| **Live email delivery** | `lib/email.ts` has a Resend transport, used only when `RESEND_API_KEY` is set and `NODE_ENV` is not `test`. No real message has been sent |
+
+`UNVERIFIED:` whether demo/seed data and empty states are good enough for a live demo, and whether a landing-page "proof" section exists. Neither was checked in this pass.
 
 ## 6. Business model
 
-The **college buys a subscription** and adopts the platform. Companies (starting with a possible IBM pilot via the HOD) supply problems; students and mentors use it for free.
+**Companies pay per challenge.** **Students are free.** **Colleges come later** as a separate paying segment, once there is placement data to show them. Colleges host the pilot and supply students and mentors; they are not billed in the pilot.
 
-Implication: the HOD/admin dashboard is the product's revenue justification, and today it does not exist.
+Implication: the revenue-critical surfaces are company-side, namely posting a challenge, the ranked list, the shortlist and the export. The HOD dashboard is a later college-segment feature, not the revenue justification.
 
 ## 7. Success metrics (proposed, not yet instrumented)
 
@@ -137,15 +151,15 @@ Implication: the HOD/admin dashboard is the product's revenue justification, and
 |---|---|---|
 | Public Judge0 rate limits / shared tenancy | High for production | Self-host before real load |
 | Mongo query grading on the production cluster | Medium | `SANDBOX_MONGODB_URI` escape hatch designed, not used |
-| Demo-only Melodrame font | High if shipped | Personal-use license; buy commercial license before deploy |
-| Email stub | Medium | Verified accounts can't self-serve in production |
+| Display font licence | Resolved | Melodrame (personal-use) was replaced by Bricolage Grotesque (SIL OFL 1.1, commercial use allowed); licence text in `licenses/OFL-BricolageGrotesque.txt`. See D-50 |
+| Email delivery unproven | Medium | Resend transport is wired but has never sent a real message; verification depends on it in production |
 | No demo data | Medium | Hurts every live demo |
 | Tesseract quality on phone photos | Low | Vision-model fallback covers much of it |
-| Single-founder bandwidth | High | Prioritize the buyer's dashboard and the shortlist flow |
+| Single-founder bandwidth | High | Prioritize the company-side shortlist flow |
 
 ## 10. Open questions
 
-- What does the HOD need on day one to justify paying? (Ask them.)
-- Pricing unit: per student, per department, flat per college?
+- Per-challenge price: flat, tiered by candidate volume, or per shortlisted candidate?
+- What would a college pay for later, and what does its HOD need to see first? (Ask them.)
 - What does IBM (or any company) need to see to post a real problem?
 - Where does data live and who owns it (student submissions, company briefs)?
