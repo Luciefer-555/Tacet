@@ -95,6 +95,7 @@ def _score_batch(req: RankRequest) -> list:
             "finalScore": score_result.get("finalScore"),
             "rationale": score_result.get("rationale"),
             "flags": score_result.get("flags", []),
+            "evaluators": score_result.get("evaluators", []),
         })
 
     return results

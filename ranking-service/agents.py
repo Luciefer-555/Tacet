@@ -352,6 +352,41 @@ def ranking_panel() -> dict:
     return PANELS.get(name, PANELS["lean"])
 
 
+# The evaluators a panel can hold: the agent name each speaks under, the label
+# the judge is given, and its weight when more than one runs.
+EVALUATORS = {
+    "technical": {"agent": "TechnicalEvaluator", "label": "Technical", "weight": 45},
+    "business": {"agent": "BusinessImpactEvaluator", "label": "Business Impact", "weight": 35},
+    "originality": {"agent": "OriginalityChecker", "label": "Originality", "weight": 20},
+}
+
+
+def judge_introduction(evaluator_keys: list) -> str:
+    """What the judge is told it received: only the evaluators in this panel.
+
+    The lean panel runs Technical alone. Telling its judge about three
+    evaluators and a 45/35/20 split invited a rationale citing reviewers that
+    never scored the submission.
+    """
+    present = [EVALUATORS[key] for key in evaluator_keys if key in EVALUATORS]
+    if len(present) == 1:
+        intro = (
+            f"You are the final judge. You receive one evaluation, from the {present[0]['label']} evaluator. "
+            "Base your final assessment on it."
+        )
+    else:
+        total = sum(item["weight"] for item in present)
+        names = ", ".join(item["label"] for item in present[:-1]) + f" and {present[-1]['label']}"
+        weights = ", ".join(f"{round(item['weight'] * 100 / total)}% {item['label'].lower()}" for item in present)
+        intro = (
+            f"You are the final judge. You receive evaluations from {names}. "
+            f"Synthesize them into a single final assessment. Weight: {weights}."
+        )
+    return intro + (
+        " Do not mention any other evaluator, reviewer or panel member: only the ones named here scored this submission.\n"
+    )
+
+
 def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: Optional[dict] = None):
     # Resolved here rather than at import, so a missing key is a
     # ConfigurationError naming the variable (AGENTS rule 7).
@@ -370,9 +405,8 @@ def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: 
             "End your message with: TECHNICAL_SCORE: <number>"
         )
         judge_sys_msg = (
-            "You are the final judge. You receive evaluations from Technical, Business Impact, and Originality. "
-            "Synthesize them into a single final assessment. Weight: 45% technical, 35% business impact, 20% originality.\n"
-            "For this CODING submission, your final rationale MUST explicitly cite:\n"
+            judge_introduction(panel["evaluators"])
+            + "For this CODING submission, your final rationale MUST explicitly cite:\n"
             "- The real execution time and memory telemetry provided (actual numbers, e.g. '0.03s', '3200KB')\n"
             "- A specific, genuine code-quality observation from the code itself (naming, structure, algorithmic efficiency)\n"
             "If you cannot cite a real number and a real code observation, say so explicitly rather than fabricating specifics.\n"
@@ -388,22 +422,20 @@ def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: 
             "End your message with: TECHNICAL_SCORE: <number>"
         )
         judge_sys_msg = (
-            "You are the final judge. You receive scores and reasoning from three "
-            "evaluators: Technical, Business Impact, and Originality. Synthesize them "
-            "into a single final assessment. Weight: 45% technical, 35% business impact, "
-            "20% originality. Output ONLY valid JSON in this exact shape, nothing else:\n"
+            judge_introduction(panel["evaluators"])
+            + "Output ONLY valid JSON in this exact shape, nothing else:\n"
             '{"finalScore": <0-100 integer>, "rationale": "<2-3 sentence summary>", '
-            '"flags": ["<short flag strings, e.g. low_originality, strong_technical>"]}'
+            '"flags": ["<short flag strings, e.g. strong_technical, missing_edge_cases>"]}'
         )
 
     technical_evaluator = autogen.AssistantAgent(
-        name="TechnicalEvaluator",
+        name=EVALUATORS["technical"]["agent"],
         system_message=tech_sys_msg,
         llm_config=config,
     )
 
     business_evaluator = autogen.AssistantAgent(
-        name="BusinessImpactEvaluator",
+        name=EVALUATORS["business"]["agent"],
         system_message=(
             "You evaluate whether this solution would actually work in the real-world "
             "scenario the problem describes — practicality, not just technical correctness. "
@@ -415,7 +447,7 @@ def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: 
     )
 
     originality_checker = autogen.AssistantAgent(
-        name="OriginalityChecker",
+        name=EVALUATORS["originality"]["agent"],
         system_message=(
             "You compare this submission against other submissions to the SAME problem "
             "(provided to you as sibling submissions). Flag if this looks templated, "
@@ -546,6 +578,11 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     ensure_utf8_stream(sys.stderr)
     user_proxy.initiate_chat(manager, message=context, silent=True)
 
+    # Only the evaluators that actually spoke, in panel order. A panel member the
+    # conversation never reached did not score, so it is not reported as if it had.
+    spoke = {msg.get("name") for msg in groupchat.messages}
+    ran = [key for key in panel["evaluators"] if key in EVALUATORS and EVALUATORS[key]["agent"] in spoke]
+
     last_judge_message = None
     for msg in reversed(groupchat.messages):
         if msg.get("name") == "RankingJudge":
@@ -553,15 +590,17 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
             break
 
     if not last_judge_message:
-        return {"finalScore": None, "rationale": "Judge failed to produce output.", "flags": ["error"]}
+        return {"finalScore": None, "rationale": "Judge failed to produce output.", "flags": ["error"], "evaluators": ran}
 
     try:
         start = last_judge_message.find("{")
         end = last_judge_message.rfind("}") + 1
         parsed = json.loads(last_judge_message[start:end])
-        return parsed
     except Exception:
-        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"]}
+        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"], "evaluators": ran}
+    if not isinstance(parsed, dict):
+        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"], "evaluators": ran}
+    return {**parsed, "evaluators": ran}
 
 
 def _extract_json(text: str):
