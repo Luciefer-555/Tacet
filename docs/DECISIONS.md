@@ -452,3 +452,17 @@ path. Default to the existing shared model and its normal reasoning behavior.
 Leave the Judge, AI-round assistant and ranking contracts intact. Exercise
 the provider parser and evaluation flags offline, and leave the live
 comparison to an explicitly approved manual run.
+
+## D-49 — An optional rubric score, computed in code
+
+`RANKING_SCORE_MODE=rubric` turns on a ranking score the service computes itself. The judge model judges each criterion as an integer from 0 to 4, and `compute_rubric_score` in `ranking-service/agents.py` applies the weights. Any `finalScore` the model writes in that mode is discarded. The default is `off`, where the judge writes the score exactly as before.
+
+**Criteria and weights (relative, renormalised over those that apply):** correctness including edge cases 30, readability 15, simplicity 15, error handling 15, tests 10, understanding 15, and security 15 on a problem with the `security` skill tag only. The weights are a first proposal, not a measured result.
+
+**A missing judgment gives no score.** If any criterion the model should have judged is missing, out of range or not an integer, the result has no score and is flagged `rubric_incomplete`. A score from part of the rubric would read as the whole of it.
+
+**Understanding comes from the explain round, not this model.** It is the `explainScore` the app already computes (D-40). A student with no explain score has the criterion left out of the weights, flagged `understanding_not_assessed`, rather than counted as zero.
+
+**This amends D-40 only when the mode is on.** D-40 keeps `explainScore` from moving the ranked order. With the mode off that still holds. With it on, `explainScore` feeds the understanding criterion, so it can move `aiScore`, which orders submissions within a tier. `RANKED_LIST_SORT` itself is unchanged: stagesCompleted, tier, deepestStageIndex, aiScore, submittedAt. Only score bands are shown outside the owner's view, as before.
+
+**The judge names only evaluators that ran.** The lean panel runs one evaluator. The judge is now told only about the evaluators in the configured panel, and each result lists the ones that actually spoke.

@@ -154,18 +154,33 @@ def judge0_request_headers() -> Optional[dict]:
     return {"Content-Type": "application/json", header: token}
 
 
-def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
-    """Execute untrusted code through Judge0 with explicit resource limits."""
-    judge0_url = os.environ.get("JUDGE0_URL")
-    headers = judge0_request_headers()
-    if headers is None or (not judge0_url and os.environ.get("NODE_ENV") == "production"):
-        return {"status": "error", "stdout": "", "stderr": "Code execution is not configured.", "time": None, "memory": None}
-    judge0_url = judge0_url or "https://ce.judge0.com/submissions?wait=true"
-    if len(code.encode("utf-8")) > 64 * 1024 or len((stdin or "").encode("utf-8")) > 32 * 1024:
-        return {"status": "error", "stdout": "", "stderr": "Sandbox input exceeds the configured limit.", "time": None, "memory": None}
+# Judge0 CE language ids, the same as lib/codeExecutor.ts JUDGE0_LANGUAGE_IDS.
+JUDGE0_LANGUAGE_IDS = {"python": 71, "java": 62, "c": 50, "cpp": 54, "rust": 73}
 
-    language_map = {"python": 71, "java": 62, "c": 50, "cpp": 54}
-    language_id = language_map.get(language, 71)
+
+def _sandbox_error(message: str) -> dict:
+    return {"status": "error", "stdout": "", "stderr": message, "time": None, "memory": None}
+
+
+def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
+    """Execute untrusted code through Judge0 with explicit resource limits.
+
+    There is no fallback endpoint in any environment: without JUDGE0_URL nothing
+    is sent, so student code never reaches a public Judge0. A language with no
+    Judge0 id is refused rather than run as Python.
+    """
+    judge0_url = (os.environ.get("JUDGE0_URL") or "").strip()
+    if not judge0_url:
+        return _sandbox_error("Code execution is not configured: JUDGE0_URL is not set.")
+    headers = judge0_request_headers()
+    if headers is None:
+        return _sandbox_error("Code execution is not configured: the Judge0 auth token is missing or invalid.")
+    language_id = JUDGE0_LANGUAGE_IDS.get(language) if isinstance(language, str) else None
+    if language_id is None:
+        return _sandbox_error(f"Unsupported language for code execution: {str(language)[:32]!r}")
+    if len(code.encode("utf-8")) > 64 * 1024 or len((stdin or "").encode("utf-8")) > 32 * 1024:
+        return _sandbox_error("Sandbox input exceeds the configured limit.")
+
     limits = {
         "cpu_time_limit": 2,
         "cpu_extra_time": 0.5,
@@ -337,7 +352,146 @@ def ranking_panel() -> dict:
     return PANELS.get(name, PANELS["lean"])
 
 
-def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: Optional[dict] = None):
+# The evaluators a panel can hold: the agent name each speaks under, the label
+# the judge is given, and its weight when more than one runs.
+EVALUATORS = {
+    "technical": {"agent": "TechnicalEvaluator", "label": "Technical", "weight": 45},
+    "business": {"agent": "BusinessImpactEvaluator", "label": "Business Impact", "weight": 35},
+    "originality": {"agent": "OriginalityChecker", "label": "Originality", "weight": 20},
+}
+
+
+def judge_introduction(evaluator_keys: list) -> str:
+    """What the judge is told it received: only the evaluators in this panel.
+
+    The lean panel runs Technical alone. Telling its judge about three
+    evaluators and a 45/35/20 split invited a rationale citing reviewers that
+    never scored the submission.
+    """
+    present = [EVALUATORS[key] for key in evaluator_keys if key in EVALUATORS]
+    if len(present) == 1:
+        intro = (
+            f"You are the final judge. You receive one evaluation, from the {present[0]['label']} evaluator. "
+            "Base your final assessment on it."
+        )
+    else:
+        total = sum(item["weight"] for item in present)
+        names = ", ".join(item["label"] for item in present[:-1]) + f" and {present[-1]['label']}"
+        weights = ", ".join(f"{round(item['weight'] * 100 / total)}% {item['label'].lower()}" for item in present)
+        intro = (
+            f"You are the final judge. You receive evaluations from {names}. "
+            f"Synthesize them into a single final assessment. Weight: {weights}."
+        )
+    return intro + (
+        " Do not mention any other evaluator, reviewer or panel member: only the ones named here scored this submission.\n"
+    )
+
+
+# RANKING_SCORE_MODE. "off" (the default): the judge writes the final score.
+# "rubric": the judge only judges each criterion, and the score is computed from
+# those judgments in code by compute_rubric_score.
+SCORE_MODES = ("off", "rubric")
+_warned_about_score_mode = False
+
+
+def ranking_score_mode() -> str:
+    """The configured score mode. Anything but "rubric" is "off"; a value that is
+    neither warns once, naming the variable and never the value."""
+    global _warned_about_score_mode
+    raw = (os.environ.get("RANKING_SCORE_MODE") or "").strip().lower()
+    if raw in SCORE_MODES:
+        return raw
+    if raw and not _warned_about_score_mode:
+        _warned_about_score_mode = True
+        print("RANKING_SCORE_MODE is set to a value this build does not recognise, so the judge's own score is used. "
+              'Use "rubric" to compute the score from per-criterion judgments.', file=sys.stderr, flush=True)
+    return "off"
+
+
+# The rubric, in the order the judge is asked. Weights are relative: they are
+# renormalised over the criteria that apply, so leaving one out never counts it
+# as zero. "security" applies only to a problem tagged security. "understanding"
+# is not judged by this model: it is the explain-your-code score the app already
+# computed, and is left out when the student has none.
+RUBRIC = {
+    "correctness": (30, "Correct behaviour, including edge cases: empty input, boundaries, large values."),
+    "readability": (15, "Names, structure and layout a reviewer can follow."),
+    "simplicity": (15, "No needless complexity, and no naive approach where a clearly better one exists."),
+    "error_handling": (15, "Invalid or unexpected input is handled rather than crashing or silently misbehaving."),
+    "tests": (10, "The submission includes its own tests or checks of its behaviour."),
+    "security": (15, "Untrusted input is validated; no injection, unsafe deserialisation or secret exposure."),
+    "understanding": (15, "Explain-your-code score."),
+}
+RUBRIC_MAX = 4  # 0 none, 1 weak, 2 adequate, 3 good, 4 excellent
+
+
+def judged_criteria(security_tagged: bool) -> list:
+    """The criteria the model must judge for this problem."""
+    return [key for key in RUBRIC if key != "understanding" and (key != "security" or security_tagged)]
+
+
+def _valid_judgment(value) -> bool:
+    # type() rather than isinstance(): True is an int to isinstance.
+    return type(value) is int and 0 <= value <= RUBRIC_MAX
+
+
+def _valid_explain_score(value) -> bool:
+    return type(value) in (int, float) and value == value and 0 <= value <= 100
+
+
+def compute_rubric_score(judgments, security_tagged: bool, explain_score) -> tuple:
+    """The weighted 0-100 score from per-criterion judgments, or None.
+
+    Any criterion the model should have judged that is missing, out of range or
+    not an integer gives no score at all: a score computed from part of the
+    rubric would read as the whole of it.
+    """
+    if not isinstance(judgments, dict):
+        return None, ["rubric_incomplete"]
+    parts = []
+    for key in judged_criteria(security_tagged):
+        value = judgments.get(key)
+        if not _valid_judgment(value):
+            return None, ["rubric_incomplete"]
+        parts.append((RUBRIC[key][0], value / RUBRIC_MAX))
+    flags = []
+    if _valid_explain_score(explain_score):
+        parts.append((RUBRIC["understanding"][0], explain_score / 100))
+    else:
+        flags.append("understanding_not_assessed")
+    total_weight = sum(weight for weight, _ in parts)
+    return round(100 * sum(weight * share for weight, share in parts) / total_weight), flags
+
+
+def judge_output_spec(score_mode: str, security_tagged: bool, rationale_hint: str, flag_examples: str) -> str:
+    """The JSON shape the judge must return. In rubric mode it never writes a score."""
+    if score_mode != "rubric":
+        return (
+            "Output ONLY valid JSON in this exact shape, nothing else:\n"
+            f'{{"finalScore": <0-100 integer>, "rationale": "<{rationale_hint}>", '
+            f'"flags": ["<short flag strings, e.g. {flag_examples}>"]}}'
+        )
+    keys = judged_criteria(security_tagged)
+    described = "\n".join(f'- "{key}": {RUBRIC[key][1]}' for key in keys)
+    shape = ", ".join(f'"{key}": <0-4 integer>' for key in keys)
+    return (
+        "Judge the submission on each criterion below, as an integer from 0 to 4 "
+        "(0 none, 1 weak, 2 adequate, 3 good, 4 excellent). Do not give an overall score: "
+        "it is computed from your judgments.\n"
+        f"{described}\n"
+        "Output ONLY valid JSON in this exact shape, nothing else:\n"
+        f'{{"criteria": {{{shape}}}, "rationale": "<{rationale_hint}>", '
+        f'"flags": ["<short flag strings, e.g. {flag_examples}>"]}}'
+    )
+
+
+def build_agents(
+    is_coding: bool = False,
+    config: Optional[dict] = None,
+    panel: Optional[dict] = None,
+    score_mode: str = "off",
+    security_tagged: bool = False,
+):
     # Resolved here rather than at import, so a missing key is a
     # ConfigurationError naming the variable (AGENTS rule 7).
     config = config or nvidia_llm_config()
@@ -355,15 +509,16 @@ def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: 
             "End your message with: TECHNICAL_SCORE: <number>"
         )
         judge_sys_msg = (
-            "You are the final judge. You receive evaluations from Technical, Business Impact, and Originality. "
-            "Synthesize them into a single final assessment. Weight: 45% technical, 35% business impact, 20% originality.\n"
-            "For this CODING submission, your final rationale MUST explicitly cite:\n"
+            judge_introduction(panel["evaluators"])
+            + "For this CODING submission, your final rationale MUST explicitly cite:\n"
             "- The real execution time and memory telemetry provided (actual numbers, e.g. '0.03s', '3200KB')\n"
             "- A specific, genuine code-quality observation from the code itself (naming, structure, algorithmic efficiency)\n"
             "If you cannot cite a real number and a real code observation, say so explicitly rather than fabricating specifics.\n"
-            "Output ONLY valid JSON in this exact shape, nothing else:\n"
-            '{"finalScore": <0-100 integer>, "rationale": "<2-3 sentence summary citing real telemetry numbers and code observation>", '
-            '"flags": ["<short flag strings, e.g. high_efficiency, clean_code>"]}'
+            + judge_output_spec(
+                score_mode, security_tagged,
+                "2-3 sentence summary citing real telemetry numbers and code observation",
+                "high_efficiency, clean_code",
+            )
         )
     else:
         tech_sys_msg = (
@@ -373,22 +528,18 @@ def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: 
             "End your message with: TECHNICAL_SCORE: <number>"
         )
         judge_sys_msg = (
-            "You are the final judge. You receive scores and reasoning from three "
-            "evaluators: Technical, Business Impact, and Originality. Synthesize them "
-            "into a single final assessment. Weight: 45% technical, 35% business impact, "
-            "20% originality. Output ONLY valid JSON in this exact shape, nothing else:\n"
-            '{"finalScore": <0-100 integer>, "rationale": "<2-3 sentence summary>", '
-            '"flags": ["<short flag strings, e.g. low_originality, strong_technical>"]}'
+            judge_introduction(panel["evaluators"])
+            + judge_output_spec(score_mode, security_tagged, "2-3 sentence summary", "strong_technical, missing_edge_cases")
         )
 
     technical_evaluator = autogen.AssistantAgent(
-        name="TechnicalEvaluator",
+        name=EVALUATORS["technical"]["agent"],
         system_message=tech_sys_msg,
         llm_config=config,
     )
 
     business_evaluator = autogen.AssistantAgent(
-        name="BusinessImpactEvaluator",
+        name=EVALUATORS["business"]["agent"],
         system_message=(
             "You evaluate whether this solution would actually work in the real-world "
             "scenario the problem describes — practicality, not just technical correctness. "
@@ -400,7 +551,7 @@ def build_agents(is_coding: bool = False, config: Optional[dict] = None, panel: 
     )
 
     originality_checker = autogen.AssistantAgent(
-        name="OriginalityChecker",
+        name=EVALUATORS["originality"]["agent"],
         system_message=(
             "You compare this submission against other submissions to the SAME problem "
             "(provided to you as sibling submissions). Flag if this looks templated, "
@@ -509,7 +660,11 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     is_coding = (problem.get("problemFormat") == "coding")
     config = nvidia_llm_config()
     panel = ranking_panel()
-    evaluators, judge, user_proxy = build_agents(is_coding=is_coding, config=config, panel=panel)
+    score_mode = ranking_score_mode()
+    security_tagged = problem.get("securityTagged") is True
+    evaluators, judge, user_proxy = build_agents(
+        is_coding=is_coding, config=config, panel=panel, score_mode=score_mode, security_tagged=security_tagged,
+    )
     context = build_scoring_context(problem, submission, sibling_submissions)
 
     # Each evaluator and the judge speaks once per round, so the panel's shape
@@ -531,6 +686,11 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     ensure_utf8_stream(sys.stderr)
     user_proxy.initiate_chat(manager, message=context, silent=True)
 
+    # Only the evaluators that actually spoke, in panel order. A panel member the
+    # conversation never reached did not score, so it is not reported as if it had.
+    spoke = {msg.get("name") for msg in groupchat.messages}
+    ran = [key for key in panel["evaluators"] if key in EVALUATORS and EVALUATORS[key]["agent"] in spoke]
+
     last_judge_message = None
     for msg in reversed(groupchat.messages):
         if msg.get("name") == "RankingJudge":
@@ -538,15 +698,30 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
             break
 
     if not last_judge_message:
-        return {"finalScore": None, "rationale": "Judge failed to produce output.", "flags": ["error"]}
+        return {"finalScore": None, "rationale": "Judge failed to produce output.", "flags": ["error"], "evaluators": ran}
 
     try:
         start = last_judge_message.find("{")
         end = last_judge_message.rfind("}") + 1
         parsed = json.loads(last_judge_message[start:end])
-        return parsed
     except Exception:
-        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"]}
+        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"], "evaluators": ran}
+    if not isinstance(parsed, dict):
+        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"], "evaluators": ran}
+    if score_mode != "rubric":
+        return {**parsed, "evaluators": ran}
+    # Rubric mode: any score the model wrote is discarded. The score is computed
+    # here, from its per-criterion judgments, or there is none.
+    score, rubric_flags = compute_rubric_score(
+        parsed.get("criteria"), security_tagged, submission.get("explainScore"),
+    )
+    model_flags = parsed.get("flags") if isinstance(parsed.get("flags"), list) else []
+    return {
+        "finalScore": score,
+        "rationale": parsed.get("rationale"),
+        "flags": [*model_flags, *rubric_flags],
+        "evaluators": ran,
+    }
 
 
 def _extract_json(text: str):

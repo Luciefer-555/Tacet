@@ -49,7 +49,7 @@ Names below are from static source references. Test-only and operational verific
 | `RANKING_SERVICE_URL` | App to ranking-service endpoint | Falls back to localhost | Yes |
 | `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | Optional graph database connection | Neo4j operations fail when absent/invalid | Yes |
 | `NEO4J_DATABASE` | Optional graph database name | Defaults to `neo4j` | Yes |
-| `JUDGE0_URL` | Sandbox grading endpoint | Development may use public CE fallback; production must configure a controlled endpoint | Yes |
+| `JUDGE0_URL` | Sandbox grading endpoint | Required in every environment; no public fallback, execution fails without it | Yes |
 | `NODE_ENV` | Runtime mode, cookie security, throttling | Runtime/platform default | Yes |
 | `NEXT_DIST_DIR` | Next.js build directory | Defaults to `.next` | No |
 | `REGISTER_RATE_LIMIT_EMAIL_MAX`, `REGISTER_RATE_LIMIT_IP_MAX`, `REGISTER_RATE_LIMIT_WINDOW_MS` | Optional registration throttles | Defaults are used for invalid or absent values | Yes |

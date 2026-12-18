@@ -23,7 +23,7 @@ Configure production values in the Vercel project's encrypted Environment Variab
 | `SANDBOX_MONGODB_URI` | Feature-dependent | Yes | Separate sandbox Atlas database URI; see the permission note below. |
 | `RANKING_SERVICE_URL` | No | No | Ranking-service HTTPS endpoint; app defaults to localhost for development. Set the deployed service URL in Vercel. |
 | `NVIDIA_API_KEY` | Ranking service | Yes | NVIDIA developer account; set in ranking-service secret store, not necessarily Vercel. |
-| `JUDGE0_URL` | Production required | No | Dedicated Judge0-compatible execution endpoint. Production refuses the public development fallback. |
+| `JUDGE0_URL` | Production required | No | Dedicated Judge0-compatible execution endpoint. Required in every environment; there is no public fallback. |
 | `JUDGE0_AUTH_TOKEN` | Production required | Yes | Must equal one of Judge0's `AUTHN_TOKEN` values. Without it, production refuses to execute code. Set the same value on the ranking-service host. |
 | `JUDGE0_AUTH_HEADER` | No | No | Header name; defaults to `X-Auth-Token` (Judge0's `AUTHN_HEADER` default). Set only if you change `AUTHN_HEADER`. |
 | `JUDGE0_MAX_CONCURRENCY` | No | No | Test cases one Run/Submit sends to Judge0 at once; 1-16, default 4. |

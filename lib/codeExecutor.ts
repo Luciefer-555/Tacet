@@ -1,8 +1,13 @@
 const MAX_JUDGE0_RESPONSE_BYTES = 256 * 1024;
 
-export function judge0UrlForEnv(env: NodeJS.ProcessEnv): string | null {
-  if (env.NODE_ENV === 'production' && !env.JUDGE0_URL) return null;
-  return env.JUDGE0_URL || 'https://ce.judge0.com/submissions?wait=true';
+/**
+ * The Judge0 endpoint, or null when none is configured. There is no fallback in
+ * any environment: student code goes only to a Judge0 the operator controls,
+ * never to a public one.
+ */
+export function judge0UrlForEnv(env: Record<string, string | undefined>): string | null {
+  const url = env.JUDGE0_URL?.trim();
+  return url ? url : null;
 }
 
 const DEFAULT_JUDGE0_AUTH_HEADER = 'X-Auth-Token'; // Judge0's AUTHN_HEADER default
@@ -45,10 +50,24 @@ export const CODE_EXECUTION_LIMITS = Object.freeze({
 });
 export const MAX_EXECUTION_OUTPUT_CHARS = 64 * 1024;
 
+/** Raised for a language with no Judge0 id. It is never run as another language. */
+export class UnsupportedLanguageError extends Error {
+  constructor(language: string) {
+    super(`Unsupported language for code execution: ${JSON.stringify(String(language).slice(0, 32))}`);
+    this.name = 'UnsupportedLanguageError';
+  }
+}
+
+export function judge0LanguageId(language: string): number {
+  // Own keys only, so "constructor" or "__proto__" are not mistaken for a language.
+  if (!Object.hasOwn(JUDGE0_LANGUAGE_IDS, language)) throw new UnsupportedLanguageError(language);
+  return JUDGE0_LANGUAGE_IDS[language];
+}
+
 export function judge0SubmissionPayload(language: string, code: string, stdin = '') {
   return {
     source_code: code,
-    language_id: JUDGE0_LANGUAGE_IDS[language] ?? JUDGE0_LANGUAGE_IDS.python,
+    language_id: judge0LanguageId(language),
     stdin,
     ...CODE_EXECUTION_LIMITS,
   };
@@ -81,15 +100,20 @@ export async function executeSnippet(
 ): Promise<{ output: string; stderr: string; time: number | null; memory: number | null; statusId: number | null }> {
   const judge0Url = judge0UrlForEnv(process.env);
   const headers = judge0RequestHeaders(process.env);
-  if (!judge0Url || !headers) {
-    throw new Error('Code execution is not configured.');
+  if (!judge0Url) {
+    throw new Error('Code execution is not configured: JUDGE0_URL is not set.');
   }
+  if (!headers) {
+    throw new Error('Code execution is not configured: the Judge0 auth token is missing or invalid.');
+  }
+  // Before the request, so an unmapped language never reaches Judge0 at all.
+  const payload = judge0SubmissionPayload(language, code, stdin ?? '');
   // All untrusted code runs through Judge0 with explicit per-submission limits.
   const judgeRes = await fetch(judge0Url, {
     method: 'POST',
     headers,
     signal: AbortSignal.timeout(20_000),
-    body: JSON.stringify(judge0SubmissionPayload(language, code, stdin ?? '')),
+    body: JSON.stringify(payload),
   });
 
   if (!judgeRes.ok) {

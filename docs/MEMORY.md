@@ -130,7 +130,7 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 - **33** Submission pass rates live in two places: `attempts[].passRate` per try, and top-level `correctnessScore` mirroring the best one. There is no top-level `passRate`; asserting on it reads undefined and the test fails for the wrong reason.
 - **34** `node --test` output piped into `head` deadlocks on Windows: the closed pipe stalls the runner and the suite looks hung for ever. Redirect to a file and grep the file. `npm run test:unit` is about 5 seconds, so anything past a minute is a pipe, not a slow test.
 - **35** The seeder executes a reference solution before it writes (`scripts/seed-open-problems/verifyReference.mjs`). Python runs locally through `python -I` (stdlib only, same as Judge0); every other language needs `JUDGE0_URL`, and without it `--apply` refuses the problem. Windows prints CRLF and Judge0 prints LF, so the local runner normalises CRLF before comparing.
-- **L7** outside production, Judge0 falls back to the public ce.judge0.com with no token; set JUDGE0_URL on dev/staging hosts that hold real problems.
+- **L7** (closed) There is no Judge0 fallback in any environment: without JUDGE0_URL code execution fails with "JUDGE0_URL is not set" and nothing is sent. A language with no Judge0 id is refused, never run as Python. Local dev uses the judge0 service in docker-compose.yml.
 - **npm audit** 7 moderate, all one dev-only ReDoS in minimatch via typescript-eslint; needs a lint-toolchain upgrade.
 
 **Open items:** (1) Ranking jobs live in ranking-service memory: it must not sleep, scale to zero, or run more than one process. (2) Option B (move the grandfathered routes onto lib/access + lib/scope) is after the pilot. (3) PILOT_MODE hides UI only. (4) e2e challenge lookups are limited to 5 per student per 15 min: spread new challenge tests across seeded students. (5) `npm run build` needs MONGODB_URI etc.; the e2e suite builds with its own test env. (6) Python tests importing ranking-service/agents.py create an AutoGen `.cache/` in the repo root; delete it, never commit it.
@@ -191,6 +191,7 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 
 
 81. **The full seed round-trip e2e fixture must include an executable reference.** The seeder now requires referenceLanguage and referenceSolution; a reversal fixture must also use the actual reversed hidden input. Direct database reads retain the reference solution for grading; student API responses must redact it. The old fixture failed before any test ran; corrected on 2026-12-10, with all 78 e2e tests passing.
+82. **`RANKING_SCORE_MODE` is off by default** (D-49). `rubric` makes the ranking service compute the score from 0-4 per-criterion judgments; the model's own `finalScore` is then discarded. The app sends `securityTagged` and `explainScore` for it from `lib/rankingJobs.ts`.
 
 ### Pac-Man ghost model settings
 
