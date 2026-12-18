@@ -18,8 +18,8 @@
 6. **Never trust an LLM's asserted correct output.** Expected outputs come from actually executing a reference solution in the sandbox.
 7. **No scripts that write to the database without asking**, and never run one you haven't read. (A leftover status-check session produced `_status-reset-passwords.ts`. Read it, don't run it.)
 8. **No hardcoded secret fallbacks.** If a required env var is missing, throw.
-9. **Don't commit** `public/fonts/melodrame.*`, `uploads/`, `.env*`, `node_modules`, `.next`, or scratch files.
-10. **Don't ship the Melodrame demo font.** Personal use only until a commercial license is bought.
+9. **Don't commit** font files (`public/fonts/`), `uploads/`, `.env*`, `node_modules`, `.next`, or scratch files.
+10. **Only ship fonts whose licence allows commercial use** (SIL OFL or equivalent), and keep the licence text in `licenses/`. Melodrame (personal use only) was removed in D-50.
 
 ## 2. Naming and branding
 

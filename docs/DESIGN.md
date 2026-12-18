@@ -44,7 +44,7 @@ Gaps: no documented success/warning/info semantic colors, no dark-mode for the a
 
 | Tailwind class | Font | Used for | Notes |
 |---|---|---|---|
-| `font-display` | **Relationship of Melodrame** (`public/fonts/melodrame.ttf`, `next/font/local`) | TACET wordmark and landing hero headline **only** | **Demo file, personal use only.** Gitignored. Buy a commercial license before shipping. Confirm the license covers web/app embedding |
+| `font-display` | **Bricolage Grotesque** (`next/font/google`, variable weight) | TACET wordmark and landing hero headline **only** | SIL OFL 1.1, commercial use allowed. Licence text in `licenses/OFL-BricolageGrotesque.txt`. Replaced Melodrame (D-50) |
 | `font-serif` | **Instrument Serif** (regular + italic) | Section headings in the app, `.agent-name` | No bold weight exists. Use size or italic for emphasis, never faux bold |
 | `font-sans` | **Geist** | Body text and all UI chrome | Default |
 | `font-mono` | **Geist Mono** | Scores, IDs, badges, tagline, test-case display | CodeMirror uses its own monospace stack |
@@ -55,7 +55,7 @@ Rules:
 3. Canvas draws (lanyard card, Wrapped export) set fonts through `ctx.font`. They must `await document.fonts.load(...)` before drawing or they silently fall back.
 4. Tailwind v4: define families in the `@theme` block; `tailwind.config.js` is ignored unless linked with `@config` (see T-03).
 
-Deploy fallback: if `melodrame.ttf` is missing at build time, `--font-display` should fall back to Instrument Serif so builds don't crash (T-02).
+No font file is committed, so there is no build-time file check. `--font-display` carries a Geist, `system-ui`, `sans-serif` fallback stack for the moment before the font loads.
 
 ## 5. Spacing, radius, elevation, motion
 
@@ -117,7 +117,7 @@ Every empty panel should answer "what do I do next?" with one primary action.
 | Do | Don't |
 |---|---|
 | Keep landing dark and app cream | Mix the two themes on one page |
-| Use Melodrame only for wordmark and hero | Use it for headings or body |
+| Use Bricolage Grotesque only for wordmark and hero | Use it for headings or body |
 | Use size/italic for emphasis with Instrument Serif | Apply `font-bold` to a font with no bold |
 | Show honest empty states | Fill dashboards with fake zeros or invented personas |
 | Put the wordmark in an SVG with outlined text | Rely on a licensed font file inside the logo |

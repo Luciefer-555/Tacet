@@ -34,7 +34,7 @@ TACET (formerly SyncIn → SEBBY → Rhiley/TACET) is a Next.js + MongoDB + Neo4
 
 ## Gotchas already hit
 1. **Tailwind v4 ignores `tailwind.config.js`** unless linked with `@config`. Define tokens in `@theme` in `globals.css`. Verify with `getComputedStyle`, not the build.
-2. **`melodrame.ttf` is gitignored** (demo license). `next/font/local` fails the build if it's missing. Needs a fallback (T-02).
+2. **Fonts are never committed.** All four load through `next/font/google`, so there is no local file and no build fallback. Legacy: the display font used to be Melodrame (`melodrame.ttf`, personal-use licence, gitignored). It was replaced by Bricolage Grotesque (SIL OFL 1.1) in D-50. `public/fonts/` stays gitignored in case an old local copy lingers.
 3. **Instrument Serif has no bold.** Never `font-bold` on it.
 4. **Canvas text needs fonts loaded first.** Await `document.fonts.load(...)` before drawing lanyard card and Wrapped export.
 5. **PowerShell mangles inline `node -e`** with quotes. Write a script file instead.
@@ -80,7 +80,7 @@ git status --short ; git diff --stat      # before every commit
 - Cookie: `tacet_session`. localStorage: `tacet_user`. Both from `lib/constants/auth.ts`.
 - Judge0 IDs: Python 71, Java 62, C 50, C++ 54. Fetch real IDs from `/languages` before adding any more.
 - Models: `SANDBOX_MONGODB_URI` is the optional isolated grading DB.
-- Fonts: `font-display` Melodrame (wordmark + hero only), `font-serif` Instrument Serif, `font-sans` Geist, `font-mono` Geist Mono.
+- Fonts: `font-display` Bricolage Grotesque (wordmark + hero only), `font-serif` Instrument Serif, `font-sans` Geist, `font-mono` Geist Mono.
 - Brand casing: `TACET` in wordmarks, `Tacet` in prose.
 - SQL DbProblem Run is browser-local sql.js/WASM using the exact stored `schemaDefinition`; Mongo Run remains `mongo-preview` server-side. The SQL seed route must never select answer-key fields.
 - SQL DbProblem creation also uses in-process sql.js for reference-query verification; the old ranking-service `/execute-sql` fetch caused saves to fail when that service was unavailable.
@@ -103,7 +103,6 @@ PRD.md (what/why) · ARCHITECTURE.md (how) · RULES.md (do/don't) · DESIGN.md (
 
 ## Open questions
 - Pricing unit for colleges? What does the HOD need to see on day one?
-- Will Melodrame's commercial license cover web embedding?
 - Custom domain choice?
 
 ## SVCE pilot handoff (updated 2026-11-28, branch `feat/challenge-workspace`, pushed)
