@@ -52,6 +52,20 @@ test('student code is never sent to the public Judge0 when JUDGE0_URL is unset',
   }
 });
 
+test('Rust is Judge0 language 73', () => {
+  assert.equal(judge0SubmissionPayload('rust', 'fn main() {}', '').language_id, 73);
+});
+
+test('an unmapped language is refused, never run as Python', () => {
+  for (const language of ['go', 'ruby', '', 'Python', 'python ', '__proto__', 'constructor', 'toString']) {
+    assert.throws(
+      () => judge0SubmissionPayload(language, 'x', ''),
+      /unsupported language/i,
+      `"${language}" was not refused`,
+    );
+  }
+});
+
 test('ranking results cannot update submissions outside the authorized problem batch', () => {
   const results = filterRankingResults([
     { submissionId: 'allowed', finalScore: 82, rationale: 'Good evidence', flags: ['review', { injected: true }, 'x'.repeat(200)] },

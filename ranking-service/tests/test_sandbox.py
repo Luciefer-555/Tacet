@@ -138,3 +138,33 @@ def test_the_sandbox_module_names_no_public_judge0_endpoint():
     source = (Path(__file__).resolve().parents[1] / "agents.py").read_text(encoding="utf-8")
     assert "judge0.com" not in source
 
+
+def _capture_post(monkeypatch):
+    sent = []
+
+    def fake_post(url, **kwargs):
+        sent.append(kwargs["json"])
+        return SimpleNamespace(
+            status_code=200,
+            iter_content=lambda chunk_size: [json.dumps({"stdout": "ok", "status": {"id": 3}}).encode()],
+        )
+
+    monkeypatch.setenv("NODE_ENV", "test")
+    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
+    monkeypatch.setattr(agents.requests, "post", fake_post)
+    return sent
+
+
+def test_rust_runs_as_judge0_language_73(monkeypatch):
+    sent = _capture_post(monkeypatch)
+    assert agents.run_in_sandbox("fn main() {}", "rust", "")["status"] == "success"
+    assert sent[0]["language_id"] == 73
+
+
+def test_an_unmapped_language_is_refused_and_never_run_as_python(monkeypatch):
+    sent = _capture_post(monkeypatch)
+    for language in ("go", "ruby", "", "Python", None, "__class__"):
+        result = agents.run_in_sandbox("print('ok')", language, "")
+        assert result["status"] == "error", language
+        assert "Unsupported language" in result["stderr"], language
+    assert sent == [], "an unmapped language reached Judge0"

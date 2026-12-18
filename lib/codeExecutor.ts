@@ -50,10 +50,24 @@ export const CODE_EXECUTION_LIMITS = Object.freeze({
 });
 export const MAX_EXECUTION_OUTPUT_CHARS = 64 * 1024;
 
+/** Raised for a language with no Judge0 id. It is never run as another language. */
+export class UnsupportedLanguageError extends Error {
+  constructor(language: string) {
+    super(`Unsupported language for code execution: ${JSON.stringify(String(language).slice(0, 32))}`);
+    this.name = 'UnsupportedLanguageError';
+  }
+}
+
+export function judge0LanguageId(language: string): number {
+  // Own keys only, so "constructor" or "__proto__" are not mistaken for a language.
+  if (!Object.hasOwn(JUDGE0_LANGUAGE_IDS, language)) throw new UnsupportedLanguageError(language);
+  return JUDGE0_LANGUAGE_IDS[language];
+}
+
 export function judge0SubmissionPayload(language: string, code: string, stdin = '') {
   return {
     source_code: code,
-    language_id: JUDGE0_LANGUAGE_IDS[language] ?? JUDGE0_LANGUAGE_IDS.python,
+    language_id: judge0LanguageId(language),
     stdin,
     ...CODE_EXECUTION_LIMITS,
   };
@@ -92,12 +106,14 @@ export async function executeSnippet(
   if (!headers) {
     throw new Error('Code execution is not configured: the Judge0 auth token is missing or invalid.');
   }
+  // Before the request, so an unmapped language never reaches Judge0 at all.
+  const payload = judge0SubmissionPayload(language, code, stdin ?? '');
   // All untrusted code runs through Judge0 with explicit per-submission limits.
   const judgeRes = await fetch(judge0Url, {
     method: 'POST',
     headers,
     signal: AbortSignal.timeout(20_000),
-    body: JSON.stringify(judge0SubmissionPayload(language, code, stdin ?? '')),
+    body: JSON.stringify(payload),
   });
 
   if (!judgeRes.ok) {

@@ -154,6 +154,10 @@ def judge0_request_headers() -> Optional[dict]:
     return {"Content-Type": "application/json", header: token}
 
 
+# Judge0 CE language ids, the same as lib/codeExecutor.ts JUDGE0_LANGUAGE_IDS.
+JUDGE0_LANGUAGE_IDS = {"python": 71, "java": 62, "c": 50, "cpp": 54, "rust": 73}
+
+
 def _sandbox_error(message: str) -> dict:
     return {"status": "error", "stdout": "", "stderr": message, "time": None, "memory": None}
 
@@ -162,7 +166,8 @@ def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
     """Execute untrusted code through Judge0 with explicit resource limits.
 
     There is no fallback endpoint in any environment: without JUDGE0_URL nothing
-    is sent, so student code never reaches a public Judge0.
+    is sent, so student code never reaches a public Judge0. A language with no
+    Judge0 id is refused rather than run as Python.
     """
     judge0_url = (os.environ.get("JUDGE0_URL") or "").strip()
     if not judge0_url:
@@ -170,11 +175,12 @@ def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
     headers = judge0_request_headers()
     if headers is None:
         return _sandbox_error("Code execution is not configured: the Judge0 auth token is missing or invalid.")
+    language_id = JUDGE0_LANGUAGE_IDS.get(language) if isinstance(language, str) else None
+    if language_id is None:
+        return _sandbox_error(f"Unsupported language for code execution: {str(language)[:32]!r}")
     if len(code.encode("utf-8")) > 64 * 1024 or len((stdin or "").encode("utf-8")) > 32 * 1024:
         return _sandbox_error("Sandbox input exceeds the configured limit.")
 
-    language_map = {"python": 71, "java": 62, "c": 50, "cpp": 54}
-    language_id = language_map.get(language, 71)
     limits = {
         "cpu_time_limit": 2,
         "cpu_extra_time": 0.5,
