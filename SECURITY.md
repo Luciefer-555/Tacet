@@ -8,7 +8,7 @@ Do not open a public issue containing exploit details or user data. Contact the 
 
 - API identity and role are derived from the signed TACET session. Each data route must also scope records to the authenticated owner, company, college, or student.
 - Hidden test inputs and expected outputs must not be included in student-facing responses. A staff view is allowed only for the owning problem and must not expose account credentials or recovery fields.
-- Untrusted code is sent only to a controlled Judge0 service. Each job requests network disabled and fixed CPU, wall-time, memory, process, file, and output caps. Production must set `JUDGE0_URL` to a dedicated instance and verify its server-side configuration; the development public endpoint is not a production isolation guarantee.
+- Untrusted code is sent only to a controlled Judge0 service. Each job requests network disabled and fixed CPU, wall-time, memory, process, file, and output caps. Every environment must set `JUDGE0_URL` to a Judge0 the operator controls; there is no public fallback, and code execution fails without it. Production must also verify the instance's server-side configuration.
 - Provider credentials belong in the platform's server-side secret store. Never log credentials, authorization headers, note text, student code, or raw private submissions.
 - TACET does not automatically notify companies about student submissions.
 

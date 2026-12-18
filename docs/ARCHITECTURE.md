@@ -35,7 +35,7 @@ flowchart LR
     SANDFLEA[Sand Flea<br/>document extraction]
   end
 
-  JUDGE0[[Judge0 CE<br/>ce.judge0.com]]
+  JUDGE0[[Judge0<br/>dedicated instance, JUDGE0_URL]]
   NIM[[NVIDIA NIM<br/>nemotron + llama vision]]
 
   UI --> ROUTES
