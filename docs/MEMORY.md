@@ -191,6 +191,7 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 
 
 81. **The full seed round-trip e2e fixture must include an executable reference.** The seeder now requires referenceLanguage and referenceSolution; a reversal fixture must also use the actual reversed hidden input. Direct database reads retain the reference solution for grading; student API responses must redact it. The old fixture failed before any test ran; corrected on 2026-12-10, with all 78 e2e tests passing.
+82. **`RANKING_SCORE_MODE` is off by default** (D-49). `rubric` makes the ranking service compute the score from 0-4 per-criterion judgments; the model's own `finalScore` is then discarded. The app sends `securityTagged` and `explainScore` for it from `lib/rankingJobs.ts`.
 
 ### Pac-Man ghost model settings
 

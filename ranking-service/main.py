@@ -58,6 +58,9 @@ class Problem(BaseModel):
     requiredSkills: Optional[list] = []
     problemFormat: Optional[str] = "open_ended"
     language: Optional[str] = None
+    # Whether the problem carries the "security" skill tag. Only then is the
+    # security criterion judged under RANKING_SCORE_MODE=rubric.
+    securityTagged: Optional[bool] = False
 
 
 MAX_SUBMISSION_CHARS = 64 * 1024
@@ -72,6 +75,9 @@ class Submission(BaseModel):
     stageIndex: Optional[int] = Field(default=None, ge=0, le=9)
     stageTitle: Optional[str] = Field(default=None, max_length=160)
     stageDescription: Optional[str] = Field(default=None, max_length=65536)
+    # The explain-your-code score the app computed, 0-100, or None when the
+    # student has not answered. Used only under RANKING_SCORE_MODE=rubric.
+    explainScore: Optional[float] = Field(default=None, ge=0, le=100)
 
 
 class RankRequest(BaseModel):

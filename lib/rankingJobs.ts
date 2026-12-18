@@ -3,7 +3,7 @@ import Submission from '@/models/submission';
 import Problem from '@/models/problem';
 import RankJob from '@/models/rankJob';
 import { rankingServiceHeaders } from '@/lib/rankingService';
-import { buildRankWrites, filterRankingResults, rankingEligibility, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
+import { buildRankWrites, filterRankingResults, rankingEligibility, rankingExplainScore, rankingProblemSecurityTagged, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
 export { publicRankJob } from '@/lib/rankingResultPolicy';
 import { syncSubmission } from '@/lib/graphSync';
 import {
@@ -94,9 +94,9 @@ export async function startRankJob(problem: any, requestedBy: string) {
   }
 
   const isCoding = problem.problemFormat === 'coding';
-  const stageDefinitions = await Problem.findById(problem._id).select('stages').lean();
+  const stageDefinitions = await Problem.findById(problem._id).select('stages skillTags').lean();
   const candidates = await Submission.find({ problemId: problem._id, ...rankingEligibility(isCoding) })
-    .select('_id content code language testResults submittedAt rankingStatus rankingRetryAt rankingAttempts deepestStageIndex stageTiers')
+    .select('_id content code language testResults submittedAt rankingStatus rankingRetryAt rankingAttempts deepestStageIndex stageTiers explainScore')
     .lean();
   // Queued-and-due or never ranked. One already being ranked belongs to a live
   // job, and ranked or given-up ones are finished.
@@ -135,6 +135,7 @@ export async function startRankJob(problem: any, requestedBy: string) {
           requiredSkills: problem.requiredSkills ?? [],
           problemFormat: problem.problemFormat ?? 'open_ended',
           language: problem.language ?? null,
+          securityTagged: rankingProblemSecurityTagged(stageDefinitions?.skillTags),
         },
         submissions: eligible.map((submission: any) => ({
           ...(submission.stageTiers?.length ? {
@@ -146,6 +147,7 @@ export async function startRankJob(problem: any, requestedBy: string) {
           content: (isCoding ? (submission.code ?? '') : (submission.content ?? '')).slice(0, MAX_RANKED_CODE_CHARS),
           code: submission.code == null ? null : String(submission.code).slice(0, MAX_RANKED_CODE_CHARS),
           language: submission.language ?? null,
+          explainScore: rankingExplainScore(submission.explainScore),
           // The ranking model needs correctness context, never the hidden
           // cases, expected output, or the student's raw execution output.
           testResults: (submission.testResults ?? []).map((result: any) => ({
