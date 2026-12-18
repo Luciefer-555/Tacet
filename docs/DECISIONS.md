@@ -453,7 +453,7 @@ Leave the Judge, AI-round assistant and ranking contracts intact. Exercise
 the provider parser and evaluation flags offline, and leave the live
 comparison to an explicitly approved manual run.
 
-## D-49 — An optional rubric score, computed in code
+## D-51 — An optional rubric score, computed in code
 
 `RANKING_SCORE_MODE=rubric` turns on a ranking score the service computes itself. The judge model judges each criterion as an integer from 0 to 4, and `compute_rubric_score` in `ranking-service/agents.py` applies the weights. Any `finalScore` the model writes in that mode is discarded. The default is `off`, where the judge writes the score exactly as before.
 
