@@ -56,7 +56,7 @@ flowchart LR
 |---|---|---|
 | Web app | Next.js (App Router), TypeScript | Exact Next version `UNVERIFIED` (check `package.json`) |
 | Styling | Tailwind CSS v4 | v4 does **not** read `tailwind.config.js` unless linked with `@config`; tokens live in `@theme` in `globals.css` |
-| Fonts | `next/font`: Melodrame (local), Instrument Serif, Geist, Geist Mono | Melodrame file is gitignored (see MEMORY) |
+| Fonts | `next/font/google`: Bricolage Grotesque (display), Instrument Serif, Geist, Geist Mono | All SIL OFL; no font file is committed. Licence text in `licenses/` |
 | Auth | JWT via `jose`, HTTP-only cookie | `lib/auth.ts`, constants in `lib/constants/auth.ts` |
 | Primary DB | MongoDB Atlas (Mongoose models) | DB name `seeby` (legacy, do not rename) |
 | Graph DB | Neo4j Desktop | Synced from Mongo (e.g. `syncSubmission()`, `lib/graphSync.ts`) |
@@ -91,7 +91,7 @@ flowchart LR
 | `models/` | Mongoose models |
 | `ranking-service/` | `main.py`, `agents.py`, `sand_flea.py` |
 | `scripts/` | Verification and seed scripts (many use the legacy `seeby` DB name and `syncin@TEST...` fixtures) |
-| `public/fonts/` | `melodrame.ttf` (gitignored demo font) |
+| `licenses/` | OFL licence text for the display font (`OFL-BricolageGrotesque.txt`). Fonts themselves load through `next/font/google` |
 | `uploads/` | Uploaded submission files (`uploads/submissions/`); gitignored |
 
 ## 4. Auth and sessions

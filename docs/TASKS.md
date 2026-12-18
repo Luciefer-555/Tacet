@@ -14,13 +14,13 @@ Effort: **S** = under half a day, **M** = 1–2 days, **L** = 3+ days. Update st
 **Goal:** Replace every `UNVERIFIED` marker in `/docs` with facts from the code.
 **Acceptance:** Full API route list, all models and fields, actual collection names, env var names, real file paths, Next.js version. Nothing invented. Remaining unknowns listed in one place.
 
-### T-02 Make the build safe without the Melodrame font (S)
-**Goal:** Fresh clone or Vercel build doesn't crash when `public/fonts/melodrame.ttf` is missing (it is gitignored).
-**Acceptance:** Helper checks `fs.existsSync` at build time and falls back to Instrument Serif for `--font-display`. Build passes with and without the file.
+### T-02 Make the build safe without the Melodrame font (S) — superseded by D-50
+**Goal:** Fresh clone or Vercel build doesn't crash when the display font file is missing.
+**Outcome:** No local font file exists any more. The display font loads through `next/font/google`, so there is nothing to be missing.
 
 ### T-03 Verify fonts really render (S)
 **Goal:** Prove the font migration works in a browser.
-**Acceptance:** `getComputedStyle().fontFamily` table for hero, wordmark, headings, body and mono; Tailwind v4 `@theme` mapping confirmed (remove dead `tailwind.config.js` if ignored); Melodrame glyph coverage printed for `T A C E T`, the hero line, digits and punctuation; canvas `ctx.font` strings updated and awaited via `document.fonts.load`; no Times/Arial fallback in screenshots.
+**Acceptance:** `getComputedStyle().fontFamily` table for hero, wordmark, headings, body and mono; Tailwind v4 `@theme` mapping confirmed (remove dead `tailwind.config.js` if ignored); Bricolage Grotesque glyph coverage printed for `T A C E T`, the hero line, digits and punctuation; canvas `ctx.font` strings updated and awaited via `document.fonts.load`; no Times/Arial fallback in screenshots.
 
 ### T-06 Rotate exposed credentials if the databases are reachable outside localhost (S)
 **Goal:** Neo4j password and Mongo URI appeared in agent output.
@@ -76,7 +76,7 @@ Effort: **S** = under half a day, **M** = 1–2 days, **L** = 3+ days. Update st
 | T-21 | Delete or fix `app/api/community/[collegeId]/route.ts` | S | Confirm whether it exists; remove or authenticate |
 | T-22 | Finish `collegeName` / company-name cleanup on User | S | Proper `companyName` field; migration verified |
 | T-23 | Isolated Mongo for query grading | S | `SANDBOX_MONGODB_URI` set and tested; zero leftover `tmp_eval_*` |
-| T-24 | Buy Melodrame commercial license (confirm web embedding is covered) | S | Licensed file swapped in; `.gitignore` decision documented |
+| T-24 | ~~Buy Melodrame commercial license~~ Replaced by an OFL font | S | Done in D-50: Bricolage Grotesque, licence in `licenses/` |
 | T-25 | Clean transparent logo SVG with outlined wordmark | S | Replaces JPEG; used in `components/logo.tsx`, favicon, OG image |
 | T-26 | Custom domain + update `metadata.url`, cookies, email links | M | `syncin.vercel.app` retired; redirects in place |
 | T-27 | Plan for renaming the `seeby` DB | M | Migration script + rollback; only if worth it |
@@ -98,7 +98,7 @@ Effort: **S** = under half a day, **M** = 1–2 days, **L** = 3+ days. Update st
 
 | Item | Blocked by |
 |---|---|
-| Shipping the Melodrame font | Commercial license (T-24) |
+| Shipping a font without a commercial-use licence | Fonts must be SIL OFL or equivalent (RULES 10) |
 | Production launch on public Judge0 | T-17 |
 | Real verification emails | T-16 |
 | Landing proof section | T-11, T-12 needed to have real screens |
@@ -119,7 +119,7 @@ Effort: **S** = under half a day, **M** = 1–2 days, **L** = 3+ days. Update st
 - Role-based stats dashboard
 - Warm app redesign; profile page; landing, splash, auth restyle
 - **Rebrand to TACET** (cookie/storage constants, `tacet@` IDs, copy, JWT fallback removed, dead chat route deleted), verified live
-- **Font migration** (Melodrame / Instrument Serif / Geist / Geist Mono) — applied and build-verified; browser verification still open (T-03)
+- **Font migration** (Bricolage Grotesque / Instrument Serif / Geist / Geist Mono) — applied and build-verified; browser verification still open (T-03)
 - Documentation set (this folder)
 - **T-04 Git hygiene:** the reported +1.37M lines came from the untracked `ranking-service/venv/` plus local Tesseract installers; the tracked diff was 6,523 additions / 7,212 deletions. Ignored local runtime, cache, uploads, installers, cookies, and probes.
 - **T-05 Scratch-script cleanup:** read and deleted the Mongo status check, ranking generator check, password-reset script, and login probe. The password-reset script would have changed five users' password hashes and marked their emails verified; it was never run. Login remains unconfirmed because Codex cannot resolve the Mongo SRV record.

@@ -1,18 +1,18 @@
 import type { Metadata, Viewport } from "next"
-import fs from "fs"
-import path from "path"
-import localFont from "next/font/local"
-import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google"
+import { Bricolage_Grotesque, Geist, Geist_Mono, Instrument_Serif } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import { AuthProvider } from "./providers"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/toaster"
 import "./globals.css"
 
-const melodrame = localFont({
-  src: "../public/fonts/melodrame.ttf",
+// Display face for the wordmark and landing hero. Bricolage Grotesque is SIL OFL
+// 1.1, which allows commercial use; the licence text is in
+// licenses/OFL-BricolageGrotesque.txt.
+const bricolage = Bricolage_Grotesque({
+  subsets: ["latin"],
   variable: "--font-display",
-  fallback: ["Instrument Serif", "serif"],
+  fallback: ["Geist", "system-ui", "sans-serif"],
   display: "swap",
 })
 
@@ -20,14 +20,6 @@ const instrumentSerif = Instrument_Serif({
   subsets: ["latin"],
   weight: "400",
   variable: "--font-serif",
-  display: "swap",
-})
-
-// Safe fallback for --font-display when melodrame.ttf is missing or placeholder
-const displayFallback = Instrument_Serif({
-  subsets: ["latin"],
-  weight: "400",
-  variable: "--font-display",
   display: "swap",
 })
 
@@ -42,11 +34,6 @@ const geistMono = Geist_Mono({
   variable: "--font-mono",
   display: "swap",
 })
-
-// Build-time deploy safety: if .is-fallback marker exists, fall back to Instrument Serif for --font-display
-const fontDir = path.join(process.cwd(), "public", "fonts")
-const isFallback = fs.existsSync(path.join(fontDir, ".is-fallback"))
-const displayFontVariable = isFallback ? displayFallback.variable : melodrame.variable
 
 export const metadata: Metadata = {
   title: {
@@ -84,7 +71,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${displayFontVariable} ${instrumentSerif.variable} ${geistSans.variable} ${geistMono.variable} dark`}
+      className={`${bricolage.variable} ${instrumentSerif.variable} ${geistSans.variable} ${geistMono.variable} dark`}
       suppressHydrationWarning
     >
       <body className="min-h-screen bg-background font-sans antialiased">

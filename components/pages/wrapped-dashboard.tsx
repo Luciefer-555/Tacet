@@ -86,7 +86,7 @@ export default function WrappedDashboard() {
 
   // Native Client-Side Canvas Image Export (Warm YC Style)
   const handleDownloadImage = async () => {
-    let displayFont = 'Melodrame, "Instrument Serif", serif'
+    let displayFont = '"Bricolage Grotesque", Geist, sans-serif'
     let serifFont = '"Instrument Serif", serif'
     let sansFont = 'Geist, sans-serif'
     let monoFont = '"Geist Mono", monospace'

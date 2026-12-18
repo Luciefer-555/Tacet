@@ -1,5 +1,25 @@
 # TACET status
 
+## Status check against `main` — 19 December 2026
+
+The checklists below are dated snapshots. This section corrects the ones that went stale. Each feature was checked by reading the route, the library and the UI component on `main` at `1244299`. Nothing here was run against a live Judge0, NVIDIA or deployed service.
+
+| Feature | State on `main` | Evidence |
+|---|---|---|
+| Explain-your-code | Built, wired end to end | `lib/explainYourCode.ts`; `/api/explain/[problemId]` and `/api/problems/[id]/explain`; `ExplainYourCodePanel` (student) and `ExplainAnswersPanel` (owner) call them |
+| Code similarity | Built, wired end to end | `lib/codeSimilarity.ts` via `lib/similarityStore.ts`; `/api/problems/[id]/similarity`; `SimilarityPanel` and an owner-only count in the reviewer rows |
+| AI-assisted round | Built, wired end to end | `lib/aiRound.ts`; `/api/ai-round/[problemId]` (+ `ask`, `stage`) and `/api/problems/[id]/ai-round`; `AiRoundPanel` and `AiPromptLogPanel` |
+| Prompt-injection challenge | Built, wired end to end | `lib/promptInjection.ts`; `/api/injection/[problemId]` and `/api/problems/[id]/injection`; `InjectionAttackPanel` and `InjectionAttemptsPanel` |
+| Ranked export | Built, wired | `lib/rankedExport.ts`; `GET /api/problems/[id]/export` returns CSV; linked from `problem-statements.tsx` |
+| Portfolio export | Built, wired | `lib/portfolio.ts`; `POST /api/user/portfolio/export` returns a zip; `components/pages/portfolio.tsx` calls it. A download only: nothing is pushed to GitHub |
+| Shortlist | **API only, no UI** | `POST /api/submissions/for-problem/[problemId]/[submissionId]/shortlist`, `lib/reviewSubmissions.ts`, `lib/blindReview.ts`. No `.tsx` file mentions shortlisting, so a user cannot shortlist from the app |
+| HOD / college dashboard | **Not built** | `/api/admin/pilot-metrics` exists with API tests but no page or component calls it |
+| Rust | Wired, tested against the fake Judge0 only | `lib/challengeLanguages.ts` lists `rust`; see the freeze section below |
+
+**Could not verify:** whether any of these features works against live Judge0, NVIDIA or Mongo (the freeze section below records that none has run live); whether the 16 files in `problems/pilot/` are seeded into any database; whether the landing page has a "proof" section; whether students are ever shown ranking rationale in the UI (an API probe asserts they never receive `aiRationale`).
+
+**Stale lines in the audit snapshot further down (6 December):** "New features" items 2 to 5 (similarity, explain-your-code, AI round, injection challenge) say "Missing"; they are built. Item 7 (skill profile) and the "Pilot problem set" line were also overtaken; the 9 December freeze table below is the current record for those.
+
 ## Staged problems — 11 December 2026
 
 - Implemented on `feat/staged-problems`, based on `main`, in the isolated `staged-problems/tacet-staged` worktree. No merge, deployment, dependency additions, or sample seeding. Earlier entries below are historical snapshots.

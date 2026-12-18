@@ -38,7 +38,7 @@ const CardTemplate = forwardRef<CardTemplateRef, CardTemplateProps>(
       if (typeof document !== "undefined" && document.fonts) {
         await document.fonts.ready;
         const style = getComputedStyle(document.documentElement);
-        const displayFont = style.getPropertyValue('--font-display').trim() || 'Melodrame, "Instrument Serif", serif';
+        const displayFont = style.getPropertyValue('--font-display').trim() || '"Bricolage Grotesque", Geist, sans-serif';
         const sansFont = style.getPropertyValue('--font-sans').trim() || 'Geist, sans-serif';
         const monoFont = style.getPropertyValue('--font-mono').trim() || '"Geist Mono", monospace';
         try {
@@ -53,7 +53,7 @@ const CardTemplate = forwardRef<CardTemplateRef, CardTemplateProps>(
         return { displayFont, sansFont, monoFont };
       }
       return {
-        displayFont: 'Melodrame, "Instrument Serif", serif',
+        displayFont: '"Bricolage Grotesque", Geist, sans-serif',
         sansFont: 'Geist, sans-serif',
         monoFont: '"Geist Mono", monospace',
       };

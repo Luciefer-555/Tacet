@@ -50,7 +50,6 @@ scripts/_*.cjs
 scripts/_*.ps1
 
 # fonts
-public/fonts/melodrame.*
 /public/fonts/
 
 # Open problem seed data - only _example.json is committed. problems/open/ is

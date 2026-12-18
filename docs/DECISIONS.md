@@ -117,7 +117,7 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Why:** Landing sells mood; the app is where people work.
 - **Consequences:** They must not be mixed. Fraunces was the old app heading font, replaced by Instrument Serif.
 
-## D-22 Font stack: Melodrame (display) + Instrument Serif + Geist + Geist Mono
+## D-22 Font stack: Melodrame (display) + Instrument Serif + Geist + Geist Mono — display font superseded by D-50
 - **Options:** Instrument Serif + Geist + Geist Mono alone · Syne/Unbounded · Satoshi/General Sans · plus Melodrame for the wordmark and hero.
 - **Why:** Melodrame gives the hero personality; the others stay quiet. Melodrame is limited to the wordmark and hero to avoid clashing with the second serif.
 - **Consequences:** The DaFont file is a personal-use demo. Don't ship or redistribute it. Buy a commercial license (check that web embedding is covered). Until then it is gitignored, and builds need a fallback (T-02). Long-term the wordmark should be an SVG with outlined text.
@@ -466,3 +466,8 @@ comparison to an explicitly approved manual run.
 **This amends D-40 only when the mode is on.** D-40 keeps `explainScore` from moving the ranked order. With the mode off that still holds. With it on, `explainScore` feeds the understanding criterion, so it can move `aiScore`, which orders submissions within a tier. `RANKED_LIST_SORT` itself is unchanged: stagesCompleted, tier, deepestStageIndex, aiScore, submittedAt. Only score bands are shown outside the owner's view, as before.
 
 **The judge names only evaluators that ran.** The lean panel runs one evaluator. The judge is now told only about the evaluators in the configured panel, and each result lists the ones that actually spoke.
+
+## D-50 — Display font: Bricolage Grotesque (SIL OFL) replaces Melodrame
+- **Options:** buy a commercial Melodrame licence · another OFL display face from Google Fonts · outline the wordmark as an SVG only.
+- **Why:** Melodrame was a personal-use demo file, so it could not ship to a paying company or a college. Bricolage Grotesque is SIL OFL 1.1, which allows commercial use, and Next.js self-hosts it at build time through `next/font/google`, the same way Geist and Instrument Serif already load. That also means no font file is committed (AGENTS rule 8) and the `.is-fallback` build workaround is gone.
+- **Consequences:** `font-display` stays limited to the wordmark and landing hero. The OFL requires the copyright notice and licence to travel with the font, so the licence text lives in `licenses/OFL-BricolageGrotesque.txt`. Canvas draws use `"Bricolage Grotesque", Geist, sans-serif`. The Playwright font stub gained a Bricolage entry so tests still avoid the network. Not verified: how the face looks in the hero and the exported card; that needs a human look in a browser.

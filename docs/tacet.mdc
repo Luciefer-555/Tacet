@@ -14,13 +14,13 @@ Read `docs/MEMORY.md` and `docs/RULES.md` before starting any task.
 - Trust client-supplied identity or role. Every API route authenticates and scopes by role and ownership.
 - Return answer keys to students (`referenceSolution`, `expectedResult`, `referenceQuery`, hidden test cases stay `select:false`).
 - Add hardcoded secret fallbacks. Throw if a required env var is missing.
-- Commit `public/fonts/melodrame.*`, `uploads/`, `.env*`, `node_modules`, `.next`, scratch files.
+- Commit fonts (`public/fonts/`), `uploads/`, `.env*`, `node_modules`, `.next`, scratch files.
 - Introduce the names SEBBY, SEEBY, SyncIn or Rhiley in new code or copy.
 
 ## Always
 - Brand: `TACET` in wordmarks/headings, `Tacet` in sentences. Agents are Seashell, Shellfish, Sand Flea.
 - Use `AUTH_COOKIE_NAME` / `AUTH_STORAGE_KEY` from `lib/constants/auth.ts`. Parse profile IDs with `/^(syncin|tacet)@/`.
-- Fonts: `font-display` (Melodrame) only for wordmark + landing hero; `font-serif` headings; `font-sans` body; `font-mono` data.
+- Fonts: `font-display` (Bricolage Grotesque) only for wordmark + landing hero; `font-serif` headings; `font-sans` body; `font-mono` data.
 - Tailwind v4: define tokens in `@theme` in `globals.css`. Don't rely on `tailwind.config.js`.
 - One concern per commit. Check `git diff --stat` before committing.
 - Run `npm run build` and typecheck, then verify in a real browser or with real API calls. Show evidence; never claim "verified" without it.
