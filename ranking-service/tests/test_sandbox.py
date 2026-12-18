@@ -26,6 +26,7 @@ def test_run_in_sandbox_sends_judge0_limits_and_disables_network(monkeypatch):
         )
 
     monkeypatch.setenv("NODE_ENV", "test")
+    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
     monkeypatch.setattr(agents.requests, "post", fake_post)
     result = agents.run_in_sandbox("print('ok')", "python", "")
 
@@ -45,6 +46,7 @@ def test_run_in_sandbox_rejects_oversized_code_before_network(monkeypatch):
 
     monkeypatch.setattr(agents.requests, "post", fail_if_called)
     monkeypatch.setenv("NODE_ENV", "test")
+    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
     result = agents.run_in_sandbox("x" * (64 * 1024 + 1), "python", "")
     assert result["status"] == "error"
     assert "configured limit" in result["stderr"]
@@ -67,6 +69,7 @@ def test_run_in_sandbox_rejects_oversized_judge0_response(monkeypatch):
         return SimpleNamespace(status_code=200, iter_content=lambda chunk_size: [b"x" * (256 * 1024 + 1)])
 
     monkeypatch.setenv("NODE_ENV", "test")
+    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
     monkeypatch.setattr(agents.requests, "post", fake_post)
     result = agents.run_in_sandbox("print('ok')", "python", "")
     assert result["status"] == "error"
@@ -88,6 +91,7 @@ def test_run_in_sandbox_sends_the_judge0_auth_token(monkeypatch):
         return _ok_response()
 
     monkeypatch.setenv("NODE_ENV", "test")
+    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
     monkeypatch.setenv("JUDGE0_AUTH_TOKEN", "test-only-token")
     monkeypatch.delenv("JUDGE0_AUTH_HEADER", raising=False)
     monkeypatch.setattr(agents.requests, "post", fake_post)
@@ -106,3 +110,31 @@ def test_run_in_sandbox_requires_judge0_auth_token_in_production(monkeypatch):
     result = agents.run_in_sandbox("print('ok')", "python", "")
     assert result["status"] == "error"
     assert "not configured" in result["stderr"]
+
+
+def test_run_in_sandbox_never_falls_back_to_public_judge0(monkeypatch):
+    """No JUDGE0_URL in any environment means no request at all: student code
+    must never reach a public endpoint."""
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("student code must not leave the machine without JUDGE0_URL")
+
+    monkeypatch.setattr(agents.requests, "post", fail_if_called)
+    for node_env in ("development", "test", "production", None):
+        if node_env is None:
+            monkeypatch.delenv("NODE_ENV", raising=False)
+        else:
+            monkeypatch.setenv("NODE_ENV", node_env)
+        for url in (None, "", "   "):
+            if url is None:
+                monkeypatch.delenv("JUDGE0_URL", raising=False)
+            else:
+                monkeypatch.setenv("JUDGE0_URL", url)
+            result = agents.run_in_sandbox("print('ok')", "python", "")
+            assert result["status"] == "error", (node_env, url)
+            assert "JUDGE0_URL" in result["stderr"], (node_env, url)
+
+
+def test_the_sandbox_module_names_no_public_judge0_endpoint():
+    source = (Path(__file__).resolve().parents[1] / "agents.py").read_text(encoding="utf-8")
+    assert "judge0.com" not in source
+

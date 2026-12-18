@@ -4,7 +4,7 @@ import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.t
 import { canAccessProblem, canOpenShareCode, challengeViewerMode } from '../lib/challengeAccessDecision.ts';
 import { enabledLanguagesFor } from '../lib/challengeLanguages.ts';
 import { isRateLimiterEnforced, shouldBypassRateLimits } from '../lib/rateLimitMode.ts';
-import { CODE_EXECUTION_LIMITS, judge0SubmissionPayload, judge0UrlForEnv, MAX_EXECUTION_OUTPUT_CHARS } from '../lib/codeExecutor.ts';
+import { CODE_EXECUTION_LIMITS, executeSnippet, judge0SubmissionPayload, judge0UrlForEnv, MAX_EXECUTION_OUTPUT_CHARS } from '../lib/codeExecutor.ts';
 import { filterRankingResults } from '../lib/rankingResultPolicy.ts';
 
 test('legacy coding problems retain their stored language when enabledLanguages is absent', () => {
@@ -27,10 +27,29 @@ test('Judge0 payload applies resource and network isolation limits for every lan
   assert.equal(MAX_EXECUTION_OUTPUT_CHARS, 65536);
 });
 
-test('production requires a dedicated Judge0 endpoint while development keeps its local fallback', () => {
-  assert.equal(judge0UrlForEnv({ NODE_ENV: 'production' }), null);
+test('every environment needs its own Judge0 endpoint; none falls back to a public one', () => {
+  for (const NODE_ENV of ['production', 'development', 'test', undefined]) {
+    assert.equal(judge0UrlForEnv({ NODE_ENV }), null, `NODE_ENV=${NODE_ENV} fell back to a public endpoint`);
+    assert.equal(judge0UrlForEnv({ NODE_ENV, JUDGE0_URL: '   ' }), null, `NODE_ENV=${NODE_ENV} accepted a blank JUDGE0_URL`);
+  }
   assert.equal(judge0UrlForEnv({ NODE_ENV: 'production', JUDGE0_URL: 'https://judge.example/submissions' }), 'https://judge.example/submissions');
-  assert.equal(judge0UrlForEnv({ NODE_ENV: 'development' }), 'https://ce.judge0.com/submissions?wait=true');
+  assert.equal(judge0UrlForEnv({ NODE_ENV: 'development', JUDGE0_URL: 'http://127.0.0.1:2358/submissions' }), 'http://127.0.0.1:2358/submissions');
+});
+
+test('student code is never sent to the public Judge0 when JUDGE0_URL is unset', async () => {
+  const saved = { url: process.env.JUDGE0_URL, env: process.env.NODE_ENV, fetch: globalThis.fetch };
+  const called = [];
+  globalThis.fetch = async (url) => { called.push(String(url)); throw new Error('must not be called'); };
+  delete process.env.JUDGE0_URL;
+  process.env.NODE_ENV = 'development';
+  try {
+    await assert.rejects(executeSnippet('python', 'print(1)'), /not configured/i);
+    assert.deepEqual(called, [], 'a request left the machine with no JUDGE0_URL');
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.url === undefined) delete process.env.JUDGE0_URL; else process.env.JUDGE0_URL = saved.url;
+    process.env.NODE_ENV = saved.env;
+  }
 });
 
 test('ranking results cannot update submissions outside the authorized problem batch', () => {

@@ -1,8 +1,13 @@
 const MAX_JUDGE0_RESPONSE_BYTES = 256 * 1024;
 
-export function judge0UrlForEnv(env: NodeJS.ProcessEnv): string | null {
-  if (env.NODE_ENV === 'production' && !env.JUDGE0_URL) return null;
-  return env.JUDGE0_URL || 'https://ce.judge0.com/submissions?wait=true';
+/**
+ * The Judge0 endpoint, or null when none is configured. There is no fallback in
+ * any environment: student code goes only to a Judge0 the operator controls,
+ * never to a public one.
+ */
+export function judge0UrlForEnv(env: Record<string, string | undefined>): string | null {
+  const url = env.JUDGE0_URL?.trim();
+  return url ? url : null;
 }
 
 const DEFAULT_JUDGE0_AUTH_HEADER = 'X-Auth-Token'; // Judge0's AUTHN_HEADER default
@@ -81,8 +86,11 @@ export async function executeSnippet(
 ): Promise<{ output: string; stderr: string; time: number | null; memory: number | null; statusId: number | null }> {
   const judge0Url = judge0UrlForEnv(process.env);
   const headers = judge0RequestHeaders(process.env);
-  if (!judge0Url || !headers) {
-    throw new Error('Code execution is not configured.');
+  if (!judge0Url) {
+    throw new Error('Code execution is not configured: JUDGE0_URL is not set.');
+  }
+  if (!headers) {
+    throw new Error('Code execution is not configured: the Judge0 auth token is missing or invalid.');
   }
   // All untrusted code runs through Judge0 with explicit per-submission limits.
   const judgeRes = await fetch(judge0Url, {

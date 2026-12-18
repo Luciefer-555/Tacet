@@ -154,15 +154,24 @@ def judge0_request_headers() -> Optional[dict]:
     return {"Content-Type": "application/json", header: token}
 
 
+def _sandbox_error(message: str) -> dict:
+    return {"status": "error", "stdout": "", "stderr": message, "time": None, "memory": None}
+
+
 def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
-    """Execute untrusted code through Judge0 with explicit resource limits."""
-    judge0_url = os.environ.get("JUDGE0_URL")
+    """Execute untrusted code through Judge0 with explicit resource limits.
+
+    There is no fallback endpoint in any environment: without JUDGE0_URL nothing
+    is sent, so student code never reaches a public Judge0.
+    """
+    judge0_url = (os.environ.get("JUDGE0_URL") or "").strip()
+    if not judge0_url:
+        return _sandbox_error("Code execution is not configured: JUDGE0_URL is not set.")
     headers = judge0_request_headers()
-    if headers is None or (not judge0_url and os.environ.get("NODE_ENV") == "production"):
-        return {"status": "error", "stdout": "", "stderr": "Code execution is not configured.", "time": None, "memory": None}
-    judge0_url = judge0_url or "https://ce.judge0.com/submissions?wait=true"
+    if headers is None:
+        return _sandbox_error("Code execution is not configured: the Judge0 auth token is missing or invalid.")
     if len(code.encode("utf-8")) > 64 * 1024 or len((stdin or "").encode("utf-8")) > 32 * 1024:
-        return {"status": "error", "stdout": "", "stderr": "Sandbox input exceeds the configured limit.", "time": None, "memory": None}
+        return _sandbox_error("Sandbox input exceeds the configured limit.")
 
     language_map = {"python": 71, "java": 62, "c": 50, "cpp": 54}
     language_id = language_map.get(language, 71)
