@@ -180,3 +180,19 @@ test('the backup script keeps its dump off the container and prunes old ones', (
   assert.match(script, /BACKUP_KEEP_DAYS/, 'old dumps are pruned, or the disk fills');
   assert.ok(!/MONGO_ROOT_PASSWORD=\S/.test(script), 'the password is read from the environment, never written here');
 });
+
+test('the public site refuses /api/internal before it reaches the app', () => {
+  const caddyfile = read('Caddyfile');
+  const site = caddyfile.slice(caddyfile.indexOf('{$TACET_DOMAIN} {'), caddyfile.indexOf('www.{$TACET_DOMAIN}'));
+  assert.match(site, /@internal\s+path\s+\/api\/internal\s+\/api\/internal\/\*/, 'the matcher covers the path and everything under it');
+  assert.match(site, /respond\s+@internal\s+404/, 'Caddy answers it itself');
+});
+
+test('the deadline sweep secret reaches the app by name and is declared in the template', () => {
+  const compose = read('docker-compose.yml');
+  assert.match(compose, /RANK_SWEEP_SECRET:\s*\$\{RANK_SWEEP_SECRET\}/);
+  const declared = new Set(declaredVariables(envExample));
+  assert.ok(declared.has('RANK_SWEEP_SECRET'));
+  assert.ok(declared.has('RANK_SWEEP_BATCH'));
+  assert.deepEqual(filledSecrets(envExample), []);
+});

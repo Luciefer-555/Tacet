@@ -105,6 +105,7 @@ Fill `.env`. Generate every secret on this host and never reuse one from develop
 ```bash
 openssl rand -base64 48   # JWT_SECRET
 openssl rand -base64 48   # RANKING_SERVICE_SECRET
+openssl rand -base64 48   # RANK_SWEEP_SECRET (the deadline sweep, section 9)
 openssl rand -base64 36   # MONGO_ROOT_PASSWORD, NEO4J_PASSWORD, JUDGE0_POSTGRES_PASSWORD, JUDGE0_REDIS_PASSWORD (run it once per secret)
 openssl rand -hex 32      # JUDGE0_AUTH_TOKEN
 ```
@@ -193,7 +194,37 @@ Daily at 02:30, in root's crontab (`sudo crontab -e`):
 
 ```cron
 30 2 * * * cd /srv/tacet && ./scripts/backup-mongo.sh >> /var/log/tacet-backup.log 2>&1
+*/5 * * * * cd /srv/tacet && flock -n /tmp/tacet-rank-sweep.lock timeout 240 docker compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/internal/rank-sweep',{method:'POST',headers:{'x-tacet-sweep':process.env.RANK_SWEEP_SECRET}}).then(r=>{console.log(new Date().toISOString(),r.status);process.exit(r.ok?0:1)},()=>process.exit(1))" >> /var/log/tacet-rank-sweep.log 2>&1
 ```
+
+### The deadline sweep
+
+The second line ranks challenges automatically once their deadline passes (D-53). Every five minutes it asks the app to:
+
+- poll up to `RANK_SWEEP_BATCH` running ranking jobs (default 3);
+- start ranking up to `RANK_SWEEP_BATCH` challenges that have closed;
+- email each challenge's owner once, either "ready to review" or "ranking could not finish". The email carries no results.
+
+Ranked results stay a draft until the owner clicks **Release results** on the challenge page. Students see nothing from ranking before that.
+
+**Setup.** Put a fresh secret in `.env` as `RANK_SWEEP_SECRET` (generate it with `openssl rand -base64 48`, section 5), then restart the app so it reads it: `docker compose up -d app`. If `RANK_SWEEP_SECRET` is unset or blank, the app refuses every sweep; nothing is ranked automatically, and mentors can still click Rank submissions.
+
+**Why the line looks like this.** The app container publishes no port, so the host cannot reach it on `127.0.0.1`. The command runs `node` inside the container, which calls the app on its own loopback address. The secret is read from the container's environment, so it never appears on the host's command line or in `ps`. `flock -n` skips a run while the previous one is still going, and `timeout 240` ends a stuck one before the next is due. Overlapping sweeps are harmless anyway: every step is an atomic claim in MongoDB.
+
+**From the internet the route does not exist.** Caddy answers `/api/internal/*` with a 404 itself, and the app also refuses any sweep request that arrives with the proxy headers Caddy adds. Check once after deploying; this should print a 404:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$TACET_DOMAIN/api/internal/rank-sweep"
+```
+
+**Run a sweep by hand**, for example to check the secret or to rank straight after a deadline:
+
+```bash
+cd /srv/tacet
+docker compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/internal/rank-sweep',{method:'POST',headers:{'x-tacet-sweep':process.env.RANK_SWEEP_SECRET}}).then(async r=>console.log(r.status, await r.text()))"
+```
+
+A `200` prints how many jobs were polled and how many challenges were claimed, started and notified. A `401` means the secret is missing or wrong, or the request did not come from inside the container. Each run does a little; run it again to move a ranking on, or wait for the cron.
 
 **A dump on the same disk as the database is not a backup.** Copy `/var/backups/tacet` off this host — `rclone`, `rsync` to another machine, or the provider's object storage — and check once that a dump restores:
 
