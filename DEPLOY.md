@@ -211,7 +211,7 @@ Ranked results stay a draft until the owner clicks **Release results** on the ch
 
 **Why the line looks like this.** The app container publishes no port, so the host cannot reach it on `127.0.0.1`. The command runs `node` inside the container, which calls the app on its own loopback address. The secret is read from the container's environment, so it never appears on the host's command line or in `ps`. `flock -n` skips a run while the previous one is still going, and `timeout 240` ends a stuck one before the next is due. Overlapping sweeps are harmless anyway: every step is an atomic claim in MongoDB.
 
-**From the internet the route does not exist.** Caddy answers `/api/internal/*` with a 404 itself, and the app also refuses any sweep request that arrives with the proxy headers Caddy adds. Check once after deploying; this should print a 404:
+**From the internet the route does not exist.** Caddy answers everything that starts with `/api/internal` with a 404 itself, and the app also refuses any sweep request that arrives with the proxy headers Caddy adds. Check once after deploying; this should print a 404:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$TACET_DOMAIN/api/internal/rank-sweep"
@@ -220,13 +220,13 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$TACET_DOMAIN/api/inte
 Check the odd spellings and a spoofed header too. Every line should print `404`:
 
 ```bash
-for path in /api/internal/rank-sweep //api/internal/rank-sweep /api//internal/rank-sweep /api/%69nternal/rank-sweep /API/INTERNAL/rank-sweep /api/./internal/rank-sweep; do
+for path in /api/internal/rank-sweep //api/internal/rank-sweep /api//internal/rank-sweep /api/internal//rank-sweep /api/%69nternal/rank-sweep /api/internal/rank%2Dsweep /api%2Finternal/rank-sweep /API/INTERNAL/rank-sweep /api/./internal/rank-sweep '/api/internal;x/rank-sweep' /api/internal%00/rank-sweep; do
   curl -s --path-as-is -o /dev/null -w "%{http_code}  $path\n" -X POST \
     -H 'X-Real-IP: 127.0.0.1' -H 'X-Forwarded-For: 127.0.0.1' "https://$TACET_DOMAIN$path"
 done
 ```
 
-Why this holds: Caddy's `path` matcher is case-insensitive, merges repeated slashes and decodes escapes before it compares, and `header_up X-Real-IP {remote_host}` sets the header on every proxied request, overwriting any value the client sent (both are in Caddy's documentation; `scripts/deployment.test.mjs` fails if the Caddyfile loses either line). If a spelling ever got past the 404, the app still refuses it, because the route rejects any request that carries `X-Real-IP`.
+Why this holds: Caddy's `path` matcher is case-insensitive, merges repeated slashes and decodes escapes before it compares, and `header_up X-Real-IP {remote_host}` sets the header on every proxied request, overwriting any value the client sent. This was observed, not only read: the repo's Caddyfile was run unmodified in `caddy:2.8-alpine` in front of a stub that echoed the headers it received. A request sent with `X-Real-IP: 203.0.113.9` (once, twice, and in lower case) and `X-Forwarded-For: 203.0.113.9` reached the stub with Caddy's own client address in both headers; 19 spellings of the sweep path, including all of the above, were answered `404` by Caddy and never reached the stub. The first run found two that did reach it, `/api/internal;x/...` and `/api/internal%00/...`, because the matcher was the exact form `/api/internal /api/internal/*`; it is now the prefix `/api/internal*`, and `scripts/deployment.test.mjs` fails if either the matcher or the `header_up` line changes. If a spelling ever got past the 404, the app still refuses it, because the route rejects any request that carries `X-Real-IP`.
 
 **Run a sweep by hand**, for example to check the secret or to rank straight after a deadline:
 
