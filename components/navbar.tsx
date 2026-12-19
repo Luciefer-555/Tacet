@@ -5,7 +5,7 @@ import { useAuth } from "@/app/providers"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import Logo from "@/components/logo"
-import { User, LogOut, Info, ChevronDown } from "lucide-react"
+import { User, LogOut, Info, ChevronDown, ShieldCheck } from "lucide-react"
 
 interface NavbarProps {
   currentPage?: string
@@ -144,6 +144,20 @@ export default function Navbar({ currentPage = "dashboard", onNavigate }: Navbar
                     <User className="w-3.5 h-3.5 text-[#78716C]" />
                     Profile
                   </button>
+
+                  {user?.role === "admin" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDropdownOpen(false)
+                        router.push("/admin")
+                      }}
+                      className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-left transition-colors cursor-pointer text-[#44403C] hover:bg-[#FAF7F2] hover:text-[#1A1A1A]"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#78716C]" />
+                      Approvals
+                    </button>
+                  )}
 
                   <button
                     type="button"
