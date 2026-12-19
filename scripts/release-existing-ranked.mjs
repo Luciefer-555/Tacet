@@ -26,7 +26,9 @@ import mongoose from 'mongoose';
 
 const REASON = 'Ranked before D-53: results were already visible to students, so they are released at deploy.';
 
-export async function runReleaseExisting({ argv = process.argv, env = process.env, log = console.log } = {}) {
+// `now` and `afterSelect` exist for the tests: a fixed stamp, and a hook that runs between
+// choosing candidates and writing, where a real owner's click could land.
+export async function runReleaseExisting({ argv = process.argv, env = process.env, log = console.log, now = new Date(), afterSelect } = {}) {
   const uri = env.MONGODB_URI;
   if (!uri) throw new Error('MONGODB_URI is required.');
   const apply = argv.includes('--apply');
@@ -64,16 +66,21 @@ export async function runReleaseExisting({ argv = process.argv, env = process.en
       return { applied: false, candidates: candidates.length, released: 0 };
     }
 
+    if (afterSelect) await afterSelect();
+
     // One stamp for the whole run. The filter keeps the write from touching a
-    // challenge someone released a moment ago, and the stamp lets us find
-    // exactly the ones this run released.
-    const stamp = new Date();
+    // challenge someone released a moment ago. A release by an owner always
+    // records who clicked it, and ours records nobody, so "stamped with this
+    // run's time and released by nobody" finds exactly this run's releases even
+    // if an owner's click shares the same millisecond.
+    const stamp = now;
     const ids = candidates.map((problem) => problem._id);
+    const ours = { _id: { $in: ids }, resultsReleasedAt: stamp, resultsReleasedBy: null };
     await problems.updateMany(
       { _id: { $in: ids }, resultsReleasedAt: null },
       { $set: { resultsReleasedAt: stamp, resultsReleasedBy: null } },
     );
-    const released = await problems.find({ _id: { $in: ids }, resultsReleasedAt: stamp }, { projection: { _id: 1 } }).toArray();
+    const released = await problems.find(ours, { projection: { _id: 1 } }).toArray();
 
     try {
       if (released.length > 0) {
@@ -91,10 +98,7 @@ export async function runReleaseExisting({ argv = process.argv, env = process.en
       }
     } catch (error) {
       // No release without its record: undo this run's releases and fail.
-      await problems.updateMany(
-        { _id: { $in: ids }, resultsReleasedAt: stamp },
-        { $set: { resultsReleasedAt: null, resultsReleasedBy: null } },
-      );
+      await problems.updateMany(ours, { $set: { resultsReleasedAt: null, resultsReleasedBy: null } });
       throw error;
     }
     log(`Released: ${released.length}.`);

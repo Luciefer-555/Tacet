@@ -138,3 +138,25 @@ test('the output names no student, email or submission', async () => {
   await runReleaseExisting({ argv: [], env: { MONGODB_URI: uri }, log });
   assert.doesNotMatch(lines.join('\n'), /@|studentId|mongodb:\/\//);
 });
+
+test('a challenge its owner releases mid-run, in the same millisecond, is not claimed or audited by the script', async () => {
+  const ids = await seed();
+  const now = new Date('2026-12-20T10:00:00.000Z');
+  const owner = new mongoose.Types.ObjectId();
+  // The owner clicks Release after the script has chosen its candidates and before it writes,
+  // and the click lands on the very millisecond the script stamps its releases with.
+  const afterSelect = async () => {
+    await connection.collection('problems').updateOne(
+      { _id: ids.rankedTwice },
+      { $set: { resultsReleasedAt: now, resultsReleasedBy: owner } },
+    );
+  };
+  const result = await runReleaseExisting({ argv: ['--apply'], env: { MONGODB_URI: uri }, log: () => {}, now, afterSelect });
+
+  assert.equal(result.released, 2, 'the owner released one of the three, so the script released two');
+  const kept = await connection.collection('problems').findOne({ _id: ids.rankedTwice });
+  assert.equal(String(kept.resultsReleasedBy), String(owner), 'the owner\'s release is left as it was');
+  const audits = await connection.collection('approvalaudits').find({ subjectKind: 'challenge' }).toArray();
+  assert.equal(audits.length, 2);
+  assert.ok(!audits.some((audit) => String(audit.subjectId) === String(ids.rankedTwice)), 'the owner\'s release gets no bootstrap record');
+});
