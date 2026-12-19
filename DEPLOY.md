@@ -105,6 +105,7 @@ Fill `.env`. Generate every secret on this host and never reuse one from develop
 ```bash
 openssl rand -base64 48   # JWT_SECRET
 openssl rand -base64 48   # RANKING_SERVICE_SECRET
+openssl rand -base64 48   # RANK_SWEEP_SECRET (the deadline sweep, section 9)
 openssl rand -base64 36   # MONGO_ROOT_PASSWORD, NEO4J_PASSWORD, JUDGE0_POSTGRES_PASSWORD, JUDGE0_REDIS_PASSWORD (run it once per secret)
 openssl rand -hex 32      # JUDGE0_AUTH_TOKEN
 ```
@@ -193,7 +194,48 @@ Daily at 02:30, in root's crontab (`sudo crontab -e`):
 
 ```cron
 30 2 * * * cd /srv/tacet && ./scripts/backup-mongo.sh >> /var/log/tacet-backup.log 2>&1
+*/5 * * * * cd /srv/tacet && flock -n /tmp/tacet-rank-sweep.lock timeout 240 docker compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/internal/rank-sweep',{method:'POST',headers:{'x-tacet-sweep':process.env.RANK_SWEEP_SECRET}}).then(r=>{console.log(new Date().toISOString(),r.status);process.exit(r.ok?0:1)},()=>process.exit(1))" >> /var/log/tacet-rank-sweep.log 2>&1
 ```
+
+### The deadline sweep
+
+The second line ranks challenges automatically once their deadline passes (D-53). Every five minutes it asks the app to:
+
+- poll up to `RANK_SWEEP_BATCH` running ranking jobs (default 3);
+- start ranking up to `RANK_SWEEP_BATCH` challenges that have closed;
+- email each challenge's owner once, either "ready to review" or "ranking could not finish". The email carries no results.
+
+Ranked results stay a draft until the owner clicks **Release results** on the challenge page. Students see nothing from ranking before that.
+
+**Setup.** Put a fresh secret in `.env` as `RANK_SWEEP_SECRET` (generate it with `openssl rand -base64 48`, section 5), then restart the app so it reads it: `docker compose up -d app`. If `RANK_SWEEP_SECRET` is unset or blank, the app refuses every sweep; nothing is ranked automatically, and mentors can still click Rank submissions.
+
+**Why the line looks like this.** The app container publishes no port, so the host cannot reach it on `127.0.0.1`. The command runs `node` inside the container, which calls the app on its own loopback address. The secret is read from the container's environment, so it never appears on the host's command line or in `ps`. `flock -n` skips a run while the previous one is still going, and `timeout 240` ends a stuck one before the next is due. Overlapping sweeps are harmless anyway: every step is an atomic claim in MongoDB.
+
+**From the internet the route does not exist.** Caddy answers everything that starts with `/api/internal` with a 404 itself, and the app also refuses any sweep request that arrives with the proxy headers Caddy adds. Check once after deploying; this should print a 404:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$TACET_DOMAIN/api/internal/rank-sweep"
+```
+
+Check the odd spellings and a spoofed header too. Every line should print `404`:
+
+```bash
+for path in /api/internal/rank-sweep //api/internal/rank-sweep /api//internal/rank-sweep /api/internal//rank-sweep /api/%69nternal/rank-sweep /api/internal/rank%2Dsweep /api%2Finternal/rank-sweep /API/INTERNAL/rank-sweep /api/./internal/rank-sweep '/api/internal;x/rank-sweep' /api/internal%00/rank-sweep; do
+  curl -s --path-as-is -o /dev/null -w "%{http_code}  $path\n" -X POST \
+    -H 'X-Real-IP: 127.0.0.1' -H 'X-Forwarded-For: 127.0.0.1' "https://$TACET_DOMAIN$path"
+done
+```
+
+Why this holds: Caddy's `path` matcher is case-insensitive, merges repeated slashes and decodes escapes before it compares, and `header_up X-Real-IP {remote_host}` sets the header on every proxied request, overwriting any value the client sent. This was observed, not only read: the repo's Caddyfile was run unmodified in `caddy:2.8-alpine` in front of a stub that echoed the headers it received. A request sent with `X-Real-IP: 203.0.113.9` (once, twice, and in lower case) and `X-Forwarded-For: 203.0.113.9` reached the stub with Caddy's own client address in both headers; 19 spellings of the sweep path, including all of the above, were answered `404` by Caddy and never reached the stub. The first run found two that did reach it, `/api/internal;x/...` and `/api/internal%00/...`, because the matcher was the exact form `/api/internal /api/internal/*`; it is now the prefix `/api/internal*`, and `scripts/deployment.test.mjs` fails if either the matcher or the `header_up` line changes. If a spelling ever got past the 404, the app still refuses it, because the route rejects any request that carries `X-Real-IP`.
+
+**Run a sweep by hand**, for example to check the secret or to rank straight after a deadline:
+
+```bash
+cd /srv/tacet
+docker compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/internal/rank-sweep',{method:'POST',headers:{'x-tacet-sweep':process.env.RANK_SWEEP_SECRET}}).then(async r=>console.log(r.status, await r.text()))"
+```
+
+A `200` prints how many jobs were polled and how many challenges were claimed, started and notified. A `401` means the secret is missing or wrong, or the request did not come from inside the container. Each run does a little; run it again to move a ranking on, or wait for the cron.
 
 **A dump on the same disk as the database is not a backup.** Copy `/var/backups/tacet` off this host — `rclone`, `rsync` to another machine, or the provider's object storage — and check once that a dump restores:
 
@@ -219,6 +261,30 @@ docker compose logs --tail=50 app
 ```
 
 Roll back by checking out the previous commit and repeating the last two commands. The named volumes are untouched by a rebuild.
+
+### Before the deploy that ships "results are a draft until released" (D-53)
+
+Until that deploy, ranked results reached students the moment ranking finished. After it, a challenge is a draft until its owner clicks **Release results**, so every challenge ranked before the deploy would suddenly show its students nothing. Release those first, so the deploy hides nothing students could already see. A fresh install has nothing to release: skip this.
+
+It touches only challenges that already have ranked submissions and no release date, never one that was not ranked, and writes one audit record per challenge. It works on the raw collections, so the old version can still be running. Take the backup above first, then:
+
+```bash
+cd /srv/tacet
+# Dry run: lists the challenges it would release and writes nothing.
+docker compose run --rm --no-deps -T \
+  -v "$PWD/scripts/release-existing-ranked.mjs:/app/scripts/release-existing-ranked.mjs:ro" \
+  app node scripts/release-existing-ranked.mjs
+```
+
+Read the list. If every line is a challenge whose results students were meant to see, write it:
+
+```bash
+docker compose run --rm --no-deps -T \
+  -v "$PWD/scripts/release-existing-ranked.mjs:/app/scripts/release-existing-ranked.mjs:ro" \
+  app node scripts/release-existing-ranked.mjs --apply
+```
+
+Run it again to confirm: it prints `Nothing to release.` The database is not published to the host, which is why this runs in a one-off container on the compose network; where you can reach the database directly, `npm run results:release-existing` does the same.
 
 ---
 

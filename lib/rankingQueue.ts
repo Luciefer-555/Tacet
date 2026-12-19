@@ -38,6 +38,8 @@ export function rankingProgressLabel(status: string | undefined | null): string 
   if (status === 'queued') return 'Ranking in progress — waiting in the queue.';
   if (status === 'ranking') return 'Ranking in progress.';
   if (status === 'failed') return 'Ranking could not be completed. A reviewer can try again.';
+  // Student only: ranking is done and held as a draft until the owner releases it (D-53).
+  if (status === 'awaiting_release') return 'Ranked. Results appear here once your mentor releases them.';
   return null;
 }
 

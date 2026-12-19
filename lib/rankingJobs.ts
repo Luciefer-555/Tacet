@@ -85,7 +85,11 @@ async function failJob(jobId: unknown, error: string) {
  * Start ranking a problem's eligible submissions in the ranking service.
  * Returns the running job (an existing one is reused) or null when nothing is eligible.
  */
-export async function startRankJob(problem: any, requestedBy: string) {
+export async function startRankJob(
+  problem: any,
+  requestedBy: string,
+  { manual = true, now = new Date() }: { manual?: boolean; now?: Date } = {},
+) {
   const existing = await RankJob.findOne({ problemId: problem._id, status: 'running' }).lean();
   if (existing) {
     // Join a live job; a job past its deadline is failed first and a new one starts.
@@ -100,11 +104,13 @@ export async function startRankJob(problem: any, requestedBy: string) {
     .lean();
   // Queued-and-due or never ranked. One already being ranked belongs to a live
   // job, and ranked or given-up ones are finished.
-  // A reviewer pressed the button, so the backoff does not hold anything back.
+  // A reviewer pressed the button, so the backoff does not hold anything back
+  // and a submission given up on is tried again. The deadline sweep passes
+  // manual: false, so it waits out the backoff and stops after the last retry.
   const eligible = submissionsDueForRanking(
     candidates as unknown as Array<{ _id: Types.ObjectId; rankingStatus?: string; rankingRetryAt?: Date | null }>,
-    new Date(),
-    { manual: true },
+    now,
+    { manual },
   );
   if (eligible.length === 0) return null;
 

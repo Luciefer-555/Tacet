@@ -36,6 +36,18 @@ export interface ProblemDocument extends Document {
   testsVersion?: number;
   opensAt?: Date;
   closesAt?: Date | null;
+  /** Ranked results are a draft until the owner releases them (D-53). */
+  resultsReleasedAt?: Date | null;
+  resultsReleasedBy?: Types.ObjectId | null;
+  /** The deadline sweep's bookkeeping for this challenge (lib/rankSweep). */
+  autoRank?: {
+    leaseUntil?: Date | null;
+    checkedAt?: Date | null;
+    noticeClaimUntil?: Date | null;
+    noticeKind?: 'ready' | 'failed' | null;
+    noticeSentAt?: Date | null;
+    doneAt?: Date | null;
+  };
   problemType: 'company' | 'mentor_challenge';
   problemFormat: 'open_ended' | 'coding';
   gradingMode?: 'stdin_stdout' | 'function_signature';
@@ -117,6 +129,21 @@ const ProblemSchema = new Schema<ProblemDocument>(
     opensAt: { type: Date, default: null },
     // After closesAt, Run and Submit are refused; timed sessions end by then.
     closesAt: { type: Date, default: null },
+    // Ranked results stay a draft, hidden from students, until the owner
+    // clicks Release (D-53). Set once; the release is in ApprovalAudit.
+    resultsReleasedAt: { type: Date, default: null },
+    resultsReleasedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    // Written only by the deadline sweep (lib/rankSweep). Every field is a
+    // date so that a claim is one atomic findOneAndUpdate and a crash halfway
+    // leaves a lease that simply runs out.
+    autoRank: {
+      leaseUntil: { type: Date, default: null },
+      checkedAt: { type: Date, default: null },
+      noticeClaimUntil: { type: Date, default: null },
+      noticeKind: { type: String, enum: ['ready', 'failed', null], default: null },
+      noticeSentAt: { type: Date, default: null },
+      doneAt: { type: Date, default: null },
+    },
     problemType: {
       type: String,
       enum: ['company', 'mentor_challenge'],
@@ -309,6 +336,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
 ProblemSchema.index({ postedBy: 1 });
 ProblemSchema.index({ status: 1, difficulty: 1 });
 ProblemSchema.index({ shareCode: 1 }, { unique: true, sparse: true });
+// The deadline sweep: closed, not finished, least recently looked at first.
+ProblemSchema.index({ 'autoRank.doneAt': 1, 'autoRank.checkedAt': 1, closesAt: 1 });
 
 export const Problem: Model<ProblemDocument> =
   mongoose.models.Problem || mongoose.model<ProblemDocument>('Problem', ProblemSchema);

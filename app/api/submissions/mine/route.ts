@@ -5,6 +5,7 @@ import Submission from '@/models/submission';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { checkAndPromoteStudentSessions } from '@/lib/submissionGrading';
 import { studentSafeSubmission } from '@/lib/submissionAttempts';
+import { isResultsReleased, withheldUntilRelease } from '@/lib/resultRelease';
 
 export async function GET(_req: Request) {
   let session;
@@ -22,12 +23,15 @@ export async function GET(_req: Request) {
     await checkAndPromoteStudentSessions({ studentId: session.userId });
 
     const submissions = await Submission.find({ studentId: session.userId })
-      .populate('problemId', 'title archetype difficulty status companyId collegeId problemType postedByRole problemFormat')
+      .populate('problemId', 'title archetype difficulty status companyId collegeId problemType postedByRole problemFormat resultsReleasedAt')
       .sort({ submittedAt: -1 })
       .lean();
 
-    // Strip hidden test case details from the best result and from every attempt.
-    const safe = submissions.map((submission: any) => studentSafeSubmission(submission));
+    // Strip hidden test case details from the best result and from every attempt,
+    // and everything ranking wrote until the owner releases the results (D-53).
+    const safe = submissions.map((submission: any) => studentSafeSubmission(
+      withheldUntilRelease(submission, isResultsReleased(submission.problemId)),
+    ));
 
     return NextResponse.json({ success: true, submissions: safe });
   } catch (error) {

@@ -51,6 +51,9 @@ services:
       NEO4J_URI: ${NEO4J_URI}
       RANKING_SERVICE_URL: http://ranking-service:8001
       JUDGE0_URL: http://judge0:2358
+      # The deadline sweep (DEPLOY.md, section 9). Unset or blank refuses every sweep.
+      RANK_SWEEP_SECRET: ${RANK_SWEEP_SECRET}
+      RANK_SWEEP_BATCH: ${RANK_SWEEP_BATCH:-3}
     networks:
       - edge
       - backend
