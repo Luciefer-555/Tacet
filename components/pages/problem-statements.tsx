@@ -99,6 +99,18 @@ type Submission = {
   correctnessTierLabel?: string | null
   autoPromoted?: boolean
   autoPromotionReason?: string
+  // Blind review (lib/blindReview): a company sees a label until it shortlists.
+  candidateLabel?: string
+  shortlisted?: boolean
+  name?: string
+}
+
+// The ranking state and draft/release status of one challenge (lib/rankSweep rankingOverview).
+type RankingResults = {
+  ranking: { state: "not_ranked" | "running" | "ranked" | "failed"; error: string | null }
+  released: boolean
+  releasedAt: string | null
+  deadlinePassed: boolean
 }
 
 type Variant = {
@@ -2774,6 +2786,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [similarityCounts, setSimilarityCounts] = useState<Record<string, number>>({})
   const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
   const [details, setDetails] = useState<Record<string, { status: "loading" | "error" | "ready"; submission?: Submission }>>({})
+  const [results, setResults] = useState<RankingResults | null>(null)
+  const [releasing, setReleasing] = useState(false)
+  const [shortlisting, setShortlisting] = useState<string | null>(null)
   const pollRef = useRef<{ cancelled: boolean } | null>(null)
 
   useEffect(() => {
@@ -2793,7 +2808,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     const res = await fetch(`/api/submissions/for-problem/${problemId}?page=${page}&pageSize=50`)
     const json = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(json.error ?? "Failed to load submissions.")
-    return json as { submissions: Submission[]; page: number; total: number; hasMore: boolean }
+    return json as { submissions: Submission[]; page: number; total: number; hasMore: boolean; results?: RankingResults }
   }
 
   async function loadSubmissions() {
@@ -2803,6 +2818,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     try {
       const json = await fetchPage(1)
       setSubmissions(json.submissions ?? [])
+      setResults(json.results ?? null)
       setPaging({ page: 1, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
       void loadSimilarityCounts()
     } catch (err) {
@@ -2881,8 +2897,46 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
       }
     } catch (err) {
       setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Ranking failed. Please try again." })
+      // Show the failed state with its Retry button, not only this message.
+      if (!token.cancelled) void loadSubmissions()
     } finally {
       if (!token.cancelled) setRanking(false)
+    }
+  }
+
+  // One click: the server checks the role and ownership and records the release.
+  async function handleRelease() {
+    setRankStatus(null)
+    setReleasing(true)
+    try {
+      const res = await fetch(`/api/submissions/rank/${problemId}/release`, { method: "POST" })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? "Could not release the results.")
+      setRankStatus({ kind: "success", message: json.alreadyReleased ? "These results were already released." : "Results released. Students can now see them." })
+      await loadSubmissions()
+    } catch (err) {
+      setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Could not release the results." })
+    } finally {
+      setReleasing(false)
+    }
+  }
+
+  // Shortlisting is what reveals a candidate to a company (lib/blindReview).
+  async function handleShortlist(sub: Submission) {
+    setShortlisting(sub._id)
+    try {
+      const res = await fetch(`/api/submissions/for-problem/${problemId}/${sub._id}/shortlist`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shortlisted: !sub.shortlisted }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? "Could not update the shortlist.")
+      await loadSubmissions()
+    } catch (err) {
+      setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Could not update the shortlist." })
+    } finally {
+      setShortlisting(null)
     }
   }
 
@@ -2903,6 +2957,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     } catch (err) {
       setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Ranking failed. Please try again." })
       setRanking(false)
+      void loadSubmissions()
     }
   }
 
@@ -2930,10 +2985,30 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
           Pass rates are final; AI scores appear as each one finishes.
         </StatusBanner>
       )}
-      {submissions.some((sub) => sub.rankingStatus === 'failed') && (
-        <StatusBanner kind="warning">
-          Ranking could not be completed for {submissions.filter((sub) => sub.rankingStatus === 'failed').length} submission(s).
-          Click Rank submissions to try again; nothing was lost.
+      {results?.ranking.state === "failed" && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 font-sans">
+          <span>Ranking failed: {results.ranking.error ?? "the ranking service did not answer."} Nothing was lost.</span>
+          <Button size="sm" disabled={ranking} onClick={handleRank} className="rounded-full bg-black text-white hover:bg-zinc-800 disabled:opacity-60 text-xs px-4">
+            {ranking ? "Retrying…" : "Retry ranking"}
+          </Button>
+        </div>
+      )}
+      {results?.ranking.state === "not_ranked" && results.deadlinePassed && submissions.length > 0 && (
+        <StatusBanner kind="info">
+          The deadline has passed and nothing is ranked yet. Ranking normally starts on its own shortly after the deadline; if it has not, click Rank submissions to start it now.
+        </StatusBanner>
+      )}
+      {results?.ranking.state === "ranked" && !results.released && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 font-sans">
+          <span>Draft: students cannot see these results until you release them.</span>
+          <Button size="sm" disabled={releasing || ranking} onClick={() => void handleRelease()} className="rounded-full bg-black text-white hover:bg-zinc-800 disabled:opacity-60 text-xs px-4">
+            {releasing ? "Releasing…" : "Release results"}
+          </Button>
+        </div>
+      )}
+      {results?.released && (
+        <StatusBanner kind="success">
+          Results released to students{results.releasedAt ? ` on ${new Date(results.releasedAt).toLocaleString()}` : ""}.
         </StatusBanner>
       )}
       {submissions.some((sub) => sub.rankStale) && (
@@ -2982,7 +3057,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
             const studentName =
               typeof sub.studentId === "object" && sub.studentId?.username
                 ? sub.studentId.username
-                : "Student"
+                : sub.name ?? sub.candidateLabel ?? "Student"
             const unranked = sub.language != null && (sub.correctnessScore ?? 0) === 0
             const flags = sub.aiFlags?.length ? sub.aiFlags : sub.flags
             return (
@@ -3074,6 +3149,17 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                     {expandedId === sub._id ? "Hide details" : "Details"}
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-pressed={Boolean(sub.shortlisted)}
+                  disabled={shortlisting === sub._id}
+                  onClick={() => void handleShortlist(sub)}
+                  className="mt-2 ml-2 text-xs"
+                >
+                  {shortlisting === sub._id ? "Saving…" : sub.shortlisted ? "Shortlisted · Remove" : "Shortlist"}
+                </Button>
                 {expandedId === sub._id && (
                   details[sub._id]?.status === "ready" && details[sub._id].submission
                     ? <SubmissionReview submission={details[sub._id].submission!} />
