@@ -1,5 +1,10 @@
 # TACET status
 
+## Problem library, layers 1 and 2 — 19 December 2026
+
+- On `feat/problem-library-v1` from `main` at `4ba7fb4`. **18 new problems** in `problems/pilot/` (16 existing files untouched): 15 tiny single problems across ML activations, regularisation, optimisation, data science and NLP, and three staged tracks (tiny neural net, 5 stages; RNN, 4; CNN, 5). Python 3.8 standard library only, Python starters only. Layers 3 (transformer and NLP pipeline tracks) and 4 (business scenarios with seeded variants) are **not built**. See [the problem library](docs/STAGED_PROBLEMS.md#problem-library).
+- Evidence: per problem and per stage, the reference passes, the starter fails and a lazy wrong solution is rejected by a hidden case; gradients are checked by finite differences. Seeder dry run: 200/200 cases passed, `created=0 updated=0`, no database connection. Not run on Judge0 or on Python 3.8.
+
 ## Status check against `main` — 19 December 2026
 
 The checklists below are dated snapshots. This section corrects the ones that went stale. Each feature was checked by reading the route, the library and the UI component on `main` at `1244299`. Nothing here was run against a live Judge0, NVIDIA or deployed service.

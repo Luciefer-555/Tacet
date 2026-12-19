@@ -32,6 +32,7 @@ next-env.d.ts
 /screenshots/
 /playwright-report/
 /output/staged-problems/
+/output/problem-library/
 
 # local ranking runtime and cache
 ranking-service/venv/

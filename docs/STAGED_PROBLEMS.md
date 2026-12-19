@@ -39,3 +39,28 @@ Final counts: 569 unit tests, 240 API checks, 80 full-suite browser tests, and 6
 Review added a red/green regression ensuring a stage with no hints does not inherit the parent's hints. The full browser run also exposed company-isolation fixtures without company approval; those fixtures now explicitly approve their test companies. The authorization policy was preserved.
 
 The API and browser suites exercise real Next.js handlers, authorization, local MongoDB, persistence, and Chromium. Their Judge0 and ranking services are deterministic local doubles. Python ranking tests mock AI calls. The sample verifier executes real Python subprocesses. Live Judge0, NVIDIA inference, deployed services, and production databases were not contacted. Browser checks build Next.js with webpack and substitute local font responses; no dependencies were added.
+
+## Problem library
+
+`problems/pilot/` also holds a ladder of 18 original problems, tiny to staged, built from sources in `problems/library-src/` by `scripts/problem-library/build.py`. Layers 1 and 2 are shipped; layers 3 and 4 are planned, not built.
+
+| Layer | Problems | Stages |
+|---|---|---|
+| 1. Tiny, single problems | `ml-relu`, `ml-leaky-relu`, `ml-sigmoid-stable`, `ml-softmax-stable`, `ml-dropout-seeded-mask`, `ml-l1-l2-penalty`, `ml-mse-gradient`, `ml-logistic-gd-step`, `ds-train-test-normalise`, `nlp-tokenize-punctuation`, `nlp-suffix-stemmer`, `nlp-stopword-filter`, `nlp-ngram-counts`, `nlp-bag-of-words`, `nlp-tfidf` | none |
+| 2. Small models | `staged-tiny-neural-net` | forward pass, cross-entropy loss, backward pass, one training step, training loop |
+| | `staged-tiny-rnn` | one cell, unrolled forward pass, loss over a sequence, backward through time |
+| | `staged-tiny-cnn` | valid 2D convolution, padding and stride, pooling, flatten, forward pass |
+| 3. Big concepts (planned) | transformer track; NLP pipeline track | not built |
+| 4. Business scenarios (planned) | LLM bill, latency, cost per ticket, rate limiting, data cleaning | not built |
+
+**Constraints.** Every problem is Python 3.8 standard library only and offers Python alone: the references only run locally in Python, there is no local Java, C, C++ or Rust compiler, and Judge0 was unavailable. Inputs are one JSON object on stdin; numbers print through a `fmt` helper given in the starter (six decimals, never `-0.000000`). Every case input is under the 32 KiB stage limit. `ds-train-test-normalise` is marked `needsCustomImage: "pandas/numpy"`, with the DataFrame version recorded as its v2 variant; it teaches the concept with lists of dicts and a `Table` class in the starter.
+
+**Format.** Each file is an ordinary seed problem. Staged ones follow the staged sample: the parent mirrors stage one, every stage has `unlockThreshold: 1` and `independent: false`, so a later stage starts from the student's accepted code. Stage k's reference is the track's `header.py`, the `solution.py` of stages 1 to k, and stage k's `main.py`. A `library` block carries the layer, track, ladder order, lazy-wrong-solution fixture and its bug, and the edge and large case indexes. The seeder's Zod schema strips it, so it never reaches the database.
+
+**Authoring.** Edit the sources, then run `python scripts/problem-library/build.py`. The builder runs each reference on every input and writes what it printed as the expected output, fills the statement's `@@EXAMPLE@@` marker from the first visible case, and refuses an input over 32 KiB, an empty output, or a case slower than 0.6 s locally. `--check` fails when a seed file differs from a fresh build.
+
+**Tests.** `scripts/problem-library-layer1.test.mjs` and `-layer2.test.mjs` check, for every problem and every stage: the reference passes through the seeder's verifier; the starter fails; the lazy fixture passes at least one visible case and fails at least one hidden case; there are tagged edge cases and a hidden case of at least 4 KiB; the sources parse as Python 3.8 and avoid standard-library names added after 3.8. `scripts/problem-library-build.test.mjs` fails on drift. `scripts/problem-library-gradcheck.test.mjs` compares the analytic gradients in seven references with central finite differences and requires the same check to reject the four lazy fixtures whose bug is a wrong gradient, because a reference with wrong calculus would otherwise pass its own generated tests.
+
+**Dry run.** `npm run seed:open -- --file=problems/pilot/<slug>.json` for each of the 18 files executed 200 cases (141 hidden), all passing, and reported `created=0 updated=0 skipped=18` with no database connection. No `--apply` was used.
+
+**Not verified.** Nothing ran on Judge0 or a Python 3.8 interpreter; Python 3.8 support is a grammar and standard-library-name check. Judge0 CPU time is estimated from local timings (slowest case 0.20 s including interpreter start-up, against Judge0's 2 s). Seeded variants are not used: the seeder publishes open practice problems, where `lib/seededVariants.ts` keeps variants off by design.
