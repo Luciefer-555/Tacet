@@ -1,4 +1,5 @@
 import { aiScoreBand } from '@/lib/correctnessTier';
+import { isResultsReleased } from '@/lib/resultRelease';
 import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
@@ -32,7 +33,7 @@ export async function GET() {
       .select('-attempts')
       .populate({
         path: 'problemId',
-        select: 'title difficulty archetype requiredSkills',
+        select: 'title difficulty archetype requiredSkills resultsReleasedAt',
       })
       .sort({ submittedAt: -1 })
       .lean(),
@@ -91,12 +92,14 @@ export async function GET() {
       }
     }
 
-    if (typeof sub.aiScore === 'number') {
+    // A draft ranking is not the student's to see until it is released (D-53).
+    const releasedScore = isResultsReleased(prob) && typeof sub.aiScore === 'number' ? sub.aiScore : null;
+    if (releasedScore !== null) {
       scoredCount++;
-      scoreSum += sub.aiScore;
-      if (!highestSub || sub.aiScore > highestSub.score) {
+      scoreSum += releasedScore;
+      if (!highestSub || releasedScore > highestSub.score) {
         highestSub = {
-          score: sub.aiScore,
+          score: releasedScore,
           problemTitle: prob?.title || 'Unknown Problem',
           submittedAt: sub.submittedAt ? new Date(sub.submittedAt).toISOString() : new Date().toISOString(),
         };

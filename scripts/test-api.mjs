@@ -201,6 +201,7 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     NEO4J_PASSWORD: 'test-only',
     NVIDIA_API_KEY: 'test-only-dummy-key',
     RANKING_SERVICE_SECRET: 'test-only-ranking-secret',
+    RANK_SWEEP_SECRET: 'test-only-sweep-secret-for-the-api-suite',
     RANKING_SERVICE_URL: fixtureOrigin,
     NVIDIA_NIM_URL: `${fixtureOrigin}/nim/v1/chat/completions`,
     JUDGE0_URL: `${fixtureOrigin}/submissions?wait=true`,
@@ -1650,6 +1651,98 @@ async function run() {
       assert.equal((await detail.json()).submission.attempts.length, 2);
     });
 
+    await probe('the deadline sweep answers only the right secret, sent directly and not through the proxy', async () => {
+      const sweep = (headers) => fetch(apiOrigin + '/api/internal/rank-sweep', { method: 'POST', headers });
+      const secret = 'test-only-sweep-secret-for-the-api-suite';
+      assert.equal((await sweep({})).status, 401, 'no header');
+      assert.equal((await sweep({ 'x-tacet-sweep': 'wrong' })).status, 401, 'wrong secret');
+      assert.equal((await sweep({ 'x-tacet-sweep': secret, 'x-forwarded-for': '203.0.113.9' })).status, 401, 'came through the proxy');
+      assert.equal((await sweep({ 'x-tacet-sweep': secret, 'x-real-ip': '203.0.113.9' })).status, 401, 'Caddy sets X-Real-IP');
+      assert.equal((await fetch(apiOrigin + '/api/internal/rank-sweep', { headers: { 'x-tacet-sweep': secret } })).status, 405, 'GET is not a sweep');
+      const ok = await sweep({ 'x-tacet-sweep': secret });
+      assert.equal(ok.status, 200);
+      const body = await ok.json();
+      assert.equal(body.success, true);
+      for (const field of ['polled', 'claimed', 'started', 'notified']) assert.equal(typeof body[field], 'number', field);
+      assert.ok(!JSON.stringify(body).includes(secret), 'the secret is never echoed');
+    });
+
+    await probe('ranked results are a draft the student cannot see until the owner releases them, once', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'DRAFTREL' });
+      await unlockFor(problemId, 'DRAFTREL');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const releaseUrl = apiOrigin + '/api/submissions/rank/' + problemId + '/release';
+      const release = (cookie) => fetch(releaseUrl, { method: 'POST', headers: { Cookie: cookie } });
+      assert.equal((await release(mentorCookie)).status, 409, 'nothing ranked yet');
+
+      const rank = await fetch(apiOrigin + '/api/submissions/rank/' + problemId, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(rank.status, 202);
+      const { job } = await rank.json();
+      const polled = await fetch(apiOrigin + '/api/submissions/rank/' + problemId + '?jobId=' + job.jobId, { headers: { Cookie: mentorCookie } });
+      assert.equal((await polled.json()).job.status, 'done');
+
+      const mine = async () => {
+        const response = await fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: attemptsStudent.cookie } });
+        assert.equal(response.status, 200);
+        return (await response.json()).submissions.find((submission) => String(submission.problemId?._id ?? submission.problemId) === problemId);
+      };
+      const draft = await mine();
+      assert.equal(draft.aiScoreBand, null, 'no band from a draft');
+      assert.equal(draft.aiScore, undefined, 'never the raw score');
+      assert.notEqual(draft.status, 'scored');
+      assert.equal(draft.rankingStatus, 'awaiting_release');
+      assert.equal(draft.resultsReleased, false);
+
+      const owner = await (await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(owner.results.ranking.state, 'ranked');
+      assert.equal(owner.results.released, false);
+
+      assert.equal((await release(attemptsStudent.cookie)).status, 403, 'a student cannot release');
+      assert.equal((await release(otherMentorCookie)).status, 404, 'another mentor cannot release');
+      assert.equal((await fetch(releaseUrl, { method: 'POST' })).status, 401, 'nobody signed in cannot release');
+
+      const first = await release(mentorCookie);
+      assert.equal(first.status, 200);
+      assert.equal((await first.json()).alreadyReleased, false);
+      const second = await release(mentorCookie);
+      assert.equal(second.status, 200);
+      assert.equal((await second.json()).alreadyReleased, true);
+      const audits = await seedConnection.db.collection('approvalaudits').find({ subjectId: new mongoose.Types.ObjectId(problemId) }).toArray();
+      assert.equal(audits.length, 1, 'one release, one audit record');
+      assert.equal(audits[0].decision, 'release_results');
+      assert.equal(String(audits[0].decidedBy), mentorId);
+
+      const released = await mine();
+      assert.equal(released.status, 'scored');
+      assert.notEqual(released.aiScoreBand, null);
+      assert.equal(released.resultsReleased, true);
+    });
+
+    await probe('a ranking that fails is shown as failed with a retry, and the retry ranks', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RANKFAIL' });
+      await unlockFor(problemId, 'RANKFAIL');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const rankUrl = apiOrigin + '/api/submissions/rank/' + problemId;
+      const started = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(started.status, 202);
+      const { job } = await started.json();
+      // The ranking service forgets the job, as it would after a restart.
+      const serviceJob = (await seedConnection.db.collection('rankjobs').findOne({ _id: new mongoose.Types.ObjectId(job.jobId) })).serviceJobId;
+      fakeRankJobs.delete(serviceJob);
+      const failed = await (await fetch(rankUrl + '?jobId=' + job.jobId, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(failed.job.status, 'failed');
+      const view = await (await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(view.results.ranking.state, 'failed');
+      assert.ok(view.results.ranking.error, 'the reason is shown');
+
+      const retry = await fetch(rankUrl, { method: 'POST', headers: { Cookie: mentorCookie } });
+      assert.equal(retry.status, 202);
+      const retried = (await retry.json()).job;
+      assert.equal((await (await fetch(rankUrl + '?jobId=' + retried.jobId, { headers: { Cookie: mentorCookie } })).json()).job.status, 'done');
+      const after = await (await fetch(apiOrigin + '/api/submissions/for-problem/' + problemId, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(after.results.ranking.state, 'ranked');
+    });
+
     await probe('reviewer list is paginated, trims heavy fields, and details are owner-only', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'PAGEDQK2' });
       const problemObjectId = new mongoose.Types.ObjectId(problemId);
@@ -1741,10 +1834,11 @@ async function run() {
       assert.equal(ranked.rankingStatus, 'ranked');
       assert.equal(ranked.rankingRetryAt, null);
 
-      // The student sees the status, never our scheduling.
+      // The student sees the status, never our scheduling. Until the owner
+      // releases the results, "ranked" reads as awaiting release (D-53).
       const mine = await (await fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: attemptsStudent.cookie } })).json();
       const row = (mine.submissions ?? []).find((submission) => String(submission.problemId?._id ?? submission.problemId) === problemId);
-      assert.equal(row.rankingStatus, 'ranked');
+      assert.equal(row.rankingStatus, 'awaiting_release');
       assert.equal(row.rankingAttempts, undefined);
       assert.equal(row.rankingRetryAt, undefined);
     });
@@ -2130,6 +2224,8 @@ async function run() {
         correctnessScore: 0.6, correctnessTier: 2, aiScore: 65, aiRationale: 'panel notes', aiFlags: ['slow'],
         testResults: [], attempts: [], submittedAt: new Date('2026-12-02T10:00:00Z'), createdAt: new Date(),
       });
+      // A band is shown only once the owner has released the results (D-53).
+      await seedConnection.db.collection('problems').updateOne({ _id: problemOid }, { $set: { resultsReleasedAt: new Date() } });
       const mine = await (await fetch(`${apiOrigin}/api/submissions/mine`, { headers: { Cookie: verifiedStudent.cookie } })).json();
       const ownRow = (mine.submissions ?? []).find((row) => String(row.problemId?._id ?? row.problemId) === problemId);
       assert.ok(ownRow, 'the student sees their own submission');

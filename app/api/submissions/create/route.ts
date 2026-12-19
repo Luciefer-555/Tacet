@@ -38,6 +38,7 @@ import { checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
 import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
 import { loadStudentStageProblem, type StageProblem } from '@/lib/stageStore';
+import { isResultsReleased, withheldUntilRelease } from '@/lib/resultRelease';
 import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
 
 const codingSchema = z.object({
@@ -371,7 +372,10 @@ export async function POST(req: Request) {
 
       return NextResponse.json({
         success: true,
-        submission: studentSafeSubmission(submission),
+        // A resubmission can carry an earlier ranking; a draft hides it (D-53).
+        submission: studentSafeSubmission(
+          withheldUntilRelease(submission, isResultsReleased(problem as { resultsReleasedAt?: unknown } | null)),
+        ),
         testResults: safeTestResults,
         correctnessScore,
         correctnessGatePassed,

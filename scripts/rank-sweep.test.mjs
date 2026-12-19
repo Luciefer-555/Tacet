@@ -1,0 +1,307 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import mongoose from 'mongoose';
+
+/**
+ * The deadline sweep and result release against a real mongod and a local
+ * stand-in for the ranking service. Nothing here reaches NVIDIA.
+ */
+
+let mongod;
+let fake;
+let sweep;
+let ApprovalAudit;
+
+// The stand-in ranking service. `mode` decides how it answers.
+const service = { mode: 'ok', posts: 0, jobs: new Map() };
+
+function startFakeRankingService() {
+  return new Promise((resolve) => {
+    const server = http.createServer(async (request, response) => {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const send = (status, payload) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(payload)); };
+      if (service.mode === 'down') return send(503, { error: 'down' });
+      if (request.method === 'POST' && request.url === '/rank-jobs') {
+        service.posts += 1;
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const jobId = `job-${service.posts}`;
+        service.jobs.set(jobId, body.submissions.map((submission, index) => ({
+          submissionId: submission.id, finalScore: 90 - index, rationale: 'fake', flags: [],
+        })));
+        return send(202, { jobId, status: 'running' });
+      }
+      const jobId = decodeURIComponent((request.url ?? '').slice('/rank-jobs/'.length));
+      if (!service.jobs.has(jobId)) return send(404, {});
+      if (service.mode === 'slow') return send(200, { jobId, status: 'running' });
+      return send(200, { jobId, status: 'done', results: service.jobs.get(jobId) });
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+test.before(async () => {
+  fake = await startFakeRankingService();
+  process.env.RANKING_SERVICE_URL = `http://127.0.0.1:${fake.address().port}`;
+  process.env.RANKING_SERVICE_SECRET = 'test-only-ranking-secret';
+  process.env.NEO4J_URI = 'bolt://127.0.0.1:1';
+  process.env.NEO4J_USER = 'test';
+  process.env.NEO4J_PASSWORD = 'test';
+  mongod = await MongoMemoryServer.create();
+  const url = new URL(mongod.getUri());
+  url.pathname = '/rank_sweep_test';
+  await mongoose.connect(url.toString());
+  sweep = await import('../lib/rankSweep.ts');
+  ApprovalAudit = (await import('../models/approvalAudit.ts')).default;
+});
+
+test.after(async () => {
+  await mongoose.disconnect();
+  if (mongod) await mongod.stop();
+  await new Promise((resolve) => fake.close(resolve));
+});
+
+test.beforeEach(async () => {
+  await mongoose.connection.db.dropDatabase();
+  service.mode = 'ok';
+  service.posts = 0;
+  service.jobs.clear();
+});
+
+const db = () => mongoose.connection.db;
+const HOUR = 60 * 60 * 1000;
+let serial = 0;
+
+async function insertOwner() {
+  serial += 1;
+  const { insertedId } = await db().collection('users').insertOne({
+    username: `Mentor ${serial}`, email: `mentor-${serial}@example.test`, role: 'mentor', profileId: `tacet@SWP${String(serial).padStart(3, '0')}`,
+    phone: `91000${String(serial).padStart(5, '0')}`, collegeId: 'SVCE', mentorApprovalStatus: 'approved',
+  });
+  return insertedId;
+}
+
+/** A coding challenge whose deadline is `closesInMs` from now, with `passing` gate-passing submissions. */
+async function insertChallenge({ closesInMs = -HOUR, passing = 2, failing = 0 } = {}) {
+  const owner = await insertOwner();
+  const { insertedId: problemId } = await db().collection('problems').insertOne({
+    title: `Challenge ${serial}`, description: 'd', problemFormat: 'coding', postedBy: owner, postedByRole: 'mentor',
+    collegeId: 'SVCE', closesAt: new Date(Date.now() + closesInMs), status: 'open',
+  });
+  const rows = [];
+  for (let i = 0; i < passing + failing; i += 1) {
+    rows.push({
+      problemId, studentId: new mongoose.Types.ObjectId(), code: 'print(1)', language: 'python',
+      correctnessScore: i < passing ? 1 : 0, status: i < passing ? 'submitted' : 'failed_gate',
+      rankingStatus: 'unranked', rankingAttempts: 0, submittedAt: new Date(Date.now() - 2 * HOUR),
+    });
+  }
+  if (rows.length) await db().collection('submissions').insertMany(rows);
+  return { problemId, owner };
+}
+
+function mailbox() {
+  const sent = [];
+  return { sent, notify: async (notice) => { sent.push(notice); } };
+}
+
+/** Run sweeps until nothing changes, at most `limit` times, advancing the clock past every lease. */
+async function sweepUntilQuiet(mail, { limit = 8, batch = 3 } = {}) {
+  let now = new Date();
+  for (let i = 0; i < limit; i += 1) {
+    await sweep.runRankSweep({ now, batch, notify: mail.notify });
+    now = new Date(now.getTime() + 10 * 60 * 1000);
+  }
+}
+
+test('a closed challenge is ranked, held as a draft, and its owner is told once that it is ready', async () => {
+  const { problemId } = await insertChallenge();
+  const mail = mailbox();
+  await sweepUntilQuiet(mail);
+
+  assert.equal(service.posts, 1, 'ranked exactly once');
+  const scored = await db().collection('submissions').countDocuments({ problemId, status: 'scored' });
+  assert.equal(scored, 2);
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  assert.equal(problem.resultsReleasedAt ?? null, null, 'results start as a draft');
+  assert.ok(problem.autoRank.doneAt, 'the sweep is finished with this challenge');
+  assert.equal(mail.sent.length, 1);
+  assert.equal(mail.sent[0].kind, 'ready');
+  assert.match(mail.sent[0].email, /^mentor-\d+@example\.test$/);
+});
+
+test('a challenge that has not closed is left alone', async () => {
+  await insertChallenge({ closesInMs: HOUR });
+  const mail = mailbox();
+  await sweepUntilQuiet(mail, { limit: 3 });
+  assert.equal(service.posts, 0);
+  assert.equal(mail.sent.length, 0);
+});
+
+test('two sweeps at once rank once and email once', async () => {
+  await insertChallenge();
+  const mail = mailbox();
+  let now = new Date();
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.all([
+      sweep.runRankSweep({ now, batch: 3, notify: mail.notify }),
+      sweep.runRankSweep({ now, batch: 3, notify: mail.notify }),
+      sweep.runRankSweep({ now, batch: 3, notify: mail.notify }),
+    ]);
+    now = new Date(now.getTime() + 10 * 60 * 1000);
+  }
+  assert.equal(service.posts, 1, 'the ranking service was asked once');
+  assert.equal(await db().collection('rankjobs').countDocuments({}), 1);
+  assert.equal(mail.sent.length, 1, 'the owner was emailed once');
+});
+
+test('a second trigger after the work is done ranks nothing and emails nothing', async () => {
+  await insertChallenge();
+  const mail = mailbox();
+  await sweepUntilQuiet(mail);
+  await sweepUntilQuiet(mail);
+  assert.equal(service.posts, 1);
+  assert.equal(mail.sent.length, 1);
+});
+
+test('state lives in the database: a sweep that stops half way is finished by the next one', async () => {
+  await insertChallenge();
+  const mail = mailbox();
+  service.mode = 'slow';
+  const now = new Date();
+  await sweep.runRankSweep({ now, batch: 3, notify: mail.notify });
+  assert.equal(await db().collection('rankjobs').countDocuments({ status: 'running' }), 1);
+  // A restart: nothing in memory survives. The next sweeps pick the job up from Mongo.
+  service.mode = 'ok';
+  await sweepUntilQuiet(mail);
+  assert.equal(service.posts, 1, 'the running job was polled, not started again');
+  assert.equal(mail.sent.length, 1);
+});
+
+test('one sweep starts at most `batch` challenges', async () => {
+  for (let i = 0; i < 5; i += 1) await insertChallenge();
+  service.mode = 'slow';
+  const result = await sweep.runRankSweep({ now: new Date(), batch: 2, notify: mailbox().notify });
+  assert.equal(result.started, 2);
+  assert.equal(service.posts, 2);
+  assert.ok(result.polled <= 2);
+});
+
+test('a ranking service outage leaves a visible failed state; after every retry fails the owner is told once', async () => {
+  const { problemId } = await insertChallenge();
+  const mail = mailbox();
+  service.mode = 'down';
+  // Far enough apart that every back-off (30 s .. 30 min) has passed between sweeps.
+  let now = new Date();
+  for (let i = 0; i < 14; i += 1) {
+    await sweep.runRankSweep({ now, batch: 3, notify: mail.notify });
+    now = new Date(now.getTime() + 40 * 60 * 1000);
+    if (i === 0) {
+      const overview = await sweep.rankingOverview(problemId);
+      assert.equal(overview.ranking.state, 'failed', 'a failed attempt is visible straight away');
+      assert.match(overview.ranking.error, /unavailable/i);
+    }
+  }
+  assert.equal(await db().collection('submissions').countDocuments({ problemId, rankingStatus: 'failed' }), 2);
+  const overview = await sweep.rankingOverview(problemId);
+  assert.equal(overview.ranking.state, 'failed');
+  assert.equal(mail.sent.length, 1);
+  assert.equal(mail.sent[0].kind, 'failed');
+});
+
+test('the owner can retry after a failure, and the retry ranks', async () => {
+  const { problemId, owner } = await insertChallenge();
+  const mail = mailbox();
+  service.mode = 'down';
+  let now = new Date();
+  for (let i = 0; i < 14; i += 1) {
+    await sweep.runRankSweep({ now, batch: 3, notify: mail.notify });
+    now = new Date(now.getTime() + 40 * 60 * 1000);
+  }
+  service.mode = 'ok';
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const job = await startRankJob(problem, owner.toString());
+  assert.ok(job, 'a manual retry picks up the submissions the sweep gave up on');
+  await refreshRankJob(job);
+  assert.equal(await db().collection('submissions').countDocuments({ problemId, status: 'scored' }), 2);
+  assert.equal((await sweep.rankingOverview(problemId)).ranking.state, 'ranked');
+});
+
+test('a closed challenge with no rankable work is finished without a ranking call or an email', async () => {
+  await insertChallenge({ passing: 0, failing: 2 });
+  const mail = mailbox();
+  await sweepUntilQuiet(mail);
+  assert.equal(service.posts, 0);
+  assert.equal(mail.sent.length, 0);
+});
+
+test('a failed email is tried again later and then sent once', async () => {
+  await insertChallenge();
+  let calls = 0;
+  const sent = [];
+  const flaky = async (notice) => { calls += 1; if (calls === 1) throw new Error('mail down'); sent.push(notice); };
+  let now = new Date();
+  for (let i = 0; i < 10; i += 1) {
+    await sweep.runRankSweep({ now, batch: 3, notify: flaky });
+    now = new Date(now.getTime() + 15 * 60 * 1000);
+  }
+  assert.equal(calls, 2);
+  assert.equal(sent.length, 1);
+});
+
+test('release is owner-scoped by the caller, refuses while there is nothing to release, and happens once', async () => {
+  const { problemId, owner } = await insertChallenge();
+  const ownerSession = { userId: owner.toString(), role: 'mentor' };
+
+  const early = await sweep.releaseResults(problemId, ownerSession);
+  assert.equal(early.status, 'nothing_to_release');
+
+  await sweepUntilQuiet(mailbox());
+  const first = await sweep.releaseResults(problemId, ownerSession);
+  assert.equal(first.status, 'released');
+  const second = await sweep.releaseResults(problemId, ownerSession);
+  assert.equal(second.status, 'already_released');
+  assert.equal(second.releasedAt.getTime(), first.releasedAt.getTime());
+
+  const audits = await ApprovalAudit.find({ subjectId: problemId }).lean();
+  assert.equal(audits.length, 1, 'one release, one audit record');
+  assert.equal(audits[0].decision, 'release_results');
+  assert.equal(audits[0].decidedBy.toString(), owner.toString());
+  assert.equal(audits[0].fromStatus, 'draft');
+  assert.equal(audits[0].toStatus, 'released');
+});
+
+test('release waits for a running ranking to finish', async () => {
+  const { problemId, owner } = await insertChallenge();
+  await sweepUntilQuiet(mailbox());
+  // A re-rank in progress: releasing now would publish half a list.
+  await db().collection('rankjobs').insertOne({
+    problemId, requestedBy: owner, status: 'running', snapshot: [], createdAt: new Date(), serviceJobId: 'x',
+  });
+  const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
+  assert.equal(result.status, 'ranking_running');
+});
+
+test('two releases at once write one audit record', async () => {
+  const { problemId, owner } = await insertChallenge();
+  await sweepUntilQuiet(mailbox());
+  const session = { userId: owner.toString(), role: 'mentor' };
+  const results = await Promise.all([1, 2, 3].map(() => sweep.releaseResults(problemId, session)));
+  assert.equal(results.filter((result) => result.status === 'released').length, 1);
+  assert.equal(await ApprovalAudit.countDocuments({ subjectId: problemId }), 1);
+});
+
+test('no "ready to review" email for results the owner already released', async () => {
+  const { problemId, owner } = await insertChallenge();
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  await refreshRankJob(await startRankJob(problem, owner.toString()));
+  assert.equal((await sweep.releaseResults(problemId, { userId: owner.toString() })).status, 'released');
+  const mail = mailbox();
+  await sweepUntilQuiet(mail);
+  assert.equal(mail.sent.length, 0);
+  assert.ok((await db().collection('problems').findOne({ _id: problemId })).autoRank.doneAt, 'the sweep is finished with it');
+});
