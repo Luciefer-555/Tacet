@@ -1,0 +1,8 @@
+{
+  "title": "Count the most frequent n-grams",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "nlp-text",
+  "order": 13,
+  "lazyBug": "Ignores the pad flag, so sentence-boundary n-grams with <s> and </s> are never counted."
+}

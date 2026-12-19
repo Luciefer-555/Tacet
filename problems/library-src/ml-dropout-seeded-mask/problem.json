@@ -1,0 +1,8 @@
+{
+  "title": "Inverted dropout with a seeded mask",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "ml-regularisation",
+  "order": 5,
+  "lazyBug": "Applies the mask in evaluation mode too and divides by (1 - p) even when p is 1."
+}

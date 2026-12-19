@@ -1,0 +1,8 @@
+{
+  "title": "One gradient-descent step for logistic regression",
+  "difficulty": "Medium",
+  "layer": 1,
+  "track": "ml-optimisation",
+  "order": 8,
+  "lazyBug": "Computes the loss as log(sigmoid(z)) with a naive sigmoid, which overflows or takes log(0) once logits are large."
+}

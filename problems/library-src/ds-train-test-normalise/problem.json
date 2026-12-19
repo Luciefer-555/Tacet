@@ -1,0 +1,10 @@
+{
+  "title": "Normalise a test set with the training set's statistics",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "data-science",
+  "order": 9,
+  "needsCustomImage": "pandas/numpy",
+  "v2Variant": "The same task on a pandas DataFrame with numpy: df.mean(), df.std(ddof=0), fillna with the training mean, and broadcasting. It needs a Judge0 image with pandas and numpy; this version teaches the concept with lists of dicts and a tiny Table class.",
+  "lazyBug": "Computes the mean and standard deviation over the training and test rows together, which leaks the test set into preprocessing."
+}

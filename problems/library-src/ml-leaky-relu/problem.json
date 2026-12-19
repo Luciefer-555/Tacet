@@ -1,0 +1,8 @@
+{
+  "title": "Leaky ReLU forward and backward",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "ml-activations",
+  "order": 2,
+  "lazyBug": "Hard-codes the negative slope as 0.01 instead of reading alpha from the input."
+}

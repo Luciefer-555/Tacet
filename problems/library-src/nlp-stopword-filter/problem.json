@@ -1,0 +1,8 @@
+{
+  "title": "Remove stopwords without losing negations",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "nlp-text",
+  "order": 12,
+  "lazyBug": "Compares tokens to the stopword and keep lists case-sensitively, so \"The\" survives and \"NOT\" is dropped."
+}

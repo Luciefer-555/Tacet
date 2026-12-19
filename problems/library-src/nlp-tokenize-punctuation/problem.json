@@ -1,0 +1,9 @@
+{
+  "title": "Tokenize on whitespace and punctuation",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "nlp-text",
+  "order": 10,
+  "lazyBug": "Uses re.findall(r\"\\w+|[^\\w\\s]\", text), which splits contractions and decimal numbers and keeps underscores inside words.",
+  "note": "Letters and digits are tested with str.isalnum on ASCII and common Latin-1 letters only, whose classification is the same in Python 3.8 and later."
+}

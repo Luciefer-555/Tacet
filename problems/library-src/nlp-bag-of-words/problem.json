@@ -1,0 +1,8 @@
+{
+  "title": "Bag of words with a document-frequency cut-off",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "nlp-vectors",
+  "order": 14,
+  "lazyBug": "Applies min_df to a word's total count instead of the number of documents containing it, so a word repeated in one document enters the vocabulary."
+}
