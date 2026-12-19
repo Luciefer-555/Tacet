@@ -69,6 +69,26 @@ test('nothing updates or deletes a grading audit record', () => {
   );
 });
 
+test('nothing updates or deletes an approval audit record', () => {
+  const offenders = [];
+  const modelCall = new RegExp('ApprovalAudit\\s*\\.\\s*(' + MUTATORS.join('|') + ')\\b');
+  const rawCall = new RegExp("collection\\(\\s*['\"]approvalaudits['\"]\\s*\\)\\s*\\.\\s*(" + MUTATORS.join('|') + ')\\b');
+
+  for (const file of filesToScan()) {
+    const lines = readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, index) => {
+      const hit = line.match(modelCall) ?? line.match(rawCall);
+      if (hit) offenders.push(`${file.split('\\').join('/')}:${index + 1}  ${hit[1]}`);
+    });
+  }
+
+  assert.deepEqual(
+    offenders,
+    [],
+    'the approval audit trail is append-only; write a new record instead of changing one:\n' + offenders.join('\n'),
+  );
+});
+
 test('the audit log never stores answer keys or student code', () => {
   const schema = readFileSync(join('models', 'gradingAudit.ts'), 'utf8');
   // The verdicts say which case passed, never what the case was.

@@ -1,21 +1,23 @@
 import { NextResponse } from 'next/server';
 import { Types } from 'mongoose';
-import { z } from 'zod';
 import { readJson } from '@/lib/http';
 import { AuthError, requireAuth } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
-import User from '@/models/user';
+import { approvalDecisionSchema } from '@/lib/accountApproval';
+import { decideApproval } from '@/lib/accountApprovalStore';
 
 export const runtime = 'nodejs';
 
 /**
- * Approve or revoke a company, admin only (Phase A step 7).
+ * Approve, reject or revoke a company, admin only (Phase A step 7).
  *
  * `revoke` sets the account back to pending and `reject` closes it; both take
  * effect on the company's next request, because `getSession` re-reads the
- * status from the database rather than trusting the session token.
+ * status from the database rather than trusting the session token. A
+ * rejection needs a reason, which is emailed to the company. Repeating a
+ * decision already in effect changes nothing and sends nothing.
  */
-const decisionSchema = z.object({ decision: z.enum(['approve', 'reject', 'revoke']) }).strict();
+const decisionSchema = approvalDecisionSchema('company');
 
 export async function PATCH(
   request: Request,
@@ -45,36 +47,30 @@ export async function PATCH(
   }
 
   await connectToDatabase();
-  const update = parsed.data.decision === 'approve'
-    ? {
-        $set: {
-          companyApprovalStatus: 'approved',
-          approvedBy: new Types.ObjectId(admin.userId),
-          approvedAt: new Date(),
-        },
-      }
-    : {
-        $set: { companyApprovalStatus: parsed.data.decision === 'reject' ? 'rejected' : 'pending' },
-        $unset: { approvedBy: 1, approvedAt: 1 },
-      };
+  const result = await decideApproval({
+    kind: 'company',
+    subjectId: hiringManagerId,
+    decision: parsed.data.decision,
+    reason: parsed.data.reason,
+    adminId: admin.userId,
+  });
 
-  const company = await User.findOneAndUpdate(
-    { _id: hiringManagerId, role: 'hiring_manager' },
-    update,
-    { new: true, runValidators: true }
-  ).select('username companyId companyApprovalStatus approvedBy approvedAt').lean();
-
-  if (!company) return NextResponse.json({ success: false, error: 'Company not found.' }, { status: 404 });
-
+  if (result.status === 'not_found') {
+    return NextResponse.json({ success: false, error: 'Company not found.' }, { status: 404 });
+  }
+  const { subject } = result;
   return NextResponse.json({
     success: true,
+    changed: result.status === 'changed',
+    emailSent: result.status === 'changed' ? result.emailSent : false,
     company: {
-      id: company._id.toString(),
-      name: company.username,
-      companyId: company.companyId,
-      companyApprovalStatus: company.companyApprovalStatus,
-      approvedBy: company.approvedBy?.toString(),
-      approvedAt: company.approvedAt,
+      id: subject.id,
+      name: subject.name,
+      companyId: subject.companyId,
+      companyApprovalStatus: subject.status,
+      approvedBy: subject.approvedBy,
+      approvedAt: subject.approvedAt,
+      reason: subject.reason,
     },
   });
 }

@@ -24,6 +24,8 @@ export interface UserDocument extends Document {
   companyApprovalStatus?: 'pending' | 'approved' | 'rejected';
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
+  /** Why an admin rejected (or paused) this mentor or company. Emailed to them; cleared on approval. */
+  approvalReason?: string;
   emailVerificationTokenIssuedAt?: Date | null;
   loggedOutAt?: Date | null;
   /**
@@ -126,6 +128,7 @@ const UserSchema = new Schema<UserDocument>(
     companyApprovalStatus: { type: String, enum: ['pending', 'approved', 'rejected'] },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: { type: Date },
+    approvalReason: { type: String, maxlength: 500 },
     emailVerificationTokenIssuedAt: {
       type: Date,
       default: null,

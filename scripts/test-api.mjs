@@ -3715,7 +3715,7 @@ async function run() {
       assert.equal(afterRevoke.status, 403, 'a revoked company kept its access');
       assert.equal((await afterRevoke.json()).code, 'COMPANY_APPROVAL_PENDING');
 
-      const rejected = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'reject' },
+      const rejected = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'reject', reason: 'Company could not be verified.' },
         { cookie: adminCookie, method: 'PATCH' });
       assert.equal(rejected.status, 200);
       assert.equal((await rejected.json()).company.companyApprovalStatus, 'rejected');
@@ -3844,6 +3844,55 @@ async function run() {
       );
     });
 
+    await probe('a pending mentor cannot create a challenge until an admin approves', async () => {
+      const before = await jsonRequest('/api/problems/create', codingDraft({ referenceSolution: '# PASS_ALL pending', referenceLanguage: 'python' }), {
+        cookie: pendingMentor.cookie,
+      });
+      assert.equal(before.status, 403, `pending create returned HTTP ${before.status}`);
+      assert.equal((await before.json()).code, 'MENTOR_APPROVAL_PENDING');
+      assert.equal(await seedConnection.db.collection('problems').countDocuments({ postedBy: new mongoose.Types.ObjectId(pendingMentor.me.userId) }), 0);
+    });
+
+    await probe('non-admins cannot decide on mentors or companies, whatever the body says', async () => {
+      for (const cookie of [student.cookie, mentorCookie, verifiedHmCookie, pendingMentor.cookie]) {
+        for (const [path, body] of [
+          [`/api/admin/mentors/${pendingMentor.me.userId}`, { decision: 'approve' }],
+          [`/api/admin/mentors/${rejectedMentor.me.userId}`, { decision: 'reject', reason: 'x' }],
+          [`/api/admin/companies/${hmOne.me.userId}`, { decision: 'revoke' }],
+        ]) {
+          const response = await jsonRequest(path, body, { cookie, method: 'PATCH' });
+          assert.equal(response.status, 403, `${path} answered HTTP ${response.status} to a non-admin`);
+        }
+        for (const path of ['/api/admin/mentors', '/api/admin/companies']) {
+          const response = await fetch(`${apiOrigin}${path}`, { headers: { Cookie: cookie } });
+          assert.equal(response.status, 403, `${path} listed for a non-admin`);
+        }
+      }
+      const anonymous = await jsonRequest(`/api/admin/mentors/${pendingMentor.me.userId}`, { decision: 'approve' }, { method: 'PATCH' });
+      assert.equal(anonymous.status, 401);
+      const still = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(pendingMentor.me.userId) });
+      assert.equal(still.mentorApprovalStatus, 'pending');
+      const subjects = [pendingMentor.me.userId, rejectedMentor.me.userId].map((id) => new mongoose.Types.ObjectId(id));
+      assert.equal(
+        await seedConnection.db.collection('approvalaudits').countDocuments({ subjectId: { $in: subjects } }),
+        0,
+        'a refused decision must leave no audit record',
+      );
+    });
+
+    await probe('a rejection without a reason is refused and changes nothing', async () => {
+      for (const body of [{ decision: 'reject' }, { decision: 'reject', reason: '   ' }, { decision: 'reject', reason: 'x'.repeat(501) }]) {
+        const response = await jsonRequest(`/api/admin/mentors/${rejectedMentor.me.userId}`, body, { cookie: adminCookie, method: 'PATCH' });
+        assert.equal(response.status, 400, `reject ${JSON.stringify(body).slice(0, 40)} returned HTTP ${response.status}`);
+      }
+      const smuggled = await jsonRequest(`/api/admin/mentors/${rejectedMentor.me.userId}`, { decision: 'approve', approvedBy: objectId }, {
+        cookie: adminCookie, method: 'PATCH',
+      });
+      assert.equal(smuggled.status, 400, 'an approver id from the client must be refused');
+      const user = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(rejectedMentor.me.userId) });
+      assert.equal(user.mentorApprovalStatus, 'pending');
+    });
+
     await probe('admin lists pending mentors and approval activates the existing session', async () => {
       const list = await fetch(`${apiOrigin}/api/admin/mentors`, { headers: { Cookie: adminCookie } });
       assert.equal(list.status, 200);
@@ -3858,23 +3907,98 @@ async function run() {
       });
       assert.equal(approval.status, 200);
       const approvalBody = await approval.json();
+      assert.equal(approvalBody.changed, true);
+      assert.equal(approvalBody.emailSent, true, 'the mentor is emailed through the dev transport');
       assert.equal(approvalBody.mentor.mentorApprovalStatus, 'approved');
       assert.ok(approvalBody.mentor.approvedBy);
       assert.ok(approvalBody.mentor.approvedAt);
       const existingSession = await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: pendingMentor.cookie } });
       assert.equal(existingSession.status, 200, `existing session returned HTTP ${existingSession.status}`);
+
+      const audit = await seedConnection.db.collection('approvalaudits').findOne({ subjectId: new mongoose.Types.ObjectId(pendingMentor.me.userId) });
+      assert.equal(audit.decision, 'approve');
+      assert.equal(audit.fromStatus, 'pending');
+      assert.equal(audit.toStatus, 'approved');
+      assert.equal(audit.decidedVia, 'admin');
     });
 
-    await probe('admin rejection blocks the mentor existing session', async () => {
-      const rejection = await jsonRequest(`/api/admin/mentors/${rejectedMentor.me.userId}`, { decision: 'reject' }, {
-        cookie: adminCookie,
-        method: 'PATCH',
+    await probe('approve is idempotent: a second approve keeps the first approver and time and writes no audit', async () => {
+      const path = `/api/admin/mentors/${pendingMentor.me.userId}`;
+      const before = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(pendingMentor.me.userId) });
+      const again = await jsonRequest(path, { decision: 'approve' }, { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(again.status, 200);
+      const body = await again.json();
+      assert.equal(body.changed, false);
+      assert.equal(body.emailSent, false);
+      assert.equal(body.mentor.mentorApprovalStatus, 'approved');
+      const after = await seedConnection.db.collection('users').findOne({ _id: before._id });
+      assert.equal(after.approvedAt.getTime(), before.approvedAt.getTime());
+      assert.equal(after.approvedBy.toString(), before.approvedBy.toString());
+      assert.equal(await seedConnection.db.collection('approvalaudits').countDocuments({ subjectId: before._id }), 1);
+    });
+
+    await probe('an approved mentor can create the challenge it was refused before', async () => {
+      // Approval is the gate under test. Posting also needs a verified email,
+      // which a mentor session reads from its token, so verify and sign in again.
+      await seedConnection.db.collection('users').updateOne(
+        { _id: new mongoose.Types.ObjectId(pendingMentor.me.userId) },
+        { $set: { emailVerified: true } },
+      );
+      const login = await jsonRequest('/api/user/login', { profileId: pendingMentor.profileId, password: pendingMentor.password });
+      assert.equal(login.status, 200);
+      const verifiedCookie = login.headers.get('set-cookie')?.split(';')[0];
+      const created = await jsonRequest('/api/problems/create', codingDraft({ referenceSolution: '# PASS_ALL approved', referenceLanguage: 'python' }), {
+        cookie: verifiedCookie,
       });
+      assert.equal(created.status, 201, `approved create returned HTTP ${created.status}`);
+    });
+
+    await probe('admin rejection with a reason blocks the mentor existing session, and it stays blocked', async () => {
+      const path = `/api/admin/mentors/${rejectedMentor.me.userId}`;
+      const reason = 'We could not find you on the department faculty list.';
+      const rejection = await jsonRequest(path, { decision: 'reject', reason }, { cookie: adminCookie, method: 'PATCH' });
       assert.equal(rejection.status, 200);
-      assert.equal((await rejection.json()).mentor.mentorApprovalStatus, 'rejected');
-      const blocked = await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: rejectedMentor.cookie } });
+      const rejectionBody = await rejection.json();
+      assert.equal(rejectionBody.mentor.mentorApprovalStatus, 'rejected');
+      assert.equal(rejectionBody.mentor.reason, reason);
+      assert.equal(rejectionBody.emailSent, true);
+      const audit = await seedConnection.db.collection('approvalaudits').findOne({ subjectId: new mongoose.Types.ObjectId(rejectedMentor.me.userId) });
+      assert.equal(audit.reason, reason);
+
+      // Every way back in stays shut: the old session, a mentor route, a create, and a second rejection changes nothing.
+      for (const [route, method, payload] of [
+        ['/api/problems', 'GET', undefined],
+        ['/api/stats/mentor', 'GET', undefined],
+        ['/api/problems/create', 'POST', codingDraft({ referenceSolution: '# PASS_ALL rejected', referenceLanguage: 'python' })],
+      ]) {
+        const blocked = await jsonRequest(route, payload, { cookie: rejectedMentor.cookie, method });
+        assert.equal(blocked.status, 403, `${method} ${route} returned HTTP ${blocked.status}`);
+        assert.equal((await blocked.json()).code, 'MENTOR_APPROVAL_REJECTED');
+      }
+      const again = await jsonRequest(path, { decision: 'reject', reason }, { cookie: adminCookie, method: 'PATCH' });
+      assert.equal((await again.json()).changed, false);
+      const relogin = await jsonRequest('/api/user/login', { profileId: rejectedMentor.profileId, password: rejectedMentor.password });
+      assert.equal(relogin.status, 200, 'a rejected mentor can still sign in to see why');
+      const freshCookie = relogin.headers.get('set-cookie')?.split(';')[0];
+      const fresh = await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: freshCookie } });
+      assert.equal(fresh.status, 403, 'a fresh login does not reopen a rejected account');
+    });
+
+    await probe('company decisions carry a reason, email the company, and are audited', async () => {
+      const pendingCompany = await registerAndLogin({
+        role: 'hiring_manager', email: `hm-review-${runId}@example.test`, phone: randomPhone(14),
+      });
+      const path = `/api/admin/companies/${pendingCompany.me.userId}`;
+      assert.equal((await jsonRequest(path, { decision: 'reject' }, { cookie: adminCookie, method: 'PATCH' })).status, 400);
+      const rejected = await jsonRequest(path, { decision: 'reject', reason: 'Unverified company domain.' }, { cookie: adminCookie, method: 'PATCH' });
+      assert.equal(rejected.status, 200);
+      const rejectedBody = await rejected.json();
+      assert.equal(rejectedBody.company.companyApprovalStatus, 'rejected');
+      assert.equal(rejectedBody.emailSent, true);
+      const blocked = await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: pendingCompany.cookie } });
       assert.equal(blocked.status, 403);
-      assert.equal((await blocked.json()).code, 'MENTOR_APPROVAL_REJECTED');
+      assert.equal((await blocked.json()).code, 'COMPANY_APPROVAL_REJECTED');
+      assert.equal(await seedConnection.db.collection('approvalaudits').countDocuments({ subjectId: new mongoose.Types.ObjectId(pendingCompany.me.userId) }), 1);
     });
 
     await probe('legacy mentor without approval status remains approved', async () => {

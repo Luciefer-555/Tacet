@@ -156,7 +156,7 @@ test.describe('mentor journeys', () => {
     await writeFindings('mentor');
   });
 
-  test('mentor signs up pending, is blocked, then logs in after admin approval', async ({ page }) => {
+  test('mentor signs up pending, is blocked, then logs in after admin approval', async ({ page, browser }) => {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
     mentorEmail = `mentor-journey-${suffix}@example.test`;
 
@@ -227,21 +227,32 @@ test.describe('mentor journeys', () => {
         await expect(page.getByRole('button', { name: 'Problem Statements', exact: true })).toHaveCount(0);
       });
 
-      const admin = await request.newContext({ baseURL: appOrigin });
+      const adminContext = await browser.newContext({ baseURL: appOrigin });
       try {
-        await keepGoing(page, 'admin approves the pending mentor through the API', async () => {
-          expect((await api(admin, 'POST', '/api/user/login', {
+        await keepGoing(page, 'admin approves the pending mentor on the approvals page', async () => {
+          expect((await api(adminContext.request, 'POST', '/api/user/login', {
             profileId: e2eProfiles.admin,
             password: e2ePassword,
           })).status()).toBe(200);
-          const pendingResponse = await api(admin, 'GET', '/api/admin/mentors');
-          expect(pendingResponse.status()).toBe(200);
-          const pending = await pendingResponse.json();
-          const mentor = pending.mentors.find((candidate: { email: string }) => candidate.email === mentorEmail);
-          expect(mentor).toBeTruthy();
-          const approval = await api(admin, 'PATCH', `/api/admin/mentors/${mentor.id}`, { decision: 'approve' });
-          expect(approval.status()).toBe(200);
-          expect((await approval.json()).mentor.mentorApprovalStatus).toBe('approved');
+          const adminPage = await adminContext.newPage();
+          await adminPage.goto('/admin');
+          await expect(adminPage.getByRole('heading', { name: 'Approvals', exact: true })).toBeVisible();
+          const row = adminPage.getByTestId('pending-mentor').filter({ hasText: mentorEmail });
+          await expect(row).toHaveCount(1);
+          await shot(adminPage, 'mentor', 'admin-approvals-queue');
+
+          const approval = adminPage.waitForResponse((response) =>
+            response.url().includes('/api/admin/mentors/') && response.request().method() === 'PATCH',
+          );
+          await row.getByRole('button', { name: 'Approve', exact: true }).click();
+          const approvalResponse = await approval;
+          expect(approvalResponse.status()).toBe(200);
+          const approvalBody = await approvalResponse.json();
+          expect(approvalBody.mentor.mentorApprovalStatus).toBe('approved');
+          expect(approvalBody.changed).toBe(true);
+          await expect(adminPage.getByRole('status')).toContainText('Approved');
+          await expect(row).toHaveCount(0);
+          await shot(adminPage, 'mentor', 'admin-approved-mentor-on-page');
 
           // The email sender is a stub. Treat this in-memory test account as verified so
           // the same approved mentor can exercise posting routes that require verification.
@@ -253,7 +264,7 @@ test.describe('mentor journeys', () => {
           await shot(page, 'mentor', 'admin-approved-mentor');
         });
       } finally {
-        await admin.dispose();
+        await adminContext.close();
       }
     }
 
