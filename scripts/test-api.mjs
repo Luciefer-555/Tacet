@@ -1667,6 +1667,26 @@ async function run() {
       assert.ok(!JSON.stringify(body).includes(secret), 'the secret is never echoed');
     });
 
+    await probe('whatever spelling of the sweep path reaches the app, a request Caddy proxied is refused', async () => {
+      // Caddy answers /api/internal/* itself, merges slashes and decodes escapes before it matches.
+      // If a spelling ever slipped past it, the app still refuses the request, because Caddy
+      // always sets X-Real-IP on what it proxies and the route refuses any request carrying it.
+      const secret = 'test-only-sweep-secret-for-the-api-suite';
+      const spellings = [
+        '/api/internal/rank-sweep', '//api/internal/rank-sweep', '/api//internal/rank-sweep', '/api/internal//rank-sweep',
+        '/api/internal/rank-sweep/', '/api/%69nternal/rank-sweep', '/api/internal/rank%2Dsweep', '/api/./internal/rank-sweep',
+        '/API/INTERNAL/RANK-SWEEP', '/api/internal/rank-sweep?x=1',
+      ];
+      for (const path of spellings) {
+        const response = await fetch(apiOrigin + path, {
+          method: 'POST',
+          headers: { 'x-tacet-sweep': secret, 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '203.0.113.9' },
+        });
+        assert.notEqual(response.status, 200, path + ' must never run a sweep for a proxied request');
+        assert.ok([401, 404, 308, 405].includes(response.status), path + ' answered HTTP ' + response.status);
+      }
+    });
+
     await probe('ranked results are a draft the student cannot see until the owner releases them, once', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'DRAFTREL' });
       await unlockFor(problemId, 'DRAFTREL');

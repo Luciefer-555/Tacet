@@ -196,3 +196,24 @@ test('the deadline sweep secret reaches the app by name and is declared in the t
   assert.ok(declared.has('RANK_SWEEP_BATCH'));
   assert.deepEqual(filledSecrets(envExample), []);
 });
+
+test('Caddy sets X-Real-IP on every proxied request, which overwrites anything the client sent', () => {
+  // Caddy docs, reverse_proxy header_up: `header_up Name value` sets the header "overwriting any
+  // existing values". The sweep route refuses any request that still carries X-Real-IP.
+  const caddyfile = read('Caddyfile');
+  const site = caddyfile.slice(caddyfile.indexOf('{$TACET_DOMAIN} {'), caddyfile.indexOf('www.{$TACET_DOMAIN}'));
+  // The block holds {placeholders}, so it ends at the closing brace on its own line, not the first "}".
+  const proxyBlock = site.match(/reverse_proxy\s+app:3000\s*\{\r?\n([\s\S]*?)\r?\n\t\}/);
+  assert.ok(proxyBlock, 'the app is proxied with a block that can carry header_up lines');
+  assert.match(proxyBlock[1], /^\s*header_up\s+X-Real-IP\s+\{remote_host\}\s*$/m);
+  assert.doesNotMatch(proxyBlock[1], /header_up\s+-X-Real-IP|header_up\s+\+X-Real-IP/i, 'it sets the header; it must not delete or append to it');
+  assert.equal((site.match(/reverse_proxy/g) ?? []).length, 1, 'there is one proxied route, so no path reaches the app without the header');
+  assert.doesNotMatch(caddyfile, /trusted_proxies/, 'no proxy is trusted to have set client headers for us');
+});
+
+test('the internal-route block comes before the proxy, so it is answered first', () => {
+  // Caddy's directive order puts respond before reverse_proxy whatever the order in the file; the
+  // file keeps them in that order as well so a reader sees it.
+  const caddyfile = read('Caddyfile');
+  assert.ok(caddyfile.indexOf('respond @internal 404') < caddyfile.indexOf('reverse_proxy app:3000'));
+});
