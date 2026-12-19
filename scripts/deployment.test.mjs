@@ -184,7 +184,7 @@ test('the backup script keeps its dump off the container and prunes old ones', (
 test('the public site refuses /api/internal before it reaches the app', () => {
   const caddyfile = read('Caddyfile');
   const site = caddyfile.slice(caddyfile.indexOf('{$TACET_DOMAIN} {'), caddyfile.indexOf('www.{$TACET_DOMAIN}'));
-  assert.match(site, /@internal\s+path\s+\/api\/internal\s+\/api\/internal\/\*/, 'the matcher covers the path and everything under it');
+  assert.match(site, /@internal\s+path\s+\/api\/internal\*/, 'the matcher covers the path and everything that starts with it');
   assert.match(site, /respond\s+@internal\s+404/, 'Caddy answers it itself');
 });
 
@@ -209,6 +209,14 @@ test('Caddy sets X-Real-IP on every proxied request, which overwrites anything t
   assert.doesNotMatch(proxyBlock[1], /header_up\s+-X-Real-IP|header_up\s+\+X-Real-IP/i, 'it sets the header; it must not delete or append to it');
   assert.equal((site.match(/reverse_proxy/g) ?? []).length, 1, 'there is one proxied route, so no path reaches the app without the header');
   assert.doesNotMatch(caddyfile, /trusted_proxies/, 'no proxy is trusted to have set client headers for us');
+});
+
+test('the internal-route matcher is a prefix, so no suffix or encoded spelling slips past it', () => {
+  // Observed against a real caddy:2.8-alpine (DEPLOY.md, section 9): the exact form
+  // "/api/internal /api/internal/*" let "/api/internal;x/..." and "/api/internal%00/..." through.
+  const caddyfile = read('Caddyfile');
+  assert.match(caddyfile, /^\s*@internal\s+path\s+\/api\/internal\*\s*$/m);
+  assert.doesNotMatch(caddyfile, /@internal\s+path[^\n]*\/api\/internal\/\*/, 'the slash-star form is the one that leaked');
 });
 
 test('the internal-route block comes before the proxy, so it is answered first', () => {

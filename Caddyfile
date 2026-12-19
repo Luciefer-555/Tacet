@@ -22,7 +22,10 @@
 	# Internal routes are for the host cron only, which calls the app container
 	# directly (DEPLOY.md, section 9). From the internet they do not exist.
 	# The route refuses proxied requests as well, as a second layer.
-	@internal path /api/internal /api/internal/*
+	# A prefix match, not "/api/internal/*": checked against a real Caddy, an
+	# exact match let "/api/internal;x/..." and "/api/internal%00/..." through to
+	# the app (which has no such route, but nothing should depend on that).
+	@internal path /api/internal*
 	respond @internal 404
 
 	reverse_proxy app:3000 {
