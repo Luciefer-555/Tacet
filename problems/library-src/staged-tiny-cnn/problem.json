@@ -1,0 +1,59 @@
+{
+  "title": "A tiny convolutional network from scratch",
+  "difficulty": "Medium",
+  "layer": 2,
+  "track": "small-models",
+  "order": 18,
+  "stages": [
+    {
+      "dir": "s1-conv",
+      "title": "Valid 2D convolution",
+      "lazyBug": "Flips the kernel (textbook convolution) instead of sliding it as given (cross-correlation, what CNN layers compute), which only agrees for kernels symmetric under a half turn.",
+      "hints": [
+        "Slide the kernel to every position where it fits entirely inside the image.",
+        "The output has (H - kh + 1) rows and (W - kw + 1) columns.",
+        "Each output value is the sum of image[i + a][j + b] * kernel[a][b] over the kernel."
+      ]
+    },
+    {
+      "dir": "s2-pad-stride",
+      "title": "Padding and stride",
+      "lazyBug": "Pads only the top and left edges, which only agrees when the padding is zero.",
+      "hints": [
+        "Zero padding adds pad rows above and below and pad columns on each side.",
+        "With stride s, keep only the positions whose row and column are multiples of s.",
+        "The output size is (H + 2 * pad - kh) // stride + 1 in each direction."
+      ]
+    },
+    {
+      "dir": "s3-pool",
+      "title": "Pooling",
+      "lazyBug": "Keeps partial windows at the right and bottom edges, which only agrees when the windows tile the input exactly.",
+      "hints": [
+        "A window starts at every multiple of the stride where it fits completely.",
+        "Windows that would run past the edge are dropped, not clipped.",
+        "Average pooling divides by size * size."
+      ]
+    },
+    {
+      "dir": "s4-flatten",
+      "title": "Flatten",
+      "lazyBug": "Flattens in height, width, channel order, which only agrees when there is one channel.",
+      "hints": [
+        "Channel-major order: every value of channel 0, then channel 1, and so on.",
+        "Within a channel, go row by row, left to right.",
+        "Index q falls in channel q // (H * W); the rest locates the row and column."
+      ]
+    },
+    {
+      "dir": "s5-forward",
+      "title": "Forward pass",
+      "lazyBug": "Convolves only the first input channel with each filter, which only agrees for single-channel images.",
+      "hints": [
+        "A filter has one kernel per input channel; its feature map is the sum of the per-channel convolutions plus its bias.",
+        "Then apply ReLU, 2 x 2 max pooling with stride 2, and flatten the pooled maps channel-major.",
+        "logits[k] = sum_i flat[i] * dense[i][k] + dense_bias[k]."
+      ]
+    }
+  ]
+}

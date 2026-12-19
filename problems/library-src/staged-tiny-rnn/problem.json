@@ -1,0 +1,49 @@
+{
+  "title": "A tiny recurrent network from scratch",
+  "difficulty": "Hard",
+  "layer": 2,
+  "track": "small-models",
+  "order": 17,
+  "stages": [
+    {
+      "dir": "s1-cell",
+      "title": "One RNN cell",
+      "lazyBug": "Leaves out the recurrent term Wh h, which only agrees when the previous state is all zeros.",
+      "hints": [
+        "The new state mixes the current input and the previous state, then squashes with tanh.",
+        "Wx x is a matrix-vector product: one dot product per row of Wx.",
+        "math.tanh is already numerically safe for large arguments."
+      ]
+    },
+    {
+      "dir": "s2-unroll",
+      "title": "Unrolled forward pass",
+      "lazyBug": "Feeds h0 into every step instead of the previous step's state, which only agrees for a sequence of length one.",
+      "hints": [
+        "Unrolling means calling your cell once per time step.",
+        "The state you pass into step t is the state step t - 1 produced.",
+        "Collect every state, not just the last."
+      ]
+    },
+    {
+      "dir": "s3-loss",
+      "title": "Loss over a sequence",
+      "lazyBug": "Divides the squared error by the number of time steps only, which only agrees when each output has one value.",
+      "hints": [
+        "Every time step produces an output from its own hidden state with the same Wy and by.",
+        "The loss averages the squared error over every output value at every time step.",
+        "With T steps and O outputs per step, divide the sum by T * O."
+      ]
+    },
+    {
+      "dir": "s4-bptt",
+      "title": "Backward through time",
+      "lazyBug": "Truncates backpropagation to one step: the gradient never flows from h_t back into h_(t-1), which only agrees for a sequence of length one.",
+      "hints": [
+        "Walk the time steps backwards, accumulating every weight gradient across steps.",
+        "The gradient reaching h_t comes from its own output and from the step after it, through Wh.",
+        "tanh'(z) = 1 - tanh(z)^2, and tanh(z) is the state you already stored."
+      ]
+    }
+  ]
+}

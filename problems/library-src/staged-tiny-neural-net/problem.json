@@ -1,0 +1,59 @@
+{
+  "title": "A tiny neural network from scratch",
+  "difficulty": "Medium",
+  "layer": 2,
+  "track": "small-models",
+  "order": 16,
+  "stages": [
+    {
+      "dir": "s1-forward",
+      "title": "Forward pass",
+      "lazyBug": "Skips the ReLU, so the hidden layer is linear; it only agrees when every hidden pre-activation is positive.",
+      "hints": [
+        "Work one layer at a time: matrix product, add the bias to every row, then the activation.",
+        "zip(*B) gives the columns of B, so each output entry is a dot product of a row of A with a column of B.",
+        "Subtract each row's maximum before exponentiating in softmax; it does not change the result and cannot overflow."
+      ]
+    },
+    {
+      "dir": "s2-loss",
+      "title": "Cross-entropy loss",
+      "lazyBug": "Takes log of the softmax probability, which is exactly 0 for a very unlikely class and raises a math domain error.",
+      "hints": [
+        "The loss only needs the logit of the correct class and the log of the sum of exponentials of the row.",
+        "log(sum(exp(z))) = m + log(sum(exp(z - m))) where m is the row maximum.",
+        "Average the per-example losses over the batch."
+      ]
+    },
+    {
+      "dir": "s3-backward",
+      "title": "Backward pass",
+      "lazyBug": "Forgets to divide the output gradient by the batch size, which only agrees when the batch has one example.",
+      "hints": [
+        "Start at the output: the gradient of the mean loss with respect to the logits is (p - onehot(y)) / n.",
+        "Weight gradients are (layer input) transposed times (gradient at the layer output); bias gradients are column sums.",
+        "ReLU passes the gradient only where its input was strictly positive."
+      ]
+    },
+    {
+      "dir": "s4-step",
+      "title": "One training step",
+      "lazyBug": "Updates W2 first and then recomputes the hidden-layer gradient with the new W2, instead of using gradients from the parameters before the step.",
+      "hints": [
+        "Compute every gradient from the same forward pass before changing any parameter.",
+        "Each parameter moves by -lr times its gradient: weights and biases alike.",
+        "Return new lists; do not mutate the input parameters while you still need them."
+      ]
+    },
+    {
+      "dir": "s5-loop",
+      "title": "Training loop",
+      "lazyBug": "Computes each step from the original parameters and throws the update away, so only a one-epoch run is right.",
+      "hints": [
+        "Each epoch is one training step on the whole batch, starting from the previous epoch's parameters.",
+        "Record the loss returned by the step, which is the loss before that epoch's update.",
+        "Accuracy compares the argmax of each row of probabilities with its label."
+      ]
+    }
+  ]
+}
