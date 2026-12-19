@@ -80,6 +80,11 @@ def run(code, stdin):
     return result.returncode, stdout, result.stderr.decode("utf-8", "replace"), elapsed
 
 
+# The time limit applies when files are written. `--check` only compares output,
+# so a slow or busy machine does not turn an up-to-date file into a failure.
+ENFORCE_TIME_LIMIT = True
+
+
 def build_cases(label, code, raw_cases):
     """Run the reference on every input; return test cases plus tagged indexes."""
     cases, edge, large, slowest = [], [], [], 0.0
@@ -92,7 +97,7 @@ def build_cases(label, code, raw_cases):
             raise SystemExit("%s case %d: reference exited %d: %s" % (label, index, status, stderr.strip().splitlines()[-1:]))
         if not stdout.strip():
             raise SystemExit("%s case %d: reference printed nothing" % (label, index))
-        if elapsed > MAX_LOCAL_SECONDS:
+        if ENFORCE_TIME_LIMIT and elapsed > MAX_LOCAL_SECONDS:
             raise SystemExit("%s case %d: reference took %.2fs locally; too slow for Judge0" % (label, index, elapsed))
         slowest = max(slowest, elapsed)
         cases.append({"input": stdin, "expectedOutput": stdout.rstrip(), "hidden": bool(case["hidden"])})
@@ -231,7 +236,9 @@ def serialise(problem):
 
 
 def main(argv):
+    global ENFORCE_TIME_LIMIT
     check = "--check" in argv
+    ENFORCE_TIME_LIMIT = not check
     wanted = [arg for arg in argv if not arg.startswith("--")]
     slugs = wanted or sorted(name for name in os.listdir(SRC) if os.path.isfile(os.path.join(SRC, name, "problem.json")))
     stale = []
