@@ -217,6 +217,17 @@ Ranked results stay a draft until the owner clicks **Release results** on the ch
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$TACET_DOMAIN/api/internal/rank-sweep"
 ```
 
+Check the odd spellings and a spoofed header too. Every line should print `404`:
+
+```bash
+for path in /api/internal/rank-sweep //api/internal/rank-sweep /api//internal/rank-sweep /api/%69nternal/rank-sweep /API/INTERNAL/rank-sweep /api/./internal/rank-sweep; do
+  curl -s --path-as-is -o /dev/null -w "%{http_code}  $path\n" -X POST \
+    -H 'X-Real-IP: 127.0.0.1' -H 'X-Forwarded-For: 127.0.0.1' "https://$TACET_DOMAIN$path"
+done
+```
+
+Why this holds: Caddy's `path` matcher is case-insensitive, merges repeated slashes and decodes escapes before it compares, and `header_up X-Real-IP {remote_host}` sets the header on every proxied request, overwriting any value the client sent (both are in Caddy's documentation; `scripts/deployment.test.mjs` fails if the Caddyfile loses either line). If a spelling ever got past the 404, the app still refuses it, because the route rejects any request that carries `X-Real-IP`.
+
 **Run a sweep by hand**, for example to check the secret or to rank straight after a deadline:
 
 ```bash
@@ -250,6 +261,30 @@ docker compose logs --tail=50 app
 ```
 
 Roll back by checking out the previous commit and repeating the last two commands. The named volumes are untouched by a rebuild.
+
+### Before the deploy that ships "results are a draft until released" (D-53)
+
+Until that deploy, ranked results reached students the moment ranking finished. After it, a challenge is a draft until its owner clicks **Release results**, so every challenge ranked before the deploy would suddenly show its students nothing. Release those first, so the deploy hides nothing students could already see. A fresh install has nothing to release: skip this.
+
+It touches only challenges that already have ranked submissions and no release date, never one that was not ranked, and writes one audit record per challenge. It works on the raw collections, so the old version can still be running. Take the backup above first, then:
+
+```bash
+cd /srv/tacet
+# Dry run: lists the challenges it would release and writes nothing.
+docker compose run --rm --no-deps -T \
+  -v "$PWD/scripts/release-existing-ranked.mjs:/app/scripts/release-existing-ranked.mjs:ro" \
+  app node scripts/release-existing-ranked.mjs
+```
+
+Read the list. If every line is a challenge whose results students were meant to see, write it:
+
+```bash
+docker compose run --rm --no-deps -T \
+  -v "$PWD/scripts/release-existing-ranked.mjs:/app/scripts/release-existing-ranked.mjs:ro" \
+  app node scripts/release-existing-ranked.mjs --apply
+```
+
+Run it again to confirm: it prints `Nothing to release.` The database is not published to the host, which is why this runs in a one-off container on the compose network; where you can reach the database directly, `npm run results:release-existing` does the same.
 
 ---
 
