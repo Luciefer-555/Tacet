@@ -1,15 +1,20 @@
 import { NextResponse } from 'next/server';
 import { Types } from 'mongoose';
-import { z } from 'zod';
 import { readJson } from '@/lib/http';
 import { AuthError, requireAuth } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
-import User from '@/models/user';
+import { approvalDecisionSchema } from '@/lib/accountApproval';
+import { decideApproval } from '@/lib/accountApprovalStore';
 
 export const runtime = 'nodejs';
 
-const decisionSchema = z.object({ decision: z.enum(['approve', 'reject']) }).strict();
+const decisionSchema = approvalDecisionSchema('mentor');
 
+/**
+ * Approve or reject a mentor, admin only. A rejection needs a reason, which is
+ * emailed to the mentor. Repeating a decision that is already in effect
+ * changes nothing and sends nothing (`changed: false`).
+ */
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ mentorId: string }> }
@@ -35,33 +40,29 @@ export async function PATCH(
   }
 
   await connectToDatabase();
-  const update = parsed.data.decision === 'approve'
-    ? {
-        $set: {
-          mentorApprovalStatus: 'approved',
-          approvedBy: new Types.ObjectId(admin.userId),
-          approvedAt: new Date(),
-        },
-      }
-    : {
-        $set: { mentorApprovalStatus: 'rejected' },
-        $unset: { approvedBy: 1, approvedAt: 1 },
-      };
-  const mentor = await User.findOneAndUpdate(
-    { _id: mentorId, role: 'mentor' },
-    update,
-    { new: true, runValidators: true }
-  ).select('username mentorApprovalStatus approvedBy approvedAt').lean();
+  const result = await decideApproval({
+    kind: 'mentor',
+    subjectId: mentorId,
+    decision: parsed.data.decision,
+    reason: parsed.data.reason,
+    adminId: admin.userId,
+  });
 
-  if (!mentor) return NextResponse.json({ success: false, error: 'Mentor not found.' }, { status: 404 });
+  if (result.status === 'not_found') {
+    return NextResponse.json({ success: false, error: 'Mentor not found.' }, { status: 404 });
+  }
+  const { subject } = result;
   return NextResponse.json({
     success: true,
+    changed: result.status === 'changed',
+    emailSent: result.status === 'changed' ? result.emailSent : false,
     mentor: {
-      id: mentor._id.toString(),
-      name: mentor.username,
-      mentorApprovalStatus: mentor.mentorApprovalStatus,
-      approvedBy: mentor.approvedBy?.toString(),
-      approvedAt: mentor.approvedAt,
+      id: subject.id,
+      name: subject.name,
+      mentorApprovalStatus: subject.status,
+      approvedBy: subject.approvedBy,
+      approvedAt: subject.approvedAt,
+      reason: subject.reason,
     },
   });
 }
