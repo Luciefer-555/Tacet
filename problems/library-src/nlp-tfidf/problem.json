@@ -1,0 +1,8 @@
+{
+  "title": "TF-IDF vectors with smoothed IDF",
+  "difficulty": "Medium",
+  "layer": 1,
+  "track": "nlp-vectors",
+  "order": 15,
+  "lazyBug": "Counts document frequency as the total number of occurrences across the corpus, so a word repeated inside one document looks common."
+}

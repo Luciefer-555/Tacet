@@ -1,0 +1,8 @@
+{
+  "title": "ReLU and its gradient mask",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "ml-activations",
+  "order": 1,
+  "lazyBug": "Uses x >= 0 for the gradient mask, so an activation that is exactly zero is wrongly treated as active."
+}

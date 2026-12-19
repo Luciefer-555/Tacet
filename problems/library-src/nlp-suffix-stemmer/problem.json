@@ -1,0 +1,8 @@
+{
+  "title": "A small suffix-stripping stemmer",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "nlp-text",
+  "order": 11,
+  "lazyBug": "Strips -ing, -ed and -ly unconditionally and skips the double-consonant rule, so \"sing\" becomes \"s\" and \"running\" becomes \"runn\"."
+}

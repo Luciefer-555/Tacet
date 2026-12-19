@@ -1,0 +1,8 @@
+{
+  "title": "L1 and L2 weight penalties and their gradient",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "ml-regularisation",
+  "order": 6,
+  "lazyBug": "Adds the biases to the penalty, which the statement excludes."
+}

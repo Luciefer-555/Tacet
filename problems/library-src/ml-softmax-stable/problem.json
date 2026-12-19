@@ -1,0 +1,8 @@
+{
+  "title": "A numerically stable softmax",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "ml-activations",
+  "order": 4,
+  "lazyBug": "Exponentiates the raw logits without subtracting the row maximum, so large logits overflow and very negative rows divide by zero."
+}

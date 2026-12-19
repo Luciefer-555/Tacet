@@ -1,0 +1,8 @@
+{
+  "title": "A sigmoid that does not overflow",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "ml-activations",
+  "order": 3,
+  "lazyBug": "Computes 1 / (1 + exp(-x)) and log(sigmoid(x)) directly, which raises OverflowError for large negative x."
+}

@@ -1,0 +1,8 @@
+{
+  "title": "The gradient of a mean-squared-error loss",
+  "difficulty": "Easy",
+  "layer": 1,
+  "track": "ml-optimisation",
+  "order": 7,
+  "lazyBug": "Sums the gradient over examples instead of averaging it, which only agrees with the right answer when there is one example."
+}

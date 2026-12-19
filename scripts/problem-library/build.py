@@ -1,0 +1,260 @@
+"""Build the problem library's seed files from their authoring sources.
+
+    python scripts/problem-library/build.py            # write problems/pilot/<slug>.json
+    python scripts/problem-library/build.py --check    # fail if any file is stale
+    python scripts/problem-library/build.py ml-relu    # one problem only
+
+Sources live in problems/library-src/<slug>/. Every expected output in the
+generated file is what the reference solution printed when this script ran it
+(AGENTS rule 5): nothing is typed in by hand. The seeder's verifier runs the
+same references again before anything can be applied.
+
+A single problem's folder holds:
+    problem.json   title, difficulty, layer, track, lazyBug, optional needsCustomImage/v2Variant
+    statement.md   the statement students read
+    starter.py     starter code; must fail
+    reference.py   the reference solution
+    lazy.py        a plausible wrong solution the hidden cases must reject
+    cases.py       cases() -> [{"input": obj-or-str, "hidden": bool, "tags": [...]}, ...]
+
+A staged problem's folder holds problem.json (with a "stages" list), overview.md
+and header.py (imports shared by every stage), plus one folder per stage with
+statement.md, starter.py, solution.py (only that stage's new functions),
+main.py (that stage's input/output), lazy.py (a wrong version of that stage's
+functions) and cases.py. Stage k's reference is header + solution.py of stages
+1..k + main.py of stage k: the code a student has after k accepted stages.
+
+Stdlib only, and no third-party imports, so it runs anywhere the seeder does.
+"""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import time
+
+# cases.py files are imported; do not leave __pycache__ folders in the sources.
+sys.dont_write_bytecode = True
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+SRC = os.path.join(ROOT, "problems", "library-src")
+OUT = os.path.join(ROOT, "problems", "pilot")
+
+SOURCE_FETCHED_AT = "2026-12-19T00:00:00Z"
+SOURCE_LICENCE = "CC BY 4.0, authored in-house for the TACET SVCE pilot"
+SOURCE_URL = "https://syncin.vercel.app/problems/open/{slug}"
+MAX_INPUT_BYTES = 32 * 1024
+# Judge0 allows 2 s of CPU on Python 3.8, which is slower than a current CPython.
+# A case that takes longer than this locally, start-up included, is too slow.
+MAX_LOCAL_SECONDS = 0.6
+
+UNVERIFIED = [
+    "Not run on Judge0 or on a Python 3.8 interpreter: references ran on the local CPython in isolated mode, and Python 3.8 compatibility is a syntax and standard-library-name check only.",
+    "Judge0 CPU time is estimated from local timings, not measured.",
+]
+
+
+def read(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def load_cases(path):
+    spec = importlib.util.spec_from_file_location("library_cases", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.cases()
+
+
+def run(code, stdin):
+    started = time.perf_counter()
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        input=stdin.encode("utf-8"),
+        capture_output=True,
+        timeout=20,
+    )
+    elapsed = time.perf_counter() - started
+    stdout = result.stdout.decode("utf-8").replace("\r\n", "\n")
+    return result.returncode, stdout, result.stderr.decode("utf-8", "replace"), elapsed
+
+
+def build_cases(label, code, raw_cases):
+    """Run the reference on every input; return test cases plus tagged indexes."""
+    cases, edge, large, slowest = [], [], [], 0.0
+    for index, case in enumerate(raw_cases):
+        stdin = case["input"] if isinstance(case["input"], str) else json.dumps(case["input"], separators=(",", ":"))
+        if len(stdin.encode("utf-8")) > MAX_INPUT_BYTES:
+            raise SystemExit("%s case %d: input is over 32 KiB" % (label, index))
+        status, stdout, stderr, elapsed = run(code, stdin)
+        if status != 0:
+            raise SystemExit("%s case %d: reference exited %d: %s" % (label, index, status, stderr.strip().splitlines()[-1:]))
+        if not stdout.strip():
+            raise SystemExit("%s case %d: reference printed nothing" % (label, index))
+        if elapsed > MAX_LOCAL_SECONDS:
+            raise SystemExit("%s case %d: reference took %.2fs locally; too slow for Judge0" % (label, index, elapsed))
+        slowest = max(slowest, elapsed)
+        cases.append({"input": stdin, "expectedOutput": stdout.rstrip(), "hidden": bool(case["hidden"])})
+        tags = case.get("tags", [])
+        if "edge" in tags:
+            edge.append(index)
+        if "large" in tags:
+            large.append(index)
+    return cases, edge, large, slowest
+
+
+EXAMPLE_MARKER = "@@EXAMPLE@@"
+
+
+def with_example(label, statement, cases):
+    """Replace the example marker with the first visible case, as the reference ran it."""
+    if EXAMPLE_MARKER not in statement:
+        raise SystemExit("%s: statement has no %s marker" % (label, EXAMPLE_MARKER))
+    case = next(c for c in cases if not c["hidden"])
+    shown_input = case["input"] if len(case["input"]) <= 400 else None
+    if shown_input is None:
+        raise SystemExit("%s: the first visible case is too long to show as the example" % label)
+    example = "Example input:\n\n```\n%s\n```\n\nExample output:\n\n```\n%s\n```" % (shown_input, case["expectedOutput"])
+    return statement.replace(EXAMPLE_MARKER, example)
+
+
+def source_block(slug, meta, statement):
+    return {
+        "title": meta["title"],
+        "statement": statement,
+        "difficulty": meta["difficulty"],
+        "problemFormat": "coding",
+    }
+
+
+def provenance(slug):
+    return {
+        "sourceCompany": "TACET",
+        "sourceUrl": SOURCE_URL.format(slug=slug),
+        "sourceLicence": SOURCE_LICENCE,
+        "sourceFetchedAt": SOURCE_FETCHED_AT,
+    }
+
+
+def library_block(meta):
+    block = {"layer": meta["layer"], "track": meta["track"], "order": meta["order"], "pureStdlib": True}
+    if meta.get("note"):
+        block["note"] = meta["note"]
+    if meta.get("needsCustomImage"):
+        block["needsCustomImage"] = meta["needsCustomImage"]
+        block["v2Variant"] = meta["v2Variant"]
+    return block
+
+
+def build_single(slug, folder, meta):
+    reference = read(os.path.join(folder, "reference.py"))
+    cases, edge, large, slowest = build_cases(slug, reference, load_cases(os.path.join(folder, "cases.py")))
+    statement = with_example(slug, read(os.path.join(folder, "statement.md")).strip() + "\n", cases)
+    problem = source_block(slug, meta, statement)
+    problem.update({
+        "testCases": cases,
+        "starterCode": {"python": read(os.path.join(folder, "starter.py"))},
+        "referenceSolution": reference,
+        "referenceLanguage": "python",
+    })
+    problem.update(provenance(slug))
+    library = library_block(meta)
+    library.update({
+        "lazySolution": read(os.path.join(folder, "lazy.py")),
+        "lazyBug": meta["lazyBug"],
+        "edgeCases": edge,
+        "largeCases": large,
+        "unverified": UNVERIFIED,
+    })
+    problem["library"] = library
+    return problem, slowest
+
+
+def build_staged(slug, folder, meta):
+    header = read(os.path.join(folder, "header.py"))
+    solutions, stages, library_stages, slowest = [], [], [], 0.0
+    for number, stage_meta in enumerate(meta["stages"], start=1):
+        stage_dir = os.path.join(folder, stage_meta["dir"])
+        solution = read(os.path.join(stage_dir, "solution.py"))
+        main = read(os.path.join(stage_dir, "main.py"))
+        reference = "\n\n".join([header.rstrip()] + [s.rstrip() for s in solutions + [solution]] + [main.rstrip()]) + "\n"
+        lazy = "\n\n".join([header.rstrip()] + [s.rstrip() for s in solutions] + [read(os.path.join(stage_dir, "lazy.py")).rstrip(), main.rstrip()]) + "\n"
+        label = "%s stage %d" % (slug, number)
+        cases, edge, large, stage_slowest = build_cases(label, reference, load_cases(os.path.join(stage_dir, "cases.py")))
+        slowest = max(slowest, stage_slowest)
+        stage = {
+            "title": stage_meta["title"],
+            "description": with_example(label, read(os.path.join(stage_dir, "statement.md")).strip() + "\n", cases),
+            "starterCode": {"python": read(os.path.join(stage_dir, "starter.py"))},
+            "testCases": cases,
+            "referenceSolution": reference,
+            "referenceLanguage": "python",
+            "unlockThreshold": 1,
+            "independent": False,
+        }
+        if stage_meta.get("hints"):
+            stage["hints"] = {"enabled": True, "tiers": [{"tier": i + 1, "text": text} for i, text in enumerate(stage_meta["hints"])]}
+        stages.append(stage)
+        library_stages.append({
+            "lazySolution": lazy,
+            "lazyBug": stage_meta["lazyBug"],
+            "edgeCases": edge,
+            "largeCases": large,
+        })
+        solutions.append(solution)
+
+    first = stages[0]
+    problem = source_block(slug, meta, read(os.path.join(folder, "overview.md")).strip() + "\n")
+    problem.update({
+        "testCases": first["testCases"],
+        "starterCode": first["starterCode"],
+        "referenceSolution": first["referenceSolution"],
+        "referenceLanguage": "python",
+        "stages": stages,
+    })
+    problem.update(provenance(slug))
+    library = library_block(meta)
+    library.update({"stages": library_stages, "unverified": UNVERIFIED})
+    problem["library"] = library
+    return problem, slowest
+
+
+def build(slug):
+    folder = os.path.join(SRC, slug)
+    meta = json.loads(read(os.path.join(folder, "problem.json")))
+    return build_staged(slug, folder, meta) if meta.get("stages") else build_single(slug, folder, meta)
+
+
+def serialise(problem):
+    return json.dumps(problem, indent=2, ensure_ascii=False) + "\n"
+
+
+def main(argv):
+    check = "--check" in argv
+    wanted = [arg for arg in argv if not arg.startswith("--")]
+    slugs = wanted or sorted(name for name in os.listdir(SRC) if os.path.isfile(os.path.join(SRC, name, "problem.json")))
+    stale = []
+    for slug in slugs:
+        problem, slowest = build(slug)
+        text = serialise(problem)
+        target = os.path.join(OUT, slug + ".json")
+        current = read(target) if os.path.exists(target) else None
+        if check:
+            if current != text:
+                stale.append(slug)
+            continue
+        if current != text:
+            with open(target, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+        print("%-28s slowest local case %.3fs" % (slug, slowest))
+    if check:
+        if stale:
+            print("stale: " + ", ".join(stale))
+            return 1
+        print("all %d library files are up to date" % len(slugs))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
