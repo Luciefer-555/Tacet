@@ -17,6 +17,7 @@
     "check": "node scripts/gate.mjs",
     "check:full": "node scripts/gate.mjs --full",
     "test:ranking": "node scripts/test-ranking.mjs",
+    "admin:create": "node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/create-admin.mjs",
     "seed:dev": "node scripts/seed-dev-accounts.mjs",
     "seed:open": "node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/seed-open-problems/index.mjs"
   },
