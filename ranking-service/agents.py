@@ -9,7 +9,6 @@ import json
 import autogen
 from dotenv import load_dotenv
 
-import requests
 from openai import OpenAI
 
 from nim_transport import RateLimitedTransport, nim_http_client, rate_limit_settings
@@ -139,91 +138,8 @@ llm_config = {
 }
 
 
-_HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-
-
-def judge0_request_headers() -> Optional[dict]:
-    """Headers for Judge0. JUDGE0_AUTH_TOKEN goes in JUDGE0_AUTH_HEADER (default
-    X-Auth-Token, Judge0's AUTHN_HEADER default). Production requires the token."""
-    token = (os.environ.get("JUDGE0_AUTH_TOKEN") or "").strip()
-    if not token:
-        return None if os.environ.get("NODE_ENV") == "production" else {"Content-Type": "application/json"}
-    header = (os.environ.get("JUDGE0_AUTH_HEADER") or "").strip() or "X-Auth-Token"
-    if not _HEADER_NAME.match(header):
-        return None
-    return {"Content-Type": "application/json", header: token}
-
-
-# Judge0 CE language ids, the same as lib/codeExecutor.ts JUDGE0_LANGUAGE_IDS.
-JUDGE0_LANGUAGE_IDS = {"python": 71, "java": 62, "c": 50, "cpp": 54, "rust": 73}
-
-
-def _sandbox_error(message: str) -> dict:
-    return {"status": "error", "stdout": "", "stderr": message, "time": None, "memory": None}
-
-
-def run_in_sandbox(code: str, language: str, stdin: str) -> dict:
-    """Execute untrusted code through Judge0 with explicit resource limits.
-
-    There is no fallback endpoint in any environment: without JUDGE0_URL nothing
-    is sent, so student code never reaches a public Judge0. A language with no
-    Judge0 id is refused rather than run as Python.
-    """
-    judge0_url = (os.environ.get("JUDGE0_URL") or "").strip()
-    if not judge0_url:
-        return _sandbox_error("Code execution is not configured: JUDGE0_URL is not set.")
-    headers = judge0_request_headers()
-    if headers is None:
-        return _sandbox_error("Code execution is not configured: the Judge0 auth token is missing or invalid.")
-    language_id = JUDGE0_LANGUAGE_IDS.get(language) if isinstance(language, str) else None
-    if language_id is None:
-        return _sandbox_error(f"Unsupported language for code execution: {str(language)[:32]!r}")
-    if len(code.encode("utf-8")) > 64 * 1024 or len((stdin or "").encode("utf-8")) > 32 * 1024:
-        return _sandbox_error("Sandbox input exceeds the configured limit.")
-
-    limits = {
-        "cpu_time_limit": 2,
-        "cpu_extra_time": 0.5,
-        "wall_time_limit": 5,
-        "memory_limit": 128000,
-        "stack_limit": 64000,
-        "max_processes_and_or_threads": 32,
-        "max_file_size": 1024,
-        "enable_network": False,
-    }
-
-    def bounded(value):
-        output = (value or "").rstrip()
-        return output if len(output) <= 64 * 1024 else output[:64 * 1024] + "\n[output truncated]"
-
-    try:
-        res = requests.post(
-            judge0_url,
-            json={"source_code": code, "language_id": language_id, "stdin": stdin or "", **limits},
-            headers=headers,
-            timeout=20,
-            stream=True,
-        )
-        if res.status_code in (200, 201):
-            response_bytes = bytearray()
-            for chunk in res.iter_content(chunk_size=16 * 1024):
-                if not chunk:
-                    continue
-                response_bytes.extend(chunk)
-                if len(response_bytes) > 256 * 1024:
-                    return {"status": "error", "stdout": "", "stderr": "Sandbox response exceeded the size limit.", "time": None, "memory": None}
-            data = json.loads(response_bytes)
-            stdout = bounded(data.get("stdout"))
-            stderr = bounded(data.get("stderr") or data.get("compile_output"))
-            status_id = data.get("status", {}).get("id")
-            status = "success" if (status_id == 3 and not stderr) else "error"
-            time_val = float(data["time"]) if data.get("time") is not None else None
-            mem_val = int(data["memory"]) if data.get("memory") is not None else None
-            return {"status": status, "stdout": stdout, "stderr": stderr, "time": time_val, "memory": mem_val}
-    except Exception:
-        return {"status": "error", "stdout": "", "stderr": "Sandbox request failed.", "time": None, "memory": None}
-
-    return {"status": "error", "stdout": "", "stderr": "Sandbox unavailable", "time": None, "memory": None}
+# Reference solutions run in E2B with the app's limits (D-55); see sandbox.py.
+from sandbox import run_cases_in_sandbox, run_in_sandbox  # noqa: E402
 
 
 def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_cases: int = 5) -> tuple[list[dict], str]:
@@ -290,8 +206,10 @@ def generate_and_verify_test_cases(raw_brief: str, language: str = "python", n_c
 
     verified_cases = []
 
+    # Every candidate runs in one sandbox; only a regenerated input needs another.
+    candidate_results = run_cases_in_sandbox(reference_solution, language, candidate_inputs)
     for idx, input_str in enumerate(candidate_inputs):
-        result = run_in_sandbox(code=reference_solution, language=language, stdin=input_str)
+        result = candidate_results[idx]
         if result["status"] == "success" and not result["stderr"]:
             verified_cases.append({
                 "input": input_str,

@@ -1,170 +1,233 @@
+"""The ranking service's code runner: reference solutions run in E2B (D-55).
+
+A fake sandbox stands in for E2B, so nothing here creates a real sandbox or
+needs a key. It interprets the two scripts the runner writes, which is enough
+to check the limits, the one-sandbox-per-call rule and every failure path.
+"""
+
 import sys
-import json
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agents
+import sandbox
 
 
-def test_run_in_sandbox_sends_judge0_limits_and_disables_network(monkeypatch):
-    captured = {}
+class FakeExit(Exception):
+    """Shaped like e2b.CommandExitException: a non-zero exit raises."""
 
-    def fake_post(url, **kwargs):
-        captured["url"] = url
-        captured.update(kwargs)
-        return SimpleNamespace(
-            status_code=200,
-            iter_content=lambda chunk_size: [json.dumps({
-                "stdout": "ok",
-                "stderr": None,
-                "compile_output": None,
-                "status": {"id": 3},
-                "time": "0.01",
-                "memory": 1024,
-            }).encode()],
-        )
-
-    monkeypatch.setenv("NODE_ENV", "test")
-    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
-    monkeypatch.setattr(agents.requests, "post", fake_post)
-    result = agents.run_in_sandbox("print('ok')", "python", "")
-
-    assert result["status"] == "success"
-    assert captured["json"]["enable_network"] is False
-    assert captured["json"]["cpu_time_limit"] == 2
-    assert captured["json"]["wall_time_limit"] == 5
-    assert captured["json"]["memory_limit"] == 128000
-    assert captured["json"]["max_file_size"] == 1024
-    assert captured["timeout"] == 20
-    assert captured["stream"] is True
+    def __init__(self, exit_code, stdout="", stderr=""):
+        super().__init__("exit")
+        self.exit_code = exit_code
+        self.stdout = stdout
+        self.stderr = stderr
 
 
-def test_run_in_sandbox_rejects_oversized_code_before_network(monkeypatch):
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("oversized code reached Judge0")
-
-    monkeypatch.setattr(agents.requests, "post", fail_if_called)
-    monkeypatch.setenv("NODE_ENV", "test")
-    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
-    result = agents.run_in_sandbox("x" * (64 * 1024 + 1), "python", "")
-    assert result["status"] == "error"
-    assert "configured limit" in result["stderr"]
+class Done:
+    def __init__(self, stdout=""):
+        self.exit_code = 0
+        self.stdout = stdout
+        self.stderr = ""
 
 
-def test_run_in_sandbox_requires_dedicated_judge0_url_in_production(monkeypatch):
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("production fallback must not call public Judge0")
+class FakeFiles:
+    def __init__(self):
+        self.store = {}
 
-    monkeypatch.setenv("NODE_ENV", "production")
-    monkeypatch.delenv("JUDGE0_URL", raising=False)
-    monkeypatch.setattr(agents.requests, "post", fail_if_called)
-    result = agents.run_in_sandbox("print('ok')", "python", "")
-    assert result["status"] == "error"
-    assert "not configured" in result["stderr"]
+    def write(self, path, data):
+        self.store[path] = data
 
-
-def test_run_in_sandbox_rejects_oversized_judge0_response(monkeypatch):
-    def fake_post(*args, **kwargs):
-        return SimpleNamespace(status_code=200, iter_content=lambda chunk_size: [b"x" * (256 * 1024 + 1)])
-
-    monkeypatch.setenv("NODE_ENV", "test")
-    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
-    monkeypatch.setattr(agents.requests, "post", fake_post)
-    result = agents.run_in_sandbox("print('ok')", "python", "")
-    assert result["status"] == "error"
-    assert "response exceeded" in result["stderr"]
+    def read(self, path):
+        return self.store.get(path, "")
 
 
-def _ok_response():
-    return SimpleNamespace(
-        status_code=200,
-        iter_content=lambda chunk_size: [json.dumps({"stdout": "ok", "stderr": None, "status": {"id": 3}, "time": "0.01", "memory": 1024}).encode()],
-    )
+class FakeCommands:
+    def __init__(self, box):
+        self.box = box
+        self.calls = []
+
+    def run(self, cmd, timeout=None):
+        self.calls.append((cmd, timeout))
+        files = self.box.files.store
+        parts = cmd.split()
+        program_dir = parts[2]
+        source = next(value for key, value in files.items() if key.startswith(f"{sandbox.ROOT}/{program_dir}/"))
+        if parts[1].endswith("compile.sh"):
+            if "COMPILE_FAIL" in source:
+                files[f"{sandbox.ROOT}/{program_dir}/compile.log"] = "error: expected ;"
+                raise FakeExit(1)
+            return Done()
+        case_id = parts[3]
+        stdin = files.get(f"{sandbox.ROOT}/cases/{case_id}.in", "")
+        if "LOOP" in source:
+            return Done("137 5004\n")
+        if "CRASH" in source:
+            files[f"{sandbox.ROOT}/cases/{case_id}.err"] = "Traceback: boom"
+            return Done("1 12\n")
+        files[f"{sandbox.ROOT}/cases/{case_id}.out"] = stdin[::-1] + "\n"
+        return Done("0 12\n")
 
 
-def test_run_in_sandbox_sends_the_judge0_auth_token(monkeypatch):
-    captured = {}
+class FakeSandbox:
+    def __init__(self):
+        self.files = FakeFiles()
+        self.commands = FakeCommands(self)
+        self.killed = False
 
-    def fake_post(url, **kwargs):
-        captured.update(kwargs)
-        return _ok_response()
-
-    monkeypatch.setenv("NODE_ENV", "test")
-    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
-    monkeypatch.setenv("JUDGE0_AUTH_TOKEN", "test-only-token")
-    monkeypatch.delenv("JUDGE0_AUTH_HEADER", raising=False)
-    monkeypatch.setattr(agents.requests, "post", fake_post)
-    assert agents.run_in_sandbox("print('ok')", "python", "")["status"] == "success"
-    assert captured["headers"]["X-Auth-Token"] == "test-only-token"
+    def kill(self):
+        self.killed = True
 
 
-def test_run_in_sandbox_requires_judge0_auth_token_in_production(monkeypatch):
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("production must not call an unauthenticated Judge0")
+def install_fake(monkeypatch, failures=()):
+    """Every created sandbox, and the options it was created with."""
+    created = []
+    pending = list(failures)
 
-    monkeypatch.setenv("NODE_ENV", "production")
-    monkeypatch.setenv("JUDGE0_URL", "https://judge0.internal.example/submissions?wait=true")
-    monkeypatch.delenv("JUDGE0_AUTH_TOKEN", raising=False)
-    monkeypatch.setattr(agents.requests, "post", fail_if_called)
-    result = agents.run_in_sandbox("print('ok')", "python", "")
-    assert result["status"] == "error"
-    assert "not configured" in result["stderr"]
+    def fake_create(**options):
+        if pending:
+            raise pending.pop(0)
+        box = FakeSandbox()
+        created.append((options, box))
+        return box
 
-
-def test_run_in_sandbox_never_falls_back_to_public_judge0(monkeypatch):
-    """No JUDGE0_URL in any environment means no request at all: student code
-    must never reach a public endpoint."""
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("student code must not leave the machine without JUDGE0_URL")
-
-    monkeypatch.setattr(agents.requests, "post", fail_if_called)
-    for node_env in ("development", "test", "production", None):
-        if node_env is None:
-            monkeypatch.delenv("NODE_ENV", raising=False)
-        else:
-            monkeypatch.setenv("NODE_ENV", node_env)
-        for url in (None, "", "   "):
-            if url is None:
-                monkeypatch.delenv("JUDGE0_URL", raising=False)
-            else:
-                monkeypatch.setenv("JUDGE0_URL", url)
-            result = agents.run_in_sandbox("print('ok')", "python", "")
-            assert result["status"] == "error", (node_env, url)
-            assert "JUDGE0_URL" in result["stderr"], (node_env, url)
+    monkeypatch.setenv("E2B_API_KEY", "test-only-e2b-key")
+    monkeypatch.delenv("E2B_TEMPLATE", raising=False)
+    monkeypatch.setattr(sandbox, "_create_sandbox", fake_create)
+    monkeypatch.setattr(sandbox, "_sleep", lambda seconds: None)
+    return created
 
 
-def test_the_sandbox_module_names_no_public_judge0_endpoint():
-    source = (Path(__file__).resolve().parents[1] / "agents.py").read_text(encoding="utf-8")
-    assert "judge0.com" not in source
+def test_every_sandbox_is_created_with_internet_access_off(monkeypatch):
+    created = install_fake(monkeypatch)
+    assert agents.run_in_sandbox("print(1)", "python", "abc")["status"] == "success"
+    options, box = created[0]
+    assert options["allow_internet_access"] is False
+    assert options["template"] == "tacet-runner"
+    assert options["api_key"] == "test-only-e2b-key"
+    assert 0 < options["timeout"] <= 300, "a hard lifetime backstop, in seconds"
+    assert box.killed, "the sandbox is killed when the run ends"
 
 
-def _capture_post(monkeypatch):
-    sent = []
-
-    def fake_post(url, **kwargs):
-        sent.append(kwargs["json"])
-        return SimpleNamespace(
-            status_code=200,
-            iter_content=lambda chunk_size: [json.dumps({"stdout": "ok", "status": {"id": 3}}).encode()],
-        )
-
-    monkeypatch.setenv("NODE_ENV", "test")
-    monkeypatch.setenv("JUDGE0_URL", "http://judge0.invalid/submissions?wait=true")
-    monkeypatch.setattr(agents.requests, "post", fake_post)
-    return sent
+def test_each_test_case_is_limited_inside_the_sandbox(monkeypatch):
+    created = install_fake(monkeypatch)
+    agents.run_in_sandbox("print(1)", "python", "")
+    script = created[0][1].files.store[f"{sandbox.ROOT}/case.sh"]
+    assert "timeout -s KILL 5s" in script
+    assert "ulimit -f" in script
+    assert "python3 -I main.py" in script
 
 
-def test_rust_runs_as_judge0_language_73(monkeypatch):
-    sent = _capture_post(monkeypatch)
-    assert agents.run_in_sandbox("fn main() {}", "rust", "")["status"] == "success"
-    assert sent[0]["language_id"] == 73
+def test_all_cases_share_one_sandbox_and_keep_their_order(monkeypatch):
+    created = install_fake(monkeypatch)
+    results = sandbox.run_cases_in_sandbox("print(1)", "python", ["ab", "cd", "ef"])
+    assert len(created) == 1
+    assert [result["stdout"] for result in results] == ["ba", "dc", "fe"]
+    assert all(result["status"] == "success" for result in results)
+    assert created[0][1].killed
+
+
+def test_a_compiled_language_compiles_once_then_runs(monkeypatch):
+    created = install_fake(monkeypatch)
+    results = sandbox.run_cases_in_sandbox("fn main() {}", "rust", ["x", "y"])
+    commands = [cmd for cmd, _ in created[0][1].commands.calls]
+    assert sum("compile.sh" in cmd for cmd in commands) == 1
+    assert "rustc -O --edition 2021" in created[0][1].files.store[f"{sandbox.ROOT}/compile.sh"]
+    assert [result["status"] for result in results] == ["success", "success"]
+
+
+def test_a_compile_error_fails_every_case_with_the_compiler_output(monkeypatch):
+    install_fake(monkeypatch)
+    results = sandbox.run_cases_in_sandbox("COMPILE_FAIL", "c", ["1", "2"])
+    assert [result["status"] for result in results] == ["error", "error"]
+    assert "expected ;" in results[0]["stderr"]
+
+
+def test_a_timeout_and_a_crash_are_errors(monkeypatch):
+    install_fake(monkeypatch)
+    timed_out = agents.run_in_sandbox("LOOP", "python", "")
+    assert timed_out["status"] == "error"
+    assert "Time limit exceeded" in timed_out["stderr"]
+    crashed = agents.run_in_sandbox("CRASH", "python", "")
+    assert crashed["status"] == "error"
+    assert "boom" in crashed["stderr"]
+
+
+def test_without_a_key_nothing_is_created_in_any_environment(monkeypatch):
+    created = install_fake(monkeypatch)
+    monkeypatch.delenv("E2B_API_KEY", raising=False)
+    for node_env in ("development", "test", "production"):
+        monkeypatch.setenv("NODE_ENV", node_env)
+        result = agents.run_in_sandbox("print(1)", "python", "")
+        assert result["status"] == "error"
+        assert "E2B_API_KEY" in result["stderr"]
+    assert created == []
 
 
 def test_an_unmapped_language_is_refused_and_never_run_as_python(monkeypatch):
-    sent = _capture_post(monkeypatch)
+    created = install_fake(monkeypatch)
     for language in ("go", "ruby", "", "Python", None, "__class__"):
         result = agents.run_in_sandbox("print('ok')", language, "")
         assert result["status"] == "error", language
         assert "Unsupported language" in result["stderr"], language
-    assert sent == [], "an unmapped language reached Judge0"
+    assert created == []
+
+
+def test_oversized_code_or_input_is_refused_before_a_sandbox_exists(monkeypatch):
+    created = install_fake(monkeypatch)
+    assert agents.run_in_sandbox("x" * (64 * 1024 + 1), "python", "")["status"] == "error"
+    assert agents.run_in_sandbox("print(1)", "python", "x" * (32 * 1024 + 1))["status"] == "error"
+    assert created == []
+
+
+def test_a_rate_limit_is_retried_with_backoff_then_runs(monkeypatch):
+    class RateLimitException(Exception):
+        pass
+
+    waits = []
+    created = install_fake(monkeypatch, failures=[RateLimitException("slow down"), RateLimitException("slow down")])
+    monkeypatch.setattr(sandbox, "_sleep", waits.append)
+    assert agents.run_in_sandbox("print(1)", "python", "ab")["status"] == "success"
+    assert len(created) == 1
+    assert len(waits) == 2 and waits[1] > waits[0], "backoff grows"
+
+
+def test_e2b_down_or_unauthorised_is_a_clear_error_that_never_carries_the_key(monkeypatch):
+    class AuthenticationException(Exception):
+        pass
+
+    class SandboxException(Exception):
+        pass
+
+    for failure, expected in (
+        (AuthenticationException("bad key test-only-e2b-key"), "unauthorised"),
+        (SandboxException("test-only-e2b-key down"), "unavailable"),
+    ):
+        install_fake(monkeypatch, failures=[failure] * 10)
+        result = agents.run_in_sandbox("print(1)", "python", "")
+        assert result["status"] == "error"
+        assert expected in result["stderr"]
+        assert "test-only-e2b-key" not in result["stderr"]
+
+
+def test_the_sandbox_is_killed_even_when_a_command_fails(monkeypatch):
+    created = install_fake(monkeypatch)
+    original_create = sandbox._create_sandbox
+
+    def broken(cmd, timeout=None):
+        raise RuntimeError("connection reset")
+
+    def create_broken(**options):
+        box = original_create(**options)
+        box.commands.run = broken
+        return box
+
+    monkeypatch.setattr(sandbox, "_create_sandbox", create_broken)
+    result = agents.run_in_sandbox("print(1)", "python", "")
+    assert result["status"] == "error"
+    assert created[0][1].killed
+
+
+def test_the_ranking_service_has_no_judge0_left():
+    for name in ("agents.py", "sandbox.py"):
+        source = (Path(__file__).resolve().parents[1] / name).read_text(encoding="utf-8").lower()
+        assert "judge0" not in source, name

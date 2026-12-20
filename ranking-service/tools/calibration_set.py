@@ -32,7 +32,7 @@ PROBLEM: Dict = {
 
 
 def _tests(pass_count: int, total: int = 5, time_s: float = 0.02) -> List[Dict]:
-    """Judge0-shaped results: what the sandbox already decided before ranking.
+    """Sandbox-shaped results: what the sandbox already decided before ranking.
 
     Correctness is not the panel's job - the gate runs first - so the panel is
     given the real pass counts and judged on whether it orders submissions that
