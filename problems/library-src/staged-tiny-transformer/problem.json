@@ -1,0 +1,109 @@
+{
+  "title": "A tiny transformer encoder from scratch",
+  "difficulty": "Hard",
+  "layer": 3,
+  "track": "transformer",
+  "order": 19,
+  "stages": [
+    {
+      "dir": "s01-tokenize",
+      "title": "Tokenization",
+      "lazyBug": "Looks tokens up without lowercasing the text, so a capitalised word becomes <unk>; agrees only on all-lowercase text.",
+      "hints": [
+        "Lowercase first, then walk the text once, collecting runs of letters and digits.",
+        "A punctuation character ends the current word and is a token by itself; whitespace only ends the word.",
+        "Map each token through a dict built from the vocabulary, cut to max_len, then pad with 0."
+      ]
+    },
+    {
+      "dir": "s02-embed",
+      "title": "Embeddings",
+      "lazyBug": "Uses the table row for <pad> instead of a zero row, so padding carries a signal; agrees only when the text fills max_len.",
+      "hints": [
+        "Each id picks one row of the table.",
+        "Multiply every value of that row by sqrt(d), where d is the row length.",
+        "PAD_ID always gives a row of d zeros, whatever the table holds."
+      ]
+    },
+    {
+      "dir": "s03-position",
+      "title": "Positional encoding",
+      "lazyBug": "Puts all the sines in the first half of the columns and all the cosines in the second, as some implementations do, instead of interleaving them; agrees only when d is 2.",
+      "hints": [
+        "Columns 2i and 2i + 1 share one frequency, 1 / 10000 ** (2i / d).",
+        "For column j the pair index is j // 2, so the exponent is (j - j % 2) / d.",
+        "Even columns take the sine of pos times the frequency, odd columns the cosine."
+      ]
+    },
+    {
+      "dir": "s04-attention",
+      "title": "Scaled dot-product attention",
+      "lazyBug": "Leaves out the division by sqrt(d_k), so the softmax is too sharp; agrees only when d_k is 1.",
+      "hints": [
+        "scores[i][j] is the dot product of query i and key j, divided by sqrt(d_k).",
+        "Subtract each row's maximum before exp; it changes nothing mathematically and prevents overflow.",
+        "The output is the weight matrix times V."
+      ]
+    },
+    {
+      "dir": "s05-mask",
+      "title": "Masking",
+      "lazyBug": "Takes the softmax over every score and then zeroes the masked weights, so the remaining weights no longer sum to 1; agrees only when nothing is masked.",
+      "hints": [
+        "A key is usable when its id is not PAD_ID and, with a causal mask, when j <= i.",
+        "Mask before the softmax: take the softmax of the kept scores only.",
+        "A row with no kept key gets all-zero weights, and so an all-zero output row."
+      ]
+    },
+    {
+      "dir": "s06-multihead",
+      "title": "Multi-head attention",
+      "lazyBug": "Deals the columns out to the heads round-robin (column j to head j % h) instead of in contiguous blocks; agrees only with one head.",
+      "hints": [
+        "Project first: Q = X Wq, K = X Wk, V = X Wv, each n x d.",
+        "Head h owns columns h * d/h up to (h + 1) * d/h of Q, K and V.",
+        "Join the head outputs side by side in head order, then multiply by Wo."
+      ]
+    },
+    {
+      "dir": "s07-feed-forward",
+      "title": "Feed-forward block",
+      "lazyBug": "Leaves out the ReLU between the two layers, so the block collapses to one linear map; agrees only when every hidden value is already non-negative.",
+      "hints": [
+        "Hidden = X W1 with b1 added to every row.",
+        "Apply ReLU to the hidden values: max(0, v).",
+        "Output = hidden W2 with b2 added to every row."
+      ]
+    },
+    {
+      "dir": "s08-layer-norm",
+      "title": "Residual and layer norm",
+      "lazyBug": "Normalises each row but never applies gamma and beta; agrees only with the initial gamma of ones and beta of zeros.",
+      "hints": [
+        "Add X and sub elementwise first: that is the residual connection.",
+        "Normalise each row by its own mean and population variance, with eps inside the square root.",
+        "Then scale column j by gamma[j] and shift it by beta[j]."
+      ]
+    },
+    {
+      "dir": "s09-encoder",
+      "title": "One encoder block",
+      "lazyBug": "Ignores the padding mask inside the block, so padding leaks into every token's attention; agrees only when nothing is padded.",
+      "hints": [
+        "Attention first, then add and norm with gamma1 and beta1.",
+        "The feed-forward block reads the normalised X1, not the original X.",
+        "The second residual adds X1 and the feed-forward output, then norms with gamma2 and beta2."
+      ]
+    },
+    {
+      "dir": "s10-forward",
+      "title": "Full forward pass",
+      "lazyBug": "Averages over every position when pooling, padding included; agrees only when the text fills max_len.",
+      "hints": [
+        "Encode, embed and add positions, then build the padding mask from the ids.",
+        "Feed each layer's output to the next layer.",
+        "Pool only the rows whose id is not PAD_ID, then apply the classifier and softmax."
+      ]
+    }
+  ]
+}
