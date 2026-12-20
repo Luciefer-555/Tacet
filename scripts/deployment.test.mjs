@@ -17,8 +17,8 @@ import {
 /**
  * The deployment files, checked as code.
  *
- * A `ports:` line on Judge0 would publish a sandbox that runs arbitrary student
- * code; a bind mount where a named volume belongs loses the pilot's data on the
+ * A `ports:` line on an internal service would publish it to the internet; a
+ * bind mount where a named volume belongs loses the pilot's data on the
  * next `docker compose down -v`; a value left in the committed `.env.example`
  * is a leaked secret. None of those is visible in review, so they are tests.
  */
@@ -91,27 +91,29 @@ test('Caddy is the only service the internet can reach', () => {
   assert.deepEqual(compose.services.caddy.ports, ['80:80', '443:443']);
 });
 
-test('Judge0 publishes no port and runs student code with no route out', () => {
-  // This is the one that matters most: Judge0 executes arbitrary submitted code.
-  assert.deepEqual(compose.services.judge0.ports, [], 'Judge0 must never be published');
-  assert.deepEqual(compose.services['judge0-workers'].ports, []);
-
-  // The workers, which are where the code actually runs, are on the internal
-  // network only, so a submission cannot reach the internet or the app's data.
-  assert.deepEqual(compose.services['judge0-workers'].networks, ['sandbox']);
-  assert.equal(compose.networks.sandbox.internal, true, 'the sandbox network has no egress');
-  assert.ok(!compose.services['judge0-workers'].networks.includes('backend'));
-
-  // Judge0's own database and queue are not reachable from the app either.
-  for (const name of ['db', 'redis']) {
-    assert.deepEqual(compose.services[name].networks, ['sandbox'], `${name} belongs to the sandbox only`);
-    assert.deepEqual(compose.services[name].ports, []);
+test('no code-execution service runs on the host: student code goes to E2B sandboxes (D-55)', () => {
+  // Judge0 needed privileged containers and cgroup v1, which our hosts do not have.
+  for (const name of ['judge0', 'judge0-workers', 'db', 'redis']) {
+    assert.equal(compose.services[name], undefined, `${name} must not come back without a decision record`);
   }
+  assert.equal(compose.networks.sandbox, undefined, 'the Judge0 sandbox network is gone');
+  assert.ok(!compose.volumes.includes('judge0_db'));
+  assert.ok(!Object.values(compose.services).some((service) => (service.image ?? '').includes('judge0')));
+  const raw = read('docker-compose.yml');
+  assert.doesNotMatch(raw, /privileged:\s*true/, 'no container needs host privileges any more');
+  assert.doesNotMatch(raw, /JUDGE0_/);
+});
+
+test('the app and the ranking service get the E2B key by name only, from .env', () => {
+  const raw = read('docker-compose.yml');
+  assert.match(raw, /E2B_API_KEY: \$\{E2B_API_KEY\}/, 'passed through by name, never a literal');
+  assert.equal((raw.match(/E2B_API_KEY: \$\{E2B_API_KEY\}/g) ?? []).length, 2, 'both the app and the ranking service');
+  assert.doesNotMatch(raw, /E2B_API_KEY:\s*['"]?e2b_/, 'no key value in the compose file');
 });
 
 test('the data stores keep their data in declared named volumes', () => {
-  assert.deepEqual(unnamedDataVolumes(compose, ['mongo', 'neo4j', 'db']), []);
-  for (const name of ['mongo_data', 'neo4j_data', 'judge0_db']) {
+  assert.deepEqual(unnamedDataVolumes(compose, ['mongo', 'neo4j']), []);
+  for (const name of ['mongo_data', 'neo4j_data']) {
     assert.ok(compose.volumes.includes(name), `${name} must be a named volume`);
   }
   assert.ok(compose.services.mongo.volumes.some((entry) => entry.startsWith('mongo_data:')));
@@ -135,7 +137,7 @@ test('the ranking service image is pinned to Python 3.12', () => {
 test('the compose file builds the ranking service rather than pulling an image', () => {
   assert.equal(compose.services['ranking-service'].image, null);
   assert.equal(compose.services.app.image, null);
-  for (const name of ['mongo', 'neo4j', 'judge0', 'db', 'redis', 'caddy']) {
+  for (const name of ['mongo', 'neo4j', 'caddy']) {
     assert.ok(compose.services[name].image, `${name} needs an image`);
     assert.match(compose.services[name].image, /:[\w.-]+$/, `${name}'s image must be pinned, not :latest or untagged`);
     assert.ok(!compose.services[name].image.endsWith(':latest'), `${name} must not float on :latest`);
@@ -160,7 +162,7 @@ test('.env.example still declares what production requires', () => {
   for (const name of [
     'MONGODB_URI', 'JWT_SECRET', 'APP_BASE_URL', 'RESEND_API_KEY', 'EMAIL_FROM',
     'RANKING_SERVICE_SECRET', 'NEO4J_URI', 'NEO4J_USER', 'NEO4J_PASSWORD',
-    'NVIDIA_API_KEY', 'JUDGE0_AUTH_TOKEN', 'TACET_DOMAIN',
+    'NVIDIA_API_KEY', 'E2B_API_KEY', 'TACET_DOMAIN',
   ]) {
     assert.ok(declared.has(name), `${name} must be in the template`);
   }

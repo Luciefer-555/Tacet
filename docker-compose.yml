@@ -1,18 +1,16 @@
 # TACET, one host.
 #
-# Three networks, and the split is the point:
+# Two networks, and the split is the point:
 #   edge     - Caddy and the Next.js app. Caddy is the only service with a
 #              published port, so nothing else is reachable from the internet.
-#   backend  - the app, the ranking service, Mongo, Neo4j and the Judge0 API.
-#              It has egress, because the ranking service calls NVIDIA NIM and
-#              the app sends email.
-#   sandbox  - internal: true, so NO egress at all. Judge0's workers run
-#              student code, and this is where that code lives. Postgres and
-#              Redis sit here too, since only Judge0 talks to them.
+#   backend  - the app, the ranking service, Mongo and Neo4j. It has egress,
+#              because the ranking service calls NVIDIA NIM, the app sends
+#              email, and both send code to E2B.
 #
-# Judge0 publishes no port on purpose: it executes arbitrary submitted code, and
-# the app reaches it as http://judge0:2358 from inside backend. Never add a
-# `ports:` line to it. scripts/deployment.test.mjs fails if anyone does.
+# Student code does not run on this host. Every Run and Submit executes in an
+# E2B sandbox with internet access off (D-55); the app and the ranking service
+# reach E2B with E2B_API_KEY, which comes from .env and is never given a value
+# here. scripts/deployment.test.mjs fails if a code-execution service returns.
 #
 # Every value comes from .env (copy .env.example). No secret has a default here.
 
@@ -50,7 +48,9 @@ services:
       MONGODB_URI: ${MONGODB_URI}
       NEO4J_URI: ${NEO4J_URI}
       RANKING_SERVICE_URL: http://ranking-service:8001
-      JUDGE0_URL: http://judge0:2358
+      # Code execution (D-55). The key is a secret: set it in .env only.
+      E2B_API_KEY: ${E2B_API_KEY}
+      E2B_TEMPLATE: ${E2B_TEMPLATE:-tacet-runner}
       # The deadline sweep (DEPLOY.md, section 9). Unset or blank refuses every sweep.
       RANK_SWEEP_SECRET: ${RANK_SWEEP_SECRET}
       RANK_SWEEP_BATCH: ${RANK_SWEEP_BATCH:-3}
@@ -79,6 +79,9 @@ services:
       NIM_MAX_RETRIES: ${NIM_MAX_RETRIES:-5}
       RANKING_PANEL: ${RANKING_PANEL:-lean}
       RANKING_SCORE_MODE: ${RANKING_SCORE_MODE:-off}
+      # Reference solutions for generated test cases run in E2B too (D-55).
+      E2B_API_KEY: ${E2B_API_KEY}
+      E2B_TEMPLATE: ${E2B_TEMPLATE:-tacet-runner}
     networks:
       - backend
 
@@ -106,87 +109,13 @@ services:
     networks:
       - backend
 
-  # Judge0. privileged and the cgroup mount are required by its isolate
-  # sandbox; see DEPLOY.md for the two kernel flags the host needs.
-  judge0:
-    image: judge0/judge0:1.13.1
-    restart: unless-stopped
-    privileged: true
-    environment:
-      REDIS_HOST: redis
-      REDIS_PASSWORD: ${JUDGE0_REDIS_PASSWORD}
-      POSTGRES_HOST: db
-      POSTGRES_DB: ${JUDGE0_POSTGRES_DB}
-      POSTGRES_USER: ${JUDGE0_POSTGRES_USER}
-      POSTGRES_PASSWORD: ${JUDGE0_POSTGRES_PASSWORD}
-      AUTHN_HEADER: X-Auth-Token
-      AUTHN_TOKEN: ${JUDGE0_AUTH_TOKEN}
-      ENABLE_WAIT_RESULT: "true"
-      MAX_CPU_TIME_LIMIT: ${JUDGE0_MAX_CPU_TIME_LIMIT:-10}
-      MAX_WALL_TIME_LIMIT: ${JUDGE0_MAX_WALL_TIME_LIMIT:-20}
-      MAX_MEMORY_LIMIT: ${JUDGE0_MAX_MEMORY_LIMIT:-256000}
-      ALLOW_ENABLE_NETWORK: "false"
-    volumes:
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw
-    networks:
-      - backend
-      - sandbox
-    depends_on:
-      - db
-      - redis
-
-  judge0-workers:
-    image: judge0/judge0:1.13.1
-    command: ["./scripts/workers"]
-    restart: unless-stopped
-    privileged: true
-    environment:
-      REDIS_HOST: redis
-      REDIS_PASSWORD: ${JUDGE0_REDIS_PASSWORD}
-      POSTGRES_HOST: db
-      POSTGRES_DB: ${JUDGE0_POSTGRES_DB}
-      POSTGRES_USER: ${JUDGE0_POSTGRES_USER}
-      POSTGRES_PASSWORD: ${JUDGE0_POSTGRES_PASSWORD}
-      COUNT: ${JUDGE0_WORKERS:-2}
-      ALLOW_ENABLE_NETWORK: "false"
-    volumes:
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw
-    # sandbox only: the code a student submits runs here and has no route out.
-    networks:
-      - sandbox
-    depends_on:
-      - db
-      - redis
-
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${JUDGE0_POSTGRES_DB}
-      POSTGRES_USER: ${JUDGE0_POSTGRES_USER}
-      POSTGRES_PASSWORD: ${JUDGE0_POSTGRES_PASSWORD}
-    volumes:
-      - judge0_db:/var/lib/postgresql/data
-    networks:
-      - sandbox
-
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--requirepass", "${JUDGE0_REDIS_PASSWORD}", "--appendonly", "no"]
-    networks:
-      - sandbox
-
 networks:
   edge:
   backend:
-  sandbox:
-    internal: true
 
 volumes:
   mongo_data:
   neo4j_data:
   neo4j_logs:
-  judge0_db:
   caddy_data:
   caddy_config:

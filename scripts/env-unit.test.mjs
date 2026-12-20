@@ -13,6 +13,7 @@ const validProductionEnv = () => ({
   NEO4J_URI: 'bolt://localhost:7687',
   NEO4J_USER: 'test-user',
   NEO4J_PASSWORD: 'test-password',
+  E2B_API_KEY: 'test-e2b-key-fixture',
 });
 
 test('production config names missing required variables without echoing values', () => {
@@ -39,7 +40,19 @@ test('production requires an HTTPS app base URL', () => {
 });
 
 test('development and test do not gain production-only validation behavior', () => {
-  assert.doesNotThrow(() => validateRuntimeEnv({ NODE_ENV: 'development', JWT_SECRET: 'dev-secret' }));
+  assert.doesNotThrow(() => validateRuntimeEnv({ NODE_ENV: 'development', JWT_SECRET: 'dev-secret', E2B_API_KEY: 'dev-key' }));
+  assert.doesNotThrow(() => validateRuntimeEnv({ NODE_ENV: 'test' }));
+});
+
+test('E2B_API_KEY is required at startup in production and development, named but never echoed', () => {
+  const { E2B_API_KEY: _omitted, ...withoutKey } = validProductionEnv();
+  assert.throws(() => validateRuntimeEnv(withoutKey), /E2B_API_KEY/);
+  assert.throws(() => validateRuntimeEnv({ ...withoutKey, E2B_API_KEY: '   ' }), /E2B_API_KEY/);
+  assert.throws(
+    () => validateRuntimeEnv({ NODE_ENV: 'development', JWT_SECRET: 'private-dev-value' }),
+    (error) => /E2B_API_KEY/.test(error.message) && !error.message.includes('private-dev-value'),
+  );
+  // Unit tests inject a fake runner, so the test environment does not need the key.
   assert.doesNotThrow(() => validateRuntimeEnv({ NODE_ENV: 'test' }));
 });
 
