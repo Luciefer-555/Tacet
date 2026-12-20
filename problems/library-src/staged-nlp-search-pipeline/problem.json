@@ -1,0 +1,89 @@
+{
+  "title": "A text search pipeline from scratch",
+  "difficulty": "Medium",
+  "layer": 3,
+  "track": "nlp-pipeline",
+  "order": 20,
+  "stages": [
+    {
+      "dir": "s1-normalise",
+      "title": "Normalise",
+      "lazyBug": "Lowercases and strips punctuation but never folds accents, so \"café\" and \"cafe\" stay different words; agrees only on ASCII text.",
+      "hints": [
+        "Lowercase first, then unicodedata.normalize(\"NFKD\", text) splits an accented letter into the letter and a combining mark.",
+        "Skip every character for which unicodedata.combining(char) is non-zero.",
+        "Turn everything that is not alphanumeric or an apostrophe into a space, then \" \".join(text.split())."
+      ]
+    },
+    {
+      "dir": "s2-tokenize",
+      "title": "Tokenize",
+      "lazyBug": "Splits the normalised text but leaves quotes and possessives on the words, so \"'hello'\" and \"dog's\" never match \"hello\" and \"dog\"; agrees only on text without apostrophes.",
+      "hints": [
+        "Split the normalised text on spaces.",
+        "piece.strip(\"'\") removes apostrophes from both ends at once.",
+        "Only after stripping, remove a final 's; then drop empty pieces."
+      ]
+    },
+    {
+      "dir": "s3-stem",
+      "title": "Stem",
+      "lazyBug": "Strips -ing, -ed and -ly unconditionally and skips the double-consonant rule, so \"sing\" becomes \"s\" and \"running\" becomes \"runn\".",
+      "hints": [
+        "Tokens of three characters or fewer never change.",
+        "Only the first of ing, ed, ly that matches counts, and it is removed only if at least 3 characters with a vowel remain.",
+        "The double-consonant rule runs only when a suffix was removed, and never for l, s or z."
+      ]
+    },
+    {
+      "dir": "s4-vocabulary",
+      "title": "Vocabulary",
+      "lazyBug": "Counts every occurrence as document frequency, so a term repeated inside one document looks common; agrees only when no term repeats within a document.",
+      "hints": [
+        "Remove stopwords from the tokens before stemming them.",
+        "Document frequency counts each document once per term: iterate over set(terms).",
+        "Sort with key (-df, term), filter by min_df, then cut to max_size."
+      ]
+    },
+    {
+      "dir": "s5-bag-of-words",
+      "title": "Bag of words",
+      "lazyBug": "Records 1 for a present term instead of its count; agrees only when no term repeats.",
+      "hints": [
+        "Map each vocabulary term to its position once, with a dict.",
+        "Start from a list of zeros and add 1 for every occurrence.",
+        "Skip terms that are not in the vocabulary."
+      ]
+    },
+    {
+      "dir": "s6-tfidf",
+      "title": "TF-IDF",
+      "lazyBug": "Uses the unsmoothed IDF ln(n / df) + 1; after normalising, this agrees only when every vocabulary term has the same document frequency.",
+      "hints": [
+        "n is the number of documents; df comes from your document_frequency.",
+        "Weight = count * (ln((1 + n) / (1 + df)) + 1).",
+        "Divide by the Euclidean length; a zero vector stays zero instead of dividing by zero."
+      ]
+    },
+    {
+      "dir": "s7-cosine",
+      "title": "Cosine similarity",
+      "lazyBug": "Divides by the lengths without checking for an all-zero vector, so a query with no known terms or an empty document crashes; agrees only when no vector is all zeros.",
+      "hints": [
+        "Cosine is the dot product divided by the product of the two Euclidean lengths.",
+        "If either length is 0, return 0.0.",
+        "Compare each query with every document, first with counts, then with TF-IDF vectors."
+      ]
+    },
+    {
+      "dir": "s8-search",
+      "title": "Tiny search",
+      "lazyBug": "Sorts with reverse=True on (score, index), which also reverses the tie-break, so equal scores come out highest index first; agrees only when no two results tie.",
+      "hints": [
+        "Build the vocabulary, IDF and document vectors once, in build_index.",
+        "Score with cosine against each document's TF-IDF vector and drop scores of 0.",
+        "Sort with key (-score, doc_index) and keep the first top results."
+      ]
+    }
+  ]
+}
