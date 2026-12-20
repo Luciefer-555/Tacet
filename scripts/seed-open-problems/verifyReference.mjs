@@ -7,9 +7,9 @@
  * nobody finds out until the ranking is already wrong.
  *
  * Python runs here, in a child process, because the pilot's Python problems
- * are stdlib-only and a local run needs no Judge0 and no network. Any other
- * language goes through Judge0, and with no JUDGE0_URL the answer is
- * "unverifiable" — never "verified".
+ * are stdlib-only and a local run needs no sandbox and no network. Any other
+ * language runs in one E2B sandbox through lib/runner, and with no
+ * E2B_API_KEY the answer is "unverifiable" — never "verified".
  */
 
 import { spawnSync } from 'node:child_process';
@@ -23,7 +23,7 @@ const MAX_OUTPUT_BYTES = 256 * 1024;
 /**
  * Languages this machine can execute directly. `-I` is isolated mode: no
  * site-packages and no imports from the working directory, which keeps a
- * reference solution stdlib-only — the same constraint Judge0 imposes.
+ * reference solution stdlib-only — the pure-Python rule problems follow.
  */
 export const LOCAL_RUNNERS = {
   python: {
@@ -59,7 +59,7 @@ function runLocally(runner, env, code, stdin) {
       cwd: dir,
     });
     if (result.error) return { output: '', failure: result.error.message };
-    // Judge0 runs on Linux, where a print ends the line with LF. A local Windows
+    // The sandbox runs Linux, where a print ends the line with LF. A local Windows
     // interpreter writes CRLF, so without this every multi-line case would look
     // like a wrong answer while every single-line case passed.
     const stdout = (result.stdout ?? '').split('\r\n').join('\n');
@@ -70,16 +70,27 @@ function runLocally(runner, env, code, stdin) {
   }
 }
 
-async function runOnJudge0(language, code, stdin) {
-  const { executeSnippet } = await import('../../lib/codeExecutor.ts');
+/** Every case in one sandbox, judged the way the grader judges a submission. */
+async function runInSandbox(run, language, code, cases) {
   try {
-    const result = await executeSnippet(language, code, stdin ?? '');
-    // Judge0 status 3 is "Accepted"; anything else means it did not run clean.
-    const failure = result.statusId === 3 ? null : `judge0 status ${result.statusId}: ${(result.stderr || result.output || '').trim().split('\n').pop() ?? ''}`;
-    return { output: result.output ?? '', failure };
+    const results = await run({ language, programs: cases.map((testCase) => ({ code, stdin: testCase.input ?? '' })) });
+    return results.map((result) => {
+      if (result.compileError) return { output: '', failure: `compile error: ${(result.stderr || '').trim().split('\n')[0] ?? ''}` };
+      if (result.timedOut) return { output: result.stdout ?? '', failure: 'time limit exceeded' };
+      if (result.outputLimited) return { output: result.stdout ?? '', failure: 'output limit exceeded' };
+      if (result.exitCode !== 0) return { output: result.stdout ?? '', failure: `exit ${result.exitCode}: ${(result.stderr || '').trim().split('\n').pop() ?? ''}` };
+      return { output: result.stdout ?? '', failure: null };
+    });
   } catch (error) {
-    return { output: '', failure: error.message };
+    // A runner error carries only a fixed, safe message; nothing else is reported.
+    const failure = error?.name === 'RunnerError' ? `runner ${error.kind}` : 'runner failed';
+    return cases.map(() => ({ output: '', failure }));
   }
+}
+
+async function defaultRun(env) {
+  const { runnerFromEnv } = await import('../../lib/runner/index.ts');
+  return (request) => runnerFromEnv(env).runTests(request);
 }
 
 /**
@@ -89,13 +100,13 @@ async function runOnJudge0(language, code, stdin) {
  * hidden case carries no input, no expected output and no actual output —
  * a verification log that prints answer keys is an answer key (AGENTS rule 4).
  */
-export async function verifySeedReference(problem, { env = process.env } = {}) {
+export async function verifySeedReference(problem, { env = process.env, run } = {}) {
   if (problem.stages?.length) {
     const results = [];
     const failures = [];
     let unverifiable = false;
     for (const [stageIndex, stage] of problem.stages.entries()) {
-      const verification = await verifySeedReference(stage, { env });
+      const verification = await verifySeedReference(stage, { env, run });
       if (!verification.verified) failures.push(`Stage ${stageIndex + 1} failed verification.`);
       unverifiable ||= verification.unverifiable;
       for (const result of verification.results) results.push({ ...result, stageIndex, caseIndex: result.index, index: results.length });
@@ -111,33 +122,34 @@ export async function verifySeedReference(problem, { env = process.env } = {}) {
   }
 
   const runner = localRunnerFor(language);
-  if (!runner && !env.JUDGE0_URL) {
+  if (!runner && !env.E2B_API_KEY?.trim()) {
     return {
       verified: false,
       unverifiable: true,
-      reason: `No local runner for ${language}; set JUDGE0_URL to verify it.`,
+      reason: `No local runner for ${language}; set E2B_API_KEY to verify it.`,
       results: [],
     };
   }
 
+  const runs = runner
+    ? cases.map((testCase) => runLocally(runner, env, code, testCase.input))
+    : await runInSandbox(run ?? await defaultRun(env), language, code, cases);
   const results = [];
   for (const [index, testCase] of cases.entries()) {
-    const run = runner
-      ? runLocally(runner, env, code, testCase.input)
-      : await runOnJudge0(language, code, testCase.input);
-    const passed = run.failure === null && outputMatches(run.output, testCase.expectedOutput);
+    const outcome = runs[index];
+    const passed = outcome.failure === null && outputMatches(outcome.output, testCase.expectedOutput);
     const hidden = testCase.hidden === true;
     results.push(
       hidden
-        ? { index, hidden, passed, failure: run.failure }
+        ? { index, hidden, passed, failure: outcome.failure }
         : {
             index,
             hidden,
             passed,
-            failure: run.failure,
+            failure: outcome.failure,
             input: testCase.input,
             expectedOutput: testCase.expectedOutput,
-            actualOutput: run.output.trimEnd(),
+            actualOutput: outcome.output.trimEnd(),
           },
     );
   }
