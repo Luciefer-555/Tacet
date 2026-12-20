@@ -20,6 +20,8 @@ import { verdictLabel } from "@/lib/judgeVerdict"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 import { DbChallengeView, type DbChallenge } from "@/components/db-challenge-view"
 import { StageStepper, type StageStep } from "@/components/stage-stepper"
+import { fetchWithBusyRetry } from "@/lib/busyRetry"
+import { retryGuidance } from "@/lib/retryGuidance"
 
 type Problem = {
   stageIndex?: number; stageSteps?: StageStep[]; stagesCompleted?: number; stageAttemptsUsed?: number
@@ -172,13 +174,21 @@ export default function ChallengePage() {
     finally { setBusy(false) }
   }
 
+  function showRunnerBusy(attempt: number, waitMs: number) {
+    setMessage(`The code runner is busy. Retrying in ${Math.ceil(waitMs / 1000)} s (retry ${attempt})…`)
+  }
+
   async function run() {
     if (!problem || preview) return
     setBusy(true); setMessage(""); setResultTab("result")
     try {
-      const response = await fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, stageIndex: problem.stageIndex ?? 0, language, code: source, ...(useCustom ? { customInput } : {}) }) })
+      const response = await fetchWithBusyRetry(
+        () => fetch("/api/submissions/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, stageIndex: problem.stageIndex ?? 0, language, code: source, ...(useCustom ? { customInput } : {}) }) }),
+        { onRetry: showRunnerBusy },
+      )
       const data = await response.json()
-      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Run failed.")
+      setMessage("")
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : retryGuidance({ status: response.status, code: data.code })?.message ?? data.error ?? "Run failed.")
       setResults(data.results ?? [])
     } catch (error) { setMessage(error instanceof Error ? error.message : "Run failed.") }
     finally { setBusy(false) }
@@ -188,9 +198,14 @@ export default function ChallengePage() {
     if (!problem || preview) return
     setBusy(true); setMessage("")
     try {
-      const response = await fetch("/api/submissions/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, stageIndex: problem.stageIndex ?? 0, language, code: source }) })
+      // A busy runner refuses before anything is recorded, so resending uses no attempt.
+      const response = await fetchWithBusyRetry(
+        () => fetch("/api/submissions/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problemId: problem._id, stageIndex: problem.stageIndex ?? 0, language, code: source }) }),
+        { onRetry: showRunnerBusy },
+      )
       const data = await response.json()
-      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : data.error ?? "Submission failed.")
+      setMessage("")
+      if (!response.ok) throw new Error(response.status === 404 ? CHALLENGE_UNAVAILABLE_MESSAGE : retryGuidance({ status: response.status, code: data.code })?.message ?? data.error ?? "Submission failed.")
       setResults(data.testResults ?? []); setResultTab("result"); setMessage(data.maxAttempts > 1 ? `Submission received. Attempt ${data.attemptNo} of ${data.maxAttempts}; your best attempt counts.` : "Submission received."); await loadSubmissions()
       if (problem.stageSteps) await refreshStage(problem.stageIndex ?? 0, false)
     } catch (error) { setMessage(error instanceof Error ? error.message : "Submission failed.") }

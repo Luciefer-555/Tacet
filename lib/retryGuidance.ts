@@ -25,6 +25,10 @@ export const RETRY_GUIDANCE: Record<string, RetryGuidance> = Object.freeze({
     kind: 'wait',
     message: 'The code runner is working through a queue. Try again in a few seconds.',
   },
+  runnerUnavailable: {
+    kind: 'wait',
+    message: 'The code runner is unavailable right now. Your code was not run and no attempt was used. Try again in a minute.',
+  },
   rankingQueueFull: {
     kind: 'wait',
     message: 'Your work is saved and waiting its turn to be reviewed. Check back in a moment.',
@@ -46,6 +50,7 @@ export function retryGuidance(input: RetryGuidanceInput): RetryGuidance | null {
   const { status, code } = input ?? {};
 
   if (code === 'EXECUTION_BUSY') return RETRY_GUIDANCE.runnerBusy;
+  if (code === 'RUNNER_UNAVAILABLE') return RETRY_GUIDANCE.runnerUnavailable;
   if (code === 'RANKING_QUEUE_FULL') return RETRY_GUIDANCE.rankingQueueFull;
 
   if (status === 429) return RETRY_GUIDANCE.tooManyRequests;
