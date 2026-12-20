@@ -187,28 +187,23 @@ export function startFakeRankingService(secret: string): Promise<LocalService> {
   });
 }
 
-export const E2E_JUDGE0_TOKEN = 'e2e-only-judge0-token';
-
+/**
+ * Stand-in for the code runner, answering the runTests contract the app's E2B
+ * runner implements (lib/runner). Every program prints 3 and exits cleanly.
+ */
 export function startFakeCodeRunner(): Promise<LocalService> {
   return listen(async (request, response) => {
-    if (request.headers['x-auth-token'] !== E2E_JUDGE0_TOKEN) {
-      json(response, 401, { error: 'Authentication failed.' });
-      return;
-    }
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-    if (request.method !== 'POST' || url.pathname !== '/submissions') {
+    if (request.method !== 'POST' || url.pathname !== '/runner') {
       json(response, 404, { error: 'Unknown fake code-runner route.' });
       return;
     }
-    await readJson(request);
+    const body = await readJson(request) as { programs?: unknown[] };
+    const programs = Array.isArray(body?.programs) ? body.programs : [];
     json(response, 200, {
-      stdout: '3\n',
-      stderr: null,
-      compile_output: null,
-      message: null,
-      time: '0.01',
-      memory: 1024,
-      status: { id: 3, description: 'Accepted' },
+      results: programs.map(() => ({
+        stdout: '3\n', stderr: '', exitCode: 0, runtimeMs: 10, timedOut: false, outputLimited: false, compileError: false,
+      })),
     });
   });
 }
