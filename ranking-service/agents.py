@@ -138,7 +138,7 @@ llm_config = {
 }
 
 
-# Reference solutions run in E2B with the app's limits (D-55); see sandbox.py.
+# Reference solutions run in E2B with the app's limits (D-56); see sandbox.py.
 from sandbox import run_cases_in_sandbox, run_in_sandbox  # noqa: E402
 
 

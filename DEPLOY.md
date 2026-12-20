@@ -1,6 +1,6 @@
 # Deploying TACET on one Ubuntu VM
 
-One host runs the Next.js app, the FastAPI ranking service, Mongo, Neo4j and Caddy for HTTPS on `tacet.co.in`. Student code does not run on the host: every Run and Submit executes in an [E2B](https://e2b.dev) sandbox with internet access off (`docs/DECISIONS.md` D-55).
+One host runs the Next.js app, the FastAPI ranking service, Mongo, Neo4j and Caddy for HTTPS on `tacet.co.in`. Student code does not run on the host: every Run and Submit executes in an [E2B](https://e2b.dev) sandbox with internet access off (`docs/DECISIONS.md` D-56).
 
 Written for a fresh **Ubuntu 24.04 LTS** VM with 4 vCPU, 8 GB RAM and 40 GB disk. That is enough for one department: the limits in practice are E2B's plan (about 1 sandbox created a second and 10 to 20 at once on the free plan) and NVIDIA NIM's rate limit, not the box.
 

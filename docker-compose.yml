@@ -8,7 +8,7 @@
 #              email, and both send code to E2B.
 #
 # Student code does not run on this host. Every Run and Submit executes in an
-# E2B sandbox with internet access off (D-55); the app and the ranking service
+# E2B sandbox with internet access off (D-56); the app and the ranking service
 # reach E2B with E2B_API_KEY, which comes from .env and is never given a value
 # here. scripts/deployment.test.mjs fails if a code-execution service returns.
 #
@@ -48,7 +48,7 @@ services:
       MONGODB_URI: ${MONGODB_URI}
       NEO4J_URI: ${NEO4J_URI}
       RANKING_SERVICE_URL: http://ranking-service:8001
-      # Code execution (D-55). The key is a secret: set it in .env only.
+      # Code execution (D-56). The key is a secret: set it in .env only.
       E2B_API_KEY: ${E2B_API_KEY}
       E2B_TEMPLATE: ${E2B_TEMPLATE:-tacet-runner}
       # The deadline sweep (DEPLOY.md, section 9). Unset or blank refuses every sweep.
@@ -79,7 +79,7 @@ services:
       NIM_MAX_RETRIES: ${NIM_MAX_RETRIES:-5}
       RANKING_PANEL: ${RANKING_PANEL:-lean}
       RANKING_SCORE_MODE: ${RANKING_SCORE_MODE:-off}
-      # Reference solutions for generated test cases run in E2B too (D-55).
+      # Reference solutions for generated test cases run in E2B too (D-56).
       E2B_API_KEY: ${E2B_API_KEY}
       E2B_TEMPLATE: ${E2B_TEMPLATE:-tacet-runner}
     networks:

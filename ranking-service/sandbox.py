@@ -1,4 +1,4 @@
-"""Run untrusted code in an E2B sandbox (D-55).
+"""Run untrusted code in an E2B sandbox (D-56).
 
 The same contract and limits as the app's lib/runner: one sandbox per call,
 reused for every test case and killed when the call ends; internet access off;

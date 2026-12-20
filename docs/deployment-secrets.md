@@ -6,7 +6,7 @@ Configure production values in the Vercel project's encrypted Environment Variab
 
 “Required” means the current production app needs the variable to start or provide the configured feature. `SANDBOX_MONGODB_URI` is required when Mongo query grading is enabled. The ranking service has its own provider-key requirements, noted below.
 
-Code runs in E2B sandboxes (D-55). Every sandbox is created with internet access off and every test case is limited to 5 s inside it; prove both against the real service with `scripts/e2b-smoke.mjs` (the E2B checklist below), not from the code alone.
+Code runs in E2B sandboxes (D-56). Every sandbox is created with internet access off and every test case is limited to 5 s inside it; prove both against the real service with `scripts/e2b-smoke.mjs` (the E2B checklist below), not from the code alone.
 
 | Name | Required | Secret | Where to get / purpose |
 |---|---|---:|---|
@@ -87,7 +87,7 @@ The `BASE_URL`, upload URLs/cookies, `TEST_ACCOUNT_PASSWORD_1` through `TEST_ACC
 
 ## Production checklist: E2B (code execution)
 
-Student code runs in E2B sandboxes (D-55). There is no execution server to host.
+Student code runs in E2B sandboxes (D-56). There is no execution server to host.
 
 1. **Key:** create an API key in the E2B dashboard. Put it in `E2B_API_KEY` on the app (Vercel or `.env` on the VM) and on the ranking-service host. Nowhere else: not in a `NEXT_PUBLIC_*` variable, not in a log, not in the repository.
 2. **Template:** build `tacet-runner` once per account (`node --env-file=<env file> scripts/e2b-template/build.mjs --allow`), and again whenever `scripts/e2b-template/template.mjs` changes. Set `E2B_TEMPLATE` only if you build it under another name.

@@ -62,7 +62,7 @@ flowchart LR
 | Graph DB | Neo4j Desktop | Synced from Mongo (e.g. `syncSubmission()`, `lib/graphSync.ts`) |
 | AI service | Python FastAPI, AutoGen | `ranking-service/` |
 | LLM | NVIDIA NIM `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (Seashell, Shellfish), `meta/llama-3.2-11b-vision-instruct` (Sand Flea vision fallback) | Earlier local Ollama fallback tested and dropped |
-| Code sandbox | E2B (`e2b` SDK, template `tacet-runner`) | `lib/runner` (Python: `ranking-service/sandbox.py`): one sandbox per submission, internet access off, 5 s per test enforced inside the sandbox, output capped, hard lifetime backstop (D-55) |
+| Code sandbox | E2B (`e2b` SDK, template `tacet-runner`) | `lib/runner` (Python: `ranking-service/sandbox.py`): one sandbox per submission, internet access off, 5 s per test enforced inside the sandbox, output capped, hard lifetime backstop (D-56) |
 | OCR | Tesseract | Fallback before the vision model |
 | Editor | CodeMirror | Student coding UI |
 | Landing visuals | Three.js / R3F / Rapier (lanyard), WebGL dither, `DecryptedText` | Landing only |

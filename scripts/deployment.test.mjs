@@ -91,7 +91,7 @@ test('Caddy is the only service the internet can reach', () => {
   assert.deepEqual(compose.services.caddy.ports, ['80:80', '443:443']);
 });
 
-test('no code-execution service runs on the host: student code goes to E2B sandboxes (D-55)', () => {
+test('no code-execution service runs on the host: student code goes to E2B sandboxes (D-56)', () => {
   // Judge0 needed privileged containers and cgroup v1, which our hosts do not have.
   for (const name of ['judge0', 'judge0-workers', 'db', 'redis']) {
     assert.equal(compose.services[name], undefined, `${name} must not come back without a decision record`);

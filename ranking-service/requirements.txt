@@ -2,7 +2,7 @@ pyautogen==0.2.35
 fastapi==0.115.0
 uvicorn==0.30.6
 python-dotenv==1.0.1
-# Code execution for reference solutions (D-55); same SDK version as the app's e2b.
+# Code execution for reference solutions (D-56); same SDK version as the app's e2b.
 e2b==2.68.0
 
 PyMuPDF==1.24.10

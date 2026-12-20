@@ -1,4 +1,4 @@
-"""The ranking service's code runner: reference solutions run in E2B (D-55).
+"""The ranking service's code runner: reference solutions run in E2B (D-56).
 
 A fake sandbox stands in for E2B, so nothing here creates a real sandbox or
 needs a key. It interprets the two scripts the runner writes, which is enough
