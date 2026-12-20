@@ -33,10 +33,11 @@ import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
-import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
+import { loadStudentVariantProblem, variantOpenFailure, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { allowSubmissionAttempt } from '@/lib/recoveryRateLimit';
-import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
+import { acquireRunnerSlot, executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
+import { RunnerError } from '@/lib/runner/index';
 import { loadStudentStageProblem, type StageProblem } from '@/lib/stageStore';
 import { isResultsReleased, withheldUntilRelease } from '@/lib/resultRelease';
 import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
@@ -327,11 +328,13 @@ export async function POST(req: Request) {
       try {
         forStudent = await loadStudentVariantProblem(problem as unknown as StudentVariantProblem, session.userId);
       } catch (error) {
-        if (error instanceof ExecutionBusyError) return executionBusyResponse();
+        // No slot, or the runner failed while building the variant: a 503, never a crash.
+        const failure = variantOpenFailure(error);
+        if (failure) return NextResponse.json(failure.body, { status: failure.status, headers: failure.retryAfter ? { 'Retry-After': failure.retryAfter } : undefined });
         throw error;
       }
 
-      const releaseSlot = await acquireJudge0Slot();
+      const releaseSlot = await acquireRunnerSlot();
       if (!releaseSlot) return executionBusyResponse();
       let gradedResult;
       try {
@@ -350,6 +353,8 @@ export async function POST(req: Request) {
             { status: 409 }
           );
         }
+        // The runner failed before anything was recorded: no attempt is used, and a retry is safe.
+        if (err instanceof RunnerError) return runnerErrorResponse(err);
         throw err;
       } finally {
         await releaseSlot();

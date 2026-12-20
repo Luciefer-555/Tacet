@@ -39,19 +39,27 @@ const problem = (overrides = {}) => ({
   ...overrides,
 });
 
-/** A Judge0 stand-in: echoes the stdin it was given, and records every call. */
-function recordingExecutor(calls, { statusId = 3, output } = {}) {
-  return async (language, code, stdin) => {
-    calls.push({ language, code, stdin });
-    return { output: output ?? `ran:${stdin.trim()}`, stderr: '', time: 0.01, memory: 100, statusId };
+/**
+ * A code-runner stand-in with the runTests contract: echoes the stdin of each
+ * program, and records every program and every batch.
+ */
+function recordingExecutor(calls, { exitCode = 0, output, batches = [] } = {}) {
+  return async ({ language, programs }) => {
+    batches.push(programs.length);
+    return programs.map(({ code, stdin }) => {
+      calls.push({ language, code, stdin });
+      return { stdout: output ?? `ran:${stdin.trim()}`, stderr: '', exitCode, runtimeMs: 10, timedOut: false, outputLimited: false, compileError: false };
+    });
   };
 }
 
 test('the reference solution is executed once per case, in its own language', async () => {
   const calls = [];
-  const built = await buildVariantForStudent(problem(), STUDENT, { execute: recordingExecutor(calls) });
+  const batches = [];
+  const built = await buildVariantForStudent(problem(), STUDENT, { execute: recordingExecutor(calls, { batches }) });
 
   assert.equal(calls.length, 2, 'one run per test case');
+  assert.deepEqual(batches, [2], 'every case runs in one sandbox');
   for (const call of calls) {
     assert.equal(call.language, 'python');
     assert.equal(call.code, 'print(input())');
@@ -75,7 +83,7 @@ test('the stored expected output is what the reference printed, not the template
 test('a reference run that does not finish cleanly is an error, not an answer key', async () => {
   const calls = [];
   await assert.rejects(
-    () => buildVariantForStudent(problem(), STUDENT, { execute: recordingExecutor(calls, { statusId: 11 }) }),
+    () => buildVariantForStudent(problem(), STUDENT, { execute: recordingExecutor(calls, { exitCode: 1 }) }),
     ReferenceExecutionError
   );
 });

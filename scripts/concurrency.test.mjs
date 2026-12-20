@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mapWithConcurrency } from '../lib/concurrency.ts';
-import { judge0MaxConcurrency } from '../lib/codeExecutor.ts';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -30,21 +29,4 @@ test('rejects with the first error and starts no new work after it', async () =>
     /boom/,
   );
   assert.deepEqual(started, [1, 2]);
-});
-
-test('Judge0 concurrency defaults to 4 and accepts only small positive integers', () => {
-  assert.equal(judge0MaxConcurrency({}), 4);
-  assert.equal(judge0MaxConcurrency({ JUDGE0_MAX_CONCURRENCY: '8' }), 8);
-  assert.equal(judge0MaxConcurrency({ JUDGE0_MAX_CONCURRENCY: '0' }), 4);
-  assert.equal(judge0MaxConcurrency({ JUDGE0_MAX_CONCURRENCY: '500' }), 4);
-  assert.equal(judge0MaxConcurrency({ JUDGE0_MAX_CONCURRENCY: 'abc' }), 4);
-});
-
-test('Judge0 requests carry the auth token; production refuses to run without one', async () => {
-  const { judge0RequestHeaders } = await import('../lib/codeExecutor.ts');
-  assert.deepEqual(judge0RequestHeaders({ JUDGE0_AUTH_TOKEN: 'tok' }), { 'Content-Type': 'application/json', 'X-Auth-Token': 'tok' });
-  assert.deepEqual(judge0RequestHeaders({ JUDGE0_AUTH_TOKEN: 'tok', JUDGE0_AUTH_HEADER: 'X-Judge0-Token' }), { 'Content-Type': 'application/json', 'X-Judge0-Token': 'tok' });
-  assert.equal(judge0RequestHeaders({ NODE_ENV: 'production' }), null, 'production needs JUDGE0_AUTH_TOKEN');
-  assert.equal(judge0RequestHeaders({ NODE_ENV: 'production', JUDGE0_AUTH_TOKEN: 'tok', JUDGE0_AUTH_HEADER: 'bad header\r\n' }), null, 'invalid header names are refused');
-  assert.deepEqual(judge0RequestHeaders({ NODE_ENV: 'development' }), { 'Content-Type': 'application/json' });
 });

@@ -1,14 +1,45 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildAcquireSlotUpdate, judge0MaxActiveRequests } from '../lib/executionSlotPolicy.ts';
+import { buildAcquireSlotUpdate, runnerMaxActiveRequests, runnerSlotWaitMs, RUNNER_SLOT_POOL, SLOT_LEASE_MS, waitForSlot } from '../lib/executionSlotPolicy.ts';
+import { RUNNER_LIMITS } from '../lib/runner/policy.ts';
 import { isRateLimiterEnforced, RATE_LIMITER_NAMES } from '../lib/rateLimitMode.ts';
 import { runRateLimitConfig } from '../lib/recoveryRateLimit.ts';
 
-test('Judge0 active-request cap defaults to 8 and accepts 1-64', () => {
-  assert.equal(judge0MaxActiveRequests({}), 8);
-  assert.equal(judge0MaxActiveRequests({ JUDGE0_MAX_ACTIVE_REQUESTS: '20' }), 20);
-  assert.equal(judge0MaxActiveRequests({ JUDGE0_MAX_ACTIVE_REQUESTS: '0' }), 8);
-  assert.equal(judge0MaxActiveRequests({ JUDGE0_MAX_ACTIVE_REQUESTS: '65' }), 8);
+test('runner active-request cap defaults to 8 and accepts 1-64', () => {
+  assert.equal(RUNNER_SLOT_POOL, 'runner');
+  assert.equal(runnerMaxActiveRequests({}), 8);
+  assert.equal(runnerMaxActiveRequests({ RUNNER_MAX_ACTIVE_REQUESTS: '20' }), 20);
+  assert.equal(runnerMaxActiveRequests({ RUNNER_MAX_ACTIVE_REQUESTS: '0' }), 8);
+  assert.equal(runnerMaxActiveRequests({ RUNNER_MAX_ACTIVE_REQUESTS: '65' }), 8);
+});
+
+test('a slot lease outlasts the longest sandbox, so a slow submission keeps its slot', () => {
+  assert.ok(SLOT_LEASE_MS > RUNNER_LIMITS.maxSandboxLifetimeMs);
+});
+
+test('a request waits for a slot with backoff instead of failing a burst at once', async () => {
+  let clock = 0;
+  const sleeps = [];
+  let calls = 0;
+  const slot = await waitForSlot(async () => (++calls === 4 ? 'lease' : null), {
+    waitMs: 30_000, now: () => clock, sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+  });
+  assert.equal(slot, 'lease');
+  assert.equal(calls, 4);
+  assert.ok(sleeps.every((ms, i) => i === 0 || ms >= sleeps[i - 1]), 'backoff never shrinks: ' + sleeps.join(','));
+});
+
+test('waiting for a slot gives up after its budget; a zero budget does not wait', async () => {
+  let clock = 0;
+  const sleep = async (ms) => { clock += ms; };
+  assert.equal(await waitForSlot(async () => null, { waitMs: 5_000, now: () => clock, sleep }), null);
+  assert.ok(clock <= 5_000, 'waited ' + clock);
+  let calls = 0;
+  assert.equal(await waitForSlot(async () => { calls += 1; return null; }, { waitMs: 0, now: () => 0, sleep }), null);
+  assert.equal(calls, 1);
+  assert.equal(runnerSlotWaitMs({}), 30_000);
+  assert.equal(runnerSlotWaitMs({ RUNNER_SLOT_WAIT_MS: '0' }), 0);
+  assert.equal(runnerSlotWaitMs({ RUNNER_SLOT_WAIT_MS: '999999' }), 30_000);
 });
 
 test('slot acquire drops expired leases and only adds below the cap', () => {

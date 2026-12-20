@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Every case is a Judge0 run on each Run/Submit, so cases are bounded in count and size. */
+/** Every case is a sandboxed run on each Run/Submit, so cases are bounded in count and size. */
 export const MAX_TEST_CASES = 50;
 export const MAX_CASE_TEXT = 32 * 1024;
 

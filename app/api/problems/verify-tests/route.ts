@@ -4,7 +4,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import { readJson } from '@/lib/http';
 import { allowRunAttempt } from '@/lib/recoveryRateLimit';
-import { executionBusyResponse } from '@/lib/executionSlots';
+import { executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
 import { verifyReferenceSolution, verifyTestsSchema } from '@/lib/referenceVerification';
 
 /**
@@ -36,6 +36,7 @@ export async function POST(req: Request) {
     const { referenceSolution, referenceLanguage, ...spec } = parsed.data;
     const result = await verifyReferenceSolution(spec, referenceSolution, referenceLanguage);
     if (result.busy) return executionBusyResponse();
+    if ('runnerError' in result) return runnerErrorResponse(result.runnerError);
     return NextResponse.json({ success: true, allPassed: result.allPassed, results: result.results });
   } catch (error) {
     console.error('Error verifying tests:', error);

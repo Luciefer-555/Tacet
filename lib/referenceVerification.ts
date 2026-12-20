@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { gradeCodeAgainstProblem } from '@/lib/submissionGrading';
-import { acquireJudge0Slot } from '@/lib/executionSlots';
+import { acquireRunnerSlot } from '@/lib/executionSlots';
+import { RunnerError } from '@/lib/runner/index';
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
 import { CHALLENGE_LANGUAGES } from '@/lib/challengeLanguages';
 
@@ -36,6 +37,7 @@ export type VerifySpec = {
 
 export type VerificationResult =
   | { busy: true }
+  | { busy: false; runnerError: RunnerError }
   | {
       busy: false;
       allPassed: boolean;
@@ -44,14 +46,21 @@ export type VerificationResult =
 
 /**
  * Run a reference solution against every test case (sample and hidden) through a
- * shared Judge0 slot, with the same grading code as Submit. Busy when no slot is free.
+ * shared runner slot, with the same grading code as Submit. Busy when no slot is
+ * free; a runner failure is returned, never thrown, so the route can say what happened.
  */
 export async function verifyReferenceSolution(spec: VerifySpec, code: string, language: string): Promise<VerificationResult> {
-  const releaseSlot = await acquireJudge0Slot();
+  const releaseSlot = await acquireRunnerSlot();
   if (!releaseSlot) return { busy: true };
   try {
     const isFunction = spec.gradingMode === 'function_signature';
-    const graded = await gradeCodeAgainstProblem(spec as any, code, isFunction ? 'java' : language);
+    let graded;
+    try {
+      graded = await gradeCodeAgainstProblem(spec as any, code, isFunction ? 'java' : language);
+    } catch (error) {
+      if (error instanceof RunnerError) return { busy: false, runnerError: error };
+      throw error;
+    }
     return {
       busy: false,
       allPassed: graded.totalCases > 0 && graded.passedCases === graded.totalCases,

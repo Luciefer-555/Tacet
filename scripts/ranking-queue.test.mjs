@@ -17,7 +17,7 @@ import {
 /**
  * The ranking queue (load work, part 1).
  *
- * Grading stays synchronous: a student gets their pass rate from Judge0 at
+ * Grading stays synchronous: a student gets their pass rate from the runner at
  * once. AI ranking is the slow, rate-limited part, so it moves to a queue with
  * a status per submission, and a submission is never lost — a failure or a rate
  * limit puts it back in the queue with a longer wait.

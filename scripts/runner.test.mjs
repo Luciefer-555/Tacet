@@ -337,3 +337,15 @@ test('no client component imports the runner or the E2B SDK, and nothing exposes
   if (/E2B/.test(nextConfig)) offenders.push('next.config.js mentions E2B (env is inlined into bundles)');
   assert.deepEqual(offenders, []);
 });
+
+test('the tacet-runner template installs a toolchain for every runner language', async () => {
+  const { TOOLCHAIN_PACKAGES, TEMPLATE_NAME } = await import('./e2b-template/template.mjs');
+  const { runnerSettings } = await import('../lib/runner/index.ts');
+  assert.equal(TEMPLATE_NAME, runnerSettings({}).template, 'the runner defaults to the template this repo builds');
+  const needs = { python: 'python3', c: 'gcc', cpp: 'g++', java: 'default-jdk-headless', rust: 'rustc', sql: 'sqlite3' };
+  const { LANGUAGE_COMMANDS } = await import('../lib/runner/policy.ts');
+  for (const language of Object.keys(LANGUAGE_COMMANDS)) {
+    assert.ok(needs[language], `${language} has no known toolchain package`);
+    assert.ok(TOOLCHAIN_PACKAGES.includes(needs[language]), `${language} needs ${needs[language]} in the template`);
+  }
+});

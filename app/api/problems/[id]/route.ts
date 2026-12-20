@@ -13,7 +13,7 @@ import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
-import { ExecutionBusyError, loadStudentVariantProblem } from '@/lib/variantInstanceStore';
+import { loadStudentVariantProblem, variantOpenFailure } from '@/lib/variantInstanceStore';
 
 export async function GET(
   _req: Request,
@@ -78,11 +78,10 @@ export async function GET(
         // A first open builds the variant, which executes the reference
         // solution. With no shared slot free the student is asked to retry
         // rather than being shown a statement with placeholders in it.
-        if (error instanceof ExecutionBusyError) {
-          return NextResponse.json(
-            { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' },
-            { status: 503, headers: { 'Retry-After': '5' } },
-          );
+        // The same holds when the runner itself fails (down, rate-limited): a 503, never a crash.
+        const failure = variantOpenFailure(error);
+        if (failure) {
+          return NextResponse.json(failure.body, { status: failure.status, headers: failure.retryAfter ? { 'Retry-After': failure.retryAfter } : undefined });
         }
         throw error;
       }

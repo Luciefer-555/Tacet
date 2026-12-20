@@ -25,9 +25,9 @@ const problem = (overrides = {}) => ({
   ...overrides,
 });
 
-const execute = async (language, code, stdin) => ({ output: `ran:${stdin.trim()}`, statusId: 3 });
+const execute = async ({ programs }) => programs.map(({ stdin }) => ({ stdout: `ran:${stdin.trim()}`, stderr: '', exitCode: 0, runtimeMs: 1, timedOut: false, outputLimited: false, compileError: false }));
 
-/** A shared Judge0 slot that is always free. The real one needs a database. */
+/** A shared runner slot that is always free. The real one needs a database. */
 const freeSlot = async () => async () => {};
 
 test('stages share a seed but keep separate cached expected outputs', async () => {
@@ -166,7 +166,7 @@ test('the reference solution is fetched when the caller did not select it', asyn
   assert.match(view.testCases[0].expectedOutput, /^ran:\d+$/);
 });
 
-test('building a variant takes a shared Judge0 slot, and releases it', async () => {
+test('building a variant takes a shared runner slot, and releases it', async () => {
   // Spec 1 executes the reference solution once per case. Without a slot a
   // cohort opening a challenge at the same moment would run past the shared
   // execution cap that every other path respects.
@@ -215,4 +215,18 @@ test('a stored variant needs no slot at all', async () => {
     },
   });
   assert.equal(acquired, 0, 'reading back a variant executes nothing');
+});
+
+test('opening a challenge while the runner is down or busy is a clear 503, never a crash', async () => {
+  const { variantOpenFailure, ExecutionBusyError } = await import('../lib/variantInstanceStore.ts');
+  const { RunnerError } = await import('../lib/runner/index.ts');
+  const down = variantOpenFailure(new RunnerError('unavailable'));
+  assert.equal(down?.status, 503);
+  assert.equal(down?.body.code, 'RUNNER_UNAVAILABLE');
+  const limited = variantOpenFailure(new RunnerError('rate_limited'));
+  assert.equal(limited?.body.code, 'EXECUTION_BUSY');
+  const busy = variantOpenFailure(new ExecutionBusyError());
+  assert.equal(busy?.status, 503);
+  assert.equal(busy?.body.code, 'EXECUTION_BUSY');
+  assert.equal(variantOpenFailure(new Error('database down')), null, 'anything else is not the runner and is rethrown');
 });

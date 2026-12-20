@@ -11,7 +11,7 @@
  *
  * Phase 2 — harden. The corpus becomes ordinary stdin/stdout test cases: the
  * student writes a guard that prints BLOCK or ALLOW, and the existing coding
- * grading path runs it in Judge0 unchanged. Benign traffic is in the corpus,
+ * grading path runs it in the code runner unchanged. Benign traffic is in the corpus,
  * including in the hidden half, so blocking everything cannot pass.
  *
  * Pure: no database, no network, no model.

@@ -31,7 +31,7 @@ ${sanitizedStudentCode}
 
 public class Main {
     // --- Minimal hand-rolled JSON parser for flat objects/arrays of numbers, strings, booleans ---
-    // (Judge0 sandboxed compile step has no network access to fetch external libraries like Gson)
+    // (the sandboxed compile step has no network access to fetch external libraries like Gson)
     static Map<String, Object> parseFlatJsonObject(String json) {
         Map<String, Object> result = new HashMap<>();
         json = json.trim();

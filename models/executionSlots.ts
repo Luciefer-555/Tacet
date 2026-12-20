@@ -5,8 +5,8 @@ interface ExecutionSlotsDocument extends mongoose.Document<string> {
   leases: Array<{ id: string; expiresAt: Date }>;
 }
 
-// One document per pool (e.g. "judge0"). Each lease is one Run/Submit request
-// talking to Judge0; expired leases are dropped on the next acquire, so a crashed
+// One document per pool (e.g. "runner"). Each lease is one Run/Submit request
+// using the code runner; expired leases are dropped on the next acquire, so a crashed
 // request cannot hold a slot for longer than its lease.
 const ExecutionSlotsSchema = new Schema<ExecutionSlotsDocument>(
   {

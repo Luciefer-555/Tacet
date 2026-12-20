@@ -4,7 +4,8 @@ import { generateShareCode, isSafeChallengeReturnPath } from '../lib/shareCode.t
 import { canAccessProblem, canOpenShareCode, challengeViewerMode } from '../lib/challengeAccessDecision.ts';
 import { enabledLanguagesFor } from '../lib/challengeLanguages.ts';
 import { isRateLimiterEnforced, shouldBypassRateLimits } from '../lib/rateLimitMode.ts';
-import { CODE_EXECUTION_LIMITS, executeSnippet, judge0SubmissionPayload, judge0UrlForEnv, MAX_EXECUTION_OUTPUT_CHARS } from '../lib/codeExecutor.ts';
+import { RUNNER_LIMITS, RunnerError, isRunnerLanguage } from '../lib/runner/policy.ts';
+import { runnerFromEnv } from '../lib/runner/index.ts';
 import { filterRankingResults } from '../lib/rankingResultPolicy.ts';
 
 test('legacy coding problems retain their stored language when enabledLanguages is absent', () => {
@@ -13,57 +14,24 @@ test('legacy coding problems retain their stored language when enabledLanguages 
   assert.deepEqual(enabledLanguagesFor({ language: null }), ['python']);
 });
 
-test('Judge0 payload applies resource and network isolation limits for every language', () => {
-  const payload = judge0SubmissionPayload('cpp', 'int main() {}', '');
-  assert.equal(payload.language_id, 54);
-  assert.deepEqual(
-    Object.fromEntries(Object.keys(CODE_EXECUTION_LIMITS).map((key) => [key, payload[key]])),
-    CODE_EXECUTION_LIMITS,
-  );
-  assert.equal(payload.enable_network, false);
-  assert.equal(payload.cpu_time_limit, 2);
-  assert.equal(payload.wall_time_limit, 5);
-  assert.equal(payload.memory_limit, 128000);
-  assert.equal(MAX_EXECUTION_OUTPUT_CHARS, 65536);
+test('the runner applies a 5 s per-test limit and a 64 KB output cap for every language', () => {
+  assert.equal(RUNNER_LIMITS.timeLimitMs, 5_000);
+  assert.equal(RUNNER_LIMITS.maxOutputBytes, 65_536);
+  assert.equal(RUNNER_LIMITS.maxCodeBytes, 65_536);
 });
 
-test('every environment needs its own Judge0 endpoint; none falls back to a public one', () => {
+test('no environment runs code without its own E2B key; nothing falls back to another runner', () => {
   for (const NODE_ENV of ['production', 'development', 'test', undefined]) {
-    assert.equal(judge0UrlForEnv({ NODE_ENV }), null, `NODE_ENV=${NODE_ENV} fell back to a public endpoint`);
-    assert.equal(judge0UrlForEnv({ NODE_ENV, JUDGE0_URL: '   ' }), null, `NODE_ENV=${NODE_ENV} accepted a blank JUDGE0_URL`);
+    assert.throws(() => runnerFromEnv({ NODE_ENV }), /E2B_API_KEY/, `NODE_ENV=${NODE_ENV} ran without a key`);
+    assert.throws(() => runnerFromEnv({ NODE_ENV, E2B_API_KEY: '   ' }), /E2B_API_KEY/, `NODE_ENV=${NODE_ENV} accepted a blank key`);
   }
-  assert.equal(judge0UrlForEnv({ NODE_ENV: 'production', JUDGE0_URL: 'https://judge.example/submissions' }), 'https://judge.example/submissions');
-  assert.equal(judge0UrlForEnv({ NODE_ENV: 'development', JUDGE0_URL: 'http://127.0.0.1:2358/submissions' }), 'http://127.0.0.1:2358/submissions');
-});
-
-test('student code is never sent to the public Judge0 when JUDGE0_URL is unset', async () => {
-  const saved = { url: process.env.JUDGE0_URL, env: process.env.NODE_ENV, fetch: globalThis.fetch };
-  const called = [];
-  globalThis.fetch = async (url) => { called.push(String(url)); throw new Error('must not be called'); };
-  delete process.env.JUDGE0_URL;
-  process.env.NODE_ENV = 'development';
-  try {
-    await assert.rejects(executeSnippet('python', 'print(1)'), /not configured/i);
-    assert.deepEqual(called, [], 'a request left the machine with no JUDGE0_URL');
-  } finally {
-    globalThis.fetch = saved.fetch;
-    if (saved.url === undefined) delete process.env.JUDGE0_URL; else process.env.JUDGE0_URL = saved.url;
-    process.env.NODE_ENV = saved.env;
-  }
-});
-
-test('Rust is Judge0 language 73', () => {
-  assert.equal(judge0SubmissionPayload('rust', 'fn main() {}', '').language_id, 73);
 });
 
 test('an unmapped language is refused, never run as Python', () => {
   for (const language of ['go', 'ruby', '', 'Python', 'python ', '__proto__', 'constructor', 'toString']) {
-    assert.throws(
-      () => judge0SubmissionPayload(language, 'x', ''),
-      /unsupported language/i,
-      `"${language}" was not refused`,
-    );
+    assert.equal(isRunnerLanguage(language), false, `"${language}" was not refused`);
   }
+  assert.ok(new RunnerError('unsupported_language').message);
 });
 
 test('ranking results cannot update submissions outside the authorized problem batch', () => {

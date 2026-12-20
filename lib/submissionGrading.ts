@@ -1,15 +1,14 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import Problem, { ProblemDocument } from '@/models/problem';
+import Problem, { type ProblemDocument } from '@/models/problem';
 import Submission from '@/models/submission';
-import TestSession, { ITestSession } from '@/models/testSession';
+import TestSession, { type ITestSession } from '@/models/testSession';
 import User from '@/models/user';
-import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
-import { mapWithConcurrency } from '@/lib/concurrency';
-import { acquireJudge0Slot } from '@/lib/executionSlots';
+import { displayOutput, outputsMatch, runTests, RunnerError, runVerdict, type RunResult, type RunTestsRequest } from '@/lib/runner/index';
+import { acquireRunnerSlot } from '@/lib/executionSlots';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { sessionDeadlineMs } from '@/lib/challengeSchedule';
-import { verdictFor, type Verdict } from '@/lib/judgeVerdict';
+import type { Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
@@ -36,8 +35,10 @@ export function getVariantIdForStudent(
 
 /** The student has used every attempt this problem allows. */
 export class AttemptLimitError extends Error {
-  constructor(readonly maxAttempts: number) {
+  readonly maxAttempts: number;
+  constructor(maxAttempts: number) {
     super(maxAttempts === 1 ? 'You have already submitted to this problem.' : `You have used all ${maxAttempts} attempts for this problem.`);
+    this.maxAttempts = maxAttempts;
   }
 }
 
@@ -50,13 +51,31 @@ export interface GradeSubmissionParams {
   autoPromotionReason?: string | null;
 }
 
+/** Seconds, as the editor shows it; the runner measures milliseconds. */
+function seconds(result: RunResult): number | null {
+  return result.runtimeMs === null ? null : result.runtimeMs / 1000;
+}
+
+/** What the editor shows as the program's output: the compiler's for a compile error. */
+function shownOutput(result: RunResult): string {
+  return result.compileError ? result.stderr : displayOutput(result);
+}
+
+type RunTestsFn = (request: RunTestsRequest) => Promise<RunResult[]>;
+
 /**
- * Run code against every test case of a coding problem (sample and hidden) through
- * Judge0. Shared by Submit, auto-submit and re-grading so all grade the same way.
+ * Run code against every test case of a coding problem (sample and hidden) in
+ * one runner sandbox. Shared by Submit, auto-submit, re-grading and reference
+ * verification so all grade the same way. A runner failure throws RunnerError
+ * before anything is recorded, so the caller can answer 503 and the student can
+ * safely resubmit.
  */
-export async function gradeCodeAgainstProblem(problem: ProblemDocument | any, code: string, language: string) {
-  const submittedCode = code;
-  const submittedLanguage = language;
+export async function gradeCodeAgainstProblem(
+  problem: ProblemDocument | any,
+  code: string,
+  language: string,
+  { run = runTests as RunTestsFn }: { run?: RunTestsFn } = {},
+) {
   type GradedCase = {
     input: string;
     expectedOutput: string;
@@ -69,45 +88,55 @@ export async function gradeCodeAgainstProblem(problem: ProblemDocument | any, co
   };
 
   const isFunctionSignature = problem.gradingMode === 'function_signature';
-  const concurrency = judge0MaxConcurrency(process.env);
+  let testResults: GradedCase[];
 
-  // Test cases run in parallel, bounded so one submission cannot flood Judge0; order is preserved.
-  const testResults: GradedCase[] = isFunctionSignature
-    ? await mapWithConcurrency(problem.functionTestCases || [], concurrency, async (tc: any) => {
-        const harnessCode = buildJavaHarness({
-          functionName: problem.functionName,
-          parameters: problem.parameters || [],
-          returnType: problem.returnType,
-          studentCode: submittedCode,
-          testCaseInputsJson: JSON.stringify(tc.inputs),
-        });
-        const execRes = await executeSnippet('java', harnessCode, '');
-        const verdict = verdictFor(execRes.statusId, compareFunctionOutput(problem.returnType, execRes.output, tc.expectedOutput));
-        return {
-          input: JSON.stringify(tc.inputs),
-          expectedOutput: JSON.stringify(tc.expectedOutput),
-          actualOutput: execRes.output,
-          passed: verdict === 'passed',
-          hidden: tc.hidden ?? false,
-          time: execRes.time,
-          memory: execRes.memory,
-          verdict,
-        };
-      })
-    : await mapWithConcurrency(problem.testCases || [], concurrency, async (tc: any) => {
-        const execRes = await executeSnippet(submittedLanguage, submittedCode, tc.input ?? '');
-        const verdict = verdictFor(execRes.statusId, execRes.output === (tc.expectedOutput ?? '').trimEnd());
-        return {
-          input: tc.input,
-          expectedOutput: tc.expectedOutput,
-          actualOutput: execRes.output,
-          passed: verdict === 'passed',
-          hidden: tc.hidden ?? false,
-          time: execRes.time,
-          memory: execRes.memory,
-          verdict,
-        };
-      });
+  if (isFunctionSignature) {
+    const cases: any[] = problem.functionTestCases || [];
+    const programs = cases.map((tc) => ({
+      code: buildJavaHarness({
+        functionName: problem.functionName,
+        parameters: problem.parameters || [],
+        returnType: problem.returnType,
+        studentCode: code,
+        testCaseInputsJson: JSON.stringify(tc.inputs),
+      }),
+      stdin: '',
+    }));
+    const runs = programs.length ? await run({ language: 'java', programs }) : [];
+    testResults = cases.map((tc, index) => {
+      const result = runs[index];
+      const verdict = runVerdict(result, compareFunctionOutput(problem.returnType, result.stdout.trimEnd(), tc.expectedOutput));
+      return {
+        input: JSON.stringify(tc.inputs),
+        expectedOutput: JSON.stringify(tc.expectedOutput),
+        actualOutput: shownOutput(result),
+        passed: verdict === 'passed',
+        hidden: tc.hidden ?? false,
+        time: seconds(result),
+        memory: null,
+        verdict,
+      };
+    });
+  } else {
+    const cases: any[] = problem.testCases || [];
+    const runs = cases.length
+      ? await run({ language, programs: cases.map((tc) => ({ code, stdin: tc.input ?? '' })) })
+      : [];
+    testResults = cases.map((tc, index) => {
+      const result = runs[index];
+      const verdict = runVerdict(result, outputsMatch(result.stdout, tc.expectedOutput));
+      return {
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+        actualOutput: shownOutput(result),
+        passed: verdict === 'passed',
+        hidden: tc.hidden ?? false,
+        time: seconds(result),
+        memory: null,
+        verdict,
+      };
+    });
+  }
 
   const totalCases = testResults.length;
   const passedCases = testResults.filter((r) => r.passed).length;
@@ -300,7 +329,7 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
   }
 
   // One request promotes at a time: claim the session atomically. A claim older
-  // than the Judge0 slot lease is treated as abandoned (the claimer crashed).
+  // than the runner slot lease is treated as abandoned (the claimer crashed).
   const claimedAt = new Date();
   const claimed = await TestSession.findOneAndUpdate(
     {
@@ -313,9 +342,9 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
   );
   if (!claimed) return { promoted: false, status: 'active', reason: 'Another request is submitting this test' };
 
-  // Grading uses a shared Judge0 slot like Run and Submit; when none is free the
+  // Grading uses a shared runner slot like Run and Submit; when none is free the
   // session stays active and the next request retries.
-  const releaseSlot = await acquireJudge0Slot();
+  const releaseSlot = await acquireRunnerSlot();
   if (!releaseSlot) {
     await TestSession.updateOne({ _id: testSession._id, promotionClaimedAt: claimedAt }, { $set: { promotionClaimedAt: null } });
     return { promoted: false, status: 'active', reason: 'Code runner busy; will retry' };
@@ -339,6 +368,8 @@ export async function autoPromoteTestSession(testSession: ITestSession) {
       if (landed) await closeTestSession(testSession._id, (landed as any)._id);
       return { promoted: false, status: 'submitted' };
     }
+    // The runner failed, so nothing was graded: the session stays active and the next request retries.
+    if (err instanceof RunnerError) return { promoted: false, status: 'active', reason: 'Code runner unavailable; will retry' };
     throw err;
   } finally {
     await releaseSlot();

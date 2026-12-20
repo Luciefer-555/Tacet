@@ -15,21 +15,17 @@ import { Types } from 'mongoose';
 
 import Problem from '@/models/problem';
 import VariantInstance, { StageVariantInstance } from '@/models/variantInstance';
-import { executeSnippet } from './codeExecutor';
-import { acquireJudge0Slot } from './executionSlots';
+import { RunnerError, runnerErrorBody, runTests, type RunResult, type RunTestsRequest } from './runner/index';
+import { acquireRunnerSlot } from './executionSlots';
 import { seededVariantsActive } from './seededVariants';
 import { buildVariantForStudent, variantProblemView, type BuiltVariant } from './variantInstances';
 
-type Executor = (
-  language: string,
-  code: string,
-  stdin: string
-) => Promise<{ output: string; statusId: number | null }>;
+type Executor = (request: RunTestsRequest) => Promise<RunResult[]>;
 
 const DUPLICATE_KEY = 11000;
 
 /**
- * No shared Judge0 slot was free. Routes turn this into the same 503 that Run
+ * No shared runner slot was free. Routes turn this into the same 503 that Run
  * and Submit answer with, so building a variant cannot run past the execution
  * cap every other path respects.
  */
@@ -40,6 +36,17 @@ export class ExecutionBusyError extends Error {
     super('The code runner is busy. Try again in a few seconds.');
     this.name = 'ExecutionBusyError';
   }
+}
+
+/**
+ * The answer for a challenge open that failed because the variant could not be
+ * built: no slot free, or the runner itself failed (down, rate-limited,
+ * misconfigured). Null for anything else, which the route rethrows.
+ */
+export function variantOpenFailure(error: unknown): ReturnType<typeof runnerErrorBody> | null {
+  if (error instanceof ExecutionBusyError) return runnerErrorBody(new RunnerError('busy'));
+  if (error instanceof RunnerError) return runnerErrorBody(error);
+  return null;
 }
 
 /** The shape a route needs to hand over: a loaded problem, however it was selected. */
@@ -91,8 +98,8 @@ export async function getOrCreateVariantInstance(
   studentId: string,
   {
     model = VariantInstance as unknown as VariantModel,
-    execute = executeSnippet,
-    acquireSlot = acquireJudge0Slot,
+    execute = runTests,
+    acquireSlot = acquireRunnerSlot,
   }: { model?: VariantModel; execute?: Executor; acquireSlot?: SlotAcquirer } = {}
 ): Promise<BuiltVariant | null> {
   if (!seededVariantsActive(problem)) return null;
@@ -160,8 +167,8 @@ export async function loadStudentVariantProblem<T extends Parameters<typeof buil
   studentId: string,
   {
     model = VariantInstance as unknown as VariantModel,
-    execute = executeSnippet,
-    acquireSlot = acquireJudge0Slot,
+    execute = runTests,
+    acquireSlot = acquireRunnerSlot,
     loadReference = loadReferenceFields,
   }: {
     model?: VariantModel;
