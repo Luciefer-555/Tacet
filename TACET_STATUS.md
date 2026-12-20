@@ -1,5 +1,10 @@
 # TACET status
 
+## Problem library, layer 3 — 20 December 2026
+
+- On `feat/problem-library-layer3` from `main` at `f94d8c8` (after #46). **2 new staged problems**: `staged-tiny-transformer` (10 stages, tokenization to a full classifier forward pass) and `staged-nlp-search-pipeline` (8 stages, normalise to a tiny search). Later stages call earlier stages' functions through the stage mechanism. Python 3.8 standard library only, Python starters only. Layer 4 (business scenarios) is **not built**. See [the problem library](docs/STAGED_PROBLEMS.md#problem-library).
+- Evidence: per stage, the reference passes, the starter fails and a lazy wrong solution passes a visible case and fails a hidden one; every stage has edge cases and a hidden case of at least 4 KiB. Twelve references (softmax, attention, masked attention, layer norm, stemmers, TF-IDF, cosine, CNN convolution and pooling) are checked against hand-computed values and invariants, and their lazy fixtures are rejected by the same checks. Seeder dry run over all 20 library files: 331/331 cases passed, `created=0 updated=0`, no database connection. Not run on Judge0 or on Python 3.8.
+
 ## Problem library, layers 1 and 2 — 19 December 2026
 
 - On `feat/problem-library-v1` from `main` at `4ba7fb4`. **18 new problems** in `problems/pilot/` (16 existing files untouched): 15 tiny single problems across ML activations, regularisation, optimisation, data science and NLP, and three staged tracks (tiny neural net, 5 stages; RNN, 4; CNN, 5). Python 3.8 standard library only, Python starters only. Layers 3 (transformer and NLP pipeline tracks) and 4 (business scenarios with seeded variants) are **not built**. See [the problem library](docs/STAGED_PROBLEMS.md#problem-library).
