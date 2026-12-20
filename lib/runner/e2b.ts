@@ -1,0 +1,254 @@
+import type { SandboxGate } from './gate';
+import {
+  isRunnerLanguage,
+  LANGUAGE_COMMANDS,
+  RUNNER_LIMITS,
+  RunnerError,
+  sandboxTimeoutMs,
+  type RunnerErrorKind,
+  type Runner,
+  type RunResult,
+  type RunTestsRequest,
+} from './policy';
+
+/** The slice of the E2B sandbox this runner uses. The fake in scripts/runner.test.mjs implements the same. */
+export interface SandboxHandle {
+  files: {
+    write(path: string, data: string): Promise<unknown>;
+    read(path: string): Promise<string>;
+  };
+  commands: {
+    run(cmd: string, opts: { timeoutMs: number }): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  };
+  kill(): Promise<unknown>;
+}
+
+export interface SandboxCreateOptions {
+  template: string;
+  timeoutMs: number;
+  /** Always false. Typed as the literal so nothing can pass true. */
+  allowInternetAccess: false;
+  metadata: Record<string, string>;
+}
+
+export type CreateSandbox = (options: SandboxCreateOptions) => Promise<SandboxHandle>;
+
+export interface E2bRunnerOptions {
+  apiKey: string;
+  template: string;
+  gate: SandboxGate;
+  createSandbox?: CreateSandbox;
+  /** Creation attempts, the first included, when E2B is rate-limiting or briefly down. */
+  maxCreateAttempts?: number;
+  retryBaseMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+}
+
+const ROOT = '/tmp/tacet';
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The real E2B SDK, loaded only when a sandbox is actually created. */
+function e2bSandboxFactory(apiKey: string): CreateSandbox {
+  return async ({ template, timeoutMs, allowInternetAccess, metadata }) => {
+    const { Sandbox } = await import('e2b');
+    return Sandbox.create(template, { apiKey, timeoutMs, allowInternetAccess, metadata }) as unknown as SandboxHandle;
+  };
+}
+
+/** What kind of failure an SDK error is. Classified by name: the SDK's own classes set it. */
+function classify(error: unknown): RunnerErrorKind {
+  const name = (error as { name?: unknown })?.name;
+  if (name === 'AuthenticationError') return 'unauthorized';
+  if (name === 'RateLimitError') return 'rate_limited';
+  if (name === 'TemplateNotFoundError' || name === 'TemplateError' || name === 'NotFoundError' || name === 'InvalidArgumentError') {
+    return 'misconfigured';
+  }
+  return 'unavailable';
+}
+
+/**
+ * Log a runner failure for the operator. Only the kind and the error's class
+ * name are written: an upstream message can echo the API key, a hostname or
+ * the student's code, and none of those belong in a log.
+ */
+function logFailure(stage: string, kind: RunnerErrorKind, error: unknown): void {
+  const name = String((error as { name?: unknown })?.name ?? 'Error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 64);
+  console.error(`[runner] E2B ${stage} failed: ${kind} (${name})`);
+}
+
+function caseScript(run: string, timeLimitMs: number): string {
+  const seconds = (timeLimitMs / 1000).toString();
+  // ulimit -f is in 1 KiB blocks in bash; one block over the cap lets the runner tell "at the cap" from "over it".
+  const outputBlocks = Math.ceil(RUNNER_LIMITS.maxOutputBytes / 1024) + 1;
+  return [
+    '#!/bin/bash',
+    '# case.sh <program-dir> <case-id>: one test case under the per-test limits.',
+    `dir="${ROOT}/$1"; id="$2"`,
+    'cd "$dir" || exit 2',
+    'start=$(date +%s%N)',
+    `( ulimit -f ${outputBlocks}; ulimit -u 256; exec timeout -s KILL ${seconds}s ${run} ) < "${ROOT}/cases/$id.in" > "${ROOT}/cases/$id.out" 2> "${ROOT}/cases/$id.err"`,
+    'code=$?',
+    'end=$(date +%s%N)',
+    'echo "$code $(( (end - start) / 1000000 ))"',
+    '',
+  ].join('\n');
+}
+
+function compileScript(compile: string): string {
+  const seconds = (RUNNER_LIMITS.compileTimeLimitMs / 1000).toString();
+  return [
+    '#!/bin/bash',
+    '# compile.sh <program-dir>: compile one program under the compile limit.',
+    `cd "${ROOT}/$1" || exit 2`,
+    `( ulimit -f 1024; exec timeout -s KILL ${seconds}s ${compile} ) > compile.log 2>&1`,
+    '',
+  ].join('\n');
+}
+
+function capped(text: string): { text: string; over: boolean } {
+  return text.length > RUNNER_LIMITS.maxOutputBytes
+    ? { text: text.slice(0, RUNNER_LIMITS.maxOutputBytes), over: true }
+    : { text, over: false };
+}
+
+/** A command that exits non-zero throws CommandExitError; its result is still the answer. */
+async function runCommand(sandbox: SandboxHandle, cmd: string, timeoutMs: number) {
+  try {
+    return await sandbox.commands.run(cmd, { timeoutMs });
+  } catch (error) {
+    const exit = error as { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
+    if (typeof exit?.exitCode === 'number') {
+      return { exitCode: exit.exitCode, stdout: String(exit.stdout ?? ''), stderr: String(exit.stderr ?? '') };
+    }
+    throw error;
+  }
+}
+
+async function readOr(sandbox: SandboxHandle, path: string): Promise<string> {
+  try {
+    return String(await sandbox.files.read(path));
+  } catch {
+    return '';
+  }
+}
+
+export function createE2bRunner({
+  apiKey,
+  template,
+  gate,
+  createSandbox = e2bSandboxFactory(apiKey),
+  maxCreateAttempts = 5,
+  retryBaseMs = 1_000,
+  sleep = defaultSleep,
+  random = Math.random,
+}: E2bRunnerOptions): Runner {
+  async function createWithRetry(caseCount: number): Promise<SandboxHandle> {
+    const options: SandboxCreateOptions = {
+      template,
+      timeoutMs: sandboxTimeoutMs(caseCount),
+      allowInternetAccess: false,
+      metadata: { app: 'tacet', purpose: 'grading' },
+    };
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await createSandbox(options);
+      } catch (error) {
+        const kind = classify(error);
+        logFailure('sandbox creation', kind, error);
+        const retryable = kind === 'rate_limited' || kind === 'unavailable';
+        if (!retryable || attempt >= maxCreateAttempts) throw new RunnerError(kind);
+        // Exponential backoff with a little jitter, so a burst does not retry in lockstep.
+        await sleep(retryBaseMs * 2 ** (attempt - 1) + Math.floor(random() * 250));
+      }
+    }
+  }
+
+  return {
+    async runTests({ language, programs, timeLimitMs = RUNNER_LIMITS.timeLimitMs }: RunTestsRequest): Promise<RunResult[]> {
+      if (!isRunnerLanguage(language)) throw new RunnerError('unsupported_language');
+      if (programs.length === 0) return [];
+      for (const program of programs) {
+        if (Buffer.byteLength(program.code, 'utf8') > RUNNER_LIMITS.maxCodeBytes) throw new RunnerError('input_too_large');
+        if (Buffer.byteLength(program.stdin ?? '', 'utf8') > RUNNER_LIMITS.maxStdinBytes) throw new RunnerError('input_too_large');
+      }
+      const commands = LANGUAGE_COMMANDS[language];
+      const limitMs = Math.min(Math.max(1_000, Math.floor(timeLimitMs)), RUNNER_LIMITS.timeLimitMs);
+
+      // Identical code (every stdin/stdout case) is one program, compiled once.
+      // A function-signature harness differs per case, so each gets its own directory.
+      const dirs: string[] = [];
+      const dirByCode = new Map<string, string>();
+      for (const program of programs) {
+        if (!dirByCode.has(program.code)) dirByCode.set(program.code, `p${dirByCode.size}`);
+        dirs.push(dirByCode.get(program.code)!);
+      }
+
+      return gate.run(async () => {
+        const sandbox = await createWithRetry(programs.length);
+        try {
+          await sandbox.files.write(`${ROOT}/case.sh`, caseScript(commands.run, limitMs));
+          if (commands.compile) await sandbox.files.write(`${ROOT}/compile.sh`, compileScript(commands.compile));
+          for (const [code, dir] of dirByCode) await sandbox.files.write(`${ROOT}/${dir}/${commands.file}`, code);
+
+          const compileFailures = new Map<string, RunResult>();
+          if (commands.compile) {
+            for (const dir of dirByCode.values()) {
+              const compiled = await runCommand(sandbox, `bash ${ROOT}/compile.sh ${dir}`, RUNNER_LIMITS.compileTimeLimitMs + RUNNER_LIMITS.commandSlackMs);
+              if (compiled.exitCode === 0) continue;
+              const log = capped(await readOr(sandbox, `${ROOT}/${dir}/compile.log`));
+              const timedOut = compiled.exitCode === 137;
+              compileFailures.set(dir, {
+                stdout: '',
+                stderr: timedOut ? 'Compilation took longer than the limit.' : log.text,
+                exitCode: null,
+                runtimeMs: null,
+                timedOut: false,
+                outputLimited: false,
+                compileError: true,
+              });
+            }
+          }
+
+          const results: RunResult[] = [];
+          for (const [index, program] of programs.entries()) {
+            const failed = compileFailures.get(dirs[index]);
+            if (failed) { results.push(failed); continue; }
+            await sandbox.files.write(`${ROOT}/cases/${index}.in`, program.stdin ?? '');
+            let meta: { exitCode: number; stdout: string };
+            try {
+              meta = await runCommand(sandbox, `bash ${ROOT}/case.sh ${dirs[index]} ${index}`, limitMs + RUNNER_LIMITS.commandSlackMs);
+            } catch (error) {
+              // The SDK's own deadline passed: the in-sandbox limit did not fire, so treat the case as timed out.
+              if ((error as { name?: unknown })?.name === 'TimeoutError') {
+                results.push({ stdout: '', stderr: '', exitCode: null, runtimeMs: null, timedOut: true, outputLimited: false, compileError: false });
+                continue;
+              }
+              throw error;
+            }
+            const [codeText, msText] = meta.stdout.trim().split(/\s+/);
+            const exitCode = Number.isInteger(Number(codeText)) ? Number(codeText) : null;
+            const runtimeMs = Number.isFinite(Number(msText)) ? Number(msText) : null;
+            const out = capped(await readOr(sandbox, `${ROOT}/cases/${index}.out`));
+            const err = capped(await readOr(sandbox, `${ROOT}/cases/${index}.err`));
+            // timeout(1) reports a SIGKILL as 137; it is a time-out only when the limit was actually reached.
+            const timedOut = exitCode === 137 && (runtimeMs === null || runtimeMs >= limitMs - 50);
+            // 153 is SIGXFSZ: the program hit the output file-size limit.
+            const outputLimited = exitCode === 153 || out.over || err.over;
+            results.push({ stdout: out.text, stderr: err.text, exitCode, runtimeMs, timedOut, outputLimited, compileError: false });
+          }
+          return results;
+        } catch (error) {
+          if (error instanceof RunnerError) throw error;
+          const kind = classify(error);
+          logFailure('command', kind, error);
+          throw new RunnerError(kind === 'rate_limited' ? 'rate_limited' : kind === 'unauthorized' ? 'unauthorized' : 'unavailable');
+        } finally {
+          // Always, even after a failure: a sandbox left alive bills until its timeout.
+          await sandbox.kill().catch(() => {});
+        }
+      });
+    },
+  };
+}

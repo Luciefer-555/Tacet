@@ -70,6 +70,7 @@
     "cmdk": "1.0.4",
     "cube-motion": "^0.1.0",
     "date-fns": "4.1.0",
+    "e2b": "2.68.0",
     "embla-carousel-react": "8.5.1",
     "eslint": "^9.39.1",
     "framer-motion": "^12.23.24",
