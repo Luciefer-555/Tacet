@@ -1,0 +1,19 @@
+{
+  "title": "Cut the LLM API bill without hurting answers",
+  "difficulty": "Hard",
+  "layer": 4,
+  "track": "business",
+  "order": 21,
+  "lazyBug": "Greedily takes the change with the best saving per quality point until the target is met, which can overspend quality points or miss a target that a different mix reaches.",
+  "variant": {
+    "slots": [
+      { "name": "p1", "type": "int", "min": 3, "max": 9 },
+      { "name": "p2", "type": "int", "min": 3, "max": 9 },
+      { "name": "p3", "type": "int", "min": 3, "max": 9 },
+      { "name": "o1", "type": "int", "min": 1, "max": 9 },
+      { "name": "o2", "type": "int", "min": 1, "max": 9 },
+      { "name": "cut", "type": "int", "min": 25, "max": 50, "step": 5 }
+    ],
+    "defaults": { "p1": 4, "p2": 6, "p3": 5, "o1": 2, "o2": 5, "cut": 40 }
+  }
+}

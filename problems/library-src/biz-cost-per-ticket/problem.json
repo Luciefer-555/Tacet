@@ -1,0 +1,18 @@
+{
+  "title": "Staff the support desk at the lowest cost per ticket",
+  "difficulty": "Medium",
+  "layer": 4,
+  "track": "business",
+  "order": 25,
+  "lazyBug": "Greedily books the shift with the best penalty saved per rupee until none pays for itself, which misses cheaper combinations.",
+  "variant": {
+    "slots": [
+      { "name": "t1", "type": "int", "min": 2, "max": 9 },
+      { "name": "t2", "type": "int", "min": 2, "max": 9 },
+      { "name": "t3", "type": "int", "min": 2, "max": 9 },
+      { "name": "c1", "type": "int", "min": 3, "max": 9 },
+      { "name": "penalty", "type": "int", "min": 40, "max": 80, "step": 5 }
+    ],
+    "defaults": { "t1": 4, "t2": 6, "t3": 2, "c1": 3, "penalty": 50 }
+  }
+}

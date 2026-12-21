@@ -1,0 +1,19 @@
+{
+  "title": "Clean three job boards' applicants into one list",
+  "difficulty": "Medium",
+  "layer": 4,
+  "track": "business",
+  "order": 24,
+  "lazyBug": "Identifies an applicant by email, or by phone when there is no email, so rows linked only through a third row, or by a phone when both have emails, stay separate.",
+  "variant": {
+    "slots": [
+      { "name": "d1", "type": "int", "min": 10, "max": 99 },
+      { "name": "d2", "type": "int", "min": 10, "max": 99 },
+      { "name": "day", "type": "int", "min": 10, "max": 28 },
+      { "name": "pay", "type": "int", "min": 4, "max": 19 },
+      { "name": "first", "type": "choice", "options": ["asha", "divya", "farhan", "gita", "imran", "kavya", "manoj", "neeraj", "pooja", "ravi", "sana", "tarun"] },
+      { "name": "last", "type": "choice", "options": ["rao", "iyer", "khan", "menon", "patel", "reddy", "sharma", "varma"] }
+    ],
+    "defaults": { "d1": 45, "d2": 72, "day": 11, "pay": 7, "first": "asha", "last": "rao" }
+  }
+}
