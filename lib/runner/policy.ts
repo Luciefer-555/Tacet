@@ -13,6 +13,15 @@ export const RUNNER_LIMITS = Object.freeze({
   compileTimeLimitMs: 30_000,
   /** stdout and stderr are each capped at this many bytes. */
   maxOutputBytes: 64 * 1024,
+  /**
+   * The largest file a compile step may write, for the compiler and linker
+   * together. Separate from maxOutputBytes, which caps what a student's program
+   * prints. A linked Rust binary is about 11.6 MB and its intermediate files
+   * are larger, so 1 MiB killed the linker with SIGXFSZ. 256 MiB is over twenty
+   * times the binary, and still bounded: the compile has a 30 s limit and the
+   * sandbox disk has about 10 GB free.
+   */
+  compileMaxFileBytes: 256 * 1024 * 1024,
   /** Source code a submission may send. */
   maxCodeBytes: 64 * 1024,
   /** stdin a test case may send. */
