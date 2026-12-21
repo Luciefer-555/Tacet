@@ -69,6 +69,17 @@ export function defineVariantSuite(slugs) {
       assert.equal(variantEditRefusal(open, {})?.status, 400);
     });
 
+    test(`${slug}: a number the statement presents as fixed is the same in every case`, () => {
+      const { statement, inputs } = loadLibraryProblem(slug).raw.library.seededVariants;
+      for (const slot of collectPlaceholders(statement.split('Example input:')[0])) {
+        const sentence = statement.split(/(?<=[.:])\s/).find((text) => text.includes(`{{${slot}}}`));
+        if (/first (example|request log)/.test(sentence.replace(/\s+/g, ' '))) continue;
+        for (const [index, input] of inputs.entries()) {
+          assert.ok(input.includes(`"${slot}":{{${slot}}}`), `case ${index} does not use the ${slot} that the statement gives as fixed`);
+        }
+      }
+    });
+
     test(`${slug}: an owner can switch the variants on for a ranked challenge`, () => {
       const { raw } = loadLibraryProblem(slug);
       const challenge = rankedChallenge(raw, true);

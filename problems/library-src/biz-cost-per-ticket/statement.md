@@ -1,8 +1,8 @@
 A support desk has one seat. When somebody sits in it, tickets get answered; when
 nobody does, or when more tickets arrive in an hour than one person can answer, the
-company pays the customer a penalty of Rs. {{penalty}} per unanswered ticket. Agencies offer
-shifts at fixed prices. Leaving an hour empty is sometimes the right decision. Find
-the booking with the lowest cost per ticket.
+company pays the customer a penalty per unanswered ticket (Rs. {{penalty}} in the
+first example). Agencies offer shifts at fixed prices. Leaving an hour empty is
+sometimes the right decision. Find the booking with the lowest cost per ticket.
 
 Input: one JSON object on stdin.
 
