@@ -28,6 +28,12 @@ Two compose networks:
 
 **Caddy is the only service that publishes a port.** `scripts/deployment.test.mjs` fails if anyone adds a `ports:` line to Mongo, Neo4j or the ranking service, or brings a code-execution container back onto the host.
 
+**Per-IP rate limits depend on the proxy.**
+
+- Every per-IP limit (login, register, resend, recovery, reset-password, verify-email, Run, Submit, share-code lookup, authoring checks, AI assistant) keys on `X-Real-IP` only (`lib/clientIp.ts`). Caddy sets it with `header_up X-Real-IP {remote_host}`.
+- A proxy that replaces Caddy (a platform load balancer, nginx, a CDN) must set `X-Real-IP` to the real client address and must overwrite any value the client sends.
+- Requests without the header all share one `unknown` bucket, so one client can lock out everyone.
+
 **Where student code goes.** The app (Run, Submit, reference verification) and the ranking service (generated test cases) send code and test input to E2B over HTTPS with `E2B_API_KEY`. Each submission gets one sandbox, created with `allowInternetAccess: false`, reused for all its test cases and killed when grading ends. Each test case is limited to 5 s inside the sandbox; the sandbox itself has a hard lifetime as a backstop. Nothing else about the student is sent: no name, email or ID.
 
 ---
@@ -148,6 +154,8 @@ Then check each piece:
 curl -I https://tacet.co.in                                    # 200, and a valid certificate
 docker compose exec app node -e "fetch('http://ranking-service:8001/health').then(r=>console.log(r.status))"
 ```
+
+- [ ] Confirm the proxy sets X-Real-IP (send two requests with different X-Real-IP values, confirm separate rate-limit buckets). Send those two straight to the app, not through the proxy: through the public domain the proxy must overwrite both values, so they must land in the same bucket.
 
 ## 7. Code execution
 
