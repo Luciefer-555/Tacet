@@ -54,6 +54,7 @@ Names below are from static source references. Test-only and operational verific
 | `NEXT_DIST_DIR` | Next.js build directory | Defaults to `.next` | No |
 | `REGISTER_RATE_LIMIT_EMAIL_MAX`, `REGISTER_RATE_LIMIT_IP_MAX`, `REGISTER_RATE_LIMIT_WINDOW_MS` | Optional registration throttles | Defaults are used for invalid or absent values | Yes |
 | `RESEND_VERIFICATION_RATE_LIMIT_IP_MAX`, `RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS` | Optional verification resend throttle | Defaults are used | Yes |
+| `RESET_PASSWORD_RATE_LIMIT_IP_MAX`, `RESET_PASSWORD_RATE_LIMIT_WINDOW_MS`, `VERIFY_EMAIL_RATE_LIMIT_IP_MAX`, `VERIFY_EMAIL_RATE_LIMIT_WINDOW_MS` | Optional password-reset and email-verification throttles | Defaults are used for invalid or absent values | Yes |
 | `BASE_URL`, `OWN_UPLOAD_URL`, `OTHER_UPLOAD_URL`, `OWN_COOKIE`, `OTHER_COOKIE`, `SCOPE_COOKIE`, `LOGO_URL` | Upload verification script inputs | Script-specific skips/errors | Yes |
 | `TEST_ACCOUNT_PASSWORD_1`–`TEST_ACCOUNT_PASSWORD_8` | Verification scripts only | Script-specific failure if missing | Yes |
 | `TACET_DEV_SEED_PASSWORD` | Optional local dev seeder password override; requires `--set-password`, applies to seeded dev accounts only | Seeder fails if shorter than 12 chars or missing explicit flag | Yes |
