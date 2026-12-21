@@ -10,12 +10,20 @@ generated file is what the reference solution printed when this script ran it
 same references again before anything can be applied.
 
 A single problem's folder holds:
-    problem.json   title, difficulty, layer, track, lazyBug, optional needsCustomImage/v2Variant
+    problem.json   title, difficulty, layer, track, lazyBug, optional needsCustomImage/v2Variant and variant
     statement.md   the statement students read
     starter.py     starter code; must fail
     reference.py   the reference solution
     lazy.py        a plausible wrong solution the hidden cases must reject
     cases.py       cases() -> [{"input": obj-or-str, "hidden": bool, "tags": [...]}, ...]
+
+A single problem may also vary per student (lib/seededVariants.ts). Its
+problem.json then has a "variant" block with the "slots" an owner would store
+and a "defaults" value for each. The statement and the case inputs may use
+{{slot}}; a string that starts with "#" becomes a bare JSON number, so
+"#{{a}}450" is the number 4450 when a is 4. The published problem is the one
+with the defaults filled in. The templates go into the library block, switched
+off.
 
 A staged problem's folder holds problem.json (with a "stages" list), overview.md
 and header.py (imports shared by every stage), plus one folder per stage with
@@ -30,6 +38,7 @@ Stdlib only, and no third-party imports, so it runs anywhere the seeder does.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -52,6 +61,11 @@ MAX_LOCAL_SECONDS = 0.6
 UNVERIFIED = [
     "Not run on Judge0 or on a Python 3.8 interpreter: references ran on the local CPython in isolated mode, and Python 3.8 compatibility is a syntax and standard-library-name check only.",
     "Judge0 CPU time is estimated from local timings, not measured.",
+]
+# Layer 4 was written after E2B replaced Judge0 (D-56).
+UNVERIFIED_E2B = [
+    "Not run in a real E2B sandbox or on a Python 3.8 interpreter: references ran on the local CPython in isolated mode, and Python 3.8 compatibility is a syntax and standard-library-name check only.",
+    "Sandbox run time is estimated from local timings, not measured.",
 ]
 
 
@@ -85,11 +99,26 @@ def run(code, stdin):
 ENFORCE_TIME_LIMIT = True
 
 
-def build_cases(label, code, raw_cases):
+SLOT = re.compile(r"\{\{([a-z][a-z0-9_]*)\}\}")
+
+
+def template_text(value):
+    """A case input as text, with "#..." strings turned into bare numbers."""
+    if isinstance(value, str):
+        return value
+    return re.sub(r'"#([0-9.{}a-z_]+)"', r"\1", json.dumps(value, separators=(",", ":")))
+
+
+def fill(text, values):
+    """The same substitution as applySlots in lib/seededVariants.ts; an unknown slot is an error."""
+    return SLOT.sub(lambda match: str(values[match.group(1)]), text)
+
+
+def build_cases(label, code, raw_cases, defaults=None):
     """Run the reference on every input; return test cases plus tagged indexes."""
     cases, edge, large, slowest = [], [], [], 0.0
     for index, case in enumerate(raw_cases):
-        stdin = case["input"] if isinstance(case["input"], str) else json.dumps(case["input"], separators=(",", ":"))
+        stdin = fill(template_text(case["input"]), defaults or {})
         if len(stdin.encode("utf-8")) > MAX_INPUT_BYTES:
             raise SystemExit("%s case %d: input is over 32 KiB" % (label, index))
         status, stdout, stderr, elapsed = run(code, stdin)
@@ -124,6 +153,20 @@ def with_example(label, statement, cases):
     return statement.replace(EXAMPLE_MARKER, example)
 
 
+def variant_block(meta, statement, raw_cases):
+    """The per-student variant an owner of a ranked challenge could switch on."""
+    inputs = [template_text(case["input"]) for case in raw_cases]
+    first = next(text for text, case in zip(inputs, raw_cases) if not case["hidden"])
+    # A template has no single answer to print; the student's first visible test case carries theirs.
+    example = "Example input:\n\n```\n%s\n```\n\nThe expected output for these numbers is in the first visible test case." % first
+    return {
+        "enabled": False,
+        "slots": meta["variant"]["slots"],
+        "statement": statement.replace(EXAMPLE_MARKER, example),
+        "inputs": inputs,
+    }
+
+
 def source_block(slug, meta, statement):
     return {
         "title": meta["title"],
@@ -154,8 +197,11 @@ def library_block(meta):
 
 def build_single(slug, folder, meta):
     reference = read(os.path.join(folder, "reference.py"))
-    cases, edge, large, slowest = build_cases(slug, reference, load_cases(os.path.join(folder, "cases.py")))
-    statement = with_example(slug, read(os.path.join(folder, "statement.md")).strip() + "\n", cases)
+    raw_cases = load_cases(os.path.join(folder, "cases.py"))
+    defaults = meta["variant"]["defaults"] if meta.get("variant") else {}
+    cases, edge, large, slowest = build_cases(slug, reference, raw_cases, defaults)
+    source_statement = read(os.path.join(folder, "statement.md")).strip() + "\n"
+    statement = with_example(slug, fill(source_statement, defaults), cases)
     problem = source_block(slug, meta, statement)
     problem.update({
         "testCases": cases,
@@ -170,8 +216,10 @@ def build_single(slug, folder, meta):
         "lazyBug": meta["lazyBug"],
         "edgeCases": edge,
         "largeCases": large,
-        "unverified": UNVERIFIED,
+        "unverified": UNVERIFIED_E2B if meta["layer"] >= 4 else UNVERIFIED,
     })
+    if meta.get("variant"):
+        library["seededVariants"] = variant_block(meta, source_statement, raw_cases)
     problem["library"] = library
     return problem, slowest
 

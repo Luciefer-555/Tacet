@@ -1,0 +1,125 @@
+{
+  "title": "Staff the support desk at the lowest cost per ticket",
+  "statement": "A support desk has one seat. When somebody sits in it, tickets get answered; when\nnobody does, or when more tickets arrive in an hour than one person can answer, the\ncompany pays the customer a penalty per unanswered ticket (Rs. 50 in the\nfirst example). Agencies offer shifts at fixed prices. Leaving an hour empty is\nsometimes the right decision. Find the booking with the lowest cost per ticket.\n\nInput: one JSON object on stdin.\n\n- `tickets`: how many tickets arrive in each hour, starting with hour 0.\n- `rate`: the most tickets the person in the seat can answer in one hour.\n- `penalty`: the cost of one unanswered ticket, in rupees.\n- `shifts`: a list of `[start, end, cost]`. Booking a shift puts somebody in the seat\n  for every hour `h` with `start <= h < end`, for `cost` rupees in total.\n- `target`: the cost per ticket the business wants, in rupees.\n\nTickets do not carry over to the next hour. Shifts may overlap, but there is only\none seat, so two shifts in the same hour still answer at most `rate` tickets. Each\nshift can be booked once.\n\n**Scoring.** The total cost is the price of the booked shifts plus `penalty` for\nevery unanswered ticket. Find the lowest possible total cost. If several bookings\nreach it, use the one with the fewest shifts. The target is met when\n`total cost <= target * number of tickets`.\n\nOutput: four lines. `per_ticket` in the starter code formats the second one.\n\n```\ntotal <lowest total cost in rupees>\nper ticket <total cost divided by the number of tickets>\nshifts <number of shifts booked>\ntarget <met or missed>\n```\n\nExample input:\n\n```\n{\"tickets\":[4,6,10,2],\"rate\":8,\"penalty\":50,\"target\":40,\"shifts\":[[0,2,350],[1,4,600],[2,3,300]]}\n```\n\nExample output:\n\n```\ntotal 850\nper ticket 38.64\nshifts 2\ntarget met\n```\n\nAt most 168 hours and 300 shifts. Every shift covers at least one hour and ends\nwithin the hours given. Use only the Python standard library.\n",
+  "difficulty": "Medium",
+  "problemFormat": "coding",
+  "testCases": [
+    {
+      "input": "{\"tickets\":[4,6,10,2],\"rate\":8,\"penalty\":50,\"target\":40,\"shifts\":[[0,2,350],[1,4,600],[2,3,300]]}",
+      "expectedOutput": "total 850\nper ticket 38.64\nshifts 2\ntarget met",
+      "hidden": false
+    },
+    {
+      "input": "{\"tickets\":[6,0,4,7,3],\"rate\":10,\"penalty\":50,\"target\":30,\"shifts\":[[0,1,300],[2,5,500],[3,4,100]]}",
+      "expectedOutput": "total 750\nper ticket 37.50\nshifts 1\ntarget missed",
+      "hidden": false
+    },
+    {
+      "input": "{\"tickets\":[4,6,2],\"rate\":9,\"penalty\":50,\"target\":40,\"shifts\":[]}",
+      "expectedOutput": "total 600\nper ticket 50.00\nshifts 0\ntarget missed",
+      "hidden": true
+    },
+    {
+      "input": "{\"tickets\":[0,0,0],\"rate\":5,\"penalty\":50,\"target\":40,\"shifts\":[[0,3,300]]}",
+      "expectedOutput": "total 0\nper ticket 0.00\nshifts 0\ntarget met",
+      "hidden": true
+    },
+    {
+      "input": "{\"tickets\":[10,10,10,10],\"rate\":10,\"penalty\":100,\"target\":40,\"shifts\":[[1,3,401],[0,2,430],[2,4,430]]}",
+      "expectedOutput": "total 860\nper ticket 21.50\nshifts 2\ntarget met",
+      "hidden": true
+    },
+    {
+      "input": "{\"tickets\":[14,16,14,16],\"rate\":10,\"penalty\":50,\"target\":40,\"shifts\":[[0,2,300],[2,4,300],[0,4,600],[1,3,299]]}",
+      "expectedOutput": "total 1600\nper ticket 26.67\nshifts 1\ntarget met",
+      "hidden": true
+    },
+    {
+      "input": "{\"tickets\":[6,14,12,6,12,14,12,2,2,6,2,4,14,12,6,6,12,12,4,12,6,4,2,12],\"rate\":8,\"penalty\":50,\"target\":35,\"shifts\":[[6,9,1171],[5,8,1013],[17,24,2491],[20,24,869],[0,5,1438],[12,18,1432],[12,20,3463],[15,19,1673],[1,10,3595],[16,17,493],[8,17,3065],[15,23,2115],[13,16,824],[2,11,1673],[12,13,441],[1,6,1927],[15,21,2492],[0,9,2494],[7,12,1910],[3,6,531],[20,23,801],[2,9,1583],[3,11,1964],[8,14,2175],[3,11,1693],[6,12,2319],[16,22,2191],[8,17,3591],[17,24,2908],[7,12,1011]]}",
+      "expectedOutput": "total 7974\nper ticket 41.10\nshifts 3\ntarget missed",
+      "hidden": true
+    },
+    {
+      "input": "{\"tickets\":[12,12,6,4,14,7,14,3,2,14,12,2,12,6,8,6,6,2,12,6,14,6,2,12,12,14,14,6,4,2,2,14,4,12,14,6,14,14,12,4,14,4,12,2,12,3,2,2,14,4,6,14,14,4,6,12,6,6,14,2,6,6,14,2,2,14,6,4,2,2,6,4,5,14,4,12,14,14,6,12,2,12,4,4,14,6,10,4,4,2,2,1,8,6,4,12,6,2,0,14,2,4,12,14,2,0,14,4,14,12,2,2,12,6,10,14,5,14,2,2,14,4,6,14,4,4,12,6,12,12,6,12,4,4,3,2,12,4,14,12,4,6,4,12,12,6,2,14,11,6,6,12,6,14,2,5,12,14,14,6,2,12,4,6,12,2,3,2],\"rate\":9,\"penalty\":50,\"target\":35,\"shifts\":[[139,140,445],[77,84,2685],[6,14,2278],[158,166,1385],[94,97,1414],[62,70,1726],[57,65,3242],[73,79,1471],[76,84,2540],[28,30,566],[80,83,1226],[142,145,1208],[143,145,698],[147,152,968],[22,29,2611],[152,157,1159],[147,148,366],[114,123,2541],[96,104,1481],[112,118,1862],[83,86,892],[162,165,815],[39,40,292],[104,110,1365],[107,116,3421],[139,140,201],[36,40,809],[64,73,3197],[98,100,673],[31,40,2966],[71,75,1066],[115,123,2111],[129,133,911],[113,117,1741],[5,7,624],[99,102,812],[73,74,460],[124,126,385],[122,125,568],[83,87,703],[161,168,2014],[73,76,1054],[28,37,3704],[23,29,1633],[43,52,3520],[37,38,316],[79,80,585],[142,144,597],[124,128,1400],[60,66,1873],[61,66,1726],[2,5,685],[161,162,396],[0,3,667],[119,127,2273],[115,120,1829],[63,67,930],[134,136,876],[67,69,739],[98,99,430],[67,74,2053],[66,75,3234],[31,40,1781],[0,4,1700],[74,82,1544],[22,26,1281],[6,8,950],[100,104,789],[128,132,1777],[91,93,757],[127,130,1281],[12,18,2526],[0,2,673],[133,140,1371],[116,121,952],[105,108,1103],[46,50,1163],[113,118,1672],[25,27,721],[73,82,3637],[125,133,1940],[155,156,477],[21,22,173],[125,129,1632],[77,80,1406],[75,76,440],[82,88,2265],[157,165,1961],[48,50,628],[108,110,755],[27,36,1798],[6,8,741],[23,29,2105],[91,95,1143],[33,38,876],[103,105,636],[18,27,2196],[125,130,1311],[52,56,1335],[137,145,2215],[13,15,997],[6,11,1228],[66,67,590],[43,46,1416],[61,67,1768],[69,72,822],[69,76,2596],[5,7,991],[25,32,1280],[49,58,3617],[54,63,2572],[20,29,2659],[89,95,2333],[3,10,2303],[86,93,1583],[68,75,2870],[138,144,2408],[52,56,1438],[145,147,675],[87,94,2331],[3,8,1032],[117,118,448],[60,63,823],[28,37,1783],[114,122,3034],[22,31,1742],[141,147,1588],[76,79,755],[21,22,323],[39,45,1417],[125,131,1748],[153,162,3483],[126,134,2893],[82,89,2985],[61,66,1221],[81,83,715],[139,148,2040],[3,12,1760],[77,84,2278],[154,159,1782],[12,14,500],[86,92,1454],[69,75,2210],[125,129,836],[1,8,1666],[29,33,1679],[138,143,1152],[138,144,1359],[4,11,1332],[117,119,513],[114,117,857],[137,141,1727],[14,22,2736],[26,35,3780],[122,130,2173],[30,35,1217],[142,146,1505],[67,72,2102],[16,19,1246],[15,16,377],[47,48,366],[59,67,1926],[103,110,1588],[136,142,2557],[44,50,1970],[143,144,216],[95,99,1028],[18,25,1191],[25,31,2630],[148,154,1397],[65,66,443],[94,95,399],[64,65,390],[98,107,1818],[101,102,488],[113,115,442],[53,60,1677],[44,50,2101],[93,98,1098],[78,84,1780],[7,14,2704],[16,25,1811],[159,163,882],[65,68,1058],[21,24,1293],[62,67,1426],[134,137,836],[70,73,889],[105,106,428],[152,154,431],[99,105,1504],[147,156,2457],[130,135,1483],[62,68,1221],[112,117,1180],[154,155,576],[76,78,410],[49,50,406],[120,124,1003],[29,35,1209],[158,164,2411],[107,114,2299],[111,120,3710],[144,145,529],[128,132,1127],[107,110,1171],[93,97,1167],[130,131,412],[70,75,1913],[137,145,3334],[122,126,772],[157,163,1346],[55,64,1992],[70,76,2108],[24,25,388],[104,110,1888],[2,6,822],[107,111,889],[30,32,495],[128,136,1751],[28,32,1765],[70,76,2001],[100,109,1953],[132,137,1720],[44,51,2163],[9,14,983],[16,19,1131],[58,66,3304],[97,104,1408],[139,143,1147],[30,39,1899],[100,107,2968],[63,64,258],[155,157,696],[65,67,758],[3,8,1222],[99,107,1447],[50,53,560],[90,96,1467],[86,90,1427],[115,119,707],[133,141,2984],[131,137,1973],[27,29,945],[35,41,2481],[161,167,1309],[29,35,1322],[58,60,775],[59,62,902],[55,63,2650],[144,145,413],[40,44,1010],[91,93,668],[90,94,1581],[47,54,2065],[65,68,877],[67,69,660],[132,137,2257],[23,25,492],[135,141,1071],[129,137,3490],[23,25,342],[57,58,238],[141,143,570],[8,13,1216],[92,96,1394],[36,42,2361],[59,66,2322],[148,156,1869],[103,112,2057],[121,128,1567],[104,105,380],[141,148,2604],[108,111,855],[131,140,3482],[100,108,1872],[118,120,538],[140,142,818],[94,96,690],[22,28,2575],[93,101,1415],[135,138,1072],[11,13,748],[14,22,1399],[150,152,586],[25,28,1377],[139,142,685],[159,164,1823],[47,48,484],[95,100,1005],[158,165,1984],[159,161,577],[112,113,362],[7,10,865],[150,156,1186],[41,48,1153],[16,20,803],[11,13,523],[64,69,1687],[36,39,1054]]}",
+      "expectedOutput": "total 47357\nper ticket 37.00\nshifts 29\ntarget missed",
+      "hidden": true
+    }
+  ],
+  "starterCode": {
+    "python": "import json\nimport sys\n\n\ndef per_ticket(total, tickets):\n    \"\"\"Rupees per ticket with two decimals, halves rounded up; 0.00 when there are no tickets.\"\"\"\n    paise = (total * 200 + tickets) // (2 * tickets) if tickets else 0\n    return \"%d.%02d\" % divmod(paise, 100)\n\n\ndef solve(data):\n    \"\"\"Return the four output lines.\"\"\"\n    raise NotImplementedError(\"solve\")\n\n\ndef main():\n    print(\"\\n\".join(solve(json.loads(sys.stdin.read()))))\n\n\nmain()\n"
+  },
+  "referenceSolution": "import json\nimport sys\n\n\ndef per_ticket(total, tickets):\n    \"\"\"Rupees per ticket with two decimals, halves rounded up; 0.00 when there are no tickets.\"\"\"\n    paise = (total * 200 + tickets) // (2 * tickets) if tickets else 0\n    return \"%d.%02d\" % divmod(paise, 100)\n\n\ndef cheapest_booking(saved, shifts):\n    \"\"\"Return the lowest (cost, shifts booked), where an empty hour h costs saved[h].\"\"\"\n    # best[h] settles hours 0..h-1. A shift booked from hour `start` settles any\n    # hour up to its end, so the next shift may begin before this one is over.\n    best = [(0, 0)]\n    for hour in range(1, len(saved) + 1):\n        choices = [(best[hour - 1][0] + saved[hour - 1], best[hour - 1][1])]\n        choices += [(best[start][0] + cost, best[start][1] + 1) for start, end, cost in shifts if start < hour <= end]\n        best.append(min(choices))\n    return best[-1]\n\n\ndef solve(data):\n    \"\"\"Return the four output lines.\"\"\"\n    tickets, rate, penalty = data[\"tickets\"], data[\"rate\"], data[\"penalty\"]\n    saved = [min(count, rate) * penalty for count in tickets]\n    unavoidable = sum(max(count - rate, 0) * penalty for count in tickets)\n    cost, booked = cheapest_booking(saved, data[\"shifts\"])\n    total = unavoidable + cost\n    return [\n        \"total %d\" % total,\n        \"per ticket \" + per_ticket(total, sum(tickets)),\n        \"shifts %d\" % booked,\n        \"target \" + (\"met\" if total <= data[\"target\"] * sum(tickets) else \"missed\"),\n    ]\n\n\ndef main():\n    print(\"\\n\".join(solve(json.loads(sys.stdin.read()))))\n\n\nmain()\n",
+  "referenceLanguage": "python",
+  "sourceCompany": "TACET",
+  "sourceUrl": "https://syncin.vercel.app/problems/open/biz-cost-per-ticket",
+  "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
+  "sourceFetchedAt": "2026-12-19T00:00:00Z",
+  "library": {
+    "layer": 4,
+    "track": "business",
+    "order": 25,
+    "pureStdlib": true,
+    "lazySolution": "import json\nimport sys\n\n\ndef per_ticket(total, tickets):\n    \"\"\"Rupees per ticket with two decimals, halves rounded up; 0.00 when there are no tickets.\"\"\"\n    paise = (total * 200 + tickets) // (2 * tickets) if tickets else 0\n    return \"%d.%02d\" % divmod(paise, 100)\n\n\ndef cheapest_booking(saved, shifts):\n    \"\"\"Keep booking the shift with the best saving per rupee while one pays for itself.\"\"\"\n    empty = set(range(len(saved)))\n    cost, booked, left = 0, 0, list(shifts)\n    while True:\n        worth = []\n        for shift in left:\n            gain = sum(saved[hour] for hour in range(shift[0], shift[1]) if hour in empty)\n            if gain > shift[2]:\n                worth.append((gain / max(shift[2], 1), shift))\n        if not worth:\n            return cost + sum(saved[hour] for hour in empty), booked\n        _, shift = max(worth)\n        left.remove(shift)\n        empty -= set(range(shift[0], shift[1]))\n        cost += shift[2]\n        booked += 1\n\n\ndef solve(data):\n    \"\"\"Return the four output lines.\"\"\"\n    tickets, rate, penalty = data[\"tickets\"], data[\"rate\"], data[\"penalty\"]\n    saved = [min(count, rate) * penalty for count in tickets]\n    unavoidable = sum(max(count - rate, 0) * penalty for count in tickets)\n    cost, booked = cheapest_booking(saved, data[\"shifts\"])\n    total = unavoidable + cost\n    return [\n        \"total %d\" % total,\n        \"per ticket \" + per_ticket(total, sum(tickets)),\n        \"shifts %d\" % booked,\n        \"target \" + (\"met\" if total <= data[\"target\"] * sum(tickets) else \"missed\"),\n    ]\n\n\ndef main():\n    print(\"\\n\".join(solve(json.loads(sys.stdin.read()))))\n\n\nmain()\n",
+    "lazyBug": "Greedily books the shift with the best penalty saved per rupee until none pays for itself, which misses cheaper combinations.",
+    "edgeCases": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "largeCases": [
+      7
+    ],
+    "unverified": [
+      "Not run in a real E2B sandbox or on a Python 3.8 interpreter: references ran on the local CPython in isolated mode, and Python 3.8 compatibility is a syntax and standard-library-name check only.",
+      "Sandbox run time is estimated from local timings, not measured."
+    ],
+    "seededVariants": {
+      "enabled": false,
+      "slots": [
+        {
+          "name": "t1",
+          "type": "int",
+          "min": 2,
+          "max": 9
+        },
+        {
+          "name": "t2",
+          "type": "int",
+          "min": 2,
+          "max": 9
+        },
+        {
+          "name": "t3",
+          "type": "int",
+          "min": 2,
+          "max": 9
+        },
+        {
+          "name": "c1",
+          "type": "int",
+          "min": 3,
+          "max": 9
+        },
+        {
+          "name": "penalty",
+          "type": "int",
+          "min": 40,
+          "max": 80,
+          "step": 5
+        }
+      ],
+      "statement": "A support desk has one seat. When somebody sits in it, tickets get answered; when\nnobody does, or when more tickets arrive in an hour than one person can answer, the\ncompany pays the customer a penalty per unanswered ticket (Rs. {{penalty}} in the\nfirst example). Agencies offer shifts at fixed prices. Leaving an hour empty is\nsometimes the right decision. Find the booking with the lowest cost per ticket.\n\nInput: one JSON object on stdin.\n\n- `tickets`: how many tickets arrive in each hour, starting with hour 0.\n- `rate`: the most tickets the person in the seat can answer in one hour.\n- `penalty`: the cost of one unanswered ticket, in rupees.\n- `shifts`: a list of `[start, end, cost]`. Booking a shift puts somebody in the seat\n  for every hour `h` with `start <= h < end`, for `cost` rupees in total.\n- `target`: the cost per ticket the business wants, in rupees.\n\nTickets do not carry over to the next hour. Shifts may overlap, but there is only\none seat, so two shifts in the same hour still answer at most `rate` tickets. Each\nshift can be booked once.\n\n**Scoring.** The total cost is the price of the booked shifts plus `penalty` for\nevery unanswered ticket. Find the lowest possible total cost. If several bookings\nreach it, use the one with the fewest shifts. The target is met when\n`total cost <= target * number of tickets`.\n\nOutput: four lines. `per_ticket` in the starter code formats the second one.\n\n```\ntotal <lowest total cost in rupees>\nper ticket <total cost divided by the number of tickets>\nshifts <number of shifts booked>\ntarget <met or missed>\n```\n\nExample input:\n\n```\n{\"tickets\":[{{t1}},{{t2}},10,{{t3}}],\"rate\":8,\"penalty\":{{penalty}},\"target\":40,\"shifts\":[[0,2,{{c1}}50],[1,4,600],[2,3,300]]}\n```\n\nThe expected output for these numbers is in the first visible test case.\n\nAt most 168 hours and 300 shifts. Every shift covers at least one hour and ends\nwithin the hours given. Use only the Python standard library.\n",
+      "inputs": [
+        "{\"tickets\":[{{t1}},{{t2}},10,{{t3}}],\"rate\":8,\"penalty\":{{penalty}},\"target\":40,\"shifts\":[[0,2,{{c1}}50],[1,4,600],[2,3,300]]}",
+        "{\"tickets\":[{{t2}},0,{{t1}},7,3],\"rate\":10,\"penalty\":{{penalty}},\"target\":30,\"shifts\":[[0,1,{{c1}}00],[2,5,500],[3,4,100]]}",
+        "{\"tickets\":[{{t1}},{{t2}},{{t3}}],\"rate\":9,\"penalty\":{{penalty}},\"target\":40,\"shifts\":[]}",
+        "{\"tickets\":[0,0,0],\"rate\":5,\"penalty\":{{penalty}},\"target\":40,\"shifts\":[[0,3,{{c1}}00]]}",
+        "{\"tickets\":[10,10,10,10],\"rate\":10,\"penalty\":100,\"target\":40,\"shifts\":[[1,3,401],[0,2,4{{c1}}0],[2,4,4{{c1}}0]]}",
+        "{\"tickets\":[1{{t1}},1{{t2}},1{{t1}},1{{t2}}],\"rate\":10,\"penalty\":{{penalty}},\"target\":40,\"shifts\":[[0,2,300],[2,4,300],[0,4,600],[1,3,299]]}",
+        "{\"tickets\":[{{t2}},1{{t1}},1{{t3}},{{t2}},1{{t3}},1{{t1}},12,{{t3}},{{t3}},{{t2}},{{t3}},{{t1}},1{{t1}},1{{t3}},{{t2}},{{t2}},1{{t3}},1{{t3}},{{t1}},1{{t3}},{{t2}},{{t1}},{{t3}},1{{t3}}],\"rate\":8,\"penalty\":{{penalty}},\"target\":35,\"shifts\":[[6,9,1171],[5,8,1013],[17,24,2491],[20,24,869],[0,5,1438],[12,18,1432],[12,20,3463],[15,19,1673],[1,10,3595],[16,17,493],[8,17,3065],[15,23,2115],[13,16,824],[2,11,1673],[12,13,441],[1,6,1927],[15,21,2492],[0,9,2494],[7,12,1910],[3,6,531],[20,23,801],[2,9,1583],[3,11,1964],[8,14,2175],[3,11,1693],[6,12,2319],[16,22,2191],[8,17,3591],[17,24,2908],[7,12,1011]]}",
+        "{\"tickets\":[1{{t3}},12,{{t2}},{{t1}},1{{t1}},7,1{{t1}},3,{{t3}},1{{t1}},1{{t3}},{{t3}},1{{t3}},{{t2}},8,{{t2}},{{t2}},{{t3}},1{{t3}},{{t2}},1{{t1}},{{t2}},2,12,1{{t3}},1{{t1}},1{{t1}},{{t2}},{{t1}},{{t3}},{{t3}},1{{t1}},{{t1}},1{{t3}},1{{t1}},{{t2}},1{{t1}},1{{t1}},1{{t3}},{{t1}},1{{t1}},{{t1}},1{{t3}},{{t3}},1{{t3}},3,{{t3}},{{t3}},1{{t1}},{{t1}},{{t2}},1{{t1}},1{{t1}},{{t1}},{{t2}},1{{t3}},{{t2}},{{t2}},1{{t1}},{{t3}},{{t2}},{{t2}},1{{t1}},{{t3}},{{t3}},1{{t1}},{{t2}},{{t1}},{{t3}},{{t3}},{{t2}},{{t1}},5,1{{t1}},{{t1}},1{{t3}},1{{t1}},1{{t1}},{{t2}},1{{t3}},{{t3}},1{{t3}},{{t1}},{{t1}},1{{t1}},{{t2}},10,{{t1}},{{t1}},{{t3}},{{t3}},1,8,{{t2}},{{t1}},1{{t3}},{{t2}},{{t3}},0,1{{t1}},{{t3}},{{t1}},1{{t3}},1{{t1}},{{t3}},0,1{{t1}},{{t1}},1{{t1}},1{{t3}},{{t3}},{{t3}},1{{t3}},6,10,1{{t1}},5,1{{t1}},{{t3}},{{t3}},1{{t1}},{{t1}},{{t2}},1{{t1}},{{t1}},{{t1}},1{{t3}},{{t2}},1{{t3}},1{{t3}},{{t2}},1{{t3}},{{t1}},4,3,{{t3}},1{{t3}},{{t1}},1{{t1}},1{{t3}},{{t1}},{{t2}},{{t1}},1{{t3}},1{{t3}},{{t2}},{{t3}},1{{t1}},11,{{t2}},{{t2}},1{{t3}},6,1{{t1}},{{t3}},5,1{{t3}},1{{t1}},1{{t1}},{{t2}},{{t3}},1{{t3}},{{t1}},{{t2}},1{{t3}},{{t3}},3,{{t3}}],\"rate\":9,\"penalty\":{{penalty}},\"target\":35,\"shifts\":[[139,140,445],[77,84,2685],[6,14,2278],[158,166,1385],[94,97,1414],[62,70,1726],[57,65,3242],[73,79,1471],[76,84,2540],[28,30,566],[80,83,1226],[142,145,1208],[143,145,698],[147,152,968],[22,29,2611],[152,157,1159],[147,148,366],[114,123,2541],[96,104,1481],[112,118,1862],[83,86,892],[162,165,815],[39,40,292],[104,110,1365],[107,116,3421],[139,140,201],[36,40,809],[64,73,3197],[98,100,673],[31,40,2966],[71,75,1066],[115,123,2111],[129,133,911],[113,117,1741],[5,7,624],[99,102,812],[73,74,460],[124,126,385],[122,125,568],[83,87,703],[161,168,2014],[73,76,1054],[28,37,3704],[23,29,1633],[43,52,3520],[37,38,316],[79,80,585],[142,144,597],[124,128,1400],[60,66,1873],[61,66,1726],[2,5,685],[161,162,396],[0,3,667],[119,127,2273],[115,120,1829],[63,67,930],[134,136,876],[67,69,739],[98,99,430],[67,74,2053],[66,75,3234],[31,40,1781],[0,4,1700],[74,82,1544],[22,26,1281],[6,8,950],[100,104,789],[128,132,1777],[91,93,757],[127,130,1281],[12,18,2526],[0,2,673],[133,140,1371],[116,121,952],[105,108,1103],[46,50,1163],[113,118,1672],[25,27,721],[73,82,3637],[125,133,1940],[155,156,477],[21,22,173],[125,129,1632],[77,80,1406],[75,76,440],[82,88,2265],[157,165,1961],[48,50,628],[108,110,755],[27,36,1798],[6,8,741],[23,29,2105],[91,95,1143],[33,38,876],[103,105,636],[18,27,2196],[125,130,1311],[52,56,1335],[137,145,2215],[13,15,997],[6,11,1228],[66,67,590],[43,46,1416],[61,67,1768],[69,72,822],[69,76,2596],[5,7,991],[25,32,1280],[49,58,3617],[54,63,2572],[20,29,2659],[89,95,2333],[3,10,2303],[86,93,1583],[68,75,2870],[138,144,2408],[52,56,1438],[145,147,675],[87,94,2331],[3,8,1032],[117,118,448],[60,63,823],[28,37,1783],[114,122,3034],[22,31,1742],[141,147,1588],[76,79,755],[21,22,323],[39,45,1417],[125,131,1748],[153,162,3483],[126,134,2893],[82,89,2985],[61,66,1221],[81,83,715],[139,148,2040],[3,12,1760],[77,84,2278],[154,159,1782],[12,14,500],[86,92,1454],[69,75,2210],[125,129,836],[1,8,1666],[29,33,1679],[138,143,1152],[138,144,1359],[4,11,1332],[117,119,513],[114,117,857],[137,141,1727],[14,22,2736],[26,35,3780],[122,130,2173],[30,35,1217],[142,146,1505],[67,72,2102],[16,19,1246],[15,16,377],[47,48,366],[59,67,1926],[103,110,1588],[136,142,2557],[44,50,1970],[143,144,216],[95,99,1028],[18,25,1191],[25,31,2630],[148,154,1397],[65,66,443],[94,95,399],[64,65,390],[98,107,1818],[101,102,488],[113,115,442],[53,60,1677],[44,50,2101],[93,98,1098],[78,84,1780],[7,14,2704],[16,25,1811],[159,163,882],[65,68,1058],[21,24,1293],[62,67,1426],[134,137,836],[70,73,889],[105,106,428],[152,154,431],[99,105,1504],[147,156,2457],[130,135,1483],[62,68,1221],[112,117,1180],[154,155,576],[76,78,410],[49,50,406],[120,124,1003],[29,35,1209],[158,164,2411],[107,114,2299],[111,120,3710],[144,145,529],[128,132,1127],[107,110,1171],[93,97,1167],[130,131,412],[70,75,1913],[137,145,3334],[122,126,772],[157,163,1346],[55,64,1992],[70,76,2108],[24,25,388],[104,110,1888],[2,6,822],[107,111,889],[30,32,495],[128,136,1751],[28,32,1765],[70,76,2001],[100,109,1953],[132,137,1720],[44,51,2163],[9,14,983],[16,19,1131],[58,66,3304],[97,104,1408],[139,143,1147],[30,39,1899],[100,107,2968],[63,64,258],[155,157,696],[65,67,758],[3,8,1222],[99,107,1447],[50,53,560],[90,96,1467],[86,90,1427],[115,119,707],[133,141,2984],[131,137,1973],[27,29,945],[35,41,2481],[161,167,1309],[29,35,1322],[58,60,775],[59,62,902],[55,63,2650],[144,145,413],[40,44,1010],[91,93,668],[90,94,1581],[47,54,2065],[65,68,877],[67,69,660],[132,137,2257],[23,25,492],[135,141,1071],[129,137,3490],[23,25,342],[57,58,238],[141,143,570],[8,13,1216],[92,96,1394],[36,42,2361],[59,66,2322],[148,156,1869],[103,112,2057],[121,128,1567],[104,105,380],[141,148,2604],[108,111,855],[131,140,3482],[100,108,1872],[118,120,538],[140,142,818],[94,96,690],[22,28,2575],[93,101,1415],[135,138,1072],[11,13,748],[14,22,1399],[150,152,586],[25,28,1377],[139,142,685],[159,164,1823],[47,48,484],[95,100,1005],[158,165,1984],[159,161,577],[112,113,362],[7,10,865],[150,156,1186],[41,48,1153],[16,20,803],[11,13,523],[64,69,1687],[36,39,1054]]}"
+      ]
+    }
+  }
+}

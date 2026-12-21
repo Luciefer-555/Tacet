@@ -1,0 +1,19 @@
+{
+  "title": "Pick a retry policy that survives an outage on a budget",
+  "difficulty": "Hard",
+  "layer": 4,
+  "track": "business",
+  "order": 23,
+  "lazyBug": "Counts calls in fixed windows that reset on the clock, so calls just before and just after a reset together break the provider's rolling limit.",
+  "variant": {
+    "slots": [
+      { "name": "limit", "type": "int", "min": 3, "max": 6 },
+      { "name": "window", "type": "int", "min": 8, "max": 12 },
+      { "name": "end", "type": "int", "min": 5, "max": 9 },
+      { "name": "a1", "type": "int", "min": 1, "max": 9 },
+      { "name": "a2", "type": "int", "min": 1, "max": 9 },
+      { "name": "price", "type": "int", "min": 2, "max": 9 }
+    ],
+    "defaults": { "limit": 4, "window": 10, "end": 6, "a1": 3, "a2": 7, "price": 5 }
+  }
+}

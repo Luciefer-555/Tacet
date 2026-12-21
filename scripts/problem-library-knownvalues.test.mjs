@@ -11,6 +11,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 
 const CHECKED = [
+  'biz-clean-applicants',
+  'biz-cost-per-ticket',
+  'biz-latency-slo',
+  'biz-llm-bill',
+  'biz-retry-policy',
   'ml-softmax-stable',
   'nlp-suffix-stemmer',
   'nlp-tfidf',

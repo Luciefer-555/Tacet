@@ -1,5 +1,11 @@
 # TACET status
 
+## Problem library, layer 4 — 21 December 2026
+
+- On `feat/problem-library-layer4` from `main` at `4d618b7` (after #47 and #48). **5 new business scenario problems**: `biz-llm-bill`, `biz-latency-slo`, `biz-retry-policy`, `biz-clean-applicants` and `biz-cost-per-ticket`. Each has real numbers and a goal the program reports as met or missed (D-57). Python 3.8 standard library only, Python starters only. The library now has 25 problems and all four planned layers. See [the problem library](docs/STAGED_PROBLEMS.md#problem-library).
+- Each problem also carries a per-student variant for the existing seeded-variant mechanism: a different dataset of the same shape. It is **off by default**, and no challenge uses one yet.
+- Evidence: per problem, the reference passes, the starter fails, and a lazy wrong solution passes a visible case and fails a hidden one; there are edge cases and a hidden case of at least 4 KiB. The first visible case is worked by hand, and each reference matches a brute-force second method on small random inputs. The same proof holds for three students' variants. Seeder dry run over all 25 library files: 375/375 cases passed, `created=0 updated=0`, no database connection. **Not verified:** nothing ran in a real E2B sandbox or on Python 3.8.
+
 ## Code execution moves to E2B — 20 December 2026
 
 - On `feat/e2b-runner` from `main` at `f94d8c8` (D-56). Judge0 could not run on our hosts (it needs cgroup v1), so every Run, Submit, reference verification, seeded-variant build and ranking-service test generation now runs in an E2B sandbox through `lib/runner` (Python: `ranking-service/sandbox.py`). One sandbox per submission, reused across its test cases and killed in `finally`; internet access off; 5 s per test inside the sandbox; output capped; hard sandbox lifetime as a backstop. Languages: python, java, c, cpp, rust and sql (SQLite) through a custom `tacet-runner` template (`scripts/e2b-template/`). SQL and MongoDB challenge grading are unchanged (sql.js and `SANDBOX_MONGODB_URI`).

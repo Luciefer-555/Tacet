@@ -1,0 +1,18 @@
+{
+  "title": "Bring checkout latency under its p95 target",
+  "difficulty": "Hard",
+  "layer": 4,
+  "track": "business",
+  "order": 22,
+  "lazyBug": "Greedily applies the fix with the best p95 gain per day until the target is met, so it never finds two fixes that only help together and can pay for more days than needed.",
+  "variant": {
+    "slots": [
+      { "name": "s1", "type": "int", "min": 1, "max": 9 },
+      { "name": "s2", "type": "int", "min": 1, "max": 9 },
+      { "name": "s3", "type": "int", "min": 1, "max": 9 },
+      { "name": "s4", "type": "int", "min": 1, "max": 9 },
+      { "name": "slo", "type": "int", "min": 480, "max": 640, "step": 20 }
+    ],
+    "defaults": { "s1": 3, "s2": 8, "s3": 6, "s4": 1, "slo": 600 }
+  }
+}

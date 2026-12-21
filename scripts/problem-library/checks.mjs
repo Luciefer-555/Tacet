@@ -62,7 +62,7 @@ export function gradableUnits(raw) {
   }];
 }
 
-function runPython(code, stdin) {
+export function runPython(code, stdin) {
   return new Promise((resolvePromise) => {
     const dir = mkdtempSync(join(tmpdir(), 'tacet-library-'));
     const file = join(dir, 'solution.py');
