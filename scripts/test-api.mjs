@@ -2523,7 +2523,8 @@ async function run() {
         dbType: 'sql',
         schemaDefinition: schema,
       };
-      const publish = referenceQuery => jsonRequest('/api/db-problems/create', { ...draft, referenceQuery }, { cookie: mentorCookie });
+      // The suite runs in PILOT_MODE, where a mentor may not create a database problem, so a company publishes it.
+      const publish = referenceQuery => jsonRequest('/api/db-problems/create', { ...draft, referenceQuery, collegeIds: ['COLLEGE_TEST'] }, { cookie: verifiedHmCookie });
       const rejected = await publish('SELECT score FROM missing_table');
       assert.equal(rejected.status, 400);
       assert.match((await rejected.json()).error, /Reference SQL query failed to execute/);
@@ -2532,9 +2533,6 @@ async function run() {
       const { problem } = await published.json();
       assert.deepEqual(problem.expectedResult, rows);
       const problemId = problem._id;
-      const share = await fetch(`${apiOrigin}/api/problems/${problemId}/share`, { headers: { Cookie: mentorCookie } });
-      assert.equal(share.status, 200);
-      await unlockStudent(solver, problemId, (await share.json()).shareCode);
       const submission = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
       assert.equal(submission.status, 201);
       assert.equal((await submission.json()).submission.passed, true);
@@ -4190,6 +4188,27 @@ async function run() {
       assert.deepEqual(knownBody, unknownBody);
       assert.equal('recoveryCode' in knownBody, false);
       assert.equal('expiresAt' in knownBody, false);
+    });
+
+    await probe('PILOT_MODE: a mentor can create only coding challenges, whatever the UI shows', async () => {
+      const counts = () => Promise.all(['problems', 'dbproblems'].map((name) => seedConnection.db.collection(name).countDocuments({})));
+      const before = await counts();
+      for (const [route, body] of [
+        ['/api/problems/create', { title: 'Open', description: 'No format means open-ended.', difficulty: 'Easy' }],
+        ['/api/problems/create', { title: 'Open', description: 'Open-ended.', difficulty: 'Easy', problemFormat: 'open_ended' }],
+        ['/api/problems/create-with-variants', { rawData: 'A company problem.', difficulty: 'Easy', variantCount: 1, problemFormat: 'coding' }],
+        ['/api/db-problems/create', { title: 'SQL', description: 'Select.', dbType: 'sql', schemaDefinition: sqlExecutionFixture.schema, referenceQuery: sqlExecutionFixture.query }],
+      ]) {
+        const response = await jsonRequest(route, body, { cookie: mentorCookie });
+        assert.equal(response.status, 403, `${route} returned HTTP ${response.status} to a pilot mentor`);
+        assert.equal((await response.json()).code, 'PILOT_MODE');
+      }
+      assert.deepEqual(await counts(), before, 'a refused creation must write nothing');
+
+      const coding = await jsonRequest('/api/problems/create', codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }), { cookie: mentorCookie });
+      assert.equal(coding.status, 201, 'the pilot flow itself must still work');
+      const company = await jsonRequest('/api/problems/create', { title: 'Company open-ended', description: 'Companies are not limited by the pilot flag.', difficulty: 'Easy', problemFormat: 'open_ended' }, { cookie: verifiedHmCookie });
+      assert.equal(company.status, 201, 'the flag limits mentors, not companies');
     });
 
     await probe('recovery code locks after six failed attempts', async () => {

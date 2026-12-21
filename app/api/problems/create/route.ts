@@ -16,6 +16,7 @@ import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '@/lib/challengeLanguages';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import { verifyStageDefinitions } from '@/lib/stageAuthoring';
+import { pilotCreationRefusal } from '@/lib/pilotMode';
 
 export const runtime = 'nodejs';
 
@@ -39,6 +40,9 @@ export async function POST(req: Request) {
     await connectToDatabase();
 
     const body = await readJson(req); if (body instanceof Response) return body;
+
+    const pilotRefusal = pilotCreationRefusal(session.role, body?.problemFormat, process.env);
+    if (pilotRefusal) return NextResponse.json(pilotRefusal.body, { status: pilotRefusal.status });
 
     // Validate problem creation input: reject visibility:open and open-problem-only fields from clients
     const validation = validateProblemCreateInput({ ...body, role: session.role });
