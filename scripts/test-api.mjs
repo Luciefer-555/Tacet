@@ -4213,6 +4213,20 @@ async function run() {
       assert.equal(company.status, 201, 'the flag limits mentors, not companies');
     });
 
+    await probe('share actions go through readJson: malformed is 400, oversized is 413, and neither changes the code', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'SHAREBD2' });
+      const patch = (body) => jsonRequest('/api/problems/' + problemId + '/share', body, { method: 'PATCH', cookie: mentorCookie });
+      const malformed = await patch('{');
+      assert.equal(malformed.status, 400);
+      assert.equal((await malformed.json()).error, 'Invalid JSON payload.');
+      assert.equal((await patch({ action: 'regenerate', padding: 'x'.repeat(5000) })).status, 413);
+      const unknown = await patch({ action: 'publish' });
+      assert.equal(unknown.status, 400);
+      assert.equal((await unknown.json()).code, 'INVALID_ACTION');
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(problemId) });
+      assert.equal(stored.shareCode, 'SHAREBD2');
+    });
+
     await probe('reset-password and verify-email are limited per IP, separately, and other addresses still work', async () => {
       // Both maximums are 20 in this harness.
       const reset = (ip, token = 'not-a-real-reset-token') => jsonRequest('/api/user/reset-password', { token, password: 'a-new-password-1' }, { ip });
