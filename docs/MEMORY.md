@@ -200,6 +200,7 @@ Goal: pilot with one SVCE department by 2027-01-01. Mentor creates a restricted 
 88. **A busy or failed runner answers before anything is recorded**, so `EXECUTION_BUSY` (503, Retry-After 5) is safe to resend and uses no attempt; `lib/busyRetry.ts` does that in the editor for up to 60 s. `RUNNER_UNAVAILABLE` (503, Retry-After 30) is not auto-retried: E2B is down, unauthorised or misconfigured.
 89. **The ranking service runs reference solutions with the E2B Python SDK** (`ranking-service/sandbox.py`, same limits and language commands as `lib/runner`), not through the app. Keep the two in step.
 90. **Pure-Python problems stay the rule** although sandboxes now have a modern Python 3, until the owner decides otherwise. The `Not run on Judge0` notes inside generated pilot problems are historical authoring notes, not a current constraint.
+91. **Per-IP limits key on `X-Real-IP` only**, through `clientIp` in `lib/clientIp.ts`. Do not read `X-Forwarded-For` for this: `next start` fills it from the socket when it is absent. A request without `X-Real-IP` (dev, or a proxy that does not set it) lands in one shared `unknown` bucket, so any replacement for Caddy must set that header.
 
 ### Pac-Man ghost model settings
 
