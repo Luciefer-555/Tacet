@@ -243,6 +243,30 @@ export async function allowVerificationResend(request: Request): Promise<boolean
   return consume(`verification-resend:ip:${digest(requestIp(request))}`, limit, windowMs, windowMs);
 }
 
+/**
+ * Limits for the two public routes that take a mailed token. Per IP only: the
+ * token is the one identity a caller gives, and a guess has no account to count
+ * against. The defaults are generous because a whole cohort can open its
+ * verification links from one college address in the same few minutes.
+ */
+export function tokenRateLimitConfig(route: 'reset-password' | 'verify-email', env: Record<string, string | undefined>) {
+  return route === 'reset-password'
+    ? {
+        windowMs: positive(env, 'RESET_PASSWORD_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS),
+        ipMax: positive(env, 'RESET_PASSWORD_RATE_LIMIT_IP_MAX', 100),
+      }
+    : {
+        windowMs: positive(env, 'VERIFY_EMAIL_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS),
+        ipMax: positive(env, 'VERIFY_EMAIL_RATE_LIMIT_IP_MAX', 300),
+      };
+}
+
+export async function allowTokenAttempt(route: 'reset-password' | 'verify-email', request: Request): Promise<boolean> {
+  if (shouldBypassRateLimits('token')) return true;
+  const { windowMs, ipMax } = tokenRateLimitConfig(route, process.env);
+  return consume(`${route}:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs);
+}
+
 function requestIp(request: Request): string {
   const forwardedFor = request.headers.get('x-forwarded-for');
   return forwardedFor?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';

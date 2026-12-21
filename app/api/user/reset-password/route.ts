@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import { connectToDatabase } from "@/lib/mongodb";
 import User from "@/models/user";
 import { hashResetToken } from "@/lib/emailSecurity";
+import { allowTokenAttempt } from "@/lib/recoveryRateLimit";
 
 export const runtime = "nodejs";
 
@@ -33,6 +34,13 @@ export async function POST(request: Request) {
     const { token, password } = parseResult.data;
 
     await connectToDatabase();
+
+    if (!(await allowTokenAttempt("reset-password", request))) {
+      return NextResponse.json(
+        { success: false, error: "Too many password reset attempts. Please try again later." },
+        { status: 429 },
+      );
+    }
 
     const user = await User.findOne({
       passwordResetToken: hashResetToken(token),

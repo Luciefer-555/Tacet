@@ -203,6 +203,8 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     RUN_RATE_LIMIT_WINDOW_MS: '60000',
     RUN_RATE_LIMIT_USER_MAX: '5',
     RUN_RATE_LIMIT_IP_MAX: '1000',
+    RESET_PASSWORD_RATE_LIMIT_IP_MAX: '20',
+    VERIFY_EMAIL_RATE_LIMIT_IP_MAX: '20',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
@@ -525,7 +527,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeServices = await startFakeServices();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token']);
     env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
     const startedAt = performance.now();
     if (apiMode === 'prod') {
@@ -4209,6 +4211,28 @@ async function run() {
       assert.equal(coding.status, 201, 'the pilot flow itself must still work');
       const company = await jsonRequest('/api/problems/create', { title: 'Company open-ended', description: 'Companies are not limited by the pilot flag.', difficulty: 'Easy', problemFormat: 'open_ended' }, { cookie: verifiedHmCookie });
       assert.equal(company.status, 201, 'the flag limits mentors, not companies');
+    });
+
+    await probe('reset-password and verify-email are limited per IP, separately, and other addresses still work', async () => {
+      // Both maximums are 20 in this harness.
+      const reset = (ip, token = 'not-a-real-reset-token') => jsonRequest('/api/user/reset-password', { token, password: 'a-new-password-1' }, { ip });
+      const verify = (ip) => jsonRequest('/api/user/verify-email', { token: 'not-a-real-token' }, { ip });
+      for (let i = 0; i < 20; i++) assert.equal((await reset('198.51.100.91')).status, 400, 'reset attempt ' + (i + 1));
+
+      // Over the limit even a valid token is refused, and it stays valid.
+      const token = 'valid-reset-token-over-the-limit';
+      const email = hmTwo.email;
+      await seedConnection.db.collection('users').updateOne({ email }, { $set: { passwordResetToken: hashResetToken(token), passwordResetExpires: new Date(Date.now() + 60_000) } });
+      const limited = await reset('198.51.100.91', token);
+      assert.equal(limited.status, 429);
+      assert.match((await limited.json()).error, /too many/i);
+      assert.equal((await seedConnection.db.collection('users').findOne({ email })).passwordResetToken, hashResetToken(token), 'a refused attempt must not use up the token');
+      await seedConnection.db.collection('users').updateOne({ email }, { $set: { passwordResetToken: null, passwordResetExpires: null } });
+
+      assert.equal((await reset('198.51.100.92')).status, 400, 'another address is not blocked');
+      for (let i = 0; i < 20; i++) assert.equal((await verify('198.51.100.91')).status, 400, 'the reset limit must not spend the verify one');
+      assert.equal((await verify('198.51.100.91')).status, 429);
+      assert.equal((await verify('198.51.100.92')).status, 400, 'another address is not blocked');
     });
 
     await probe('recovery code locks after six failed attempts', async () => {

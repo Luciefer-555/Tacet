@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { verifyVerificationToken } from '@/lib/auth';
+import { allowTokenAttempt } from '@/lib/recoveryRateLimit';
 
 const verifySchema = z.object({
   token: z.string().min(1, 'Verification token is required'),
@@ -28,16 +29,23 @@ export async function POST(req: Request) {
 
   const { token } = parseResult.data;
 
-  const decoded = await verifyVerificationToken(token);
-  if (!decoded) {
-    return NextResponse.json(
-      { success: false, error: 'This verification link is invalid or has expired.' },
-      { status: 400 }
-    );
-  }
-
   try {
     await connectToDatabase();
+
+    if (!(await allowTokenAttempt('verify-email', req))) {
+      return NextResponse.json(
+        { success: false, error: 'Too many verification attempts. Please open the link again later.' },
+        { status: 429 }
+      );
+    }
+
+    const decoded = await verifyVerificationToken(token);
+    if (!decoded) {
+      return NextResponse.json(
+        { success: false, error: 'This verification link is invalid or has expired.' },
+        { status: 400 }
+      );
+    }
 
     const user = await User.findById(decoded.userId);
     if (!user) {
