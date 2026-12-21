@@ -9,6 +9,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { rankingServiceHeaders } from '@/lib/rankingService';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
+import { pilotCreationRefusal } from '@/lib/pilotMode';
 
 export const runtime = 'nodejs';
 
@@ -55,6 +56,10 @@ export async function POST(req: Request) {
     if (err instanceof AuthError) return err;
     throw err;
   }
+
+  // Refused whatever the format: AI variants are not part of the pilot.
+  const pilotRefusal = pilotCreationRefusal(session.role, 'ai_variants', process.env);
+  if (pilotRefusal) return NextResponse.json(pilotRefusal.body, { status: pilotRefusal.status });
 
   if (!session.emailVerified) {
     return NextResponse.json(

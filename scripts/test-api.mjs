@@ -203,6 +203,8 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     RUN_RATE_LIMIT_WINDOW_MS: '60000',
     RUN_RATE_LIMIT_USER_MAX: '5',
     RUN_RATE_LIMIT_IP_MAX: '1000',
+    RESET_PASSWORD_RATE_LIMIT_IP_MAX: '20',
+    VERIFY_EMAIL_RATE_LIMIT_IP_MAX: '20',
     NEXT_TELEMETRY_DISABLED: '1',
     MONGODB_URI: testMongoUri,
     SANDBOX_MONGODB_URI: sandboxMongoUri,
@@ -525,7 +527,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeServices = await startFakeServices();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token']);
     env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
     const startedAt = performance.now();
     if (apiMode === 'prod') {
@@ -2523,7 +2525,8 @@ async function run() {
         dbType: 'sql',
         schemaDefinition: schema,
       };
-      const publish = referenceQuery => jsonRequest('/api/db-problems/create', { ...draft, referenceQuery }, { cookie: mentorCookie });
+      // The suite runs in PILOT_MODE, where a mentor may not create a database problem, so a company publishes it.
+      const publish = referenceQuery => jsonRequest('/api/db-problems/create', { ...draft, referenceQuery, collegeIds: ['COLLEGE_TEST'] }, { cookie: verifiedHmCookie });
       const rejected = await publish('SELECT score FROM missing_table');
       assert.equal(rejected.status, 400);
       assert.match((await rejected.json()).error, /Reference SQL query failed to execute/);
@@ -2532,9 +2535,6 @@ async function run() {
       const { problem } = await published.json();
       assert.deepEqual(problem.expectedResult, rows);
       const problemId = problem._id;
-      const share = await fetch(`${apiOrigin}/api/problems/${problemId}/share`, { headers: { Cookie: mentorCookie } });
-      assert.equal(share.status, 200);
-      await unlockStudent(solver, problemId, (await share.json()).shareCode);
       const submission = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
       assert.equal(submission.status, 201);
       assert.equal((await submission.json()).submission.passed, true);
@@ -4190,6 +4190,63 @@ async function run() {
       assert.deepEqual(knownBody, unknownBody);
       assert.equal('recoveryCode' in knownBody, false);
       assert.equal('expiresAt' in knownBody, false);
+    });
+
+    await probe('PILOT_MODE: a mentor can create only coding challenges, whatever the UI shows', async () => {
+      const counts = () => Promise.all(['problems', 'dbproblems'].map((name) => seedConnection.db.collection(name).countDocuments({})));
+      const before = await counts();
+      for (const [route, body] of [
+        ['/api/problems/create', { title: 'Open', description: 'No format means open-ended.', difficulty: 'Easy' }],
+        ['/api/problems/create', { title: 'Open', description: 'Open-ended.', difficulty: 'Easy', problemFormat: 'open_ended' }],
+        ['/api/problems/create-with-variants', { rawData: 'A company problem.', difficulty: 'Easy', variantCount: 1, problemFormat: 'coding' }],
+        ['/api/db-problems/create', { title: 'SQL', description: 'Select.', dbType: 'sql', schemaDefinition: sqlExecutionFixture.schema, referenceQuery: sqlExecutionFixture.query }],
+      ]) {
+        const response = await jsonRequest(route, body, { cookie: mentorCookie });
+        assert.equal(response.status, 403, `${route} returned HTTP ${response.status} to a pilot mentor`);
+        assert.equal((await response.json()).code, 'PILOT_MODE');
+      }
+      assert.deepEqual(await counts(), before, 'a refused creation must write nothing');
+
+      const coding = await jsonRequest('/api/problems/create', codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }), { cookie: mentorCookie });
+      assert.equal(coding.status, 201, 'the pilot flow itself must still work');
+      const company = await jsonRequest('/api/problems/create', { title: 'Company open-ended', description: 'Companies are not limited by the pilot flag.', difficulty: 'Easy', problemFormat: 'open_ended' }, { cookie: verifiedHmCookie });
+      assert.equal(company.status, 201, 'the flag limits mentors, not companies');
+    });
+
+    await probe('share actions go through readJson: malformed is 400, oversized is 413, and neither changes the code', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'SHAREBD2' });
+      const patch = (body) => jsonRequest('/api/problems/' + problemId + '/share', body, { method: 'PATCH', cookie: mentorCookie });
+      const malformed = await patch('{');
+      assert.equal(malformed.status, 400);
+      assert.equal((await malformed.json()).error, 'Invalid JSON payload.');
+      assert.equal((await patch({ action: 'regenerate', padding: 'x'.repeat(5000) })).status, 413);
+      const unknown = await patch({ action: 'publish' });
+      assert.equal(unknown.status, 400);
+      assert.equal((await unknown.json()).code, 'INVALID_ACTION');
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(problemId) });
+      assert.equal(stored.shareCode, 'SHAREBD2');
+    });
+
+    await probe('reset-password and verify-email are limited per IP, separately, and other addresses still work', async () => {
+      // Both maximums are 20 in this harness.
+      const reset = (ip, token = 'not-a-real-reset-token') => jsonRequest('/api/user/reset-password', { token, password: 'a-new-password-1' }, { ip });
+      const verify = (ip) => jsonRequest('/api/user/verify-email', { token: 'not-a-real-token' }, { ip });
+      for (let i = 0; i < 20; i++) assert.equal((await reset('198.51.100.91')).status, 400, 'reset attempt ' + (i + 1));
+
+      // Over the limit even a valid token is refused, and it stays valid.
+      const token = 'valid-reset-token-over-the-limit';
+      const email = hmTwo.email;
+      await seedConnection.db.collection('users').updateOne({ email }, { $set: { passwordResetToken: hashResetToken(token), passwordResetExpires: new Date(Date.now() + 60_000) } });
+      const limited = await reset('198.51.100.91', token);
+      assert.equal(limited.status, 429);
+      assert.match((await limited.json()).error, /too many/i);
+      assert.equal((await seedConnection.db.collection('users').findOne({ email })).passwordResetToken, hashResetToken(token), 'a refused attempt must not use up the token');
+      await seedConnection.db.collection('users').updateOne({ email }, { $set: { passwordResetToken: null, passwordResetExpires: null } });
+
+      assert.equal((await reset('198.51.100.92')).status, 400, 'another address is not blocked');
+      for (let i = 0; i < 20; i++) assert.equal((await verify('198.51.100.91')).status, 400, 'the reset limit must not spend the verify one');
+      assert.equal((await verify('198.51.100.91')).status, 429);
+      assert.equal((await verify('198.51.100.92')).status, 400, 'another address is not blocked');
     });
 
     await probe('recovery code locks after six failed attempts', async () => {

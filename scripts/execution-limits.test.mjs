@@ -96,3 +96,20 @@ test('challenge lookups: 30 per user and 600 per IP per 15 minutes, configurable
   assert.deepEqual(challengeRateLimitConfig({}), { windowMs: 900_000, userMax: 30, ipMax: 600 });
   assert.deepEqual(challengeRateLimitConfig({ CHALLENGE_RATE_LIMIT_USER_MAX: '10', CHALLENGE_RATE_LIMIT_IP_MAX: '100', CHALLENGE_RATE_LIMIT_WINDOW_MS: '60000' }), { windowMs: 60_000, userMax: 10, ipMax: 100 });
 });
+
+test('reset-password and verify-email have their own per-IP limits, sized for a shared college address', async () => {
+  const { tokenRateLimitConfig } = await import('../lib/recoveryRateLimit.ts');
+  assert.ok(RATE_LIMITER_NAMES.includes('token'));
+  assert.equal(isRateLimiterEnforced('recovery', { NODE_ENV: 'test', TACET_TEST_ENFORCE_RATE_LIMITS: 'token' }), false);
+  assert.deepEqual(tokenRateLimitConfig('reset-password', {}), { windowMs: 900_000, ipMax: 100 });
+  // A whole cohort can open its verification links from one lab at once.
+  assert.deepEqual(tokenRateLimitConfig('verify-email', {}), { windowMs: 900_000, ipMax: 300 });
+  assert.deepEqual(
+    tokenRateLimitConfig('reset-password', { RESET_PASSWORD_RATE_LIMIT_IP_MAX: '3', RESET_PASSWORD_RATE_LIMIT_WINDOW_MS: '1000', VERIFY_EMAIL_RATE_LIMIT_IP_MAX: '9' }),
+    { windowMs: 1000, ipMax: 3 },
+  );
+  assert.deepEqual(tokenRateLimitConfig('verify-email', { VERIFY_EMAIL_RATE_LIMIT_IP_MAX: '9', VERIFY_EMAIL_RATE_LIMIT_WINDOW_MS: '2000' }), { windowMs: 2000, ipMax: 9 });
+  // Nonsense falls back to the default rather than removing the limit.
+  assert.equal(tokenRateLimitConfig('reset-password', { RESET_PASSWORD_RATE_LIMIT_IP_MAX: '0' }).ipMax, 100);
+  assert.equal(tokenRateLimitConfig('verify-email', { VERIFY_EMAIL_RATE_LIMIT_IP_MAX: 'lots' }).ipMax, 300);
+});

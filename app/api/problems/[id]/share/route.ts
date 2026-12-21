@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { ensureShareCode, findOwnedShareTarget, regenerateShareCode, revokeShareCode, setShareExpiry, shareInfo } from '@/lib/challengeSharing';
 
 export const runtime = 'nodejs';
+const MAX_SHARE_BODY_BYTES = 2 * 1024;
 const unavailable = () => NextResponse.json({ success: false, code: 'PROBLEM_NOT_FOUND', error: 'Problem not found.' }, { status: 404 });
 const generationFailed = () => NextResponse.json({ success: false, code: 'CODE_GENERATION_FAILED' }, { status: 503 });
 
@@ -52,12 +54,11 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   let session;
   try { session = await requireAuth(['mentor', 'hiring_manager']); } catch (err) { if (err instanceof AuthError) return err; throw err; }
+  const rawBody = await readJson(request, MAX_SHARE_BODY_BYTES); if (rawBody instanceof Response) return rawBody;
   await connectToDatabase();
   const { id } = await context.params;
   const target = await findOwnedShareTarget(id, session);
   if (!target) return unavailable();
-  let rawBody: unknown;
-  try { rawBody = await request.json(); } catch { return NextResponse.json({ success: false, code: 'INVALID_BODY' }, { status: 400 }); }
   const parsed = shareActionSchema.safeParse(rawBody);
   if (!parsed.success) {
     // A bad date is reported as INVALID_EXPIRY so the UI can say which field is

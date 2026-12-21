@@ -29,7 +29,8 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Why:** The loop (companies post real problems, AI pre-screens, top solutions reach hiring) has a clear buyer (college) and pilot path (IBM).
 - **Consequences:** Removed MCQ engine, chat mentor, community feed, collaboration hub, progress tracker, hackathons, resources, assistant. Dead code deleted, not just unlinked.
 
-## D-02 College buys a subscription
+## D-02 College buys a subscription — superseded by the PRD business model (`docs/PRD.md` §6, 2026-12-19)
+- **Superseded.** Companies pay per challenge, students are free, and colleges come later as a separate paying segment. The HOD dashboard is no longer the revenue justification. The original entry is kept below as a record.
 - **Context:** Companies and students need to want it, but someone has to pay.
 - **Why:** Colleges care about placements; a subscription fits their budgeting.
 - **Consequences:** The HOD/admin dashboard becomes the revenue justification (T-12), and is still missing.
@@ -453,6 +454,11 @@ Leave the Judge, AI-round assistant and ranking contracts intact. Exercise
 the provider parser and evaluation flags offline, and leave the live
 comparison to an explicitly approved manual run.
 
+## D-50 — Display font: Bricolage Grotesque (SIL OFL) replaces Melodrame
+- **Options:** buy a commercial Melodrame licence · another OFL display face from Google Fonts · outline the wordmark as an SVG only.
+- **Why:** Melodrame was a personal-use demo file, so it could not ship to a paying company or a college. Bricolage Grotesque is SIL OFL 1.1, which allows commercial use, and Next.js self-hosts it at build time through `next/font/google`, the same way Geist and Instrument Serif already load. That also means no font file is committed (AGENTS rule 8) and the `.is-fallback` build workaround is gone.
+- **Consequences:** `font-display` stays limited to the wordmark and landing hero. The OFL requires the copyright notice and licence to travel with the font, so the licence text lives in `licenses/OFL-BricolageGrotesque.txt`. Canvas draws use `"Bricolage Grotesque", Geist, sans-serif`. The Playwright font stub gained a Bricolage entry so tests still avoid the network. Not verified: how the face looks in the hero and the exported card; that needs a human look in a browser.
+
 ## D-51 — An optional rubric score, computed in code
 
 `RANKING_SCORE_MODE=rubric` turns on a ranking score the service computes itself. The judge model judges each criterion as an integer from 0 to 4, and `compute_rubric_score` in `ranking-service/agents.py` applies the weights. Any `finalScore` the model writes in that mode is discarded. The default is `off`, where the judge writes the score exactly as before.
@@ -466,11 +472,6 @@ comparison to an explicitly approved manual run.
 **This amends D-40 only when the mode is on.** D-40 keeps `explainScore` from moving the ranked order. With the mode off that still holds. With it on, `explainScore` feeds the understanding criterion, so it can move `aiScore`, which orders submissions within a tier. `RANKED_LIST_SORT` itself is unchanged: stagesCompleted, tier, deepestStageIndex, aiScore, submittedAt. Only score bands are shown outside the owner's view, as before.
 
 **The judge names only evaluators that ran.** The lean panel runs one evaluator. The judge is now told only about the evaluators in the configured panel, and each result lists the ones that actually spoke.
-
-## D-50 — Display font: Bricolage Grotesque (SIL OFL) replaces Melodrame
-- **Options:** buy a commercial Melodrame licence · another OFL display face from Google Fonts · outline the wordmark as an SVG only.
-- **Why:** Melodrame was a personal-use demo file, so it could not ship to a paying company or a college. Bricolage Grotesque is SIL OFL 1.1, which allows commercial use, and Next.js self-hosts it at build time through `next/font/google`, the same way Geist and Instrument Serif already load. That also means no font file is committed (AGENTS rule 8) and the `.is-fallback` build workaround is gone.
-- **Consequences:** `font-display` stays limited to the wordmark and landing hero. The OFL requires the copyright notice and licence to travel with the font, so the licence text lives in `licenses/OFL-BricolageGrotesque.txt`. Canvas draws use `"Bricolage Grotesque", Geist, sans-serif`. The Playwright font stub gained a Bricolage entry so tests still avoid the network. Not verified: how the face looks in the hero and the exported card; that needs a human look in a browser.
 
 ## D-52 — Admin approvals: a reason on reject, an email per decision, an append-only audit, and a script for the first admin
 - **Context:** New mentors and companies start pending, and approving them was an API with no page, no email and no record (docs/AUDIT-2026-12.md, flow A, fix #1). The only admin account was the dev seeder's.

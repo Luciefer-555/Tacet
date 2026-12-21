@@ -42,7 +42,7 @@ The checklists below are dated snapshots. This section corrects the ones that we
 
 **Could not verify:** whether any of these features works against live Judge0, NVIDIA or Mongo (the freeze section below records that none has run live); whether the 16 files in `problems/pilot/` are seeded into any database; whether the landing page has a "proof" section; whether students are ever shown ranking rationale in the UI (an API probe asserts they never receive `aiRationale`).
 
-**Stale lines in the audit snapshot further down (6 December):** "New features" items 2 to 5 (similarity, explain-your-code, AI round, injection challenge) say "Missing"; they are built. Item 7 (skill profile) and the "Pilot problem set" line were also overtaken; the 9 December freeze table below is the current record for those.
+**Stale lines in the audit snapshot further down (6 December):** "New features" items 2 to 5 (similarity, explain-your-code, AI round, injection challenge) say "Missing"; they are built. Item 7 (skill profile), item 8 (Pac-Man) and the "Pilot problem set" line were also overtaken; the 9 December freeze table below is the current record for those.
 
 ## Staged problems — 11 December 2026
 
@@ -86,17 +86,17 @@ The brief said to work autonomously and write decisions down. These are the call
 
 2. **Set aside a stale staged changeset.** The worktree held 76 staged files that restored the deleted Classes feature and reverted `docs/MEMORY.md` from 2026-12-01 back to 2026-09-21 — undoing the deliberate class-removal sequence (`c23b3d4`..`cdd25bb`). It looked like an accidental restore, not intended work. Rather than discard it I committed it to branch **`wip/preserved-index-2026-12-06`** (commit `d275528`). Nothing is lost; cherry-pick from there if any of it was wanted.
 
-3. **Stack note.** The brief describes a FastAPI backend. In fact the app's API is Next.js route handlers under `app/api/` (46 routes); FastAPI is only the separate ranking service in `ranking-service/`. The audit reflects the code.
+3. **Stack note.** The brief describes a FastAPI backend. In fact the app's API is Next.js route handlers under `app/api/` (72 route files on 21 December 2026; 46 when this snapshot was written); FastAPI is only the separate ranking service in `ranking-service/`. The audit reflects the code.
 
 ## Checklist
 
 ### Core pilot
 
-- [x] **Role-based auth — Done.** `lib/auth.ts` `requireAuth(roles)`, `lib/access.ts` (pure decisions), `lib/scope.ts` (ownership filters). 36 of 46 routes call `requireAuth`; the 10 that do not are deliberately public (`healthcheck`, `login`, `logout`, `register`, `me`, `verify-email`, `forgot-password`, `reset-password`, two `recover-credentials` routes). A ratchet test (`scripts/ratchet-guard-models.test.mjs`) keeps new routes out of models directly.
+- [x] **Role-based auth — Done.** `lib/auth.ts` `requireAuth(roles)`, `lib/access.ts` (pure decisions), `lib/scope.ts` (ownership filters). Counted again on 21 December 2026: 61 of the 72 route files under `app/api/` call `requireAuth`, as does `app/uploads/[...path]`. The 11 that do not are deliberate: `healthcheck`, `login`, `logout`, `register`, `me`, `verify-email`, `forgot-password`, `reset-password` and the two `recover-credentials` routes are public or read only the caller's own session, and `internal/rank-sweep` checks a shared secret instead (D-53). A ratchet test (`scripts/ratchet-guard-models.test.mjs`) keeps new routes out of models directly.
 
 - [x] **Mentor creates a restricted challenge and shares a code — Done.** `app/api/problems/create/route.ts`, `app/api/problems/[id]/share/route.ts`, `lib/challengeSharing.ts`. Code is 8 characters from an unambiguous alphabet, unique across coding and database problems. Create, regenerate, revoke, set expiry. Students open it at `app/challenge/[code]/page.tsx`.
 
-- [x] **Mentor role trimmed for the pilot — Done.** `PILOT_MODE` flag surfaces through `/api/user/profile` into `AuthContext.pilotMode`. In pilot mode `components/pages/problem-statements.tsx` hides class assignment, the Classes tab and AI variants, and renames mentor copy to "Challenge" (commit `ee7bde6`).
+- [x] **Mentor role trimmed for the pilot — Done.** `PILOT_MODE` flag surfaces through `/api/user/profile` into `AuthContext.pilotMode`. In pilot mode `components/pages/problem-statements.tsx` hides class assignment, the Classes tab and AI variants, and renames mentor copy to "Challenge" (commit `ee7bde6`). Since 21 December 2026 the server also refuses any mentor creation other than a coding challenge (403 `PILOT_MODE`).
 
 - [x] **HackerRank-style workspace — Done.** `app/challenge/[code]/page.tsx`: statement left, CodeMirror editor right, test-case/result panel bottom right, language dropdown top. Resizable panels, fullscreen, and a separate phone layout.
 
@@ -342,7 +342,7 @@ In order. Each item: implement, write or update a test that fails without it, ru
 
 ## Freeze status, 2026-12-09
 
-Feature freeze. Pac-Man (spec 8) is post-pilot and not started. Every item below is as of commit `5d22307` on `feat/seeded-variants`, PR #19, unmerged.
+Feature freeze. Pac-Man (spec 8) was post-pilot and not started on this date; it was built the next day (row 22). Every other item below is as of commit `5d22307` on `feat/seeded-variants`, PR #19, unmerged.
 
 ### Where each item stands
 
@@ -370,7 +370,7 @@ Feature freeze. Pac-Man (spec 8) is post-pilot and not started. Every item below
 | 19 | Mongo backups | **Done, unexercised** | `scripts/backup-mongo.sh` has never run against a real container. |
 | 20 | Skill profile (spec 7) | **Done** | — |
 | 21 | Final ranking: correctness tier first (D-48) | **Done** | `scripts/backfill-correctness-tier.mjs` is written and **not run** (it writes to a database); the ranked list derives the tier anyway, so it is optional. |
-| 22 | Let's Play Pac-Man (spec 8) | **Not started** | Post-pilot, by instruction. |
+| 22 | Let's Play Pac-Man (spec 8) | **Built after this freeze, off by default** (corrected 21 December 2026) | `lib/pacman/`, `app/pacman/`, `app/api/pacman/` and `e2e/pacman.spec.ts`, which runs in CI. Hidden unless `PACMAN_ENABLED` is set; `PACMAN_KILL_SWITCH` overrides it. See the section "Let's Play Pac-Man", 2026-12-10, below. |
 
 ### Verified for real, versus tested against fakes
 

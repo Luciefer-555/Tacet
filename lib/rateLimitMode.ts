@@ -1,7 +1,8 @@
-export const RATE_LIMITER_NAMES = ['challenge', 'login', 'recovery', 'submission', 'run', 'authoring', 'assistant', 'pacman'] as const;
+export const RATE_LIMITER_NAMES = ['challenge', 'login', 'recovery', 'token', 'submission', 'run', 'authoring', 'assistant', 'pacman'] as const;
 export type RateLimiterName = (typeof RATE_LIMITER_NAMES)[number];
 
 // `recovery` groups registration, verification-resend, and credential-recovery limits.
+// `token` covers using a mailed token: reset-password and verify-email.
 // `authoring` covers a mentor's or hiring manager's own executions while writing a
 // challenge: verifying a reference solution or a reference query. It is separate
 // from `run` so a mentor publishing several challenges in a row never eats into

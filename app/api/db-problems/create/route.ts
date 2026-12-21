@@ -9,6 +9,7 @@ import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateSeedDefinition } from '@/lib/datasetValidation';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
+import { pilotCreationRefusal } from '@/lib/pilotMode';
 
 export const runtime = 'nodejs';
 
@@ -20,6 +21,9 @@ export async function POST(req: Request) {
     if (err instanceof AuthError) return err;
     throw err;
   }
+
+  const pilotRefusal = pilotCreationRefusal(session.role, 'database', process.env);
+  if (pilotRefusal) return NextResponse.json(pilotRefusal.body, { status: pilotRefusal.status });
 
   if (!session.emailVerified) {
     return NextResponse.json(

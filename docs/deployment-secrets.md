@@ -34,12 +34,14 @@ Code runs in E2B sandboxes (D-56). Every sandbox is created with internet access
 | `LOGIN_FAILURE_MAX`, `LOGIN_FAILURE_WINDOW_MS`, `LOGIN_IP_MAX`, `LOGIN_IP_WINDOW_MS` | No | No | Login limits. Only failed logins count per account+IP (default 10 per 900000 ms; a success clears them); every attempt counts toward the per-IP ceiling (default 500 per 900000 ms), sized for a lab behind one college NAT. |
 | `CHALLENGE_RATE_LIMIT_USER_MAX`, `CHALLENGE_RATE_LIMIT_IP_MAX`, `CHALLENGE_RATE_LIMIT_WINDOW_MS` | No | No | Share-code lookups: default 30 per user and 600 per IP per 900000 ms. |
 | `NODE_ENV` | Platform-managed | No | Vercel sets production mode for production deployments. |
-| `PILOT_MODE` | No | No | `true` (or `1`) trims the mentor UI to the pilot flow: no Dashboard, coding challenges only, no database-submission tab. Read at request time (no rebuild). It only hides UI; it is not an API authorization rule. Class routes were removed from this pilot branch rather than hidden behind this flag. |
+| `PILOT_MODE` | No | No | `true` (or `1`) trims the mentor UI to the pilot flow: no Dashboard, coding challenges only, no database-submission tab. Read at request time (no rebuild). The server enforces the creation part: a mentor who calls a problem-creation route for anything but a coding challenge gets 403 `PILOT_MODE` (`lib/pilotMode.ts`). Companies are not limited, and the rest of the flag only hides UI. Class routes were removed from this pilot branch rather than hidden behind this flag. |
 | `REGISTER_RATE_LIMIT_EMAIL_MAX` | No | No | Optional registration limit override; defaults to 5. |
 | `REGISTER_RATE_LIMIT_IP_MAX` | No | No | Optional registration limit override; defaults to 20. |
 | `REGISTER_RATE_LIMIT_WINDOW_MS` | No | No | Optional registration window in milliseconds; defaults to 900000. |
 | `RESEND_VERIFICATION_RATE_LIMIT_IP_MAX` | No | No | Optional resend limit override; defaults to 20. |
 | `RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS` | No | No | Optional resend window in milliseconds; defaults to 900000. |
+| `RESET_PASSWORD_RATE_LIMIT_IP_MAX`, `RESET_PASSWORD_RATE_LIMIT_WINDOW_MS` | No | No | Password-reset attempts per IP: default 100 per 900000 ms. |
+| `VERIFY_EMAIL_RATE_LIMIT_IP_MAX`, `VERIFY_EMAIL_RATE_LIMIT_WINDOW_MS` | No | No | Email-verification attempts per IP: default 300 per 900000 ms, sized for a cohort opening its links behind one college address. |
 | `NEXT_DIST_DIR` | No | No | Optional Next.js build-directory override; normally omit. |
 | `OLLAMA_MODEL`, `OLLAMA_SYSTEM_PROMPT` | No | No | Legacy Vercel config entries; current source does not read them. |
 
