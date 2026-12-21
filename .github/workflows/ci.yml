@@ -100,7 +100,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           # Pinned to the container's own 3.12: on 3.13 one pinned dependency
           # has no wheel and the install fails outright.
