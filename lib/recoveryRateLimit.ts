@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
+import { clientIp } from '@/lib/clientIp';
 import { pacmanLimits } from '@/lib/pacman/config';
 
 type LimitKind = 'request' | 'verify';
@@ -53,8 +54,7 @@ async function consume(key: string, limit: number, windowMs: number, lockoutMs: 
 
 export async function allowRecoveryAttempt(email: string, request: Request, kind: LimitKind): Promise<boolean> {
   if (shouldBypassRateLimits('recovery')) return true;
-  const forwardedFor = request.headers.get('x-forwarded-for');
-  const ip = forwardedFor?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
+  const ip = clientIp(request);
   const accountKey = `recovery:${kind}:account:${digest(email.toLowerCase())}`;
   const ipKey = `recovery:${kind}:ip:${digest(ip)}`;
   const isVerify = kind === 'verify';
@@ -85,14 +85,14 @@ export function loginRateLimitConfig(env: Record<string, string | undefined>) {
 }
 
 function loginFailureKey(identifier: string, request: Request): string {
-  return `login:failed:${digest(`${identifier.trim().toLowerCase()}|${requestIp(request)}`)}`;
+  return `login:failed:${digest(`${identifier.trim().toLowerCase()}|${clientIp(request)}`)}`;
 }
 
 /** Before checking credentials: false when the IP ceiling or this account+IP's failure limit is reached. */
 export async function allowLoginAttempt(identifier: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('login')) return true;
   const { failureMax, failureWindowMs, ipMax, ipWindowMs } = loginRateLimitConfig(process.env);
-  const ipAllowed = await consume(`login:ip:${digest(requestIp(request))}`, ipMax, ipWindowMs, ipWindowMs);
+  const ipAllowed = await consume(`login:ip:${digest(clientIp(request))}`, ipMax, ipWindowMs, ipWindowMs);
   if (!ipAllowed) return false;
   const failures = await RecoveryRateLimit.findOne({ _id: loginFailureKey(identifier, request) })
     .select('attempts windowStartedAt blockedUntil')
@@ -124,7 +124,7 @@ export async function allowSubmissionAttempt(userId: string, request: Request): 
   const ipLimit = configuredLimit('SUBMISSION_RATE_LIMIT_IP_MAX', 60);
   const [userAllowed, ipAllowed] = await Promise.all([
     consume(`submission:user:${digest(userId)}`, userLimit, windowMs, windowMs),
-    consume(`submission:ip:${digest(requestIp(request))}`, ipLimit, windowMs, windowMs),
+    consume(`submission:ip:${digest(clientIp(request))}`, ipLimit, windowMs, windowMs),
   ]);
   return userAllowed && ipAllowed;
 }
@@ -148,7 +148,7 @@ export async function allowRunAttempt(userId: string, request: Request): Promise
   const { windowMs, userMax, ipMax } = runRateLimitConfig(process.env);
   const [userAllowed, ipAllowed] = await Promise.all([
     consume(`run:user:${digest(userId)}`, userMax, windowMs, windowMs),
-    consume(`run:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+    consume(`run:ip:${digest(clientIp(request))}`, ipMax, windowMs, windowMs),
   ]);
   return userAllowed && ipAllowed;
 }
@@ -173,7 +173,7 @@ export async function allowAuthoringAttempt(userId: string, request: Request): P
   const { windowMs, userMax, ipMax } = authoringRateLimitConfig(process.env);
   const [userAllowed, ipAllowed] = await Promise.all([
     consume(`authoring:user:${digest(userId)}`, userMax, windowMs, windowMs),
-    consume(`authoring:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+    consume(`authoring:ip:${digest(clientIp(request))}`, ipMax, windowMs, windowMs),
   ]);
   return userAllowed && ipAllowed;
 }
@@ -196,7 +196,7 @@ export async function allowAssistantAttempt(userId: string, request: Request): P
   const { windowMs, userMax, ipMax } = assistantRateLimitConfig(process.env);
   const [userAllowed, ipAllowed] = await Promise.all([
     consume(`assistant:user:${digest(userId)}`, userMax, windowMs, windowMs),
-    consume(`assistant:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs),
+    consume(`assistant:ip:${digest(clientIp(request))}`, ipMax, windowMs, windowMs),
   ]);
   return userAllowed && ipAllowed;
 }
@@ -224,7 +224,7 @@ export async function allowPacmanModelCall(): Promise<boolean> {
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('recovery')) return true;
 
-  const ip = requestIp(request);
+  const ip = clientIp(request);
   const windowMs = configuredLimit('REGISTER_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
   const emailLimit = configuredLimit('REGISTER_RATE_LIMIT_EMAIL_MAX', 5);
   const ipLimit = configuredLimit('REGISTER_RATE_LIMIT_IP_MAX', 20);
@@ -240,7 +240,7 @@ export async function allowVerificationResend(request: Request): Promise<boolean
 
   const windowMs = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
   const limit = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_IP_MAX', 20);
-  return consume(`verification-resend:ip:${digest(requestIp(request))}`, limit, windowMs, windowMs);
+  return consume(`verification-resend:ip:${digest(clientIp(request))}`, limit, windowMs, windowMs);
 }
 
 /**
@@ -264,10 +264,5 @@ export function tokenRateLimitConfig(route: 'reset-password' | 'verify-email', e
 export async function allowTokenAttempt(route: 'reset-password' | 'verify-email', request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('token')) return true;
   const { windowMs, ipMax } = tokenRateLimitConfig(route, process.env);
-  return consume(`${route}:ip:${digest(requestIp(request))}`, ipMax, windowMs, windowMs);
-}
-
-function requestIp(request: Request): string {
-  const forwardedFor = request.headers.get('x-forwarded-for');
-  return forwardedFor?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
+  return consume(`${route}:ip:${digest(clientIp(request))}`, ipMax, windowMs, windowMs);
 }

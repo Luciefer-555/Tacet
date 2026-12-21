@@ -3,6 +3,7 @@ import ProblemUnlock from '@/models/problemUnlock';
 import RecoveryRateLimit from '@/models/recoveryRateLimit';
 import { canSubmitToProblem } from '@/lib/access';
 import { shouldBypassRateLimits } from '@/lib/rateLimitMode';
+import { clientIp } from '@/lib/clientIp';
 import { challengeRateLimitConfig } from '@/lib/challengeRateLimitConfig';
 export { generateShareCode, isSafeChallengeReturnPath } from '@/lib/shareCode';
 export { enabledLanguagesFor } from '@/lib/challengeLanguages';
@@ -24,9 +25,6 @@ export async function studentCanAccessProblem(problem: any, userId: string, coll
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-function requestIp(request: Request): string {
-  return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
-}
 
 async function consumeLimit(key: string, max: number, windowMs: number): Promise<boolean> {
   const now = new Date();
@@ -43,7 +41,7 @@ async function consumeLimit(key: string, max: number, windowMs: number): Promise
 export async function allowChallengeLookup(userId: string, request: Request): Promise<boolean> {
   if (shouldBypassRateLimits('challenge')) return true;
   const { windowMs, userMax: perUser, ipMax: perIp } = challengeRateLimitConfig(process.env);
-  const ip = requestIp(request);
+  const ip = clientIp(request);
   const [userAllowed, ipAllowed] = await Promise.all([
     consumeLimit(`challenge:user:${digest(userId)}`, perUser, windowMs),
     consumeLimit(`challenge:ip:${digest(ip)}`, perIp, windowMs),
