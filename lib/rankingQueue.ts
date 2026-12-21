@@ -2,7 +2,7 @@
  * The ranking queue.
  *
  * Grading and ranking are different problems and now have different paths.
- * Grading runs in Judge0 and is fast and cheap, so it stays synchronous: a
+ * Grading runs in the code runner and is fast and cheap, so it stays synchronous: a
  * student presses Submit and gets their pass rate. AI ranking is slow, costs
  * money and is rate-limited by the model provider, so it is a queue with a
  * status per submission, which the student and the reviewer can both see.

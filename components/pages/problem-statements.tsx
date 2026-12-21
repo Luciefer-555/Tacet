@@ -53,6 +53,7 @@ import { EditChallengePanel } from "@/components/edit-challenge-panel"
 import { ReferenceVerifier, type VerifyCaseResult } from "@/components/reference-verifier"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 import { retryGuidance } from "@/lib/retryGuidance"
+import { fetchWithBusyRetry } from "@/lib/busyRetry"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { buildSqlSeed, DATASET_MAX_BYTES, parseCsv, parseMongoJson, type DatasetColumn, type DatasetType } from "@/lib/datasetParser"
 
@@ -336,6 +337,10 @@ function StudentView() {
     }
   }
 
+  function showRunnerBusy(attempt: number, waitMs: number) {
+    setSubmitStatus({ kind: "info", message: `The code runner is busy. Retrying in ${Math.ceil(waitMs / 1000)} s (retry ${attempt})…` })
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setSubmitStatus(null)
@@ -404,7 +409,8 @@ function StudentView() {
     try {
       let res: Response
       if (isCodingProblem) {
-        res = await fetch("/api/submissions/create", {
+        // A busy runner refuses before anything is recorded, so resending uses no attempt.
+        res = await fetchWithBusyRetry(() => fetch("/api/submissions/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -413,7 +419,7 @@ function StudentView() {
             stageIndex: problemMeta?.stageIndex ?? 0,
             language: problemMeta?.language ?? "python",
           }),
-        })
+        }), { onRetry: showRunnerBusy })
       } else if (submitMode === "file" && selectedFile) {
         const fd = new FormData()
         fd.append("problemId", problemId.trim())
@@ -501,7 +507,7 @@ function StudentView() {
 
     setRunning(true)
     try {
-      const res = await fetch("/api/submissions/run", {
+      const res = await fetchWithBusyRetry(() => fetch("/api/submissions/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -510,7 +516,7 @@ function StudentView() {
           stageIndex: problemMeta?.stageIndex ?? 0,
           language: problemMeta?.language ?? "python",
         }),
-      })
+      }), { onRetry: showRunnerBusy })
 
       const json = await res.json().catch(() => ({}))
       const runWait = retryGuidance({ status: res.status, code: json.code, error: json.error })

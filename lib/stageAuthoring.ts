@@ -1,6 +1,7 @@
 import { stagesSchema } from './problemStages';
 import { CHALLENGE_LANGUAGE_VALUES } from './challengeLanguages';
-import { acquireJudge0Slot } from './executionSlots';
+import { acquireRunnerSlot } from './executionSlots';
+import { RunnerError, runnerErrorBody } from './runner/index';
 import { gradeCodeAgainstProblem } from './submissionGrading';
 import { assertAuthorable, buildVariantForStudent } from './variantInstances';
 import type { StageProblem } from './stageStore';
@@ -23,7 +24,7 @@ export async function verifyStageDefinitions(problem: StageProblem, input: unkno
       if (invalid) return { ok: false as const, status: 400, error: invalid };
     }
   }
-  const release = await acquireJudge0Slot();
+  const release = await acquireRunnerSlot();
   if (!release) return { ok: false as const, status: 503, error: 'The code runner is busy. Try again shortly.' };
   try {
     for (let index = 0; index < stages.length; index++) {
@@ -37,7 +38,12 @@ export async function verifyStageDefinitions(problem: StageProblem, input: unkno
       }
     }
     return { ok: true as const, stages };
-  } catch {
+  } catch (error) {
+    // The runner failing is not the author's fault: say so, with the runner's status.
+    if (error instanceof RunnerError) {
+      const { status, body } = runnerErrorBody(error);
+      return { ok: false as const, status, error: body.error };
+    }
     return { ok: false as const, status: 400, error: 'Stage reference verification failed.' };
   } finally { await release(); }
 }

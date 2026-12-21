@@ -49,25 +49,26 @@ let appReady = false;
 let startupOutput = '';
 let defaultLoginIpSequence = 0;
 
-let fakeJudge0;
+let fakeServices;
 let fixtureTlsDir;
 let fixtureCaPath;
-const judge0Requests = [];
+const runnerRequests = [];
 const rankingRequests = [];
 const nimRequests = [];
 const fakeRankJobs = new Map();
-const judge0Load = { inFlight: 0, peak: 0 };
-const FAKE_JUDGE0_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
+const runnerLoad = { inFlight: 0, peak: 0 };
+const FAKE_RUNNER_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
 const sqlExecutionFixture = {
   query: 'SELECT score FROM results',
   schema: 'CREATE TABLE results (score INTEGER); INSERT INTO results VALUES (7);',
   rows: [{ score: 7 }],
 };
 
-// Local, offline stand-in for Judge0 (POST /submissions) and the ranking service
-// (POST /rank). Source containing PASS_ALL prints the expected output for every
+// Local, offline stand-in for the code runner (POST /runner, the runTests
+// contract the app's E2B runner implements) and the ranking service (POST
+// /rank). Source containing PASS_ALL prints the expected output for every
 // fixture input; PASS_VISIBLE passes only the visible case.
-async function startFakeJudge0() {
+async function startFakeServices() {
   const handleRequest = async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -125,28 +126,38 @@ async function startFakeJudge0() {
       }));
       return;
     }
-    if (request.headers['x-auth-token'] !== 'test-only-judge0-token') {
-      response.writeHead(401, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ error: 'Authentication failed.' }));
+    if (request.method === 'POST' && request.url === '/runner') {
+      // One request is one submission's sandbox: every test case arrives together.
+      runnerRequests.push(body);
+      runnerLoad.inFlight += 1;
+      runnerLoad.peak = Math.max(runnerLoad.peak, runnerLoad.inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      runnerLoad.inFlight -= 1;
+      const programs = Array.isArray(body.programs) ? body.programs : [];
+      // RUNNER_DOWN answers like an E2B outage.
+      if (programs.some((program) => String(program.code ?? '').includes('RUNNER_DOWN'))) {
+        response.writeHead(503, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: 'unavailable' }));
+        return;
+      }
+      const results = programs.map((program) => {
+        const source = String(program.code ?? '');
+        const stdin = String(program.stdin ?? '');
+        const stdout = source.includes('PASS_ALL') ? (FAKE_RUNNER_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
+          : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
+        // VERDICT_* markers make the fake answer like the sandbox does for those outcomes.
+        if (source.includes('VERDICT_COMPILE')) return { stdout: '', stderr: 'main: syntax error', exitCode: null, runtimeMs: null, timedOut: false, outputLimited: false, compileError: true };
+        if (source.includes('VERDICT_TLE')) return { stdout: '', stderr: '', exitCode: 137, runtimeMs: 5000, timedOut: true, outputLimited: false, compileError: false };
+        if (source.includes('VERDICT_CRASH')) return { stdout: '', stderr: 'Traceback', exitCode: 1, runtimeMs: 10, timedOut: false, outputLimited: false, compileError: false };
+        if (source.includes('VERDICT_FLOOD')) return { stdout: 'x'.repeat(1024), stderr: '', exitCode: 153, runtimeMs: 10, timedOut: false, outputLimited: true, compileError: false };
+        return { stdout: `${stdout}\n`, stderr: '', exitCode: 0, runtimeMs: 10, timedOut: false, outputLimited: false, compileError: false };
+      });
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ results }));
       return;
     }
-    judge0Requests.push(body);
-    judge0Load.inFlight += 1;
-    judge0Load.peak = Math.max(judge0Load.peak, judge0Load.inFlight);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    judge0Load.inFlight -= 1;
-    const source = String(body.source_code ?? '');
-    const stdin = String(body.stdin ?? '');
-    const stdout = source.includes('PASS_ALL') ? (FAKE_JUDGE0_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
-      : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
-    // VERDICT_* markers make the fake answer like Judge0 does for those outcomes.
-    const status = source.includes('VERDICT_TLE') ? { id: 5, description: 'Time Limit Exceeded' }
-      : source.includes('VERDICT_COMPILE') ? { id: 6, description: 'Compilation Error' }
-      : source.includes('VERDICT_CRASH') ? { id: 11, description: 'Runtime Error (NZEC)' }
-      : { id: 3, description: 'Accepted' };
-    const compileFailed = status.id === 6;
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ stdout: compileFailed ? null : `${stdout}\n`, stderr: null, compile_output: compileFailed ? 'main: syntax error' : null, message: null, time: '0.01', memory: 1024, status }));
+    response.writeHead(404, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: 'Unknown fixture route.' }));
   };
   let instance;
   if (apiMode === 'prod') {
@@ -175,7 +186,7 @@ async function startFakeJudge0() {
 
 function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = []) {
   const env = {};
-  const fixtureOrigin = `${apiMode === 'prod' ? 'https' : 'http'}://127.0.0.1:${fakeJudge0.address().port}`;
+  const fixtureOrigin = `${apiMode === 'prod' ? 'https' : 'http'}://127.0.0.1:${fakeServices.address().port}`;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
     'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT', 'HOMEDRIVE', 'HOMEPATH', 'PROCESSOR_ARCHITECTURE',
@@ -204,8 +215,11 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     RANK_SWEEP_SECRET: 'test-only-sweep-secret-for-the-api-suite',
     RANKING_SERVICE_URL: fixtureOrigin,
     NVIDIA_NIM_URL: `${fixtureOrigin}/nim/v1/chat/completions`,
-    JUDGE0_URL: `${fixtureOrigin}/submissions?wait=true`,
-    JUDGE0_AUTH_TOKEN: 'test-only-judge0-token',
+    TACET_TEST_RUNNER_URL: `${fixtureOrigin}/runner`,
+    // Required at startup; the test seam above means it is never sent anywhere.
+    E2B_API_KEY: 'test-only-e2b-key',
+    // A full slot pool answers busy at once instead of waiting out the burst window.
+    RUNNER_SLOT_WAIT_MS: '0',
     PILOT_MODE: 'true',
     PACMAN_ENABLED: 'true',
     APP_BASE_URL: apiOrigin,
@@ -510,7 +524,7 @@ async function run() {
     assertTestDatabase(SANDBOX_MONGODB_URI);
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
-    fakeJudge0 = await startFakeJudge0();
+    fakeServices = await startFakeServices();
     const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login']);
     env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
     const startedAt = performance.now();
@@ -1184,11 +1198,11 @@ async function run() {
       // Run per language, not Rust alone: a shared-plumbing failure then shows up
       // as every language failing, so a green Python row says the fault is Rust's.
       const cases = [
-        { language: 'rust', code: 'fn main() {} // PASS_ALL', judge0Id: 73, share: 'RUSTQ123', phone: 62 },
-        { language: 'python', code: 'print(1) # PASS_ALL', judge0Id: 71, share: 'PYQUOT23', phone: 63 },
+        { language: 'rust', code: 'fn main() {} // PASS_ALL', share: 'RUSTQ123', phone: 62 },
+        { language: 'python', code: 'print(1) # PASS_ALL', share: 'PYQUOT23', phone: 63 },
       ];
 
-      for (const { language, code, judge0Id, share, phone } of cases) {
+      for (const { language, code, share, phone } of cases) {
         const solver = await registerAndLogin({ role: 'student', email: language + '-solver-' + runId + '@student.example.edu', phone: randomPhone(phone) });
         const problemId = await insertCodingChallenge({
           postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST',
@@ -1199,12 +1213,11 @@ async function run() {
           unlockedAt: new Date(), shareCode: share,
         });
 
-        const before = judge0Requests.length;
+        const before = runnerRequests.length;
         const run = await jsonRequest('/api/submissions/run', { problemId, code, language }, { cookie: solver.cookie });
         assert.equal(run.status, 200, language + ' run returned HTTP ' + run.status);
-        // Without an entry in JUDGE0_LANGUAGE_IDS the route accepts the submission
-        // and then sends Judge0 an undefined language.
-        assert.equal(judge0Requests[before]?.language_id, judge0Id, language + ' must reach Judge0 as language ' + judge0Id);
+        // The runner must be asked for the language the student chose, not a default.
+        assert.equal(runnerRequests[before]?.language, language, language + ' must reach the runner as ' + language);
 
         const submit = await jsonRequest('/api/submissions/create', { problemId, code, language }, { cookie: solver.cookie });
         assert.equal(submit.status, 201, language + ' submit returned HTTP ' + submit.status);
@@ -2292,11 +2305,11 @@ async function run() {
 
     await probe('Run is rejected on non-coding problems with the generic not-found response', async () => {
       const openEndedId = await insertProblem({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST' });
-      judge0Requests.length = 0;
+      runnerRequests.length = 0;
       const response = await jsonRequest('/api/submissions/run', { problemId: openEndedId, code: 'print(1)', language: 'python', customInput: 'x' }, { cookie: attemptsStudent.cookie });
       assert.equal(response.status, 404, 'run returned HTTP ' + response.status);
       assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
-      assert.equal(judge0Requests.length, 0, 'no code may execute for a non-coding problem');
+      assert.equal(runnerRequests.length, 0, 'no code may execute for a non-coding problem');
     });
 
     await probe('Run has its own per-user limit and does not use up Submit', async () => {
@@ -2313,45 +2326,49 @@ async function run() {
       assert.equal(submit.status, 201, 'submit after the run limit returned HTTP ' + submit.status);
     });
 
-    await probe('Run and Submit return 503 EXECUTION_BUSY while every shared Judge0 slot is taken', async () => {
+    await probe('Run and Submit return 503 EXECUTION_BUSY while every shared runner slot is taken', async () => {
       const busyStudent = await registerAndLogin({ role: 'student', email: 'busy-' + runId + '@student.example.edu', phone: randomPhone(18) });
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'BUSYSQT2' });
       await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(busyStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'BUSYSQT2' });
       const slots = seedConnection.db.collection('executionslots');
       const leases = (expiresAt) => Array.from({ length: 8 }, (_, index) => ({ id: 'held-' + index, expiresAt }));
-      await slots.updateOne({ _id: 'judge0' }, { $set: { leases: leases(new Date(Date.now() + 60_000)) } }, { upsert: true });
+      await slots.updateOne({ _id: 'runner' }, { $set: { leases: leases(new Date(Date.now() + 60_000)) } }, { upsert: true });
       try {
-        judge0Requests.length = 0;
+        runnerRequests.length = 0;
         const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
         assert.equal(run.status, 503);
         assert.equal((await run.json()).code, 'EXECUTION_BUSY');
         assert.equal(run.headers.get('retry-after'), '5');
         const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
         assert.equal(submit.status, 503);
-        assert.equal(judge0Requests.length, 0, 'no code may reach Judge0 while the pool is full');
-        await slots.updateOne({ _id: 'judge0' }, { $set: { leases: leases(new Date(Date.now() - 1000)) } });
+        assert.equal(runnerRequests.length, 0, 'no code may reach the runner while the pool is full');
+        await slots.updateOne({ _id: 'runner' }, { $set: { leases: leases(new Date(Date.now() - 1000)) } });
         const afterExpiry = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: busyStudent.cookie });
         assert.equal(afterExpiry.status, 200, 'expired leases must not block runs');
-        const pool = await slots.findOne({ _id: 'judge0' });
+        const pool = await slots.findOne({ _id: 'runner' });
         assert.equal(pool.leases.length, 0, 'the request releases its slot when it finishes');
       } finally {
-        await slots.deleteOne({ _id: 'judge0' });
+        await slots.deleteOne({ _id: 'runner' });
       }
     });
 
-    await probe('Judge0 calls carry the configured auth token', async () => {
-      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUTHTQK2' });
-      await unlockFor(problemId, 'AUTHTQK2');
-      judge0Requests.length = 0;
-      const run = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
-      assert.equal(run.status, 200, 'run returned HTTP ' + run.status);
-      const body = await run.json();
-      // The fake Judge0 answers 401 without the token, which the app reports as an execution error.
-      assert.equal(judge0Requests.length, 1, 'the request must reach Judge0 authenticated');
-      assert.equal(body.results[0].passed, true);
+    await probe('a runner outage is a clear 503 RUNNER_UNAVAILABLE, never a crash, and uses no attempt', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RUNDOWN2', maxAttempts: 1 });
+      await unlockFor(problemId, 'RUNDOWN2');
+      const run = await jsonRequest('/api/submissions/run', { problemId, code: '# RUNNER_DOWN', language: 'python' }, { cookie: attemptsStudent.cookie });
+      assert.equal(run.status, 503, 'run returned HTTP ' + run.status);
+      const runBody = await run.json();
+      assert.equal(runBody.code, 'RUNNER_UNAVAILABLE');
+      assert.equal(run.headers.get('retry-after'), '30');
+      assert.doesNotMatch(JSON.stringify(runBody), /test-only-e2b-key/, 'the key never reaches a response');
+      const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# RUNNER_DOWN', language: 'python' }, { cookie: attemptsStudent.cookie });
+      assert.equal(submit.status, 503, 'submit returned HTTP ' + submit.status);
+      assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) }), 0, 'nothing is recorded');
+      const retry = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: attemptsStudent.cookie });
+      assert.equal(retry.status, 201, 'the single attempt is still available after an outage, got HTTP ' + retry.status);
     });
 
-    await probe('Run and Submit report Judge0 verdicts; a time-out never passes', async () => {
+    await probe('Run and Submit report sandbox verdicts; a time-out never passes', async () => {
       const verdictStudent = await registerAndLogin({ role: 'student', email: 'verdict-' + runId + '@student.example.edu', phone: randomPhone(19) });
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'VERDCTS2' });
       await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(verdictStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'VERDCTS2' });
@@ -2366,6 +2383,13 @@ async function run() {
       assert.deepEqual(await runVerdict('# PASS_ALL VERDICT_TLE'), { verdict: 'time_limit_exceeded', passed: false });
       assert.deepEqual(await runVerdict('# VERDICT_COMPILE'), { verdict: 'compilation_error', passed: false });
       assert.deepEqual(await runVerdict('# VERDICT_CRASH'), { verdict: 'runtime_error', passed: false });
+      // The harness allows five Runs per user per minute, so the output-limit Run comes from a second student.
+      const floodStudent = await registerAndLogin({ role: 'student', email: 'verdict-flood-' + runId + '@student.example.edu', phone: randomPhone(63) });
+      await seedConnection.db.collection('problemunlocks').insertOne({ userId: new mongoose.Types.ObjectId(floodStudent.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode: 'VERDCTS2' });
+      const flood = await jsonRequest('/api/submissions/run', { problemId, code: '# PASS_ALL VERDICT_FLOOD', language: 'python' }, { cookie: floodStudent.cookie });
+      assert.equal(flood.status, 200);
+      const [floodResult] = (await flood.json()).results;
+      assert.deepEqual({ verdict: floodResult.verdict, passed: floodResult.passed }, { verdict: 'output_limit_exceeded', passed: false });
       const submit = await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL VERDICT_TLE', language: 'python' }, { cookie: verdictStudent.cookie });
       assert.equal(submit.status, 201);
       const body = await submit.json();
@@ -2387,10 +2411,10 @@ async function run() {
       userId: new mongoose.Types.ObjectId(studentUser.me.userId), problemId: new mongoose.Types.ObjectId(problemId), unlockedAt: new Date(), shareCode,
     });
     const slots = seedConnection.db.collection('executionslots');
-    const fillSlots = () => slots.updateOne({ _id: 'judge0' }, { $set: { leases: Array.from({ length: 8 }, (_, index) => ({ id: 'held-' + index, expiresAt: new Date(Date.now() + 60_000) })) } }, { upsert: true });
-    const clearSlots = () => slots.deleteOne({ _id: 'judge0' });
+    const fillSlots = () => slots.updateOne({ _id: 'runner' }, { $set: { leases: Array.from({ length: 8 }, (_, index) => ({ id: 'held-' + index, expiresAt: new Date(Date.now() + 60_000) })) } }, { upsert: true });
+    const clearSlots = () => slots.deleteOne({ _id: 'runner' });
 
-    await probe('H1: a failed timed submit (busy Judge0, bad language) can be retried; the session closes only with a graded submission', async () => {
+    await probe('H1: a failed timed submit (busy runner, bad language) can be retried; the session closes only with a graded submission', async () => {
       const timed = await freshStudent('timed-retry', 20);
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'TIMEDRT2', timeLimit: 30 });
       await unlockStudent(timed, problemId, 'TIMEDRT2');
@@ -2410,7 +2434,7 @@ async function run() {
       assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: timed.cookie })).status, 409);
     });
 
-    await probe('L4: auto-submit grades through a Judge0 slot and only once under concurrent requests', async () => {
+    await probe('L4: auto-submit grades through a runner slot and only once under concurrent requests', async () => {
       const timed = await freshStudent('auto-submit', 21);
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUTQSUB2', timeLimit: 30 });
       await unlockStudent(timed, problemId, 'AUTQSUB2');
@@ -2423,7 +2447,7 @@ async function run() {
       await fillSlots();
       try {
         assert.equal((await mine()).status, 200);
-        assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: problemObjectId }), 0, 'no grading without a Judge0 slot');
+        assert.equal(await seedConnection.db.collection('submissions').countDocuments({ problemId: problemObjectId }), 0, 'no grading without a runner slot');
         assert.equal((await seedConnection.db.collection('testsessions').findOne({ problemId: problemObjectId })).status, 'active', 'the session waits for a slot');
       } finally {
         await clearSlots();
@@ -2799,7 +2823,7 @@ async function run() {
       assert.equal(second.submissionId.toString(), afterRegrade[0].submissionId.toString(), 'both records point at the same submission');
     });
 
-    // The fake Judge0 echoes stdin for PASS_ALL code it has no fixture output for.
+    // The fake runner echoes stdin for PASS_ALL code it has no fixture output for.
     const echoCases = [
       { input: 'alpha', expectedOutput: 'alpha', hidden: false },
       { input: 'beta', expectedOutput: 'beta', hidden: true },
@@ -2823,7 +2847,7 @@ async function run() {
     });
 
     await probe('a seeded challenge gives each student their own numbers, graded against the reference run on those numbers', async () => {
-      // Spec 1. The fake Judge0 echoes stdin for PASS_ALL code, so the expected
+      // Spec 1. The fake runner echoes stdin for PASS_ALL code, so the expected
       // output of a case is whatever that student's own input was.
       const created = await jsonRequest(
         '/api/problems/create',
@@ -3540,23 +3564,23 @@ async function run() {
       assert.equal((await fetch(url, { headers: { Cookie: exporter.cookie } })).status, 403);
     });
 
-    await probe('submit grades test cases in parallel, bounded by the Judge0 concurrency limit, in order', async () => {
+    await probe('submit grades every test case in one runner sandbox, in order', async () => {
       const problemId = new mongoose.Types.ObjectId();
       await seedConnection.db.collection('problems').insertOne({
-        _id: problemId, title: 'Parallel grading', description: 'Echo input.', difficulty: 'Easy', status: 'open',
+        _id: problemId, title: 'One sandbox grading', description: 'Echo input.', difficulty: 'Easy', status: 'open',
         problemType: 'mentor_challenge', problemFormat: 'coding', gradingMode: 'stdin_stdout', language: 'python',
         enabledLanguages: ['python'], collegeId: 'COLLEGE_TEST', shareCode: 'PARALE23',
         testCases: Array.from({ length: 8 }, (_, index) => ({ input: 'case-' + index, expectedOutput: 'case-' + index, hidden: index > 1 })),
         variants: [], requiredSkills: [], postedBy: new mongoose.Types.ObjectId(mentorId), postedByRole: 'mentor', createdAt: new Date(),
       });
       await unlockFor(problemId.toString(), 'PARALE23');
-      judge0Load.peak = 0;
+      runnerRequests.length = 0;
       const response = await submitAs(problemId.toString(), '# PASS_ALL');
       assert.equal(response.status, 201);
       const body = await response.json();
       assert.equal(body.passedCases, 8);
-      assert.ok(judge0Load.peak > 1, 'test cases should run in parallel (peak ' + judge0Load.peak + ')');
-      assert.ok(judge0Load.peak <= 4, 'parallelism must stay within the default limit (peak ' + judge0Load.peak + ')');
+      assert.equal(runnerRequests.length, 1, 'one submission is one sandbox, reused for every case');
+      assert.deepEqual(runnerRequests[0].programs.map((program) => program.stdin), Array.from({ length: 8 }, (_, index) => 'case-' + index));
       const stored = await storedSubmission(problemId.toString());
       assert.deepEqual(stored.testResults.map((result) => result.input), Array.from({ length: 8 }, (_, index) => 'case-' + index));
     });
@@ -4507,8 +4531,8 @@ async function doCleanup() {
   cleanupDone = true;
 
   await stopServer();
-  await new Promise((resolve) => fakeJudge0 ? fakeJudge0.close(() => resolve()) : resolve());
-  fakeJudge0?.closeAllConnections?.();
+  await new Promise((resolve) => fakeServices ? fakeServices.close(() => resolve()) : resolve());
+  fakeServices?.closeAllConnections?.();
   if (fixtureTlsDir) await rm(fixtureTlsDir, { recursive: true, force: true }).catch(() => {});
   await seedConnection?.close().catch(() => {});
   const dbPath = mongo?.instanceInfo?.dbPath;

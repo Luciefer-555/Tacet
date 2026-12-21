@@ -1,8 +1,8 @@
 # Deploying TACET on one Ubuntu VM
 
-One host runs everything: the Next.js app, the FastAPI ranking service, Mongo, Neo4j, Judge0 with its own Postgres and Redis, and Caddy for HTTPS on `tacet.co.in`.
+One host runs the Next.js app, the FastAPI ranking service, Mongo, Neo4j and Caddy for HTTPS on `tacet.co.in`. Student code does not run on the host: every Run and Submit executes in an [E2B](https://e2b.dev) sandbox with internet access off (`docs/DECISIONS.md` D-56).
 
-Written for a fresh **Ubuntu 24.04 LTS** VM with 4 vCPU, 8 GB RAM and 40 GB disk. That is enough for one department: the limit in practice is Judge0's worker count and NVIDIA NIM's rate limit, not the box.
+Written for a fresh **Ubuntu 24.04 LTS** VM with 4 vCPU, 8 GB RAM and 40 GB disk. That is enough for one department: the limits in practice are E2B's plan (about 1 sandbox created a second and 10 to 20 at once on the free plan) and NVIDIA NIM's rate limit, not the box.
 
 Read this through before starting. Steps 1 to 4 prepare the host, 5 to 7 bring the stack up, 8 to 10 are what makes it survivable.
 
@@ -15,19 +15,20 @@ internet ──443──▶ caddy ──▶ app ──▶ ranking-service ──
                              │
                              ├──▶ mongo        (named volume)
                              ├──▶ neo4j        (named volume)
-                             └──▶ judge0 ──▶ judge0-workers ──▶ db, redis
-                                               (no network out at all)
+                             └──▶ E2B API ──▶ one sandbox per submission
+                                               (internet access off)
 ```
 
-Three compose networks:
+Two compose networks:
 
 | Network | Who is on it | Egress |
 |---|---|---|
 | `edge` | `caddy`, `app` | yes |
-| `backend` | `app`, `ranking-service`, `mongo`, `neo4j`, `judge0` | yes — NIM and email need it |
-| `sandbox` | `judge0`, `judge0-workers`, `db`, `redis` | **no** (`internal: true`) |
+| `backend` | `app`, `ranking-service`, `mongo`, `neo4j` | yes — NIM, email and E2B need it |
 
-**Caddy is the only service that publishes a port.** Judge0 runs code students write, so it is reachable only from inside `backend`, and the workers that actually execute that code sit on `sandbox`, which has no route out. `scripts/deployment.test.mjs` fails if anyone adds a `ports:` line to Judge0, Mongo, Neo4j, Postgres or Redis.
+**Caddy is the only service that publishes a port.** `scripts/deployment.test.mjs` fails if anyone adds a `ports:` line to Mongo, Neo4j or the ranking service, or brings a code-execution container back onto the host.
+
+**Where student code goes.** The app (Run, Submit, reference verification) and the ranking service (generated test cases) send code and test input to E2B over HTTPS with `E2B_API_KEY`. Each submission gets one sandbox, created with `allowInternetAccess: false`, reused for all its test cases and killed when grading ends. Each test case is limited to 5 s inside the sandbox; the sandbox itself has a hard lifetime as a backstop. Nothing else about the student is sent: no name, email or ID.
 
 ---
 
@@ -67,22 +68,22 @@ sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin d
 sudo docker run --rm hello-world
 ```
 
-## 3. The two kernel flags Judge0 needs
+## 3. The E2B template
 
-Judge0's `isolate` sandbox needs cgroup v1 memory and swap accounting. Without them submissions fail with a cgroup error that looks like a Judge0 bug.
-
-```bash
-sudo sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/GRUB_CMDLINE_LINUX_DEFAULT="\1 systemd.unified_cgroup_hierarchy=0 systemd.legacy_systemd_cgroup_controller cgroup_enable=memory swapaccount=1"/' /etc/default/grub
-sudo update-grub
-sudo reboot
-```
-
-After the reboot, confirm:
+Code runs in a custom E2B template, `tacet-runner`, with every toolchain the challenge languages need (Python 3, gcc, g++, a JDK, rustc and sqlite3). It is defined in `scripts/e2b-template/template.mjs`. Build it once per E2B account, and again whenever that file changes, from any machine with the repository and Node 22:
 
 ```bash
-cat /proc/cmdline | tr ' ' '\n' | grep -E 'cgroup|swapaccount'
-stat -fc %T /sys/fs/cgroup   # expect: tmpfs  (cgroup v1), not cgroup2fs
+npm ci
+node --env-file=.env scripts/e2b-template/build.mjs --allow
 ```
+
+Then confirm every language really runs (this creates real sandboxes and is billed; it is never run by CI):
+
+```bash
+node --env-file=.env --import ./scripts/register-loader.mjs --experimental-strip-types scripts/e2b-smoke.mjs --allow --toolchains
+```
+
+Every line must say `PASS`. The `network-blocked` check proves a sandbox cannot reach the internet. To see what E2B's default template has instead, add `--template base`. The host itself needs no kernel flags and no privileged containers.
 
 ## 4. The code
 
@@ -106,8 +107,7 @@ Fill `.env`. Generate every secret on this host and never reuse one from develop
 openssl rand -base64 48   # JWT_SECRET
 openssl rand -base64 48   # RANKING_SERVICE_SECRET
 openssl rand -base64 48   # RANK_SWEEP_SECRET (the deadline sweep, section 9)
-openssl rand -base64 36   # MONGO_ROOT_PASSWORD, NEO4J_PASSWORD, JUDGE0_POSTGRES_PASSWORD, JUDGE0_REDIS_PASSWORD (run it once per secret)
-openssl rand -hex 32      # JUDGE0_AUTH_TOKEN
+openssl rand -base64 36   # MONGO_ROOT_PASSWORD, NEO4J_PASSWORD (run it once per secret)
 ```
 
 The values that are not secrets, and must be exactly these for the compose network to resolve:
@@ -119,11 +119,11 @@ APP_BASE_URL=https://tacet.co.in
 MONGODB_URI=mongodb://<MONGO_ROOT_USER>:<MONGO_ROOT_PASSWORD>@mongo:27017/tacet?authSource=admin
 NEO4J_URI=bolt://neo4j:7687
 RANKING_SERVICE_URL=http://ranking-service:8001
-JUDGE0_URL=http://judge0:2358
+E2B_TEMPLATE=tacet-runner
 NODE_ENV=production
 ```
 
-`NVIDIA_API_KEY` comes from your NVIDIA developer account, and `RESEND_API_KEY` plus a verified `EMAIL_FROM` from Resend. The app refuses to start in production without `MONGODB_URI`, `JWT_SECRET`, `APP_BASE_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `RANKING_SERVICE_SECRET` and the three Neo4j variables; the ranking service refuses to start without `NVIDIA_API_KEY`. There are no fallbacks on purpose.
+`NVIDIA_API_KEY` comes from your NVIDIA developer account, `RESEND_API_KEY` plus a verified `EMAIL_FROM` from Resend, and `E2B_API_KEY` from the E2B dashboard. The app refuses to start in production without `MONGODB_URI`, `JWT_SECRET`, `APP_BASE_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `RANKING_SERVICE_SECRET`, the three Neo4j variables and `E2B_API_KEY` (in development too, for `E2B_API_KEY`); the ranking service refuses to start without `NVIDIA_API_KEY`. There are no fallbacks on purpose. `E2B_API_KEY` lives only in `.env` on the server (and `.env.local` and `ranking-service/.env` in development); it is never sent to the browser or logged.
 
 Leave `RANKING_PANEL=full` unless the lean panel has been compared on real scores: `full` costs 4 model calls a submission, `lean` costs 2 (see `docs/DECISIONS.md` D-44).
 
@@ -147,19 +147,11 @@ Then check each piece:
 ```bash
 curl -I https://tacet.co.in                                    # 200, and a valid certificate
 docker compose exec app node -e "fetch('http://ranking-service:8001/health').then(r=>console.log(r.status))"
-docker compose exec app node -e "fetch('http://judge0:2358/about',{headers:{'X-Auth-Token':process.env.JUDGE0_AUTH_TOKEN}}).then(r=>console.log(r.status))"
-curl -sS -o /dev/null -w '%{http_code}\n' http://<the VM's public IP>:2358/about   # expect a connection failure, NOT 200
 ```
 
-That last one is the important check: Judge0 must not answer from outside.
+## 7. Code execution
 
-## 7. Judge0's languages
-
-Judge0 1.13.1 ships its own language images. Confirm the four the pilot uses are present:
-
-```bash
-docker compose exec app node -e "fetch('http://judge0:2358/languages',{headers:{'X-Auth-Token':process.env.JUDGE0_AUTH_TOKEN}}).then(r=>r.json()).then(l=>console.log(l.filter(x=>/python|java|c\+\+|rust/i.test(x.name)).map(x=>x.id+' '+x.name).join('\n')))"
-```
+Run the smoke check from step 3 against the production key once more, then open a published challenge as a test student and press Run. A burst of submissions at a deadline is queued, not failed: each app instance runs at most `E2B_MAX_SANDBOXES` sandboxes (default 8) and creates at most one a second (`E2B_CREATE_INTERVAL_MS`), rate-limited creations are retried with backoff, and the editor shows "busy, retrying" and resends on its own while every shared slot is taken. Raise `E2B_MAX_SANDBOXES` and `RUNNER_MAX_ACTIVE_REQUESTS` only after moving to an E2B plan with more concurrent sandboxes.
 
 ## 8. The first accounts
 
@@ -295,8 +287,9 @@ Run it again to confirm: it prints `Nothing to release.` The database is not pub
 | Caddy never gets a certificate | `dig +short tacet.co.in`; ports 80 and 443 open; `docker compose logs caddy` |
 | The app restarts in a loop | `docker compose logs app` — almost always a missing required variable, named in the error |
 | The ranking service exits at once | `NVIDIA_API_KEY` is missing or blank; the error names the variable |
-| Submissions time out | `docker compose logs judge0-workers`; the cgroup flags in step 3 |
-| "Ranking in progress" never finishes | `docker compose logs ranking-service` for 429s; lower `NIM_RATE_LIMIT_PER_MINUTE` or raise `JUDGE0_WORKERS` is not the fix here — the limit is NVIDIA's |
+| Run or Submit says the code runner is unavailable | `docker compose logs app` for `[runner]` lines (they name the stage and the E2B error type, never the key); `unauthorised` means a wrong `E2B_API_KEY`, `misconfigured` a missing template (step 3); check E2B's status page |
+| The editor keeps saying "busy, retrying" | Every shared slot is in use; see step 7 before raising the limits |
+| "Ranking in progress" never finishes | `docker compose logs ranking-service` for 429s; lower `NIM_RATE_LIMIT_PER_MINUTE`; more sandboxes is not the fix here — the limit is NVIDIA's |
 | Disk filling | `docker system prune -f` and check `BACKUP_KEEP_DAYS` |
 
 Logs for one service, following:

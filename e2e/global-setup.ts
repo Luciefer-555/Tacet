@@ -5,7 +5,7 @@ import path from 'node:path';
 import mongoose, { type Connection } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { appOrigin, e2eHost, e2ePort } from './env';
-import { E2E_JUDGE0_TOKEN, startFakeCodeRunner, startFakeElevenLabs, startFakeGnani, startFakeNim, startFakeRankingService, type LocalService } from './support/fakes';
+import { startFakeCodeRunner, startFakeElevenLabs, startFakeGnani, startFakeNim, startFakeRankingService, type LocalService } from './support/fakes';
 import { resetAndSeedE2eDatabase } from './support/seed';
 
 const setupMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -25,7 +25,7 @@ function assertTestDatabase(uri: string): string {
   return name;
 }
 
-function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, judge0Url: string, nimUrl: string, ttsUrl: string, sttUrl: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
+function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingUrl: string, runnerUrl: string, nimUrl: string, ttsUrl: string, sttUrl: string, nodeEnv = 'test'): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
   for (const key of [
     'PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -51,8 +51,9 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     NVIDIA_API_KEY: 'e2e-only-dummy-key',
     RANKING_SERVICE_SECRET: 'e2e-only-ranking-secret',
     RANKING_SERVICE_URL: rankingUrl,
-    JUDGE0_URL: judge0Url,
-    JUDGE0_AUTH_TOKEN: E2E_JUDGE0_TOKEN,
+    TACET_TEST_RUNNER_URL: runnerUrl,
+    // Required at startup; the test seam above means it is never sent anywhere.
+    E2B_API_KEY: 'e2e-only-e2b-key',
     APP_BASE_URL: appOrigin,
     // The debate round is off by default, so the suite that exercises it has to
     // turn it on. Its model calls go to a local stand-in, never to NVIDIA.
@@ -227,7 +228,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     await resetAndSeedE2eDatabase(seedConnection);
 
-    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/submissions?wait=true`, fakeNim.url, fakeElevenLabs.url, fakeGnani.url);
+    const appEnv = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, fakeRankingService.url, `${fakeCodeRunner.url}/runner`, fakeNim.url, fakeElevenLabs.url, fakeGnani.url);
     appEnv.NEXT_DIST_DIR = '.next-e2e';
     await runProductionBuild(appEnv, (child) => { buildProcess = child; });
 

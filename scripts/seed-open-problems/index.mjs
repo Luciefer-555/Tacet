@@ -273,7 +273,7 @@ export function assertVerifiedBeforeApply(filePath, verification) {
   if (verification.verified) return;
   throw new Error(
     `Refusing to apply "${filePath}": ${describeVerification(verification)}.\n` +
-      'Fix the tests or the reference solution, or set JUDGE0_URL (a coding problem) or ' +
+      'Fix the tests or the reference solution, or set E2B_API_KEY (a coding problem) or ' +
       'SANDBOX_MONGODB_URI (a MongoDB problem) so it can be executed. ' +
       'An unverified answer key marks correct students wrong, and nobody finds out until the ranking is already published.',
   );

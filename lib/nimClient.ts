@@ -19,7 +19,7 @@ const NIM_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
 
 /**
  * The endpoint, with a test seam. `NVIDIA_NIM_URL` lets the API suite point the
- * assistant at a local stand-in, the way `JUDGE0_URL` already does for the
+ * assistant at a local stand-in, the way `TACET_TEST_RUNNER_URL` does for the
  * sandbox. In production the override is ignored unless it is HTTPS, so a
  * mis-set variable cannot send a student's code over plain HTTP.
  */

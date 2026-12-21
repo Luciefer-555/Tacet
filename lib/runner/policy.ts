@@ -1,0 +1,173 @@
+/**
+ * Pure rules for the code runner: limits, per-language commands, verdicts and
+ * the runner's error type. No SDK and no network imports, so it is safe to load
+ * anywhere, including unit tests. Every sandbox call lives in lib/runner/e2b.ts.
+ */
+
+import type { Verdict } from '../judgeVerdict';
+
+export const RUNNER_LIMITS = Object.freeze({
+  /** Wall-clock limit for one test case, enforced inside the sandbox. */
+  timeLimitMs: 5_000,
+  /** Wall-clock limit for one compile, enforced inside the sandbox. */
+  compileTimeLimitMs: 30_000,
+  /** stdout and stderr are each capped at this many bytes. */
+  maxOutputBytes: 64 * 1024,
+  /** Source code a submission may send. */
+  maxCodeBytes: 64 * 1024,
+  /** stdin a test case may send. */
+  maxStdinBytes: 32 * 1024,
+  /** A sandbox's fixed allowance: start-up, writing files and compiling. */
+  sandboxBaseMs: 60_000,
+  /** Added to the sandbox allowance for every test case. */
+  perCaseAllowanceMs: 7_000,
+  /** The hard backstop: no sandbox lives longer than this, whatever it runs. */
+  maxSandboxLifetimeMs: 300_000,
+  /** How much longer than its in-sandbox limit one command may take before the SDK gives up on it. */
+  commandSlackMs: 5_000,
+});
+
+/**
+ * The sandbox's own timeout. E2B kills the sandbox when it expires, so a hung
+ * sandbox cannot run (or bill) past this even if the app crashes before its
+ * `finally` kills it.
+ */
+export function sandboxTimeoutMs(caseCount: number): number {
+  const cases = Math.max(1, Math.floor(caseCount) || 1);
+  return Math.min(RUNNER_LIMITS.maxSandboxLifetimeMs, RUNNER_LIMITS.sandboxBaseMs + cases * RUNNER_LIMITS.perCaseAllowanceMs);
+}
+
+export interface LanguageCommands {
+  /** Source file name inside the program directory. */
+  file: string;
+  /** Compile command, run inside the program directory. */
+  compile?: string;
+  /** Run command, run inside the program directory with the case's stdin. */
+  run: string;
+}
+
+/**
+ * How each language is built and run inside the `tacet-runner` template
+ * (see scripts/e2b-template/). Python runs isolated (-I) and grading stays
+ * stdlib-only. SQL is SQLite: the program is the script, stdin is unused.
+ */
+export const LANGUAGE_COMMANDS: Readonly<Record<string, LanguageCommands>> = Object.freeze({
+  python: { file: 'main.py', run: 'python3 -I main.py' },
+  java: {
+    file: 'Main.java',
+    compile: 'javac -J-Xmx512m -encoding UTF-8 -d . Main.java',
+    run: 'java -Xmx256m -Xss64m -XX:+UseSerialGC -cp . Main',
+  },
+  c: { file: 'main.c', compile: 'gcc -O2 -std=gnu17 -o main main.c -lm', run: './main' },
+  cpp: { file: 'main.cpp', compile: 'g++ -O2 -std=gnu++17 -o main main.cpp', run: './main' },
+  rust: { file: 'main.rs', compile: 'rustc -O --edition 2021 -o main main.rs', run: './main' },
+  sql: { file: 'main.sql', run: 'sqlite3 -batch -bail :memory: ".read main.sql"' },
+});
+
+export function isRunnerLanguage(language: unknown): language is string {
+  return typeof language === 'string' && Object.hasOwn(LANGUAGE_COMMANDS, language);
+}
+
+/** One test case's outcome. Every field is always present. */
+export interface RunResult {
+  stdout: string;
+  stderr: string;
+  /** The program's exit code; null when it never ran (compile error) or the runner lost it. */
+  exitCode: number | null;
+  runtimeMs: number | null;
+  timedOut: boolean;
+  /** The program wrote more than RUNNER_LIMITS.maxOutputBytes to stdout or stderr. */
+  outputLimited: boolean;
+  /** The program did not compile; stderr holds the compiler's output. */
+  compileError: boolean;
+}
+
+export interface RunProgram {
+  code: string;
+  stdin: string;
+}
+
+export interface RunTestsRequest {
+  language: string;
+  /** One entry per test case. Identical code is compiled once. */
+  programs: RunProgram[];
+  timeLimitMs?: number;
+}
+
+/** The one interface every runner implements, so the E2B runner can be swapped. */
+export interface Runner {
+  runTests(request: RunTestsRequest): Promise<RunResult[]>;
+}
+
+export type RunnerErrorKind =
+  | 'busy'
+  | 'rate_limited'
+  | 'unavailable'
+  | 'unauthorized'
+  | 'misconfigured'
+  | 'unsupported_language'
+  | 'input_too_large';
+
+const RUNNER_ERROR_MESSAGES: Record<RunnerErrorKind, string> = {
+  busy: 'The code runner is busy. Try again in a few seconds.',
+  rate_limited: 'The code runner is handling a burst of submissions. Try again in a few seconds.',
+  unavailable: 'The code runner is unavailable right now. Nothing was graded; try again in a minute.',
+  unauthorized: 'The code runner is not set up correctly. Nothing was graded; tell your mentor.',
+  misconfigured: 'The code runner is not set up correctly. Nothing was graded; tell your mentor.',
+  unsupported_language: 'This language cannot be run.',
+  input_too_large: 'The code or a test input is larger than the runner accepts.',
+};
+
+/**
+ * A failure of the runner itself, never of the student's code. Its message is
+ * fixed per kind and safe to show; the cause is never copied in, because an
+ * upstream message can echo a key or a hostname.
+ */
+export class RunnerError extends Error {
+  readonly kind: RunnerErrorKind;
+  constructor(kind: RunnerErrorKind) {
+    super(RUNNER_ERROR_MESSAGES[kind]);
+    this.name = 'RunnerError';
+    this.kind = kind;
+  }
+}
+
+/** Busy and rate-limited mean "wait and retry": the work was not graded and is safe to resend. */
+export function isRetryableRunnerError(error: unknown): boolean {
+  return error instanceof RunnerError && (error.kind === 'busy' || error.kind === 'rate_limited');
+}
+
+/** The HTTP answer for a runner failure: 503 with a code the editor recognises, 400 for bad input. */
+export function runnerErrorBody(error: RunnerError): { status: number; body: { success: false; code: string; error: string }; retryAfter?: string } {
+  if (error.kind === 'unsupported_language' || error.kind === 'input_too_large') {
+    return { status: 400, body: { success: false, code: 'RUNNER_REJECTED', error: error.message } };
+  }
+  if (isRetryableRunnerError(error)) {
+    return { status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: error.message }, retryAfter: '5' };
+  }
+  return { status: 503, body: { success: false, code: 'RUNNER_UNAVAILABLE', error: error.message }, retryAfter: '30' };
+}
+
+/** Trailing whitespace is forgiven, nothing else. */
+export function outputsMatch(actual: string, expected: string | null | undefined): boolean {
+  return actual.trimEnd() === String(expected ?? '').trimEnd();
+}
+
+/** Output as the editor shows it: trailing whitespace trimmed, a marker when it was cut. */
+export function displayOutput(result: RunResult): string {
+  const text = result.stdout.trimEnd();
+  return result.outputLimited ? `${text}\n[output truncated]` : text;
+}
+
+/**
+ * The verdict for one case. Only a clean run whose output matches passes: a
+ * time-out, a crash or an output flood never does, whatever it printed.
+ */
+export function runVerdict(result: RunResult, outputMatches: boolean): Verdict {
+  if (result.compileError) return 'compilation_error';
+  if (result.timedOut) return 'time_limit_exceeded';
+  if (result.outputLimited) return 'output_limit_exceeded';
+  if (result.exitCode === null) return 'execution_error';
+  if (result.exitCode !== 0) return 'runtime_error';
+  return outputMatches ? 'passed' : 'wrong_answer';
+}

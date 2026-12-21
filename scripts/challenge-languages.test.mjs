@@ -10,27 +10,28 @@ import {
   enabledLanguagesFor,
   isChallengeLanguage,
 } from '../lib/challengeLanguages.ts';
-import { JUDGE0_LANGUAGE_IDS } from '../lib/codeExecutor.ts';
+import { LANGUAGE_COMMANDS } from '../lib/runner/policy.ts';
 
 test('Rust is a supported challenge language, end to end', () => {
   assert.ok(CHALLENGE_LANGUAGES.includes('rust'));
-  // Without a Judge0 id the submission would be accepted and then fail to run.
-  assert.equal(typeof JUDGE0_LANGUAGE_IDS.rust, 'number');
+  // Without runner commands the submission would be accepted and then fail to run.
+  assert.ok(LANGUAGE_COMMANDS.rust?.compile);
   assert.ok(CHALLENGE_LANGUAGE_LABELS.rust, 'a language with no label shows up blank in the picker');
   assert.deepEqual(enabledLanguagesFor({ enabledLanguages: ['rust'] }), ['rust']);
   assert.equal(isChallengeLanguage('rust'), true);
   assert.equal(isChallengeLanguage('cobol'), false);
 });
 
-test('every supported language has a Judge0 id and a label', () => {
+test('every supported language has runner commands and a label', () => {
   for (const language of CHALLENGE_LANGUAGES) {
-    assert.equal(typeof JUDGE0_LANGUAGE_IDS[language], 'number', `${language} has no Judge0 id`);
+    assert.ok(LANGUAGE_COMMANDS[language]?.run, `${language} has no runner commands`);
     assert.ok(CHALLENGE_LANGUAGE_LABELS[language], `${language} has no label`);
   }
-  // And nothing in the Judge0 map that is not offered: an id with no language
-  // behind it is dead configuration that looks like support.
-  for (const language of Object.keys(JUDGE0_LANGUAGE_IDS)) {
-    assert.ok(CHALLENGE_LANGUAGES.includes(language), `${language} has a Judge0 id but is not offered`);
+  // And nothing in the runner map that is not offered, except SQL, which runs
+  // for database problems: commands with no language behind them are dead
+  // configuration that looks like support.
+  for (const language of Object.keys(LANGUAGE_COMMANDS)) {
+    assert.ok(CHALLENGE_LANGUAGES.includes(language) || language === 'sql', `${language} has runner commands but is not offered`);
   }
 });
 

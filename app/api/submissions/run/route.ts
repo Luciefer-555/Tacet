@@ -8,15 +8,13 @@ import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
 import { scheduleRefusal } from '@/lib/challengeSchedule';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { executeSnippet, judge0MaxConcurrency } from '@/lib/codeExecutor';
-import { mapWithConcurrency } from '@/lib/concurrency';
-import { verdictFor } from '@/lib/judgeVerdict';
+import { displayOutput, outputsMatch, RunnerError, runTests, runVerdict, type RunResult } from '@/lib/runner/index';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
-import { ExecutionBusyError, loadStudentVariantProblem, type StudentVariantProblem } from '@/lib/variantInstanceStore';
+import { loadStudentVariantProblem, variantOpenFailure, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { allowRunAttempt } from '@/lib/recoveryRateLimit';
-import { acquireJudge0Slot, executionBusyResponse } from '@/lib/executionSlots';
+import { acquireRunnerSlot, executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { loadStudentStageProblem } from '@/lib/stageStore';
 import { StageUnavailableError } from '@/lib/stageGrading';
@@ -127,7 +125,9 @@ export async function POST(req: Request) {
     // Building a variant executes the reference solution, so it takes a shared
     // slot and answers the same 503 as Run itself when none is free.
     if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
-    if (error instanceof ExecutionBusyError) return executionBusyResponse();
+    // A failed runner (down, rate-limited) is a 503 too, never a crash.
+    const failure = variantOpenFailure(error);
+    if (failure) return NextResponse.json(failure.body, { status: failure.status, headers: failure.retryAfter ? { 'Retry-After': failure.retryAfter } : undefined });
     throw error;
   }
 
@@ -137,23 +137,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
   }
 
-  // One shared Judge0 slot per request caps concurrent sandbox load.
-  const releaseSlot = await acquireJudge0Slot();
+  // One shared runner slot per request caps concurrent sandboxes across instances.
+  const releaseSlot = await acquireRunnerSlot();
   if (!releaseSlot) return executionBusyResponse();
   try {
     if (isFunctionSignature) {
       const visibleCases = ((problem as any).functionTestCases || []).filter((tc: any) => !tc.hidden);
-      const results: Array<{
-        inputs: Record<string, any>;
-        expectedOutput: any;
-        actualOutput: string;
-        stderr: string;
-        passed: boolean;
-        verdict: string;
-        time: number | null;
-        memory: number | null;
-      }> = [];
-
       let harnesses: string[];
       try {
         harnesses = visibleCases.map((tc: any) => buildJavaHarness({
@@ -170,37 +159,27 @@ export async function POST(req: Request) {
         );
       }
 
-      results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any, index) => {
-        const harnessCode = harnesses[index];
-        try {
-          const execRes = await executeSnippet('java', harnessCode, '');
-          const verdict = verdictFor(execRes.statusId, compareFunctionOutput((problem as any).returnType, execRes.output, tc.expectedOutput));
-          return {
-            inputs: tc.inputs,
-            expectedOutput: tc.expectedOutput,
-            actualOutput: execRes.output,
-            stderr: execRes.stderr,
-            passed: verdict === 'passed',
-            verdict,
-            time: execRes.time,
-            memory: execRes.memory,
-          };
-        } catch (err: any) {
-          return {
-            inputs: tc.inputs,
-            expectedOutput: tc.expectedOutput,
-            actualOutput: `Execution error: ${err.message}`,
-            stderr: '',
-            passed: false,
-            verdict: 'execution_error' as const,
-            time: null,
-            memory: null,
-          };
-        }
-      }));
+      // Every visible case runs in one sandbox; each case has its own harness.
+      const runs = harnesses.length
+        ? await runTests({ language: 'java', programs: harnesses.map((harness) => ({ code: harness, stdin: '' })) })
+        : [];
+      const results = visibleCases.map((tc: any, index: number) => {
+        const run = runs[index];
+        const verdict = runVerdict(run, compareFunctionOutput((problem as any).returnType, run.stdout.trimEnd(), tc.expectedOutput));
+        return {
+          inputs: tc.inputs,
+          expectedOutput: tc.expectedOutput,
+          actualOutput: shownOutput(run),
+          stderr: run.compileError ? '' : run.stderr,
+          passed: verdict === 'passed',
+          verdict,
+          time: seconds(run),
+          memory: null,
+        };
+      });
 
       // Do NOT write anything to MongoDB! Computed live only.
-      const passedCases = results.filter((r) => r.passed).length;
+      const passedCases = results.filter((r: { passed: boolean }) => r.passed).length;
       return NextResponse.json({
         success: true,
         testResults: results,
@@ -213,48 +192,27 @@ export async function POST(req: Request) {
       const visibleCases = customInput !== undefined
         ? [{ input: customInput, expectedOutput: '' }]
         : (forStudent.testCases || []).filter((tc: any) => !tc.hidden);
-      const results: Array<{
-        input: string;
-        expectedOutput: string;
-        actualOutput: string;
-        stderr: string;
-        passed: boolean;
-        verdict: string;
-        time: number | null;
-        memory: number | null;
-      }> = [];
-
-      results.push(...await mapWithConcurrency(visibleCases, judge0MaxConcurrency(process.env), async (tc: any) => {
-        try {
-          const execRes = await executeSnippet(language, code, tc.input ?? '');
-          // Custom input has no expected output, so only the execution verdict matters.
-          const verdict = verdictFor(execRes.statusId, customInput !== undefined || execRes.output === (tc.expectedOutput ?? '').trimEnd());
-          return {
-            input: tc.input,
-            expectedOutput: tc.expectedOutput,
-            actualOutput: execRes.output,
-            stderr: execRes.stderr,
-            passed: customInput === undefined && verdict === 'passed',
-            verdict,
-            time: execRes.time,
-            memory: execRes.memory,
-          };
-        } catch (err: any) {
-          return {
-            input: tc.input,
-            expectedOutput: tc.expectedOutput,
-            actualOutput: `Execution error: ${err.message}`,
-            stderr: '',
-            passed: false,
-            verdict: 'execution_error' as const,
-            time: null,
-            memory: null,
-          };
-        }
-      }));
+      const runs = visibleCases.length
+        ? await runTests({ language, programs: visibleCases.map((tc: any) => ({ code, stdin: tc.input ?? '' })) })
+        : [];
+      const results = visibleCases.map((tc: any, index: number) => {
+        const run = runs[index];
+        // Custom input has no expected output, so only the execution verdict matters.
+        const verdict = runVerdict(run, customInput !== undefined || outputsMatch(run.stdout, tc.expectedOutput));
+        return {
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          actualOutput: shownOutput(run),
+          stderr: run.compileError ? '' : run.stderr,
+          passed: customInput === undefined && verdict === 'passed',
+          verdict,
+          time: seconds(run),
+          memory: null,
+        };
+      });
 
       // Do NOT write anything to MongoDB!
-      const passedCases = results.filter((r) => r.passed).length;
+      const passedCases = results.filter((r: { passed: boolean }) => r.passed).length;
       return NextResponse.json({
         success: true,
         testResults: results,
@@ -263,7 +221,21 @@ export async function POST(req: Request) {
         totalCases: results.length,
       });
     }
+  } catch (error) {
+    // The runner itself failed (busy, down, misconfigured): a clear message, never a crash.
+    if (error instanceof RunnerError) return runnerErrorResponse(error);
+    throw error;
   } finally {
     await releaseSlot();
   }
+}
+
+/** Seconds, as the editor shows it; the runner measures milliseconds. */
+function seconds(run: RunResult): number | null {
+  return run.runtimeMs === null ? null : run.runtimeMs / 1000;
+}
+
+/** The program's output, or the compiler's when it did not compile. */
+function shownOutput(run: RunResult): string {
+  return run.compileError ? run.stderr : displayOutput(run);
 }

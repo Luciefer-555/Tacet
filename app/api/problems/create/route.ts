@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
 import { functionTestCasesSchema, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
 import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
-import { executionBusyResponse } from '@/lib/executionSlots';
+import { executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '@/lib/challengeLanguages';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
@@ -121,8 +121,8 @@ export async function POST(req: Request) {
         );
       }
     }
-    // Bound grading work: every case is a Judge0 run on every Run/Submit, and a
-    // request must finish within its Judge0 slot lease.
+    // Bound grading work: every case is a runner execution on every Run/Submit,
+    // and a request must finish within its sandbox's lifetime.
     const casesResult = (isFunctionGrading ? functionTestCasesSchema : stdinTestCasesSchema)
       .safeParse(isFunctionGrading ? body.functionTestCases : body.testCases);
     if (!casesResult.success) {
@@ -140,7 +140,7 @@ export async function POST(req: Request) {
     if (!referenceResult.success || !referenceLanguageOk) {
       return NextResponse.json({ success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED }, { status: 400 });
     }
-    // Verifying the reference solution runs it on Judge0, so publishing takes the
+    // Verifying the reference solution runs it in the code runner, so publishing takes the
     // authoring budget — separate from a student's Run, so a mentor publishing
     // several challenges never eats into what students need during a test.
     if (!await allowAuthoringAttempt(session.userId, req)) {
@@ -152,6 +152,7 @@ export async function POST(req: Request) {
       referenceResult.data.referenceLanguage,
     );
     if (verification.busy) return executionBusyResponse();
+    if ('runnerError' in verification) return runnerErrorResponse(verification.runnerError);
     if (!verification.allPassed) {
       return NextResponse.json({ success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results }, { status: 400 });
     }

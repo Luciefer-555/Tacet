@@ -43,7 +43,7 @@
 | Styling | Tailwind classes using tokens from `@theme`. No new hardcoded hex values. Use the four font classes only |
 | Secrets/config | `process.env.X` accessed in one place per service (`lib/mongodb.ts`, `lib/neo4j.ts`, ...) |
 | Errors | Handle expected failure states in the UI (409/403/404 inline). Never fail silently |
-| Dependencies | Justify every new package in the PR/commit message. Disable network for each Judge0 job; configure server-side runner limits and keep grading harnesses dependency-free |
+| Dependencies | Justify every new package in the PR/commit message. Create every E2B sandbox with internet access off (`lib/runner`); keep the per-test limits inside the sandbox and grading harnesses dependency-free |
 
 ## 4. How to add things
 
@@ -66,7 +66,7 @@
 
 ### A new coding language
 
-1. Get the real ID from `GET /languages` on the Judge0 instance. Don't hardcode remembered IDs.
+1. Add its compile and run commands to `LANGUAGE_COMMANDS` in `lib/runner/policy.ts` and `ranking-service/sandbox.py`, and its toolchain to `scripts/e2b-template/template.mjs`; rebuild the template. Don't claim it works until `scripts/e2b-smoke.mjs` has run it.
 2. Add to: the Add Problem form, the student language picker, CodeMirror mode, starter template, and **every server-side allowlist** (grep for existing languages to find them all).
 3. Test: one pass, one wrong answer, one compile error, one infinite loop (confirm the time limit).
 4. Check Shellfish reference-solution generation works for it.

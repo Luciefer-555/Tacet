@@ -2,8 +2,8 @@
  * Checks over the deployment files themselves.
  *
  * These exist because the dangerous mistakes in a compose file are invisible in
- * review and expensive in production: a `ports:` line on Judge0 publishes a
- * sandbox that runs arbitrary student code to the internet, a `ports:` line on
+ * review and expensive in production: a `ports:` line on an internal service publishes a
+ * private service to the internet, a `ports:` line on
  * Mongo publishes the database, and a bind mount where a named volume should be
  * loses the data on the next `docker compose down -v`.
  *
@@ -147,7 +147,7 @@ export function publishedHostPort(entry: string): string | null {
 /**
  * Services that publish a host port although they are not supposed to.
  * Everything behind the reverse proxy — the database, the graph, the queue and
- * above all Judge0, which runs student code — must be reachable only from
+ * the ranking service — must be reachable only from
  * inside the compose network.
  */
 export function publicPortOffenders(file: ComposeFile, allowed: string[]): string[] {

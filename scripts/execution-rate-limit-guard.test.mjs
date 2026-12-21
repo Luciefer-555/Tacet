@@ -6,7 +6,7 @@ import { join, relative, resolve, sep } from 'node:path';
  * Every route that runs student or author code must also take a per-user rate
  * limit.
  *
- * The Judge0 slot pool and the SQL/Mongo sandbox bound how much runs *at once*.
+ * The runner slot pool and the SQL/Mongo sandbox bound how much runs *at once*.
  * Neither bounds how often one account can ask. Without a per-user limit, a
  * single student holding down Run can keep the pool saturated and every other
  * student in the lab sees 503s during a timed test — the pool does its job and
@@ -19,13 +19,13 @@ import { join, relative, resolve, sep } from 'node:path';
 
 const API_ROOT = resolve(process.cwd(), 'app', 'api');
 
-/** Anything that reaches the sandbox or Judge0. */
+/** Anything that reaches the sandbox or the code runner. */
 const EXECUTES = [
   /\bgradeSqlQuery\s*\(/,
   /\bgradeMongoQuery\s*\(/,
   /\bexecuteSqlQuery\s*\(/,
   /\bverifyReferenceSolution\s*\(/,
-  /\bacquireJudge0Slot\s*\(/,
+  /\bacquireRunnerSlot\s*\(/,
   /\bexecuteCode\s*\(/,
 ];
 

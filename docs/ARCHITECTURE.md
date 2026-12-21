@@ -35,7 +35,7 @@ flowchart LR
     SANDFLEA[Sand Flea<br/>document extraction]
   end
 
-  JUDGE0[[Judge0<br/>dedicated instance, JUDGE0_URL]]
+  E2B[[E2B sandboxes<br/>lib/runner, E2B_API_KEY, no internet]]
   NIM[[NVIDIA NIM<br/>nemotron + llama vision]]
 
   UI --> ROUTES
@@ -44,10 +44,10 @@ flowchart LR
   ROUTES --> MONGO
   ROUTES --> NEO
   ROUTES --> FILES
-  ROUTES --> GRADE --> JUDGE0
+  ROUTES --> GRADE --> E2B
   ROUTES --> SEASHELL & SHELLFISH & SANDFLEA
   SEASHELL & SHELLFISH & SANDFLEA --> NIM
-  SHELLFISH --> JUDGE0
+  SHELLFISH --> E2B
 ```
 
 ## 2. Tech stack
@@ -62,7 +62,7 @@ flowchart LR
 | Graph DB | Neo4j Desktop | Synced from Mongo (e.g. `syncSubmission()`, `lib/graphSync.ts`) |
 | AI service | Python FastAPI, AutoGen | `ranking-service/` |
 | LLM | NVIDIA NIM `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (Seashell, Shellfish), `meta/llama-3.2-11b-vision-instruct` (Sand Flea vision fallback) | Earlier local Ollama fallback tested and dropped |
-| Code sandbox | Judge0-compatible endpoint | App sends fixed CPU, wall-time, memory, process, file-size and network-disabled settings; production must use a controlled instance whose server-side maximums enforce them |
+| Code sandbox | E2B (`e2b` SDK, template `tacet-runner`) | `lib/runner` (Python: `ranking-service/sandbox.py`): one sandbox per submission, internet access off, 5 s per test enforced inside the sandbox, output capped, hard lifetime backstop (D-56) |
 | OCR | Tesseract | Fallback before the vision model |
 | Editor | CodeMirror | Student coding UI |
 | Landing visuals | Three.js / R3F / Rapier (lanyard), WebGL dither, `DecryptedText` | Landing only |
@@ -208,12 +208,12 @@ sequenceDiagram
   participant S as Student
   participant API as /api/submissions/create
   participant G as submissionGrading.ts
-  participant J as Judge0
+  participant J as E2B sandbox
   participant SS as Seashell
   S->>API: code + language
   API->>G: run all test cases
-  G->>J: per-test execution
-  J-->>G: stdout, time, memory
+  G->>J: one sandbox, every test case
+  J-->>G: stdout, exit code, time per case
   alt any test fails
     G-->>API: store per-test results, no aiScore
   else all pass
@@ -223,11 +223,11 @@ sequenceDiagram
   API-->>S: result
 ```
 
-Judge0 language IDs in use: Python 71, Java 62, C 50, C++ 54. Java requires `public class Main` (flagged in the UI).
+Runner languages: python, java, c, cpp, rust and sql (SQLite), with their commands in `LANGUAGE_COMMANDS` (`lib/runner/policy.ts`). Java requires `public class Main` (flagged in the UI).
 
 ### 7.2 Function-signature grading (Java only)
 
-A generated harness with a hand-rolled JSON parser (Judge0 has no network) deserializes typed inputs, calls the student's function, serializes the return value and compares to `expectedOutput`. Doubles: 1e-6 tolerance. Everything else: exact match.
+A generated harness with a hand-rolled JSON parser (sandboxes have no network) deserializes typed inputs, calls the student's function, serializes the return value and compares to `expectedOutput`. Doubles: 1e-6 tolerance. Everything else: exact match.
 
 ### 7.3 SQL
 
@@ -262,7 +262,7 @@ Variant assignment: `sha256(studentId:problemId)`, first 8 hex chars, mod varian
 | `NEO4J_*` (URI/user/password) | Neo4j connection |
 | `JWT_SECRET` | Session signing (required, no fallback) |
 | NVIDIA NIM key | Seashell/Shellfish/Sand Flea calls (exact name `UNVERIFIED`) |
-| Judge0 URL/key | Grading sandbox (exact names `UNVERIFIED`) |
+| `E2B_API_KEY` (`E2B_TEMPLATE`) | Code-execution sandboxes; required at startup in production and development |
 | Ranking-service URL | Next → FastAPI (exact name `UNVERIFIED`) |
 
 ## 10. Running locally
@@ -280,7 +280,7 @@ Test account used in scripts: `syncin@TESTSTUDENT1` (password lives in scripts; 
 
 | Item | Status |
 |---|---|
-| Public Judge0 has rate limits and shared tenancy | Open. Self-host before real load |
+| E2B plan limits (creation rate, concurrent sandboxes) | Paced and queued in `lib/runner`; raise the plan before real load |
 | Mongo query grading shares the production cluster | Accepted for now |
 | Python and C++ function-signature grading | Not built |
 | `lib/email.ts` stub | Open |
@@ -294,7 +294,7 @@ Test account used in scripts: `syncin@TESTSTUDENT1` (password lives in scripts; 
 
 ## 12. What to revisit as it grows
 
-1. Self-hosted Judge0 and queueing for grading bursts.
+1. A larger E2B plan, or a durable queue for grading bursts beyond it.
 2. Background jobs (auto-promotion, email) instead of request-time work. Ranking already runs as a background job; a durable queue would survive ranking-service restarts.
 3. Isolating query-grading databases.
 4. Multi-tenant boundaries per college once more than one college is onboarded.

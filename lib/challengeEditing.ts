@@ -7,7 +7,8 @@ import type { AccessUser } from '@/lib/access';
 import { ownedProblemFilter } from '@/lib/scope';
 import { gradeCodeAgainstProblem } from '@/lib/submissionGrading';
 import { recordGrade } from '@/lib/gradingAudit';
-import { acquireJudge0Slot } from '@/lib/executionSlots';
+import { acquireRunnerSlot } from '@/lib/executionSlots';
+import { RunnerError, runnerErrorBody } from '@/lib/runner/index';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
@@ -125,6 +126,10 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     if (verification.busy) {
       return { refused: true, status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' } } as EditRefusal;
     }
+    if ('runnerError' in verification) {
+      const { status, body } = runnerErrorBody(verification.runnerError);
+      return { refused: true, status, body } as EditRefusal;
+    }
     if (!verification.allPassed) {
       return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results } } as EditRefusal;
     }
@@ -159,7 +164,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
 
 /**
  * Re-grade stale submissions until the time budget runs out. Each submission is
- * claimed atomically and graded through a shared Judge0 slot; every attempt is
+ * claimed atomically and graded through a shared runner slot; every attempt is
  * re-graded with the current tests and the best attempt recomputed. A submission
  * that was ranked keeps its AI score but is marked rankStale and returns to the
  * ranking queue. Callers repeat until nothing remains.
@@ -191,7 +196,7 @@ export async function regradeStaleSubmissions(
     if (!claimed) break;
 
     const release = () => Submission.updateOne({ _id: claimed._id, regradeClaimedAt: claimedAt }, { $set: { regradeClaimedAt: null } });
-    const releaseSlot = await acquireJudge0Slot();
+    const releaseSlot = await acquireRunnerSlot();
     if (!releaseSlot) { await release(); busy = true; break; }
 
     try {
@@ -256,6 +261,8 @@ export async function regradeStaleSubmissions(
       }
     } catch (error) {
       await release();
+      // The runner failed, so this submission keeps its old grade and the owner is told to retry.
+      if (error instanceof RunnerError) { busy = true; break; }
       throw error;
     } finally {
       await releaseSlot();

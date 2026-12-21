@@ -276,11 +276,11 @@ test.describe('student journeys', () => {
     }
   });
 
-  test('run results show the Judge0 verdict with time in seconds and memory in KB', async ({ page }) => {
+  test('run results show the sandbox verdict with time in seconds and memory in KB', async ({ page }) => {
     await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
     await loginThroughForm(page, e2eProfiles.student, false); // studentB is near the e2e challenge-lookup limit
     await expect(page).toHaveURL(new RegExp(`/challenge/${e2eIds.mentorProblemShareCode}`));
-    // The e2e code runner always succeeds, so this replays a Judge0 time-out from the run API.
+    // The e2e code runner always succeeds, so this replays a sandbox time-out from the run API.
     await page.route('**/api/submissions/run', (route) => route.fulfill({
       status: 200,
       contentType: 'application/json',

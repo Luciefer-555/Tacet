@@ -6,7 +6,7 @@ Configure production values in the Vercel project's encrypted Environment Variab
 
 “Required” means the current production app needs the variable to start or provide the configured feature. `SANDBOX_MONGODB_URI` is required when Mongo query grading is enabled. The ranking service has its own provider-key requirements, noted below.
 
-`JUDGE0_URL` must point to a dedicated, controlled Judge0 deployment before enabling code execution in production. The application requests `enable_network: false` and resource limits per job, but those request fields do not prove the remote server enforces them; verify the server-side maximums and network isolation directly.
+Code runs in E2B sandboxes (D-56). Every sandbox is created with internet access off and every test case is limited to 5 s inside it; prove both against the real service with `scripts/e2b-smoke.mjs` (the E2B checklist below), not from the code alone.
 
 | Name | Required | Secret | Where to get / purpose |
 |---|---|---:|---|
@@ -23,11 +23,13 @@ Configure production values in the Vercel project's encrypted Environment Variab
 | `SANDBOX_MONGODB_URI` | Feature-dependent | Yes | Separate sandbox Atlas database URI; see the permission note below. |
 | `RANKING_SERVICE_URL` | No | No | Ranking-service HTTPS endpoint; app defaults to localhost for development. Set the deployed service URL in Vercel. |
 | `NVIDIA_API_KEY` | Ranking service | Yes | NVIDIA developer account; set in ranking-service secret store, not necessarily Vercel. |
-| `JUDGE0_URL` | Production required | No | Dedicated Judge0-compatible execution endpoint. Required in every environment; there is no public fallback. |
-| `JUDGE0_AUTH_TOKEN` | Production required | Yes | Must equal one of Judge0's `AUTHN_TOKEN` values. Without it, production refuses to execute code. Set the same value on the ranking-service host. |
-| `JUDGE0_AUTH_HEADER` | No | No | Header name; defaults to `X-Auth-Token` (Judge0's `AUTHN_HEADER` default). Set only if you change `AUTHN_HEADER`. |
-| `JUDGE0_MAX_CONCURRENCY` | No | No | Test cases one Run/Submit sends to Judge0 at once; 1-16, default 4. |
-| `JUDGE0_MAX_ACTIVE_REQUESTS` | No | No | Run/Submit requests allowed to use Judge0 at once across all app instances; 1-64, default 8. Over the cap, students see "busy, try again" (503). |
+| `E2B_API_KEY` | Required (production and development) | Yes | E2B dashboard. The app refuses to start without it. Set the same value on the ranking-service host. Server-side only; never `NEXT_PUBLIC_`. |
+| `E2B_TEMPLATE` | No | No | Sandbox template; default `tacet-runner` (`scripts/e2b-template/`). |
+| `E2B_MAX_SANDBOXES` | No | No | Sandboxes one app instance runs at once; 1-20, default 8. |
+| `E2B_QUEUE_MAX` | No | No | Submissions one instance queues for a sandbox; 1-1000, default 100. Over it, students see "busy, retrying". |
+| `E2B_CREATE_INTERVAL_MS` | No | No | Minimum gap between sandbox creations per instance; 0-10000, default 1000. |
+| `RUNNER_MAX_ACTIVE_REQUESTS` | No | No | Run/Submit requests allowed to run code at once across all app instances; 1-64, default 8. |
+| `RUNNER_SLOT_WAIT_MS` | No | No | How long a request waits for a shared slot before answering 503 busy; 0-120000, default 30000. The editor then retries on its own. |
 | `RUN_RATE_LIMIT_USER_MAX`, `RUN_RATE_LIMIT_IP_MAX`, `RUN_RATE_LIMIT_WINDOW_MS` | No | No | Run limits; defaults 20 per user and 120 per IP per 60000 ms. Separate from `SUBMISSION_RATE_LIMIT_*` (defaults 10 per user, 60 per IP per minute). |
 | `LOGIN_FAILURE_MAX`, `LOGIN_FAILURE_WINDOW_MS`, `LOGIN_IP_MAX`, `LOGIN_IP_WINDOW_MS` | No | No | Login limits. Only failed logins count per account+IP (default 10 per 900000 ms; a success clears them); every attempt counts toward the per-IP ceiling (default 500 per 900000 ms), sized for a lab behind one college NAT. |
 | `CHALLENGE_RATE_LIMIT_USER_MAX`, `CHALLENGE_RATE_LIMIT_IP_MAX`, `CHALLENGE_RATE_LIMIT_WINDOW_MS` | No | No | Share-code lookups: default 30 per user and 600 per IP per 900000 ms. |
@@ -83,26 +85,20 @@ The `BASE_URL`, upload URLs/cookies, `TEST_ACCOUNT_PASSWORD_1` through `TEST_ACC
 5. Remove the secret from the working tree and prevent future logging. If it entered Git history, treat it as compromised even after deleting the file; coordinate any history cleanup with repository owners and collaborators.
 6. Record secret type, affected systems, rotation time, verification, and follow-up actions—never the secret value itself.
 
-## Production checklist: Judge0 box
+## Production checklist: E2B (code execution)
 
-Setting names below come from Judge0's `judge0.conf` (master branch). Use the `judge0.conf` shipped with the exact release you install and check each name against it. Generate every secret yourself; never paste one here.
+Student code runs in E2B sandboxes (D-56). There is no execution server to host.
 
-1. **Pin a release** and follow that release's deployment guide, including its host OS requirements.
-2. **Authentication:** set `AUTHN_TOKEN` to a long random secret and put the same value in `JUDGE0_AUTH_TOKEN` on Vercel and the ranking-service host. Leave `AUTHN_HEADER` at its default (`X-Auth-Token`) or set `JUDGE0_AUTH_HEADER` to match. Leave `AUTHZ_TOKEN` empty (TACET makes no admin calls).
-3. **Wait mode:** `ENABLE_WAIT_RESULT=true`. TACET calls `POST /submissions?wait=true`.
-4. **No network:** `ALLOW_ENABLE_NETWORK=false` and `ENABLE_NETWORK=false`, so no submission can turn networking on.
-5. **Resource ceilings.** TACET requests these per job (`lib/codeExecutor.ts`, `ranking-service/agents.py`): cpu_time_limit 2 s, cpu_extra_time 0.5 s, wall_time_limit 5 s, memory_limit 128000 KB, stack_limit 64000 KB, max_processes_and_or_threads 32, max_file_size 1024 KB. Set `MAX_CPU_TIME_LIMIT`, `MAX_CPU_EXTRA_TIME`, `MAX_WALL_TIME_LIMIT`, `MAX_MEMORY_LIMIT`, `MAX_STACK_LIMIT`, `MAX_MAX_PROCESSES_AND_OR_THREADS` and `MAX_MAX_FILE_SIZE` so the server enforces a ceiling you choose, no lower than these requests. Confirm on your version what Judge0 does with a request above a maximum.
-6. **Turn off what TACET does not use:** `ENABLE_COMPILER_OPTIONS=false`, `ENABLE_COMMAND_LINE_ARGUMENTS=false`, `ENABLE_CALLBACKS=false`, `ENABLE_ADDITIONAL_FILES=false`, `ENABLE_BATCHED_SUBMISSIONS=false`, `ENABLE_SUBMISSION_DELETE=false`. TACET sends only source code, language id, stdin and the limits above.
-7. **Capacity:** `MAX_QUEUE_SIZE` at least `JUDGE0_MAX_ACTIVE_REQUESTS` × `JUDGE0_MAX_CONCURRENCY` (32 with defaults), plus headroom for ranking-service test generation. Size `COUNT` (workers) to the host's CPUs.
-8. **Its own secrets:** `REDIS_PASSWORD` and `POSTGRES_PASSWORD` (Judge0 requires both), and `SECRET_KEY_BASE`.
-9. **Access:** serve it over HTTPS only and firewall everything else. Use `ALLOW_IP` only if the app's and ranking service's outbound IPs are fixed; confirm with each host, since Vercel functions may not have fixed egress. Decide `JUDGE0_TELEMETRY_ENABLE`.
-10. **Language ids:** `GET /languages` must list Python 71, Java 62, C 50 and C++ 54, or the app's ids must be updated (see RULES.md "A new coding language").
-11. **Verify after deploy:** a request without the token is refused; a program that opens a socket fails; an infinite loop stops near 2 s; a large allocation fails at the memory cap; Run and Submit work from the app.
+1. **Key:** create an API key in the E2B dashboard. Put it in `E2B_API_KEY` on the app (Vercel or `.env` on the VM) and on the ranking-service host. Nowhere else: not in a `NEXT_PUBLIC_*` variable, not in a log, not in the repository.
+2. **Template:** build `tacet-runner` once per account (`node --env-file=<env file> scripts/e2b-template/build.mjs --allow`), and again whenever `scripts/e2b-template/template.mjs` changes. Set `E2B_TEMPLATE` only if you build it under another name.
+3. **Verify after deploy:** `node --env-file=<env file> --import ./scripts/register-loader.mjs --experimental-strip-types scripts/e2b-smoke.mjs --allow --toolchains` prints `PASS` for every line, including `network-blocked`, `infinite-loop`, `compile-error` and `output-flood`, plus one pilot problem per language; then Run and Submit from the app.
+4. **Capacity:** keep `E2B_MAX_SANDBOXES` × app instances and `RUNNER_MAX_ACTIVE_REQUESTS` within the plan's concurrent-sandbox limit (10-20 on the free plan), leaving room for the ranking service. Creation is paced at `E2B_CREATE_INTERVAL_MS` (default one a second, the free plan's rate).
+5. **Data notice:** student code and test inputs are processed by E2B; name it in the pilot's data notice.
 
 ## Production checklist: ranking-service host
 
 1. **Always on, one process.** Ranking jobs live in the service's memory: no sleep or scale-to-zero, a single process and replica (no multiple uvicorn workers), and the process must keep running after a response because jobs continue in the background. A restart fails running jobs; mentors then click Rank again.
-2. **Environment:** `NODE_ENV=production`, `RANKING_SERVICE_SECRET` (same value as the app), `NVIDIA_API_KEY`, `JUDGE0_URL`, `JUDGE0_AUTH_TOKEN` (and `JUDGE0_AUTH_HEADER` if changed). Startup refuses to run without the secret and the NVIDIA key; Judge0 calls refuse to run without the URL and token.
+2. **Environment:** `NODE_ENV=production`, `RANKING_SERVICE_SECRET` (same value as the app), `NVIDIA_API_KEY`, `E2B_API_KEY` (and `E2B_TEMPLATE` if changed). Startup refuses to run without the secret and the NVIDIA key; reference-solution runs refuse to start a sandbox without `E2B_API_KEY`.
 3. **Reachability:** HTTPS endpoint reachable from the app; set its URL as `RANKING_SERVICE_URL` in Vercel. Nothing else needs to reach it; every route requires `X-Ranking-Service-Secret`.
 4. **Start command and Python version:** still `UNVERIFIED` (MEMORY.md). Confirm them and record them there.
 5. **Verify after deploy:** `GET /health` with the secret returns 200 and without it 401; Rank on a test challenge goes from "Ranking in background" to "Ranked N submission(s)".

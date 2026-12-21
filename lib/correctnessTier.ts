@@ -1,7 +1,7 @@
 /**
  * The final ranking: what the sandbox proved, then what the panel thought.
  *
- * Judge0 runs first and its hidden-test pass rate is a fact. The AI panel's
+ * The code runner goes first and its hidden-test pass rate is a fact. The AI panel's
  * score is an opinion, and the calibration set showed how far an opinion can
  * drift: the lean panel scored a submission that crashes on empty input (1 of 5
  * tests) at 74 and an off-by-one that passes 3 of 5 at 65. Ordering by the

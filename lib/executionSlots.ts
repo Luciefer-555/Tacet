@@ -1,33 +1,51 @@
 import { randomUUID } from 'node:crypto';
 import ExecutionSlots from '@/models/executionSlots';
-import { buildAcquireSlotUpdate, judge0MaxActiveRequests, JUDGE0_SLOT_POOL, SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
+import { RunnerError, runnerErrorBody } from '@/lib/runner/index';
+import {
+  buildAcquireSlotUpdate,
+  runnerMaxActiveRequests,
+  runnerSlotWaitMs,
+  RUNNER_SLOT_POOL,
+  SLOT_LEASE_MS,
+  waitForSlot,
+} from '@/lib/executionSlotPolicy';
 
-export { JUDGE0_SLOT_POOL } from '@/lib/executionSlotPolicy';
+export { RUNNER_SLOT_POOL } from '@/lib/executionSlotPolicy';
 
-/**
- * Take one of the shared Judge0 slots for this request. Returns a release
- * function, or null when every slot is in use (callers answer 503).
- */
-export async function acquireJudge0Slot(): Promise<(() => Promise<void>) | null> {
+type Release = () => Promise<void>;
+
+async function tryAcquire(): Promise<Release | null> {
   const leaseId = randomUUID();
   const now = new Date();
-  const cap = judge0MaxActiveRequests(process.env);
+  const cap = runnerMaxActiveRequests(process.env);
   const update = buildAcquireSlotUpdate(leaseId, now, new Date(now.getTime() + SLOT_LEASE_MS), cap);
   const pool = await (ExecutionSlots.collection as any).findOneAndUpdate(
-    { _id: JUDGE0_SLOT_POOL },
+    { _id: RUNNER_SLOT_POOL },
     update,
     { upsert: true, returnDocument: 'after' },
   );
   const held = Array.isArray(pool?.leases) && pool.leases.some((lease: { id: string }) => lease.id === leaseId);
   if (!held) return null;
   return async () => {
-    await ExecutionSlots.updateOne({ _id: JUDGE0_SLOT_POOL }, { $pull: { leases: { id: leaseId } } }).catch(() => {});
+    await ExecutionSlots.updateOne({ _id: RUNNER_SLOT_POOL }, { $pull: { leases: { id: leaseId } } }).catch(() => {});
   };
 }
 
+/**
+ * Take one of the shared code-runner slots for this request, waiting up to
+ * RUNNER_SLOT_WAIT_MS for one to free. Returns a release function, or null when
+ * none freed in time (callers answer 503 EXECUTION_BUSY and the editor retries).
+ */
+export async function acquireRunnerSlot(): Promise<Release | null> {
+  return waitForSlot(tryAcquire, { waitMs: runnerSlotWaitMs(process.env) });
+}
+
 export function executionBusyResponse() {
-  return Response.json(
-    { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' },
-    { status: 503, headers: { 'Retry-After': '5' } },
-  );
+  return runnerErrorResponse(new RunnerError('busy'));
+}
+
+/** The HTTP answer for any runner failure. Nothing was graded, so a retry is safe. */
+export function runnerErrorResponse(error: RunnerError) {
+  const { status, body, retryAfter } = runnerErrorBody(error);
+  return Response.json(body, { status, headers: retryAfter ? { 'Retry-After': retryAfter } : undefined });
 }

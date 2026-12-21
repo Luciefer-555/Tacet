@@ -14,7 +14,7 @@ import { findDbChallengeByCode } from '@/lib/challengeSharing';
 import { z } from 'zod';
 import { loadStudentStageProblem, stagePublicFields } from '@/lib/stageStore';
 import { StageUnavailableError } from '@/lib/stageGrading';
-import { ExecutionBusyError, loadStudentVariantProblem } from '@/lib/variantInstanceStore';
+import { loadStudentVariantProblem, variantOpenFailure } from '@/lib/variantInstanceStore';
 
 export const runtime = 'nodejs';
 
@@ -107,7 +107,9 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
       problem = await loadStudentVariantProblem(problem, session.userId);
     } catch (error) {
       if (error instanceof StageUnavailableError) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
-      if (error instanceof ExecutionBusyError) return NextResponse.json({ success: false, error: 'The code runner is busy. Try again shortly.' }, { status: 503 });
+      // Building the variant runs the reference solution: a busy or failed runner is a 503, never a crash.
+      const failure = variantOpenFailure(error);
+      if (failure) return NextResponse.json(failure.body, { status: failure.status, headers: failure.retryAfter ? { 'Retry-After': failure.retryAfter } : undefined });
       throw error;
     }
   }

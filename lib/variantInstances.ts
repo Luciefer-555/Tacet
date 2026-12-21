@@ -12,7 +12,7 @@
  * expected outputs of hidden cases, which is answer-key material (AGENTS rule 4).
  */
 
-import { executeSnippet } from './codeExecutor';
+import { runTests, type RunResult, type RunTestsRequest } from './runner/index';
 import {
   collectPlaceholders,
   materializeProblemForStudent,
@@ -22,8 +22,18 @@ import {
   type SlotValues,
 } from './seededVariants';
 
-/** Judge0's "Accepted". Anything else means we do not know the expected output. */
-const JUDGE0_ACCEPTED = 3;
+/** Only a clean run tells us the expected output; anything else means we do not know it. */
+function ranCleanly(run: RunResult | undefined): run is RunResult {
+  return Boolean(run) && run!.exitCode === 0 && !run!.timedOut && !run!.compileError && !run!.outputLimited;
+}
+
+function runFailure(run: RunResult | undefined): string {
+  if (!run) return 'no result';
+  if (run.compileError) return 'compile error';
+  if (run.timedOut) return 'time limit';
+  if (run.outputLimited) return 'output limit';
+  return `exit ${run.exitCode}`;
+}
 
 export class ReferenceExecutionError extends Error {
   constructor(message: string) {
@@ -45,11 +55,7 @@ export interface BuiltVariant {
   testCases: VariantCase[];
 }
 
-type Executor = (
-  language: string,
-  code: string,
-  stdin: string
-) => Promise<{ output: string; statusId: number | null }>;
+type Executor = (request: RunTestsRequest) => Promise<RunResult[]>;
 
 interface SeededProblem extends SeededVariantProblem {
   referenceSolution?: string | null;
@@ -64,7 +70,7 @@ interface SeededProblem extends SeededVariantProblem {
 export async function buildVariantForStudent(
   problem: SeededProblem,
   studentId: string,
-  { execute = executeSnippet as Executor }: { execute?: Executor } = {}
+  { execute = runTests as Executor }: { execute?: Executor } = {}
 ): Promise<BuiltVariant> {
   if (!seededVariantsActive(problem)) {
     throw new ReferenceExecutionError('This challenge does not use seeded variants.');
@@ -78,18 +84,22 @@ export async function buildVariantForStudent(
   const materialized = materializeProblemForStudent(problem, studentId);
   const testCases: VariantCase[] = [];
 
-  // Sequential on purpose: this is the author's own solution on one student's
-  // cases, and the execution budget is shared with every live submission.
+  // One sandbox for every case: this is the author's own solution on one
+  // student's cases, and the execution budget is shared with live submissions.
+  const runs = await execute({
+    language: problem.referenceLanguage,
+    programs: materialized.testCases.map((testCase) => ({ code: problem.referenceSolution!, stdin: testCase.input })),
+  });
   for (const [index, testCase] of materialized.testCases.entries()) {
-    const run = await execute(problem.referenceLanguage, problem.referenceSolution, testCase.input);
-    if (run.statusId !== JUDGE0_ACCEPTED) {
+    const run = runs[index];
+    if (!ranCleanly(run)) {
       throw new ReferenceExecutionError(
-        `The reference solution did not run cleanly on case ${index + 1} of this variant (status ${run.statusId}).`
+        `The reference solution did not run cleanly on case ${index + 1} of this variant (${runFailure(run)}).`
       );
     }
     // The grader forgives trailing whitespace and nothing else, so store what
     // it will compare against.
-    const expectedOutput = String(run.output ?? '').trimEnd();
+    const expectedOutput = String(run.stdout ?? '').trimEnd();
     if (expectedOutput.length === 0) {
       throw new ReferenceExecutionError(
         `The reference solution printed no output on case ${index + 1} of this variant, so every wrong answer would look right.`

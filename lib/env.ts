@@ -13,6 +13,7 @@ export interface TacetRuntimeEnv extends RuntimeEnv {
   NEO4J_PASSWORD?: string;
   SANDBOX_MONGODB_URI?: string;
   NVIDIA_API_KEY?: string;
+  E2B_API_KEY?: string;
 }
 
 export function validateJwtSecret(secret: string | undefined): string | undefined {
@@ -33,6 +34,7 @@ const PRODUCTION_REQUIRED = [
   'NEO4J_URI',
   'NEO4J_USER',
   'NEO4J_PASSWORD',
+  'E2B_API_KEY',
 ] as const;
 
 export type ProductionEnvName = typeof PRODUCTION_REQUIRED[number];
@@ -45,6 +47,12 @@ export function loadRuntimeEnv(env: RuntimeEnv = process.env): TacetRuntimeEnv {
 }
 
 export function validateRuntimeEnv(env: RuntimeEnv): void {
+  // Every Run and Submit executes in an E2B sandbox, so a server without the key
+  // cannot grade anything: fail at startup, not at the first submission. Unit
+  // tests inject a fake runner and do not need it.
+  if (env.NODE_ENV === 'development' && !env.E2B_API_KEY?.trim()) {
+    throw new Error('Missing required environment variable: E2B_API_KEY (code execution runs in E2B sandboxes).');
+  }
   if (env.NODE_ENV !== 'production') return;
   if (env.TACET_TEST_HARNESS === '1') {
     throw new Error('TACET_TEST_HARNESS must not be set in production.');
