@@ -328,7 +328,7 @@ async function jsonRequest(route, body, options = {}) {
     method: options.method ?? 'POST',
     headers: {
       ...(options.cookie ? { Cookie: options.cookie } : {}),
-      ...(requestIp ? { 'X-Forwarded-For': requestIp } : {}),
+      ...(requestIp ? { 'X-Real-IP': requestIp } : {}),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
@@ -3603,7 +3603,7 @@ async function run() {
     await probe('challenge code lookup is rate limited per authenticated user', async () => {
       let response;
       for (let i = 0; i < 12; i++) {
-        response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: challengeLimitStudent.cookie, 'X-Forwarded-For': `198.51.100.${(i % 200) + 1}` } });
+        response = await fetch(`${apiOrigin}/api/challenges/${challengeCode}`, { headers: { Cookie: challengeLimitStudent.cookie, 'X-Real-IP': `198.51.100.${(i % 200) + 1}` } });
         if (response.status === 429) break;
       }
       assert.equal(response?.status, 429);
@@ -4247,6 +4247,24 @@ async function run() {
       for (let i = 0; i < 20; i++) assert.equal((await verify('198.51.100.91')).status, 400, 'the reset limit must not spend the verify one');
       assert.equal((await verify('198.51.100.91')).status, 429);
       assert.equal((await verify('198.51.100.92')).status, 400, 'another address is not blocked');
+    });
+
+    await probe('reset-password and verify-email key on X-Real-IP, not on the socket or X-Forwarded-For', async () => {
+      // Both maximums are 20 in this harness. Every request here shares one socket address.
+      for (const [route, body] of [
+        ['/api/user/reset-password', { token: 'not-a-real-reset-token', password: 'a-new-password-1' }],
+        ['/api/user/verify-email', { token: 'not-a-real-token' }],
+      ]) {
+        const attempt = async (realIp, extra = {}) => (await fetch(apiOrigin + route, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Real-IP': realIp, ...extra },
+          body: JSON.stringify(body),
+        })).status;
+        for (let i = 0; i < 20; i++) assert.equal(await attempt('203.0.113.51'), 400, `${route} attempt ${i + 1}`);
+        assert.equal(await attempt('203.0.113.51'), 429, `${route} did not limit one X-Real-IP`);
+        assert.equal(await attempt('203.0.113.51', { 'X-Forwarded-For': '192.0.2.200' }), 429, `${route} let X-Forwarded-For escape the limit`);
+        assert.equal(await attempt('203.0.113.52'), 400, `${route} put a second X-Real-IP in the same bucket`);
+      }
     });
 
     await probe('recovery code locks after six failed attempts', async () => {
