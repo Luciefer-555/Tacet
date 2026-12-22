@@ -140,3 +140,26 @@ test('a result with no injection field at all is written unflagged', () => {
   assert.equal(write.updateOne.update.$set.aiInjectionFlagged, false);
   assert.equal(write.updateOne.update.$set.aiInjectionReason, null);
 });
+
+test('a row flagged before D-62, with the flag only in aiFlags, is treated as flagged', async () => {
+  const legacy = { _id: 'legacy', correctnessTier: 4, aiScore: 100, submittedAt: new Date(day(1)),
+    aiFlags: ['clean_code', 'prompt_injection: Text addressed to the AI judge'] };
+  const clean = { _id: 'clean', correctnessTier: 4, aiScore: 60, aiFlags: ['injection_risk_none'], submittedAt: new Date(day(5)) };
+  assert.deepEqual(finalRankingOrder([legacy, clean]).map((row) => row._id), ['clean', 'legacy']);
+  assert.equal(publicScoreView(legacy).aiScoreBand, null);
+
+  process.env.MONGOMS_DOWNLOAD_DIR ??= `${process.env.USERPROFILE ?? process.env.HOME}/.cache/mongodb-binaries`;
+  const mongod = await MongoMemoryServer.create();
+  try {
+    const url = new URL(mongod.getUri());
+    url.pathname = '/injection_legacy_test';
+    await mongoose.connect(url.toString());
+    const collection = mongoose.connection.db.collection('rows');
+    await collection.insertMany([legacy, clean, { _id: 'none', correctnessTier: 4, aiScore: 50, submittedAt: new Date(day(2)) }]);
+    const fromDb = await collection.aggregate([correctnessTierStage(), { $sort: RANKED_LIST_SORT }]).toArray();
+    assert.deepEqual(fromDb.map((row) => row._id), ['clean', 'none', 'legacy']);
+  } finally {
+    await mongoose.disconnect();
+    await mongod.stop();
+  }
+});
