@@ -38,6 +38,8 @@ parser.add_argument("--judge-thinking", choices=["on", "off", "ab"], default=Non
                     help="RANKING_JUDGE_THINKING for this run (default: the service's); ab runs on, then off, in this process")
 parser.add_argument("--evaluator-thinking", choices=["on", "off", "ab"], default=None,
                     help="RANKING_EVALUATOR_THINKING for this run (default: the service's); ab runs on, then off")
+parser.add_argument("--repeat-guard", choices=["on", "off", "ab"], default=None,
+                    help="the repetition guard (RANKING_REPEAT_GUARD, default on); ab runs off, then on, in this process")
 parser.add_argument("--only", default=None,
                     help="comma-separated ids: score only these in repeat runs; every submission stays a sibling")
 parser.add_argument("--env-file", action="append", default=[])
@@ -66,7 +68,7 @@ import httpx  # noqa: E402
 
 import agents  # noqa: E402
 import sandbox  # noqa: E402
-from live_check_rules import call_role, is_unsent_failure, summarize_setting  # noqa: E402
+from live_check_rules import StreamTally, call_role, is_unsent_failure, outcome_summary, summarize_setting  # noqa: E402
 
 # The service's own config is used as it is: deterministic sampling, and
 # AutoGen's disk cache off, so each run really asks the model again.
@@ -204,11 +206,19 @@ class Recorder(httpx.BaseTransport):
         self.evaluator_calls = 0
         self.evaluator_cut_offs = 0  # evaluator replies cut off by the token cap or empty
         self.timings = []  # (seconds, prompt tokens, completion tokens) per call
+        self.outcomes = []  # (role, outcome, seconds) per call: stop, length or repeat_cut
 
     def handle_request(self, request):
         started = time.monotonic()
         self.started += 1
         response = self.inner.handle_request(request)
+        if response.headers.get("content-type", "").startswith("text/event-stream"):
+            # Streamed under the repetition guard: tally it as it passes, never
+            # hold it, so the guard can still cut it.
+            # The bytes passed on are decoded, so the encoding headers go.
+            headers = [(k, v) for k, v in response.headers.raw if k.lower() not in (b"content-encoding", b"content-length")]
+            return httpx.Response(response.status_code, headers=headers, request=request,
+                                  stream=RecordedStream(self, response, request, started))
         response.read()
         self.calls += 1
         prompt = completion = 0
@@ -226,11 +236,41 @@ class Recorder(httpx.BaseTransport):
             unusable = choice.get("finish_reason") == "length" or not str((choice.get("message") or {}).get("content") or "").strip()
         except (ValueError, AttributeError, IndexError):
             role, unusable = "judge", False
+        self.record(role, "length" if unusable else "stop", unusable, time.monotonic() - started, prompt, completion)
+        return response
+
+    def record(self, role, outcome, unusable, seconds, prompt, completion):
         if role == "evaluator":
             self.evaluator_calls += 1
             self.evaluator_cut_offs += int(unusable)
-        self.timings.append((time.monotonic() - started, prompt, completion))
-        return response
+        self.timings.append((seconds, prompt, completion))
+        self.outcomes.append((role, outcome, seconds))
+
+
+class RecordedStream(httpx.SyncByteStream):
+    """A streamed reply passed through untouched, tallied, and recorded when it closes."""
+
+    def __init__(self, recorder, response, request, started):
+        self.recorder, self.response, self.started = recorder, response, started
+        self.role = call_role(json.loads(request.content or b"{}"))
+        self.tally, self.done = StreamTally(), False
+
+    def __iter__(self):
+        for chunk in self.response.iter_bytes():
+            self.tally.feed(chunk)
+            yield chunk
+
+    def close(self):
+        self.response.close()
+        if self.done:
+            return
+        self.done = True
+        tally = self.tally
+        self.recorder.calls += 1
+        self.recorder.prompt += tally.prompt_tokens
+        self.recorder.completion += tally.completion_tokens
+        self.recorder.record(self.role, tally.outcome, tally.unusable, time.monotonic() - self.started,
+                             tally.prompt_tokens, tally.completion_tokens)
 
 
 SECRET_LIKE = re.compile(r"(nvapi-|e2b_|sk-|Bearer\s+)[A-Za-z0-9._\-]+")
@@ -353,7 +393,9 @@ def live():
         return throughput(payloads, recorder, transport)
     if args.diagnose:
         return diagnose(payloads, recorder, transport)
-    if args.evaluator_thinking == "ab":
+    if args.repeat_guard:
+        variable, settings = "RANKING_REPEAT_GUARD", ["off", "on"] if args.repeat_guard == "ab" else [args.repeat_guard]
+    elif args.evaluator_thinking == "ab":
         variable, settings = "RANKING_EVALUATOR_THINKING", ["on", "off"]
     elif args.judge_thinking == "ab":
         variable, settings = "RANKING_JUDGE_THINKING", ["on", "off"]
@@ -362,10 +404,16 @@ def live():
     summaries = {}
     for label in settings:
         os.environ[variable] = label
+        if variable == "RANKING_REPEAT_GUARD":
+            # The shared transport read the variable when it was built.
+            transport._repeat_guard = label == "on"
         label = f"{variable}={label}"
+        first_call = len(recorder.outcomes)
         rows = repeat_runs(payloads, graded, recorder, transport, label)
         if rows is None:
             return
+        print(json.dumps({"callsByOutcome": label, **outcome_summary(recorder.outcomes[first_call:]),
+                          "repeatTripSeconds": [round(x, 1) for x in transport.repeat_trip_seconds]}), flush=True)
         summaries[label] = summarize_setting(rows)
         print(json.dumps({"settingSummary": label, **summaries[label]}), flush=True)
 

@@ -51,3 +51,61 @@ def summarize_setting(rows: list) -> dict:
         "evaluatorLoopRate": round(sum(row.get("evaluatorCutOffs") or 0 for row in rows) / evaluator_calls, 3)
         if evaluator_calls else None,
     }
+
+
+class StreamTally:
+    """What a streamed model reply did, read from its bytes as they pass, so the
+    live check can time a call without holding the stream the repetition guard
+    (nim_transport, D-66) cuts."""
+
+    def __init__(self) -> None:
+        self._buffer = b""
+        self.finished = False
+        self.finish_reason = None
+        self.content_chars = 0
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+
+    def feed(self, chunk: bytes) -> None:
+        import json
+        *events, self._buffer = (self._buffer + chunk).split(b"\n")
+        for event in events:
+            event = event.strip()
+            if not event.startswith(b"data:"):
+                continue
+            data = event[5:].strip()
+            if data == b"[DONE]":
+                self.finished = True
+                continue
+            try:
+                piece = json.loads(data)
+            except ValueError:
+                continue
+            usage = piece.get("usage") or {}
+            self.prompt_tokens = usage.get("prompt_tokens") or self.prompt_tokens
+            self.completion_tokens = usage.get("completion_tokens") or self.completion_tokens
+            for choice in piece.get("choices") or []:
+                self.content_chars += len((choice.get("delta") or {}).get("content") or "")
+                self.finish_reason = choice.get("finish_reason") or self.finish_reason
+
+    @property
+    def outcome(self) -> str:
+        """"repeat_cut" when the reply was closed before it ended, else its finish reason."""
+        if not self.finished:
+            return "repeat_cut"
+        return self.finish_reason or "stop"
+
+    @property
+    def unusable(self) -> bool:
+        return self.outcome != "stop" or self.content_chars == 0
+
+
+def outcome_summary(calls: list) -> dict:
+    """(role, outcome, seconds) per call, summed up as {role: {outcome: {calls, meanSeconds, maxSeconds}}}."""
+    grouped: dict = {}
+    for role, outcome, seconds in calls:
+        grouped.setdefault(role, {}).setdefault(outcome, []).append(seconds)
+    return {role: {outcome: {"calls": len(times), "meanSeconds": round(statistics.mean(times), 1),
+                             "maxSeconds": round(max(times), 1)}
+                   for outcome, times in outcomes.items()}
+            for role, outcomes in grouped.items()}

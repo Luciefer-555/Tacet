@@ -248,3 +248,34 @@ def test_a_5xx_answer_is_counted_and_logged_as_a_transient_error(capsys):
     assert transport.server_errors == 2
     log = capsys.readouterr().out
     assert log.count("[nim] the model answered 5") == 2 and "transient" in log
+
+
+class StreamBreaksNetwork(httpx.BaseTransport):
+    """Answers a streamed chat call, then fails while the reply is being read."""
+
+    built = []
+
+    def __init__(self):
+        StreamBreaksNetwork.built.append(self)
+        self.calls = 0
+
+    def handle_request(self, request):
+        self.calls += 1
+        if len(StreamBreaksNetwork.built) == 1:
+            def broken():
+                yield b'data: {"choices": [{"delta": {"reasoning_content": "thinking"}}]}\n\n'
+                raise httpx.ReadTimeout("stalled mid-reply")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=broken())
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+
+
+def test_a_pool_whose_streamed_reply_failed_mid_read_is_replaced_for_the_next_call():
+    StreamBreaksNetwork.built = []
+    network = nim_transport.FreshPoolOnError(StreamBreaksNetwork)
+    client = SharedHttpClient(transport=RateLimitedTransport(network, per_minute=1000, max_retries=0, repeat_guard=True))
+    body = {"model": "m", "messages": [{"role": "user", "content": "x"}]}
+    with pytest.raises(httpx.ReadTimeout):
+        client.post("http://nim.test/v1/chat/completions", json=body)
+    assert client.post("http://nim.test/v1/chat/completions", json=body).status_code == 200
+    assert len(StreamBreaksNetwork.built) == 2, "the next call went out on a fresh pool"
+    assert network.replaced == 1
