@@ -520,6 +520,11 @@ comparison to an explicitly approved manual run.
 - **Verification:** first cases worked by hand, plus a brute-force second method per problem in `scripts/problem-library/knownvalues.py`.
 - **Options rejected:** scoring plans by quality with a checker program (the grader compares output only); a random seed in the input that students expand into data themselves (it tests the generator, not the problem); storing whole datasets as slot options (over the 200-character limit); switching variants on in the seeder (it publishes open practice).
 
+## D-58 — The sandbox's Rust comes from rustup at one pinned version
+- **Decision:** `scripts/e2b-template/template.mjs` installs Rust `RUST_VERSION` (1.100.1) through a checksum-verified, pinned `rustup-init`, minimal profile. Debian's `rustc` 1.63.0 is removed from the apt list.
+- **Why:** 1.63 rejects ordinary student code, such as `let-else`.
+- **Options rejected:** the `stable` channel (a rebuild would silently change the compiler); a Rust base image (the other toolchains come from E2B's base image and apt).
+
 ## D-59 — Ranking reliability: judge failure is a state, and bands order the list
 - **Context:** the December live checks (docs/LIVE-CHECKS-2026-12.md) gave 0 in 4 of 17 judgments, one for a clean correct solution, and ranked the same six submissions differently in each of three runs.
 - **Causes found:** all four zeros were the judge refusing after the evaluator scored 75 to 98, because the prompt demanded execution-time and memory telemetry that the app never sends. One more submission hung 362 s and got no score (the OpenAI client's two hidden retries of 120 s each). The order moved because every call sampled at temperature 0.2 without a seed, AutoGen's disk cache answered retries, and raw scores 3 points apart decided the order between clean solutions.

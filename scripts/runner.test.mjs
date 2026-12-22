@@ -343,12 +343,27 @@ test('the tacet-runner template installs a toolchain for every runner language',
   const { TOOLCHAIN_PACKAGES, TEMPLATE_NAME } = await import('./e2b-template/template.mjs');
   const { runnerSettings } = await import('../lib/runner/index.ts');
   assert.equal(TEMPLATE_NAME, runnerSettings({}).template, 'the runner defaults to the template this repo builds');
-  const needs = { python: 'python3', c: 'gcc', cpp: 'g++', java: 'default-jdk-headless', rust: 'rustc', sql: 'sqlite3' };
+  const needs = { python: 'python3', c: 'gcc', cpp: 'g++', java: 'default-jdk-headless', rust: null, sql: 'sqlite3' };
   const { LANGUAGE_COMMANDS } = await import('../lib/runner/policy.ts');
   for (const language of Object.keys(LANGUAGE_COMMANDS)) {
-    assert.ok(needs[language], `${language} has no known toolchain package`);
-    assert.ok(TOOLCHAIN_PACKAGES.includes(needs[language]), `${language} needs ${needs[language]} in the template`);
+    assert.ok(language in needs, `${language} has no known toolchain package`);
+    // Rust comes from rustup, not apt; the next test covers it.
+    if (needs[language]) assert.ok(TOOLCHAIN_PACKAGES.includes(needs[language]), `${language} needs ${needs[language]} in the template`);
   }
+});
+
+test('the template installs one pinned, checksum-verified Rust through rustup, minimal profile', async () => {
+  const { RUST_VERSION, TOOLCHAIN_PACKAGES, template } = await import('./e2b-template/template.mjs');
+  const { Template } = await import('e2b');
+  const dockerfile = Template.toDockerfile(template);
+  assert.match(RUST_VERSION, /^\d+\.\d+\.\d+$/, 'an explicit version, never a channel name');
+  assert.ok(dockerfile.includes(`--profile minimal --default-toolchain ${RUST_VERSION} `));
+  assert.ok(dockerfile.includes('/rustup/archive/'), 'the installer is pinned too');
+  assert.ok(dockerfile.includes('sha256sum -c'));
+  assert.ok(dockerfile.includes(' /usr/local/bin/rustc'), 'rustc is on the sandbox PATH without RUSTUP_HOME');
+  assert.ok(!TOOLCHAIN_PACKAGES.includes('rustc'), "Debian's old rustc is gone");
+  // Debian's rustc used to pull these in; the linker still needs them.
+  for (const name of ['gcc', 'libc6-dev', 'curl', 'ca-certificates']) assert.ok(TOOLCHAIN_PACKAGES.includes(name), name);
 });
 
 test('the compile step has its own, larger file-size limit; the run limits and the output cap are unchanged', async () => {

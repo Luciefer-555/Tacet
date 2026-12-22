@@ -1,5 +1,10 @@
 # TACET status
 
+## Sandbox Rust 1.100.1 — 22 December 2026
+
+- `tacet-runner` rebuilt with rustup Rust 1.100.1 (was Debian 1.63.0). The smoke passed every check in real sandboxes, the network block with its positive control, and both Rust pilot problems (12/12 each).
+- Compile of those two problems: 1.4 to 9.4 s cold (six runs) on the new template; 2.9 to 3.5 s on the old one with `rustc` already loaded. The two were measured differently, so they are not a like-for-like comparison. The limit is 30 s.
+
 ## Original pilot problems hardened — 22 December 2026
 
 - On `test/original-eight-hardening`. All eight original coding problems now have 9 to 12 cases each (from 3 or 4), with edge cases, a large hidden case and a lazy wrong solution that the hidden cases reject. Statements, starters, references and public examples are unchanged. Generator: `scripts/pilot-original/`; proof: `scripts/problem-library-original.test.mjs`.
