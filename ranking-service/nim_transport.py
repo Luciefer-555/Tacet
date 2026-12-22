@@ -12,7 +12,7 @@ Three things it does:
 * **Paces** calls to a configured number per minute (`NIM_RATE_LIMIT_PER_MINUTE`,
   default 40, the free tier's documented ceiling). A token bucket over a sliding
   60-second window, so a burst cannot borrow from the next minute.
-* **Bounds concurrency** (`NIM_MAX_CONCURRENCY`, default 4), so a large batch
+* **Bounds concurrency** (`NIM_MAX_CONCURRENCY`, default 6), so a large batch
   cannot open dozens of sockets at once.
 * **Retries a 429** with exponential backoff, honouring `Retry-After` when the
   service sends one. Retries are bounded and capped; when they run out the 429
@@ -35,7 +35,7 @@ from typing import Callable, Deque, Optional
 import httpx
 
 DEFAULT_PER_MINUTE = 40
-DEFAULT_MAX_CONCURRENCY = 4
+DEFAULT_MAX_CONCURRENCY = 6
 DEFAULT_MAX_RETRIES = 5
 DEFAULT_BASE_BACKOFF_SECONDS = 2.0
 DEFAULT_MAX_BACKOFF_SECONDS = 60.0

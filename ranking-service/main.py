@@ -15,6 +15,7 @@ import uuid
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
+from nim_transport import rate_limit_settings
 from agents import ConfigurationError, ModelUnavailableError, score_submission, generate_variants, generate_and_verify_test_cases
 from sand_flea import extract_document
 
@@ -88,56 +89,115 @@ class RankRequest(BaseModel):
 JUDGE_FAILED_RATIONALE = "The AI judge could not score this submission. Retry ranking for this submission."
 
 
-def _score_batch(req: RankRequest) -> list:
-    """Score every submission on its own.
+# A job stops *starting* submissions this long after it began. One started just
+# before the cutoff may still retry until the judge's budget runs out and make
+# one more worst-case attempt (agents.JUDGE_RETRY_BUDGET_SECONDS + two calls at
+# the 120 s read timeout = 390 s), so 180 s keeps it inside the 10-minute job
+# deadline with room for the rate limiter's waits. The rest are returned as
+# "deferred" and the app requeues them for the next chunk.
+RANK_JOB_START_CUTOFF_SECONDS = 180
+_monotonic = time.monotonic
 
-    One submission whose scoring raises becomes "judge_failed" and the rest keep
-    their scores; it used to discard the whole batch. A submission the model
-    never answered for (ModelUnavailableError) gets no result at all, so the
-    app requeues it with its back-off. If every submission raises, that is an
-    outage rather than a verdict on each student, so the batch fails and the
-    app requeues all of it, as before.
+
+def _score_one(req: RankRequest, index: int, all_submissions: list):
+    """Score one submission. Returns (row or None, raised)."""
+    submission = req.submissions[index]
+    siblings = [s for j, s in enumerate(all_submissions) if j != index]
+    problem = req.problem.dict()
+    if submission.stageIndex is not None:
+        problem = {**problem, 'title': submission.stageTitle or problem['title'],
+                   'description': submission.stageDescription or problem['description']}
+    try:
+        score_result = score_submission(problem, submission.dict(), siblings)
+    except ConfigurationError:
+        raise
+    except ModelUnavailableError:
+        print("[rank] the model did not answer for one submission; it is left for the queue", flush=True)
+        return None, True
+    except Exception as error:  # the class name only; details stay out of the result
+        print(f"[rank] scoring one submission failed: {type(error).__name__}", flush=True)
+        score_result = {"status": "judge_failed", "finalScore": None, "rationale": JUDGE_FAILED_RATIONALE,
+                        "flags": ["judge_failed"], "evaluators": [], "failures": [type(error).__name__]}
+        raised = True
+    else:
+        raised = False
+    status = score_result.get("status") or ("scored" if score_result.get("finalScore") is not None else "judge_failed")
+    row = {
+        "submissionId": submission.id,
+        "status": status,
+        "finalScore": score_result.get("finalScore") if status == "scored" else None,
+        "rationale": score_result.get("rationale"),
+        "flags": score_result.get("flags", []),
+        "evaluators": score_result.get("evaluators", []),
+        "samples": score_result.get("samples", []),
+        "failures": score_result.get("failures", []),
+    }
+    if score_result.get("injection"):
+        row["injection"] = score_result["injection"]
+    return row, raised
+
+
+def _score_chunk(req: RankRequest, start_cutoff_seconds: Optional[float] = None):
+    """Score submissions in parallel, up to NIM_MAX_CONCURRENCY at once.
+
+    Each submission is scored on its own. One whose scoring raises becomes
+    "judge_failed" and the rest keep their scores. A submission the model never
+    answered for (ModelUnavailableError) gets no result at all, so the app
+    requeues it with its back-off. With a cutoff, no submission starts once the
+    cutoff has passed; those are returned as deferred ids, in submission order.
+    If every submission that started raised, that is an outage rather than a
+    verdict on each student, so the batch fails and the app requeues all of it.
+
+    Returns (results in submission order, deferred ids).
     """
-    results = []
     all_submissions = [s.dict() for s in req.submissions]
-    raised = 0
+    count = len(req.submissions)
+    workers = max(1, min(rate_limit_settings()["max_concurrency"], count or 1))
+    started_at = _monotonic()
+    lock = threading.Lock()
+    next_index = [0]
+    rows: list = [None] * count
+    raised_flags: list = [False] * count
+    started: list = [False] * count
+    deferred: list = []
+    fatal: list = []
 
-    for i, submission in enumerate(req.submissions):
-        siblings = [s for j, s in enumerate(all_submissions) if j != i]
-        problem = req.problem.dict()
-        if submission.stageIndex is not None:
-            problem = {**problem, 'title': submission.stageTitle or problem['title'],
-                       'description': submission.stageDescription or problem['description']}
-        try:
-            score_result = score_submission(problem, submission.dict(), siblings)
-        except ConfigurationError:
-            raise
-        except ModelUnavailableError:
-            raised += 1
-            print("[rank] the model did not answer for one submission; it is left for the queue", flush=True)
-            continue
-        except Exception as error:  # the class name only; details stay out of the result
-            raised += 1
-            print(f"[rank] scoring one submission failed: {type(error).__name__}", flush=True)
-            score_result = {"status": "judge_failed", "finalScore": None, "rationale": JUDGE_FAILED_RATIONALE,
-                            "flags": ["judge_failed"], "evaluators": [], "failures": [type(error).__name__]}
-        status = score_result.get("status") or ("scored" if score_result.get("finalScore") is not None else "judge_failed")
-        row = {
-            "submissionId": submission.id,
-            "status": status,
-            "finalScore": score_result.get("finalScore") if status == "scored" else None,
-            "rationale": score_result.get("rationale"),
-            "flags": score_result.get("flags", []),
-            "evaluators": score_result.get("evaluators", []),
-            "samples": score_result.get("samples", []),
-            "failures": score_result.get("failures", []),
-        }
-        if score_result.get("injection"):
-            row["injection"] = score_result["injection"]
-        results.append(row)
+    def worker():
+        while True:
+            with lock:
+                if fatal or next_index[0] >= count:
+                    return
+                index = next_index[0]
+                next_index[0] += 1
+                if start_cutoff_seconds is not None and _monotonic() - started_at > start_cutoff_seconds:
+                    deferred.append(index)
+                    continue
+                started[index] = True
+            try:
+                rows[index], raised_flags[index] = _score_one(req, index, all_submissions)
+            except ConfigurationError as error:
+                with lock:
+                    fatal.append(error)
+                return
 
-    if req.submissions and raised == len(req.submissions):
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if fatal:
+        raise fatal[0]
+
+    started_count = sum(started)
+    if started_count and sum(raised_flags) == started_count:
         raise RuntimeError("Every submission in the batch failed to score.")
+    results = [row for row in rows if row is not None]
+    return results, [req.submissions[index].id for index in sorted(deferred)]
+
+
+def _score_batch(req: RankRequest) -> list:
+    """Score every submission (no cutoff)."""
+    results, _deferred = _score_chunk(req)
     return results
 
 
@@ -164,8 +224,8 @@ def _prune_rank_jobs(now: float) -> None:
 
 def _run_rank_job(job_id: str, req: RankRequest) -> None:
     try:
-        results = _score_batch(req)
-        update = {"status": "done", "results": results}
+        results, deferred = _score_chunk(req, start_cutoff_seconds=RANK_JOB_START_CUTOFF_SECONDS)
+        update = {"status": "done", "results": results, "deferred": deferred}
     except Exception as error:  # report a generic failure; details stay in the service log
         print(f"[rank-job] {job_id} failed: {type(error).__name__}", flush=True)
         update = {"status": "failed", "error": "Ranking failed."}
@@ -198,6 +258,7 @@ def get_rank_job(job_id: str):
     body = {"jobId": job_id, "status": snapshot["status"]}
     if snapshot["status"] == "done":
         body["results"] = snapshot.get("results", [])
+        body["deferred"] = snapshot.get("deferred", [])
     if snapshot["status"] == "failed":
         body["error"] = snapshot.get("error", "Ranking failed.")
     return body

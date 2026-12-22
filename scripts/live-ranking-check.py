@@ -6,6 +6,10 @@
         real E2B sandboxes (paid) and real NVIDIA NIM calls. Prints every score per run,
         the order per run, whether the order was identical in every run, and where the
         time went per model call (seconds and tokens).
+    python scripts/live-ranking-check.py --allow --throughput 30 [--env-file <file>]...
+        the service's own job runner on 30 submissions (the six above, repeated), in
+        chunks as the app runs them: each job's deferred submissions become the next
+        job. Prints seconds and outcomes per chunk and the total wall time.
 
 Needs ranking-service/requirements.txt installed, and by name: NVIDIA_API_KEY, E2B_API_KEY.
 Never prints a key or a provider error body.
@@ -30,6 +34,7 @@ parser.add_argument("--samples", type=int, default=None, help="RANKING_JUDGE_SAM
 parser.add_argument("--thinking", choices=["on", "off"], default="on",
                     help="off asks NIM to skip the reasoning trace (a measurement only; the service does not do this)")
 parser.add_argument("--env-file", action="append", default=[])
+parser.add_argument("--throughput", type=int, default=None, help="time N submissions through the chunked job runner")
 args = parser.parse_args()
 if args.allow == args.failures:
     parser.error("pass exactly one of --failures (free) or --allow (paid)")
@@ -219,6 +224,8 @@ def live():
                           "errors": errors[:2]}), flush=True)
 
     payloads = [payload(name, code, graded[name][0]) for name, code in SUBMISSIONS]
+    if args.throughput:
+        return throughput(payloads, recorder, transport)
     orders, scores_by_run = [], []
     for run in range(1, args.runs + 1):
         rows, latencies = [], []
@@ -263,6 +270,44 @@ def live():
                                          "total": round(sum(seconds), 1)},
                       "completionTokensPerCall": {"median": statistics.median(completions), "max": completions[-1]},
                       "rateLimited": transport.rate_limited}))
+
+
+def throughput(payloads, recorder, transport):
+    """Run N submissions through main._run_rank_job in chunks, as the app does."""
+    import main
+
+    batch = [{**payloads[i % len(payloads)], "id": f"{payloads[i % len(payloads)]['id']}-{i}"} for i in range(args.throughput)]
+    print(json.dumps({"throughput": args.throughput, "concurrency": main.rate_limit_settings()["max_concurrency"],
+                      "startCutoffSeconds": main.RANK_JOB_START_CUTOFF_SECONDS}), flush=True)
+    pending, outcomes, chunk, started = batch, {}, 0, time.monotonic()
+    while pending and chunk < 10:
+        chunk += 1
+        job_id = f"timing-{chunk}"
+        main.RANK_JOBS[job_id] = {"status": "running", "createdAt": time.time()}
+        request = main.RankRequest(problem=problem_payload(), submissions=pending)
+        before = recorder.calls
+        chunk_started = time.monotonic()
+        main._run_rank_job(job_id, request)
+        job = main.RANK_JOBS[job_id]
+        for row in job.get("results", []):
+            outcomes[row["submissionId"]] = row["status"]
+        deferred = set(job.get("deferred", []))
+        answered = {row["submissionId"] for row in job.get("results", [])}
+        # Not answered and not deferred: the app requeues these with a back-off.
+        skipped = [s["id"] for s in pending if s["id"] not in answered and s["id"] not in deferred]
+        print(json.dumps({"chunk": chunk, "status": job["status"], "sent": len(pending), "results": len(answered),
+                          "deferred": len(deferred), "requeuedWithBackoff": len(skipped),
+                          "seconds": round(time.monotonic() - chunk_started, 1), "calls": recorder.calls - before}),
+              flush=True)
+        if job["status"] != "done":
+            break
+        pending = [s for s in pending if s["id"] in deferred]
+    counts = {}
+    for status in outcomes.values():
+        counts[status] = counts.get(status, 0) + 1
+    print(json.dumps({"totalSeconds": round(time.monotonic() - started, 1), "chunks": chunk, "outcomes": counts,
+                      "notRanked": args.throughput - len(outcomes), "calls": recorder.calls,
+                      "rateLimited": transport.rate_limited}), flush=True)
 
 
 def failures():

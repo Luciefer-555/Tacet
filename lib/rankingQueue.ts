@@ -132,6 +132,11 @@ export function rankingStatusWritesForJobStart(submissionIds: unknown[], _now: D
  * Close a job out: the submissions that came back with a result are ranked, and
  * every other one the job was given goes back in the queue. A job that failed
  * outright passes an empty `rankedIds`, so everything it held is requeued.
+ *
+ * `deferredIds` are the ones the service never started because the job reached
+ * its start cutoff (ranking-service/main.py RANK_JOB_START_CUTOFF_SECONDS).
+ * Nothing went wrong with them, so they are queued for the next chunk at once,
+ * with no back-off and no attempt used.
  */
 export function rankingStatusWritesForJobEnd(
   submissionIds: unknown[],
@@ -139,10 +144,12 @@ export function rankingStatusWritesForJobEnd(
   now: Date = new Date(),
   attemptsById: Record<string, number> = {},
   judgeFailedIds: unknown[] = [],
-  sentAtById: Record<string, Date> = {}
+  sentAtById: Record<string, Date> = {},
+  deferredIds: unknown[] = []
 ): BulkWrite[] {
   const ranked = new Set(rankedIds.map((id) => String(id)));
   const judgeFailed = new Set(judgeFailedIds.map((id) => String(id)));
+  const deferred = new Set(deferredIds.map((id) => String(id)));
   // A verdict belongs to the attempt that was sent. An attempt submitted while
   // the job ran has a newer submittedAt and keeps its own status.
   const sentAttempt = (id: unknown, key: string) => (
@@ -165,6 +172,14 @@ export function rankingStatusWritesForJobEnd(
         updateOne: {
           filter: sentAttempt(id, key),
           update: { $set: { rankingStatus: 'judge_failed', rankingRetryAt: null } },
+        },
+      };
+    }
+    if (deferred.has(key)) {
+      return {
+        updateOne: {
+          filter: sentAttempt(id, key),
+          update: { $set: { rankingStatus: 'queued', rankingRetryAt: null } },
         },
       };
     }

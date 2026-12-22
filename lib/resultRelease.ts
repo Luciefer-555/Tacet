@@ -99,6 +99,25 @@ export interface RankingCounts {
 
 export type RankingState = 'not_ranked' | 'running' | 'ranked' | 'failed';
 
+/** How far a challenge's ranking has got: `ranked` of the `total` in the queue's hands. */
+export interface RankingProgress {
+  ranked: number;
+  total: number;
+}
+
+export function rankingProgressOf(counts: RankingCounts): RankingProgress {
+  return {
+    ranked: counts.ranked,
+    total: counts.ranked + counts.queued + counts.ranking + counts.failed + (counts.judgeFailed ?? 0),
+  };
+}
+
+/** "12 of 30 ranked", or null when there is nothing to rank. */
+export function rankedProgressText(progress: RankingProgress | null | undefined): string | null {
+  if (!progress || progress.total <= 0) return null;
+  return `${progress.ranked} of ${progress.total} ranked`;
+}
+
 /**
  * The one ranking state a reviewer sees for a challenge. A failure wins over
  * an earlier success: a job that failed, or a submission given up on after

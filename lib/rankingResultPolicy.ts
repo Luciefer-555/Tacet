@@ -29,6 +29,16 @@ export function filterRankingResults(results: unknown, eligibleIds: Iterable<str
     .sort((a, b) => b.finalScore - a.finalScore);
 }
 
+/**
+ * The ids the ranking service did not start before its job's start cutoff, kept
+ * only when they were in the batch that was sent.
+ */
+export function filterDeferredIds(deferred: unknown, eligibleIds: Iterable<string>): string[] {
+  const allowed = new Set(eligibleIds);
+  if (!Array.isArray(deferred)) return [];
+  return [...new Set(deferred.filter((id): id is string => typeof id === 'string' && allowed.has(id)))];
+}
+
 /** The ranking service's answer when its judge gave no usable score after its bounded retries. */
 export const JUDGE_FAILED = 'judge_failed';
 

@@ -15,7 +15,7 @@ let sweep;
 let ApprovalAudit;
 
 // The stand-in ranking service. `mode` decides how it answers.
-const service = { mode: 'ok', posts: 0, jobs: new Map() };
+const service = { mode: 'ok', posts: 0, jobs: new Map(), deferAfter: null, deferred: new Map(), sent: [] };
 
 function startFakeRankingService() {
   return new Promise((resolve) => {
@@ -28,7 +28,11 @@ function startFakeRankingService() {
         service.posts += 1;
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         const jobId = `job-${service.posts}`;
-        service.jobs.set(jobId, body.submissions.map((submission, index) => (
+        service.sent.push(body.submissions.map((submission) => submission.id));
+        // 'deferAfter': the first job reached its start cutoff after that many submissions.
+        const cut = service.posts === 1 && service.deferAfter != null ? service.deferAfter : body.submissions.length;
+        service.deferred.set(jobId, body.submissions.slice(cut).map((submission) => submission.id));
+        service.jobs.set(jobId, body.submissions.slice(0, cut).map((submission, index) => (
           // 'judgeFailsLast': the service's judge gave up on the last submission of the batch.
           service.mode === 'judgeFailsLast' && index === body.submissions.length - 1
             ? { submissionId: submission.id, status: 'judge_failed', finalScore: null, rationale: 'The AI judge did not return a usable score after 3 attempts. Retry ranking for this submission.', flags: ['judge_failed'] }
@@ -39,7 +43,7 @@ function startFakeRankingService() {
       const jobId = decodeURIComponent((request.url ?? '').slice('/rank-jobs/'.length));
       if (!service.jobs.has(jobId)) return send(404, {});
       if (service.mode === 'slow') return send(200, { jobId, status: 'running' });
-      return send(200, { jobId, status: 'done', results: service.jobs.get(jobId) });
+      return send(200, { jobId, status: 'done', results: service.jobs.get(jobId), deferred: service.deferred.get(jobId) ?? [] });
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
@@ -71,6 +75,9 @@ test.beforeEach(async () => {
   service.mode = 'ok';
   service.posts = 0;
   service.jobs.clear();
+  service.deferAfter = null;
+  service.deferred.clear();
+  service.sent = [];
 });
 
 const db = () => mongoose.connection.db;
@@ -394,4 +401,25 @@ test('a better attempt submitted while ranking runs is not marked with the old a
   assert.equal(row.rankingStatus, 'unranked', 'the new attempt waits for its own ranking');
   const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
   assert.notEqual(result.status, 'judge_failed');
+});
+
+test('a chunk the service deferred is requeued without an attempt and the next chunk starts at once', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 5 });
+  service.deferAfter = 2;
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const first = await startRankJob(problem, owner.toString());
+  await refreshRankJob(first);
+
+  assert.equal(service.posts, 2, 'the next chunk was started without waiting for a sweep');
+  assert.equal(service.sent[1].length, 3, 'only the deferred submissions are sent again');
+  const progress = (await sweep.rankingOverview(problemId)).progress;
+  assert.deepEqual(progress, { ranked: 2, total: 5 }, 'the owner sees 2 of 5 ranked while the next chunk runs');
+
+  const next = await db().collection('rankjobs').findOne({ problemId, status: 'running' });
+  await refreshRankJob(next);
+  const rows = await db().collection('submissions').find({ problemId }).toArray();
+  assert.equal(rows.filter((row) => row.status === 'scored').length, 5);
+  assert.ok(rows.every((row) => (row.rankingAttempts ?? 0) === 0), 'a deferral is not a failed attempt');
+  assert.deepEqual((await sweep.rankingOverview(problemId)).progress, { ranked: 5, total: 5 });
 });

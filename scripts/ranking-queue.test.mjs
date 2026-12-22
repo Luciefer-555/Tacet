@@ -137,3 +137,25 @@ test('a submission that has already run out of attempts ends as failed, not requ
   const writes = rankingStatusWritesForJobEnd(['s1'], [], now, { s1: MAX_RANKING_ATTEMPTS });
   assert.equal(writes[0].updateOne.update.$set.rankingStatus, 'failed');
 });
+
+test('a submission the service deferred to the next chunk is requeued at once without spending an attempt', () => {
+  const sentAt = new Date('2026-12-09T09:00:00.000Z');
+  const writes = rankingStatusWritesForJobEnd(['a', 'b', 'c'], ['a'], now, { b: 2, c: 0 }, [], { b: sentAt }, ['b', 'c']);
+  const byId = Object.fromEntries(writes.map((write) => [write.updateOne.filter._id, write.updateOne]));
+  assert.equal(byId.a.update.$set.rankingStatus, 'ranked');
+  assert.deepEqual(byId.b.update.$set, { rankingStatus: 'queued', rankingRetryAt: null }, 'no back-off and no attempt used');
+  assert.equal(byId.b.filter.submittedAt.getTime(), sentAt.getTime(), 'a better resubmit during the job keeps its own state');
+  assert.deepEqual(byId.c.update.$set, { rankingStatus: 'queued', rankingRetryAt: null });
+});
+
+test('a deferred id that also came back with a score is ranked, not requeued', () => {
+  const writes = rankingStatusWritesForJobEnd(['a'], ['a'], now, {}, [], {}, ['a']);
+  assert.equal(writes[0].updateOne.update.$set.rankingStatus, 'ranked');
+});
+
+test('the owner is told how many of the batch are ranked so far', async () => {
+  const { rankedProgressText } = await import('../lib/resultRelease.ts');
+  assert.equal(rankedProgressText({ ranked: 12, total: 30 }), '12 of 30 ranked');
+  assert.equal(rankedProgressText({ ranked: 0, total: 0 }), null, 'nothing to rank says nothing');
+  assert.equal(rankedProgressText(undefined), null);
+});

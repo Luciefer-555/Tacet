@@ -11,9 +11,11 @@ import { getAppBaseUrl, sendEmail } from '@/lib/email';
 import {
   isResultsReleased,
   rankNoticeEmail,
+  rankingProgressOf,
   rankingStateOf,
   type RankNoticeKind,
   type RankingCounts,
+  type RankingProgress,
 } from '@/lib/resultRelease';
 
 /**
@@ -217,6 +219,8 @@ export interface RankingOverview {
   releasedAt: Date | null;
   deadlinePassed: boolean;
   counts: RankingCounts;
+  /** "n of m ranked" for the owner while the chunks run. */
+  progress: RankingProgress;
 }
 
 /**
@@ -261,6 +265,7 @@ export async function rankingOverview(problemId: unknown, now: Date = new Date()
     releasedAt: problem?.resultsReleasedAt ?? null,
     deadlinePassed: Boolean(closesAt && closesAt.getTime() <= now.getTime()),
     counts,
+    progress: rankingProgressOf(counts),
   };
 }
 

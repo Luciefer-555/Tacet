@@ -6,6 +6,7 @@ import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage 
 import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
 import { isRankingInProgress } from "@/lib/rankingQueue"
+import { rankedProgressText } from "@/lib/resultRelease"
 import { SkillProfileRadar } from "@/components/skill-profile-radar"
 import { InjectionAttemptsPanel } from "@/components/pages/injection-attempts-panel"
 import { SimilarityPanel } from "@/components/pages/similarity-panel"
@@ -112,6 +113,8 @@ type RankingResults = {
   released: boolean
   releasedAt: string | null
   deadlinePassed: boolean
+  // "n of m ranked" while the ranking chunks run.
+  progress?: { ranked: number; total: number }
 }
 
 type Variant = {
@@ -2987,7 +2990,8 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
           reading a blank AI score as a verdict. */}
       {submissions.some((sub) => isRankingInProgress(sub.rankingStatus)) && (
         <StatusBanner kind="info">
-          Ranking in progress for {submissions.filter((sub) => isRankingInProgress(sub.rankingStatus)).length} submission(s).
+          Ranking in progress for {submissions.filter((sub) => isRankingInProgress(sub.rankingStatus)).length} submission(s)
+          {rankedProgressText(results?.progress) ? ` (${rankedProgressText(results?.progress)})` : ""}.
           Pass rates are final; AI scores appear as each one finishes.
         </StatusBanner>
       )}
