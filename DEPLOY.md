@@ -76,7 +76,7 @@ sudo docker run --rm hello-world
 
 ## 3. The E2B template
 
-Code runs in a custom E2B template, `tacet-runner`, with every toolchain the challenge languages need (Python 3, gcc, g++, a JDK, rustc and sqlite3). It is defined in `scripts/e2b-template/template.mjs`. Build it once per E2B account, and again whenever that file changes, from any machine with the repository and Node 22:
+Code runs in a custom E2B template, `tacet-runner`, with every toolchain the challenge languages need (Python 3, gcc, g++, a JDK, rustc and sqlite3). It is defined in `scripts/e2b-template/template.mjs`. **Build it once per E2B account before the first run, with `scripts/e2b-template/build.mjs`, and again whenever that file changes.** Until it exists every Run and Submit fails: the app logs `misconfigured` with the build command and does not retry. Build it from any machine with the repository and Node 22:
 
 ```bash
 npm ci
@@ -86,10 +86,10 @@ node --env-file=.env scripts/e2b-template/build.mjs --allow
 Then confirm every language really runs (this creates real sandboxes and is billed; it is never run by CI):
 
 ```bash
-node --env-file=.env --import ./scripts/register-loader.mjs --experimental-strip-types scripts/e2b-smoke.mjs --allow --toolchains
+node --env-file=.env --import ./scripts/register-loader.mjs --experimental-strip-types scripts/e2b-smoke.mjs --allow --toolchains --network-control
 ```
 
-Every line must say `PASS`. The `network-blocked` check proves a sandbox cannot reach the internet. To see what E2B's default template has instead, add `--template base`. The host itself needs no kernel flags and no privileged containers.
+Every line must say `PASS`. The `network-blocked` check passes only when no bytes come back from a real request to an outside host, and `--network-control` creates one extra sandbox with internet access to prove the same probe can receive data; this is evidence of blocking, not proof. To see what E2B's default template has instead, add `--template base`. The host itself needs no kernel flags and no privileged containers.
 
 ## 4. The code
 

@@ -9,6 +9,9 @@
  * Flags:
  *   --allow              required; records that you approved real sandbox use
  *   --toolchains         also report which compilers the template has
+ *   --network-control    also create ONE sandbox with internet access (the smoke script only; the
+ *                        runner never does) and require the probe to receive data there; the
+ *                        network-blocked result only counts when that control succeeded
  *   --template <name>    run against another template (e.g. base, to see what the default has)
  *
  * Output is check names, PASS/FAIL, timings and versions. It never prints the
@@ -18,15 +21,48 @@ import { pathToFileURL } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { outputsMatch, runnerFromEnv } from '../lib/runner/index.ts';
 
+/**
+ * E2B's firewall accepts a TCP connection and then passes nothing on, so "the
+ * connection opened" says nothing about isolation. This probe makes real
+ * requests to an outside host and counts only bytes that come back: an HTTP
+ * reply from 1.1.1.1:80, a TLS handshake with 1.1.1.1:443, a DNS reply over UDP,
+ * and a name lookup. It prints BLOCKED when none returned data and
+ * "EGRESS <which>" when any did. The probes run in parallel and the whole probe
+ * stays under the 5 s per-test limit: every probe is waited for against one
+ * shared 3 s deadline, never one wait per probe.
+ */
 const NETWORK_PROBE = [
-  'import socket',
-  'try:',
-  '    connection = socket.create_connection(("1.1.1.1", 443), timeout=3)',
-  '    connection.close()',
-  '    print("EGRESS")',
-  'except OSError:',
-  '    print("BLOCKED")',
+  'import os, socket, ssl, threading, time',
+  'got = []',
+  'def http():',
+  '    c = socket.create_connection(("1.1.1.1", 80), timeout=2)',
+  '    c.sendall(b"GET / HTTP/1.0\\r\\nHost: one.one.one.one\\r\\n\\r\\n")',
+  '    if c.recv(16): got.append("http")',
+  'def tls():',
+  '    c = socket.create_connection(("1.1.1.1", 443), timeout=2)',
+  '    s = ssl.create_default_context().wrap_socket(c, server_hostname="one.one.one.one")',
+  '    got.append("tls")',
+  'def udp():',
+  '    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)',
+  '    u.settimeout(2)',
+  '    u.sendto(bytes.fromhex("123401000001000000000000076578616d706c6503636f6d0000010001"), ("1.1.1.1", 53))',
+  '    if u.recv(512): got.append("dns")',
+  'def lookup():',
+  '    socket.gethostbyname("example.com")',
+  '    got.append("lookup")',
+  'def attempt(f):',
+  '    try: f()',
+  '    except BaseException: pass',
+  'threads = [threading.Thread(target=attempt, args=(f,), daemon=True) for f in (http, tls, udp, lookup)]',
+  'for t in threads: t.start()',
+  'deadline = time.time() + 3',
+  'for t in threads: t.join(max(0, deadline - time.time()))',
+  'print("EGRESS " + ",".join(got) if got else "BLOCKED", flush=True)',
+  'os._exit(0)',
 ].join('\n');
+
+/** The same probe in a sandbox that does have internet access: it must see data, or BLOCKED above means nothing. */
+export const controlReceivedData = (output) => /^EGRESS\b/.test(String(output).trim());
 
 const cleanRun = (result) => result && result.exitCode === 0 && !result.timedOut && !result.compileError && !result.outputLimited;
 const printed = (expected) => ([result]) => cleanRun(result) && outputsMatch(result.stdout, expected);
@@ -79,13 +115,32 @@ function flagValue(argv, name) {
   return index >= 0 ? argv[index + 1] : undefined;
 }
 
-export async function runE2bSmoke({ argv = process.argv.slice(2), env = process.env, run } = {}) {
+/** One sandbox WITH internet access, running the network probe. Only this script ever creates one. */
+export async function runNetworkControl({ env = process.env } = {}) {
+  const { Sandbox } = await import('e2b');
+  const started = Date.now();
+  const sandbox = await Sandbox.create(env.E2B_TEMPLATE?.trim() || 'tacet-runner', {
+    apiKey: env.E2B_API_KEY,
+    timeoutMs: 60_000,
+    allowInternetAccess: true,
+    metadata: { app: 'tacet', purpose: 'smoke-network-control' },
+  });
+  try {
+    await sandbox.files.write('/tmp/network-probe.py', NETWORK_PROBE);
+    const done = await sandbox.commands.run('python3 -I /tmp/network-probe.py', { timeoutMs: 15_000 });
+    return { output: done.stdout, ms: Date.now() - started };
+  } finally {
+    await sandbox.kill().catch(() => {});
+  }
+}
+
+export async function runE2bSmoke({ argv = process.argv.slice(2), env = process.env, run, runControl } = {}) {
   if (!argv.includes('--allow')) throw new Error('Pass --allow after approving real E2B sandbox use (it is billed).');
   if (!env.E2B_API_KEY?.trim()) throw new Error('E2B_API_KEY is not set in the environment.');
   const template = flagValue(argv, '--template');
   const runTests = run ?? ((request) => runnerFromEnv({ ...env, ...(template ? { E2B_TEMPLATE: template } : {}) }).runTests(request));
 
-  const report = { checks: [], pilot: [], toolchains: null };
+  const report = { checks: [], pilot: [], toolchains: null, control: null };
   for (const smokeCase of e2bSmokeCases) {
     const started = Date.now();
     let passed = false;
@@ -101,6 +156,23 @@ export async function runE2bSmoke({ argv = process.argv.slice(2), env = process.
       failure = error?.name === 'RunnerError' ? `runner: ${error.kind}` : 'error';
     }
     report.checks.push({ name: smokeCase.name, language: smokeCase.language, passed, ms: Date.now() - started, failure });
+  }
+
+  if (argv.includes('--network-control')) {
+    const started = Date.now();
+    let output = '';
+    let failure = null;
+    try {
+      ({ output } = await (runControl ?? (() => runNetworkControl({ env })))());
+    } catch {
+      failure = 'control sandbox failed';
+    }
+    report.control = { passed: controlReceivedData(output), output: String(output).trim(), ms: Date.now() - started, failure };
+    const network = report.checks.find((check) => check.name === 'network-blocked');
+    if (network && !report.control.passed) {
+      network.passed = false;
+      network.failure = `${network.failure ? network.failure + '; ' : ''}no positive control: the same probe got no data with internet on`;
+    }
   }
 
   for (const file of PILOT_PROBLEMS) {
@@ -139,6 +211,15 @@ async function main() {
   for (const check of report.checks) {
     console.log(`${check.passed ? 'PASS' : 'FAIL'} ${check.name.padEnd(16)} ${check.language.padEnd(7)} ${String(check.ms).padStart(6)} ms${check.failure ? `  (${check.failure})` : ''}`);
   }
+  if (report.control) {
+    console.log(`${report.control.passed ? 'PASS' : 'FAIL'} network-control   python  ${String(report.control.ms).padStart(6)} ms  (internet on; the probe must receive data${report.control.output ? `: ${report.control.output.slice(0, 60)}` : ''}${report.control.failure ? `; ${report.control.failure}` : ''})`);
+  }
+  const networkCheck = report.checks.find((check) => check.name === 'network-blocked');
+  if (networkCheck?.passed) {
+    console.log(report.control
+      ? 'Network: no bytes came back from 1.1.1.1 or a name lookup, and the same probe did receive data with internet on. This is evidence of blocking, not proof.'
+      : 'Network: no bytes came back from 1.1.1.1 or a name lookup. Unconfirmed: run with --network-control to prove the probe can see data at all. This is evidence of blocking, not proof.');
+  }
   for (const pilot of report.pilot) {
     console.log(`${pilot.passed ? 'PASS' : 'FAIL'} pilot ${pilot.name} (${pilot.language}) ${pilot.passedCases}/${pilot.cases} cases in one sandbox, ${pilot.ms} ms${pilot.failure ? `  (${pilot.failure})` : ''}`);
   }
@@ -159,7 +240,7 @@ async function main() {
   }
   console.log(`Rates assumed: $${vcpuUsdPerSecond}/vCPU-s, $${gibUsdPerSecond}/GiB-s, ${vcpus} vCPU, ${memoryGiB} GiB. Check e2b.dev/pricing and override with E2B_USD_PER_VCPU_SECOND / E2B_USD_PER_GIB_SECOND.`);
 
-  const allPassed = report.checks.every((check) => check.passed) && report.pilot.every((pilot) => pilot.passed);
+  const allPassed = report.checks.every((check) => check.passed) && report.pilot.every((pilot) => pilot.passed) && (!report.control || report.control.passed);
   process.exitCode = allPassed ? 0 : 1;
 }
 

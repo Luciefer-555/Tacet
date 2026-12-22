@@ -57,10 +57,21 @@ function e2bSandboxFactory(apiKey: string): CreateSandbox {
   };
 }
 
+/**
+ * The SDK raises a plain SandboxError ("404: template '...' not found") when the
+ * template was never built on the account. It is a setup mistake, not an outage,
+ * so retrying it five times only delays the answer.
+ */
+function isMissingTemplate(error: unknown): boolean {
+  const { name, message } = (error ?? {}) as { name?: unknown; message?: unknown };
+  return (name === 'SandboxError' || name === 'NotFoundError') && /\b404\b[\s\S]*\btemplate\b/i.test(String(message ?? ''));
+}
+
 /** What kind of failure an SDK error is. Classified by name: the SDK's own classes set it. */
 function classify(error: unknown): RunnerErrorKind {
   const name = (error as { name?: unknown })?.name;
   if (name === 'AuthenticationError') return 'unauthorized';
+  if (isMissingTemplate(error)) return 'misconfigured';
   if (name === 'RateLimitError') return 'rate_limited';
   if (name === 'TemplateNotFoundError' || name === 'TemplateError' || name === 'NotFoundError' || name === 'InvalidArgumentError') {
     return 'misconfigured';
@@ -75,7 +86,10 @@ function classify(error: unknown): RunnerErrorKind {
  */
 function logFailure(stage: string, kind: RunnerErrorKind, error: unknown): void {
   const name = String((error as { name?: unknown })?.name ?? 'Error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 64);
-  console.error(`[runner] E2B ${stage} failed: ${kind} (${name})`);
+  const hint = isMissingTemplate(error)
+    ? '; the template is not on this E2B account, build it with scripts/e2b-template/build.mjs --allow (DEPLOY.md step 3)'
+    : '';
+  console.error(`[runner] E2B ${stage} failed: ${kind} (${name})${hint}`);
 }
 
 function caseScript(run: string, timeLimitMs: number): string {
@@ -102,7 +116,7 @@ function compileScript(compile: string): string {
     '#!/bin/bash',
     '# compile.sh <program-dir>: compile one program under the compile limit.',
     `cd "${ROOT}/$1" || exit 2`,
-    `( ulimit -f 1024; exec timeout -s KILL ${seconds}s ${compile} ) > compile.log 2>&1`,
+    `( ulimit -f ${Math.ceil(RUNNER_LIMITS.compileMaxFileBytes / 1024)}; exec timeout -s KILL ${seconds}s ${compile} ) > compile.log 2>&1`,
     '',
   ].join('\n');
 }

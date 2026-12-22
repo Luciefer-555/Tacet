@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createE2bRunner } from '../lib/runner/e2b.ts';
 import { createSandboxGate } from '../lib/runner/gate.ts';
@@ -347,5 +348,68 @@ test('the tacet-runner template installs a toolchain for every runner language',
   for (const language of Object.keys(LANGUAGE_COMMANDS)) {
     assert.ok(needs[language], `${language} has no known toolchain package`);
     assert.ok(TOOLCHAIN_PACKAGES.includes(needs[language]), `${language} needs ${needs[language]} in the template`);
+  }
+});
+
+test('the compile step has its own, larger file-size limit; the run limits and the output cap are unchanged', async () => {
+  const fake = fakeSandboxFactory();
+  await runnerWith(fake).runTests({ language: 'rust', programs: [{ code: 'ECHO', stdin: 'a' }] });
+  const files = fake.created[0].fileMap;
+  const compileBlocks = Number(files.get('/tmp/tacet/compile.sh').match(/ulimit -f (\d+)/)[1]);
+  const runBlocks = Number(files.get('/tmp/tacet/case.sh').match(/ulimit -f (\d+)/)[1]);
+  // A Rust binary is about 11.6 MB, so the old 1 MiB compile limit killed the linker.
+  assert.ok(compileBlocks * 1024 >= 64 * 1024 * 1024, 'the compile limit must fit a linked Rust binary with room to spare');
+  assert.equal(compileBlocks * 1024, RUNNER_LIMITS.compileMaxFileBytes);
+  assert.ok(RUNNER_LIMITS.compileMaxFileBytes <= 512 * 1024 * 1024, 'and stay bounded');
+  // The run step is still the 1 KiB-rounded output cap plus one block, so a flood is still caught.
+  assert.equal(runBlocks, Math.ceil(RUNNER_LIMITS.maxOutputBytes / 1024) + 1);
+  assert.equal(RUNNER_LIMITS.maxOutputBytes, 64 * 1024);
+  assert.ok(compileBlocks > runBlocks * 1000, 'the two limits are separate');
+});
+
+test('a missing template is a configuration error, fails at once, and the log says how to build it', async () => {
+  const missing = Object.assign(new Error("404: template 'tacet-runner' not found"), { name: 'SandboxError' });
+  let attempts = 0;
+  const fake = fakeSandboxFactory({ createFailures: [missing, missing, missing] });
+  const createSandbox = async (options) => { attempts += 1; return fake.createSandbox(options); };
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => { logged.push(args.join(' ')); };
+  try {
+    await assert.rejects(
+      createE2bRunner({ createSandbox, gate: freeGate(), apiKey: 'k', template: 'tacet-runner', ...noWait })
+        .runTests({ language: 'python', programs: [{ code: 'ECHO', stdin: '' }] }),
+      (error) => error instanceof RunnerError && error.kind === 'misconfigured',
+    );
+  } finally {
+    console.error = original;
+  }
+  assert.equal(attempts, 1, 'a missing template is not retried');
+  assert.ok(logged.some((line) => line.includes('scripts/e2b-template/build.mjs')), 'the operator log names the build script');
+  assert.ok(!logged.join('\n').includes("template 'tacet-runner'"), 'the SDK message is still never logged');
+});
+
+test('other 404s and plain SandboxErrors are still treated as the service being down', async () => {
+  const other = Object.assign(new Error('502: bad gateway'), { name: 'SandboxError' });
+  const fake = fakeSandboxFactory({ createFailures: [other, other, other, other, other] });
+  await assert.rejects(
+    runnerWith(fake).runTests({ language: 'python', programs: [{ code: 'ECHO', stdin: '' }] }),
+    (error) => error instanceof RunnerError && error.kind === 'unavailable',
+  );
+});
+
+test('internet access stays off: on every sandbox, after retries, and nothing in lib turns it on', async () => {
+  const limited = () => Object.assign(new Error('429'), { name: 'RateLimitError' });
+  const fake = fakeSandboxFactory({ createFailures: [limited()] });
+  for (const language of ['python', 'java', 'c', 'cpp', 'rust', 'sql']) {
+    await runnerWith(fake).runTests({ language, programs: [{ code: 'ECHO', stdin: 'a' }] });
+  }
+  assert.equal(fake.created.length, 6);
+  for (const sandbox of fake.created) assert.strictEqual(sandbox.options.allowInternetAccess, false);
+  const source = readFileSync('lib/runner/e2b.ts', 'utf8');
+  assert.doesNotMatch(source, /allowInternetAccess\s*[:=]\s*true/);
+  assert.doesNotMatch(source, /allowInternetAccess\??:\s*boolean/, 'the option type stays the literal false');
+  for (const file of ['lib/runner/index.ts', 'lib/runner/policy.ts', 'lib/runner/e2b.ts']) {
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /network-control|networkControl/, `${file} must not know about the smoke control`);
   }
 });
