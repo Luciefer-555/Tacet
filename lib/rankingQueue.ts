@@ -138,17 +138,23 @@ export function rankingStatusWritesForJobEnd(
   rankedIds: unknown[],
   now: Date = new Date(),
   attemptsById: Record<string, number> = {},
-  judgeFailedIds: unknown[] = []
+  judgeFailedIds: unknown[] = [],
+  sentAtById: Record<string, Date> = {}
 ): BulkWrite[] {
   const ranked = new Set(rankedIds.map((id) => String(id)));
   const judgeFailed = new Set(judgeFailedIds.map((id) => String(id)));
+  // A verdict belongs to the attempt that was sent. An attempt submitted while
+  // the job ran has a newer submittedAt and keeps its own status.
+  const sentAttempt = (id: unknown, key: string) => (
+    sentAtById[key] ? { _id: id, submittedAt: sentAtById[key] } : { _id: id }
+  );
 
   return submissionIds.map((id) => {
     const key = String(id);
     if (ranked.has(key)) {
       return {
         updateOne: {
-          filter: { _id: id },
+          filter: sentAttempt(id, key),
           update: { $set: { rankingStatus: 'ranked', rankingRetryAt: null } },
         },
       };
@@ -157,7 +163,7 @@ export function rankingStatusWritesForJobEnd(
       // The service already retried; this needs a person, not a back-off.
       return {
         updateOne: {
-          filter: { _id: id },
+          filter: sentAttempt(id, key),
           update: { $set: { rankingStatus: 'judge_failed', rankingRetryAt: null } },
         },
       };

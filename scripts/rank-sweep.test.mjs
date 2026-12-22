@@ -361,3 +361,37 @@ test('a judge failure is kept as a visible state, never a 0, and blocks release 
   assert.equal((await sweep.rankingOverview(problemId)).ranking.state, 'ranked');
   assert.equal((await sweep.releaseResults(problemId, session)).status, 'released');
 });
+
+test('a stale failure on a submission that is no longer eligible does not block release', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 2, failing: 2 });
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  await refreshRankJob(await startRankJob(problem, owner.toString()));
+  // Left over from an earlier round: neither can be ranked any more, so no
+  // retry will ever reach them.
+  const ineligible = await db().collection('submissions').find({ problemId, status: 'failed_gate' }).toArray();
+  await db().collection('submissions').updateOne({ _id: ineligible[0]._id }, { $set: { rankingStatus: 'judge_failed' } });
+  await db().collection('submissions').updateOne({ _id: ineligible[1]._id }, { $set: { rankingStatus: 'failed' } });
+  const overview = await sweep.rankingOverview(problemId);
+  assert.equal(overview.ranking.state, 'ranked');
+  const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
+  assert.equal(result.status, 'released');
+});
+
+test('a better attempt submitted while ranking runs is not marked with the old attempt\'s judge failure', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 1 });
+  service.mode = 'judgeFailsLast';
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  // What lib/stageStore.ts does for an improved attempt during the job.
+  await db().collection('submissions').updateOne(
+    { problemId },
+    { $set: { submittedAt: new Date(), rankingStatus: 'unranked', aiScore: null, rankStale: true } },
+  );
+  await refreshRankJob(job);
+  const row = await db().collection('submissions').findOne({ problemId });
+  assert.equal(row.rankingStatus, 'unranked', 'the new attempt waits for its own ranking');
+  const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
+  assert.notEqual(result.status, 'judge_failed');
+});

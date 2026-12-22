@@ -78,6 +78,7 @@ services:
       NIM_MAX_CONCURRENCY: ${NIM_MAX_CONCURRENCY:-4}
       NIM_MAX_RETRIES: ${NIM_MAX_RETRIES:-5}
       RANKING_PANEL: ${RANKING_PANEL:-lean}
+      RANKING_JUDGE_SAMPLES: ${RANKING_JUDGE_SAMPLES:-1}
       RANKING_SCORE_MODE: ${RANKING_SCORE_MODE:-off}
       # Reference solutions for generated test cases run in E2B too (D-56).
       E2B_API_KEY: ${E2B_API_KEY}

@@ -331,3 +331,34 @@ def test_a_batch_where_every_submission_fails_fails_the_job(monkeypatch):
     ])
     with pytest.raises(RuntimeError):
         main._score_batch(request)
+
+
+def test_no_retry_starts_once_a_submission_has_used_its_retry_budget(model, monkeypatch):
+    # Retries must not push a batch past the app's 10-minute job deadline: once
+    # one submission has spent the budget, a failed attempt is final.
+    clock = iter([0.0, agents.JUDGE_RETRY_BUDGET_SECONDS + 1, agents.JUDGE_RETRY_BUDGET_SECONDS + 2])
+    monkeypatch.setattr(agents, "_monotonic", lambda: next(clock))
+    scripted = model(["TECHNICAL_SCORE: 80", "not json"])
+    result = agents.score_submission(PROBLEM, CLEAN, [])
+    assert result["status"] == "judge_failed"
+    assert result["failures"] == ["parse_error"]
+    assert len(scripted.requests) == 2, "one attempt, no retry"
+
+
+def test_the_retry_budget_leaves_room_inside_the_app_job_deadline():
+    # Budget plus one worst-case attempt (two calls at the 120 s read timeout)
+    # stays under one submission's share of the 600 s job.
+    assert agents.JUDGE_RETRY_BUDGET_SECONDS + 2 * 120 <= 600
+
+
+def test_a_judge_that_keeps_disagreeing_is_kept_with_a_flag_not_failed(model):
+    # Sampling is deterministic, so a judge that saw a real flaw says the same
+    # thing on every retry. Failing it would block the release for good; the
+    # verdict is kept, and the owner is shown the disagreement.
+    reply = judge_reply(20, "The output ignores the hidden edge case of an empty list.")
+    model(["Tidy code. TECHNICAL_SCORE: 85", reply] * 3)
+    result = agents.score_submission(PROBLEM, CLEAN, [])
+    assert result["status"] == "scored"
+    assert result["finalScore"] == 20
+    assert result["failures"] == ["judge_disagreed"] * 3
+    assert "judge_disagreed: evaluators 85, judge 20" in result["flags"]

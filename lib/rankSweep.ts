@@ -219,6 +219,20 @@ export interface RankingOverview {
   counts: RankingCounts;
 }
 
+/**
+ * Failures that block the release: only on submissions a retry can still
+ * reach (rankingEligibility, as advanceProblem counts them). A stale status on
+ * a submission that can no longer be ranked would otherwise block it forever.
+ */
+async function blockingRankingFailures(problemId: Types.ObjectId, problemFormat: string | undefined) {
+  const eligibility = rankingEligibility(problemFormat === 'coding');
+  const [judgeFailed, failed] = await Promise.all([
+    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'judge_failed' }),
+    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'failed' }),
+  ]);
+  return { judgeFailed, failed };
+}
+
 /** What the challenge owner's ranked page shows about ranking and release. */
 export async function rankingOverview(problemId: unknown, now: Date = new Date()): Promise<RankingOverview> {
   const id = new Types.ObjectId(String(problemId));
@@ -229,15 +243,16 @@ export async function rankingOverview(problemId: unknown, now: Date = new Date()
       { $match: { problemId: id } },
       { $group: { _id: '$rankingStatus', n: { $sum: 1 } } },
     ]),
-    Problem.findById(id).select('resultsReleasedAt closesAt').lean() as Promise<{ resultsReleasedAt?: Date | null; closesAt?: Date | null } | null>,
+    Problem.findById(id).select('resultsReleasedAt closesAt problemFormat').lean() as Promise<{ resultsReleasedAt?: Date | null; closesAt?: Date | null; problemFormat?: string } | null>,
   ]);
   const countOf = (status: string) => (grouped as Array<{ _id: string; n: number }>).find((row) => row._id === status)?.n ?? 0;
+  const blocking = await blockingRankingFailures(id, problem?.problemFormat);
   const counts: RankingCounts = {
     ranked: countOf('ranked'),
-    failed: countOf('failed'),
+    failed: blocking.failed,
     queued: countOf('queued'),
     ranking: countOf('ranking'),
-    judgeFailed: countOf('judge_failed'),
+    judgeFailed: blocking.judgeFailed,
   };
   const closesAt = problem?.closesAt ? new Date(problem.closesAt) : null;
   return {
@@ -269,7 +284,7 @@ export type ReleaseOutcome =
  */
 export async function releaseResults(problemId: unknown, actor: { userId: string }): Promise<ReleaseOutcome> {
   const id = new Types.ObjectId(String(problemId));
-  const current = await Problem.findById(id).select('resultsReleasedAt').lean() as { resultsReleasedAt?: Date | null } | null;
+  const current = await Problem.findById(id).select('resultsReleasedAt problemFormat').lean() as { resultsReleasedAt?: Date | null; problemFormat?: string } | null;
   if (!current) return { status: 'not_found' };
   if (current.resultsReleasedAt) return { status: 'already_released', releasedAt: current.resultsReleasedAt };
 
@@ -277,11 +292,10 @@ export async function releaseResults(problemId: unknown, actor: { userId: string
   if (await RankJob.exists({ problemId: id, status: 'running' })) return { status: 'ranking_running' };
   // A submission the AI judge could not score has no place in the list yet;
   // releasing now would publish an order with a hole in it.
-  const judgeFailed = await Submission.countDocuments({ problemId: id, rankingStatus: 'judge_failed' });
-  if (judgeFailed > 0) return { status: 'judge_failed', count: judgeFailed };
   // The same for one given up on after every retry during an outage.
-  const givenUp = await Submission.countDocuments({ problemId: id, rankingStatus: 'failed' });
-  if (givenUp > 0) return { status: 'ranking_failed', count: givenUp };
+  const blocking = await blockingRankingFailures(id, current.problemFormat);
+  if (blocking.judgeFailed > 0) return { status: 'judge_failed', count: blocking.judgeFailed };
+  if (blocking.failed > 0) return { status: 'ranking_failed', count: blocking.failed };
   if (await Submission.countDocuments({ problemId: id, status: 'scored' }) === 0) return { status: 'nothing_to_release' };
 
   const releasedAt = new Date();

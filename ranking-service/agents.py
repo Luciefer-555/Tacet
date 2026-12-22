@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 import httpx
 from typing import Optional
@@ -647,6 +648,11 @@ EVALUATOR_SCORE = re.compile(r"[A-Z_]+_SCORE:\W*(\d{1,3})")
 # Retries on top of the samples wanted, per submission. Bounded so one
 # submission cannot hold a job: at most samples + 2 panel conversations.
 JUDGE_EXTRA_ATTEMPTS = 2
+# No retry starts after one submission has spent this long. With one more
+# worst-case attempt (two calls at the 120 s read timeout) a submission stays
+# inside the app's 10-minute job deadline (lib/rankingJobs.ts).
+JUDGE_RETRY_BUDGET_SECONDS = 150
+_monotonic = time.monotonic
 MAX_JUDGE_SAMPLES = 5
 
 
@@ -667,7 +673,9 @@ def _valid_score(value) -> bool:
 
 def _judge_once(problem: dict, submission: dict, sibling_submissions: list, *, config: dict, panel: dict,
                 score_mode: str, security_tagged: bool) -> tuple:
-    """One panel conversation. Returns (sample, None) or (None, reason it is unusable)."""
+    """One panel conversation. Returns (sample, None), (None, reason it is
+    unusable), or (sample, "judge_disagreed") for a usable score that sits far
+    from the evaluators'."""
     is_coding = (problem.get("problemFormat") == "coding")
     evaluators, judge, user_proxy = build_agents(
         is_coding=is_coding, config=config, panel=panel, score_mode=score_mode, security_tagged=security_tagged,
@@ -742,7 +750,9 @@ def _judge_once(problem: dict, submission: dict, sibling_submissions: list, *, c
     if evaluator_scores:
         expected = sum(evaluator_scores) / len(evaluator_scores)
         if abs(score - expected) > JUDGE_DISAGREEMENT_POINTS:
-            return None, "judge_disagreed"
+            flag = f"judge_disagreed: evaluators {round(expected)}, judge {score:g}"
+            return {"finalScore": score, "rationale": rationale, "flags": [*model_flags, flag],
+                    "evaluators": ran}, "judge_disagreed"
     return {"finalScore": score, "rationale": rationale, "flags": model_flags, "evaluators": ran}, None
 
 
@@ -766,10 +776,18 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     injection_flags = [f"prompt_injection: {injection}"] if injection else []
 
     samples, failures = [], []
+    # Usable scores far from the evaluators'. Retried first, because the live
+    # judge zeros looked like this; but sampling is deterministic, so a judge
+    # that keeps disagreeing is giving its verdict, and it is kept with a flag
+    # for the owner rather than failed (which would block release for good).
+    disagreed = []
     answered = False  # whether any attempt got a reply from the model at all
+    started = _monotonic()
     for _attempt in range(wanted + JUDGE_EXTRA_ATTEMPTS):
         if len(samples) == wanted:
             break
+        if failures and _monotonic() - started > JUDGE_RETRY_BUDGET_SECONDS:
+            break  # out of retry time: what failed so far is final
         try:
             sample, reason = _judge_once(
                 problem, submission, sibling_submissions,
@@ -781,7 +799,10 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
             failures.append(type(error).__name__)
             continue
         answered = True
-        if sample is None:
+        if reason == "judge_disagreed":
+            failures.append(reason)
+            disagreed.append(sample)
+        elif sample is None:
             failures.append(reason)
         else:
             samples.append(sample)
@@ -789,6 +810,8 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     if not answered:
         raise ModelUnavailableError(f"No model reply in {len(failures)} attempts: {', '.join(failures)}")
     extra = {"injection": injection} if injection else {}
+    if len(samples) < wanted:
+        samples += disagreed[:wanted - len(samples)]
     if len(samples) < wanted:
         return {
             "status": "judge_failed",

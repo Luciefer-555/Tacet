@@ -214,6 +214,7 @@ export async function refreshRankJob(job: any) {
     new Date(),
     await attemptsFor(heldIds),
     judgeFailures.map((failure) => failure.submissionId),
+    Object.fromEntries(snapshot.map((entry) => [String(entry.submissionId), new Date(entry.submittedAt)])),
   ));
 
   // Writes are guarded, so a repeated poll after a crash here re-applies nothing.
