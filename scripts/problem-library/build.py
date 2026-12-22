@@ -114,14 +114,14 @@ def fill(text, values):
     return SLOT.sub(lambda match: str(values[match.group(1)]), text)
 
 
-def build_cases(label, code, raw_cases, defaults=None, allow_empty=False):
+def build_cases(label, code, raw_cases, defaults=None, allow_empty=False, runner=None):
     """Run the reference on every input; return test cases plus tagged indexes."""
     cases, edge, large, slowest = [], [], [], 0.0
     for index, case in enumerate(raw_cases):
         stdin = fill(template_text(case["input"]), defaults or {})
         if len(stdin.encode("utf-8")) > MAX_INPUT_BYTES:
             raise SystemExit("%s case %d: input is over 32 KiB" % (label, index))
-        status, stdout, stderr, elapsed = run(code, stdin)
+        status, stdout, stderr, elapsed = (runner or run)(code, stdin)
         if status != 0:
             raise SystemExit("%s case %d: reference exited %d: %s" % (label, index, status, stderr.strip().splitlines()[-1:]))
         if not allow_empty and not stdout.strip():

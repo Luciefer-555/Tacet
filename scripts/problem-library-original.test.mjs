@@ -2,14 +2,21 @@
 // problems/pilot/, before the problem library): the library's own checks, the
 // case generator's drift check, and a few answers worked out by hand.
 //
-// The set was eight; its two Rust problems are not listed because their
-// references need a Rust toolchain to run, and expected outputs are never typed
-// in without running the reference.
+// Six are Python and use the library suite. The two Rust ones get the same
+// checks with a local rustc, and are skipped where there is none.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { defineLibrarySuite } from './problem-library/suite.mjs';
-import { firstFailure, loadLibraryProblem } from './problem-library/checks.mjs';
+import {
+  MAX_CASE_INPUT_BYTES,
+  MIN_LARGE_INPUT_BYTES,
+  firstFailure,
+  inputBytes,
+  loadLibraryProblem,
+} from './problem-library/checks.mjs';
+import { RUSTC, withRustProgram } from './problem-library/rust.mjs';
+import { outputMatches } from './seed-open-problems/verifyReference.mjs';
 
 const ORIGINAL = [
   { slug: 'ai-context-window-trim', layer: 0, track: 'ai' },
@@ -36,10 +43,71 @@ for (const { slug } of ORIGINAL) {
   });
 }
 
+const RUST = ['rust-caret-range-pick', 'rust-fixed-window-rate-limit'];
+const needsRustc = { skip: RUSTC ? false : 'no rustc on this machine' };
+
+/** Which of these cases the program answers correctly. */
+function graded(source, cases) {
+  return withRustProgram(source, (run) => cases.map((testCase) => {
+    const result = run(testCase.input);
+    return result.status === 0 && outputMatches(result.stdout, testCase.expectedOutput);
+  }));
+}
+
+for (const slug of RUST) {
+  test(`${slug}: parses as a seed problem, with hidden edge cases and a large one`, () => {
+    const { raw, parsed } = loadLibraryProblem(slug);
+    assert.equal('library' in parsed, false);
+    assert.equal(parsed.referenceLanguage, 'rust');
+    assert.deepEqual(Object.keys(parsed.starterCode), ['rust']);
+    assert.ok(raw.testCases.every((testCase) => inputBytes(testCase) <= MAX_CASE_INPUT_BYTES));
+    assert.ok(raw.library.edgeCases.length > 0);
+    assert.ok(raw.library.largeCases.length > 0);
+    for (const index of raw.library.largeCases) {
+      assert.equal(raw.testCases[index].hidden, true);
+      assert.ok(inputBytes(raw.testCases[index]) >= MIN_LARGE_INPUT_BYTES);
+    }
+  });
+
+  test(`${slug}: the reference passes every case and the starter fails`, needsRustc, () => {
+    const { raw } = loadLibraryProblem(slug);
+    assert.ok(graded(raw.referenceSolution, raw.testCases).every(Boolean));
+    assert.ok(graded(raw.starterCode.rust, raw.testCases).includes(false));
+  });
+
+  test(`${slug}: the lazy wrong solution passes a visible case and is rejected by a hidden one`, needsRustc, () => {
+    const { raw } = loadLibraryProblem(slug);
+    const passed = graded(raw.library.lazySolution, raw.testCases);
+    assert.ok(passed.some((ok, i) => ok && !raw.testCases[i].hidden));
+    assert.ok(passed.some((ok, i) => !ok && raw.testCases[i].hidden));
+  });
+
+  test(`${slug}: printing the visible answers back is rejected`, needsRustc, () => {
+    const { raw } = loadLibraryProblem(slug);
+    const arms = raw.testCases.filter((c) => !c.hidden)
+      .map((c) => `${JSON.stringify(c.input)} => ${JSON.stringify(c.expectedOutput)},`).join('\n');
+    const hardCoded = `use std::io::Read;\nfn main() {\n  let mut s = String::new();\n  std::io::stdin().read_to_string(&mut s).unwrap();\n  println!("{}", match s.as_str() {\n${arms}\n    _ => "",\n  });\n}\n`;
+    assert.ok(graded(hardCoded, raw.testCases.filter((c) => c.hidden)).includes(false));
+  });
+}
+
 const range = (n) => Array.from({ length: n }, (_, i) => i).join('\n');
 
 // Each answer below was worked out from the statement, not copied from a run.
 const BY_HAND = {
+  'rust-caret-range-pick': [
+    // Numbers, not text: minor 10 is above minor 9.
+    ['^1.2.3\n1.9.0\n1.10.0\n10.0.0\n', '1.10.0'],
+    // ^0.0.0 allows only 0.0.0.
+    ['^0.0.0\n0.0.1\n0.0.0\n', '0.0.0'],
+    ['^1.0.0\n', 'none'],
+  ],
+  'rust-fixed-window-rate-limit': [
+    // Windows count from second 0: 7 is in window 0 and 12 in window 1.
+    ['10 1\n7 ana\n12 ana\n', 'ALLOW\nALLOW'],
+    ['10 2\n0 a\n0 a\n0 a\n0 b\n', 'ALLOW\nALLOW\nDENY\nALLOW'],
+    ['10 1\n9 a\n10 a\n10 a\n', 'ALLOW\nALLOW\nDENY'],
+  ],
   'ai-context-window-trim': [
     // Budget 4: "last one" costs 2 (2 left), the 7-word message does not fit, so stop.
     ['4\nuser:small\nuser:very long message of many words right here\nuser:last one\n', 'user:last one'],

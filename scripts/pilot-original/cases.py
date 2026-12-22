@@ -147,6 +147,39 @@ def claim_check():
     ]
 
 
+def caret_range():
+    rng = random.Random(907)
+    candidates = ["%d.%d.%d" % (rng.choice([0, 1, 2, 3, 30]), rng.randint(0, 40), rng.randint(0, 40)) for _ in range(700)]
+    return [
+        edge(lines("^1.0.0")),
+        edge(lines("^4.5.6", "4.5.6")),
+        edge(lines("^1.2.3", "1.3.0", "1.3.0", "1.2.9", "1.3.0")),
+        edge(lines("^0.0.0", "0.0.1", "0.0.0")),
+        edge(lines("^18446744073709551615.0.0", "18446744073709551615.18446744073709551615.1", "18446744073709551614.9.9")),
+        hidden(lines("^1.2.3", "1.9.0", "1.10.0", "10.0.0")),
+        hidden(lines("^0.2.0", "0.10.0", "0.2.10", "0.2.9", "1.2.0")),
+        large(lines("^1.20.0", *candidates)),
+    ]
+
+
+def rate_limit():
+    rng = random.Random(908)
+    moment, requests = 0, ["60 5"]
+    for _ in range(800):
+        moment += rng.choice([0, 0, 0, 1, 2, 7])
+        requests.append("%d %s" % (moment, rng.choice(["ana", "bob", "chen", "devi", "eli"])))
+    return [
+        edge(lines("5 2")),
+        edge(lines("5 1", "3 ana")),
+        edge(lines("5 3", "4 ana", "4 ana", "4 ana", "4 ana", "4 ana")),
+        edge(lines("1000000000 1000000000", "0 ana", "9000000000000000000 ana")),
+        hidden(lines("10 1", "7 ana", "12 ana")),
+        hidden(lines("10 2", "0 a", "0 a", "0 a", "0 b")),
+        hidden(lines("10 1", "9 a", "10 a", "10 a")),
+        large(lines(*requests)),
+    ]
+
+
 PROBLEMS = {
     "ai-context-window-trim": {
         "track": "ai",
@@ -167,6 +200,16 @@ PROBLEMS = {
         "track": "python",
         "cases": backoff,
         "lazyBug": "Applies the cap when doubling but not to the first wait.",
+    },
+    "rust-caret-range-pick": {
+        "track": "rust",
+        "cases": caret_range,
+        "lazyBug": "Only requires the same major version, ignoring the narrower ranges when the major is zero.",
+    },
+    "rust-fixed-window-rate-limit": {
+        "track": "rust",
+        "cases": rate_limit,
+        "lazyBug": "Starts each user's window at their first request instead of at second 0.",
     },
     "security-log-redaction": {
         "track": "security",
