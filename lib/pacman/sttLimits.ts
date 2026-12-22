@@ -52,3 +52,19 @@ export function audioRefusal({
   }
   return null;
 }
+
+/**
+ * What a candidate is told when their speech did not come back as text. The
+ * typed answer box is always on screen, so the message points them at it.
+ */
+export const STT_FALLBACK_MESSAGE = 'We could not hear that. Type it instead, or try again.';
+
+/**
+ * The message for a failed upload: the server's own when it sent a readable
+ * one, otherwise the fallback. Never empty, because a failed upload that shows
+ * nothing looks like the app ignoring the candidate.
+ */
+export function sttFailureMessage(payload: unknown): string {
+  const error = (payload as { error?: unknown } | null | undefined)?.error;
+  return typeof error === 'string' && error.trim().length > 0 ? error : STT_FALLBACK_MESSAGE;
+}

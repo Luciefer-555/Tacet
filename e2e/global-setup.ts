@@ -67,7 +67,7 @@ function testEnvironment(testMongoUri: string, sandboxMongoUri: string, rankingU
     ELEVENLABS_API_KEY_2: 'e2e-only-tts-key-2',
     ELEVENLABS_URL: ttsUrl,
     GNANI_API_KEY: 'e2e-only-stt-key',
-    GNANI_STT_URL: `${sttUrl}/stt/v3/transcribe`,
+    GNANI_STT_URL: `${sttUrl}/stt/v3`,
   });
   return env;
 }

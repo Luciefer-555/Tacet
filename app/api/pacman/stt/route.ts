@@ -81,7 +81,7 @@ export async function POST(req: Request) {
 
   const startedAt = Date.now();
   try {
-    const text = await transcribeChunk(body);
+    const text = await transcribeChunk(body, { contentType: req.headers.get('content-type') });
     return NextResponse.json({
       success: true,
       // Returned for the candidate to read and edit. It is untrusted input,

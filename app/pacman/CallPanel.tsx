@@ -23,8 +23,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apply, createCall, DEFAULT_TIMING, type CallState } from '@/lib/pacman/turnTaking';
 import { callView, type CallView } from '@/lib/pacman/callUi';
-import { calibrateNoiseFloor, frameEnergy } from '@/lib/pacman/voiceClient';
+import { calibrateNoiseFloor, frameEnergy, toWav } from '@/lib/pacman/voiceClient';
 import { closeMicrophone, MicConsentError, openMicrophone } from '@/lib/pacman/mic';
+import { STT_FALLBACK_MESSAGE, sttFailureMessage } from '@/lib/pacman/sttLimits';
 
 /** Frames captured, before anyone speaks, to measure the room. */
 const CALIBRATION_FRAMES = 12;
@@ -74,14 +75,16 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
     if (audio.size === 0) return;
     setTranscribing(true);
     try {
+      // Chrome records WebM, which Gnani refuses.
+      const wav = await toWav(audio);
       const response = await fetch('/api/pacman/stt', {
         method: 'POST',
-        headers: { 'Content-Type': audio.type || 'audio/webm' },
-        body: audio,
+        headers: { 'Content-Type': 'audio/wav' },
+        body: wav,
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        onError(payload.error ?? 'That recording did not go through.');
+        onError(sttFailureMessage(payload));
         return;
       }
       if (typeof payload.text === 'string' && payload.text.trim().length > 0) {
@@ -90,6 +93,11 @@ export default function CallPanel({ grant, latestGhostTurn, onTranscript, onEnd,
         // become part of anyone's record unread.
         onTranscript(payload.text);
       }
+    } catch {
+      // The network dropped mid-upload, or the recording could not be decoded.
+      // Say so and point at the text box, rather than leaving the candidate
+      // waiting on nothing.
+      onError(STT_FALLBACK_MESSAGE);
     } finally {
       setTranscribing(false);
     }

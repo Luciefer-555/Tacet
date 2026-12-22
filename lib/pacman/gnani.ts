@@ -6,8 +6,12 @@
  * one department at an Indian engineering college, and `indic-auto` plus the
  * `*-IN` language codes are what its candidates actually sound like.
  *
- * Two things from their own documentation shape this file. The credential goes
- * in `x-api-key-id`, and streaming from a browser must go through a relay on
+ * Three things from their own documentation shape this file. The credential goes
+ * in `x-api-key-id`. A recorded utterance is sent to `/stt/v3` as
+ * multipart/form-data, with the audio in `audio_file` and `model` and
+ * `language_code` as form fields — raw bytes to `/stt/v3/transcribe`, with the
+ * model and language as headers, was answered with 404 by the live API
+ * (docs/LIVE-CHECKS-2026-12.md). And streaming from a browser must go through a relay on
  * our own server that adds that header — the page never holds the key. So
  * `gnaniStreamRequest` returns two things: the upstream request, which carries
  * the key and stays on the server, and a `browserRelay` descriptor, which is
@@ -19,9 +23,10 @@
  */
 
 import { pacmanEnabled } from '@/lib/pacman/config';
+import { STT_FALLBACK_MESSAGE } from '@/lib/pacman/sttLimits';
 
 const DEFAULT_STREAM_URL = 'wss://api.vachana.ai/stt/v3/stream';
-const DEFAULT_REST_URL = 'https://api.vachana.ai/stt/v3/transcribe';
+const DEFAULT_REST_URL = 'https://api.vachana.ai/stt/v3';
 const MODEL = 'prisma-v3.0';
 /** Indian accents, auto-detected across the languages Gnani lists. */
 const DEFAULT_LANGUAGE = 'indic-auto';
@@ -30,12 +35,35 @@ const SUPPORTED_LANGUAGES = Object.freeze([
   'indic-auto', 'hi-IN', 'en-IN', 'bn-IN', 'ta-IN', 'te-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'gu-IN', 'pa-IN',
 ]);
 const REQUEST_TIMEOUT_MS = 15_000;
+/**
+ * File extensions by recording type. Gnani lists WAV, MP3, OGG, FLAC, AAC and
+ * M4A; the extension is what tells it which one it has. A browser's own type is
+ * passed through even when it is not on that list (Chrome records WebM), so a
+ * refusal comes from Gnani and ends in the same typed-answer fallback.
+ */
+const EXTENSIONS: Readonly<Record<string, string>> = Object.freeze({
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/mpeg': 'mp3',
+  'audio/ogg': 'ogg',
+  'audio/flac': 'flac',
+  'audio/aac': 'aac',
+  'audio/mp4': 'm4a',
+  'audio/webm': 'webm',
+});
+const DEFAULT_AUDIO_TYPE = 'audio/wav';
 
 export class SttUnavailableError extends Error {
   readonly code = 'PACMAN_STT_UNAVAILABLE';
-  constructor(message = 'We could not hear that. Type it instead, or try again.') {
+  /**
+   * Gnani's HTTP status, when it answered at all. For the server log only: it
+   * is not in the message, and a provider body never is.
+   */
+  readonly upstreamStatus: number | null;
+  constructor(message = STT_FALLBACK_MESSAGE, upstreamStatus: number | null = null) {
     super(message);
     this.name = 'SttUnavailableError';
+    this.upstreamStatus = upstreamStatus;
   }
 }
 
@@ -90,6 +118,11 @@ export function gnaniStreamRequest(env: Env, { sampleRate }: { sampleRate: numbe
   };
 }
 
+function audioType(contentType: string | null | undefined): string {
+  const base = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  return base in EXTENSIONS ? base : DEFAULT_AUDIO_TYPE;
+}
+
 /**
  * One chunk of audio, transcribed. Returns the text, or throws. A failure is
  * never an empty transcript: silence and "we could not hear you" mean different
@@ -101,13 +134,20 @@ export async function transcribeChunk(
     env = process.env as Env,
     fetchImpl = fetch as unknown as FetchLike,
     timeoutMs = REQUEST_TIMEOUT_MS,
-  }: { env?: Env; fetchImpl?: FetchLike; timeoutMs?: number } = {}
+    contentType,
+  }: { env?: Env; fetchImpl?: FetchLike; timeoutMs?: number; contentType?: string | null } = {}
 ): Promise<string> {
   if (!pacmanEnabled(env)) throw new SttUnavailableError();
   const key = (env.GNANI_API_KEY ?? '').trim();
   if (!key) throw new SttUnavailableError();
 
   const url = (env.GNANI_STT_URL ?? '').trim() || DEFAULT_REST_URL;
+  const type = audioType(contentType);
+  const form = new FormData();
+  form.append('audio_file', new Blob([audio as BlobPart], { type }), `utterance.${EXTENSIONS[type]}`);
+  form.append('model', MODEL);
+  form.append('language_code', language(env));
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -115,14 +155,12 @@ export async function transcribeChunk(
   try {
     response = await fetchImpl(url, {
       method: 'POST',
+      // No Content-Type: fetch writes the multipart boundary itself.
       headers: {
         'x-api-key-id': key,
-        model: MODEL,
-        language_code: language(env),
-        'Content-Type': 'application/octet-stream',
         Accept: 'application/json',
       },
-      body: audio,
+      body: form,
       signal: controller.signal,
     });
   } catch {
@@ -131,7 +169,7 @@ export async function transcribeChunk(
     clearTimeout(timer);
   }
 
-  if (!response?.ok) throw new SttUnavailableError();
+  if (!response?.ok) throw new SttUnavailableError(STT_FALLBACK_MESSAGE, response?.status ?? null);
 
   let payload: unknown;
   try {
@@ -140,6 +178,7 @@ export async function transcribeChunk(
     throw new SttUnavailableError();
   }
 
+  if ((payload as { success?: unknown })?.success === false) throw new SttUnavailableError(STT_FALLBACK_MESSAGE, response.status ?? null);
   const transcript = (payload as { transcript?: unknown })?.transcript;
   if (typeof transcript !== 'string' || transcript.trim().length === 0) throw new SttUnavailableError();
   return transcript;

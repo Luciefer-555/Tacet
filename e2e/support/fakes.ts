@@ -84,9 +84,11 @@ export function startFakeElevenLabs(): Promise<LocalService> {
 }
 
 /**
- * A local stand-in for Gnani. Returns a fixed transcript for whatever audio it
- * is given, which is enough to exercise the upload path and the caption that
- * follows it.
+ * A local stand-in for Gnani. It answers only the request Gnani documents —
+ * multipart/form-data to `/stt/v3` with the audio in `audio_file` — and 404s
+ * anything else, as the live API did to the old raw-bytes request. Whatever
+ * audio arrives gets a fixed transcript, which is enough to exercise the upload
+ * path and the caption that follows it.
  */
 export function startFakeGnani(): Promise<LocalService> {
   return listen(async (request, response) => {
@@ -95,9 +97,19 @@ export function startFakeGnani(): Promise<LocalService> {
       json(response, 401, { error: 'Missing credential.' });
       return;
     }
-    // The body is audio, not JSON; drain it rather than parse it.
-    for await (const chunk of request) void chunk;
-    json(response, 200, { transcript: 'the failure mode is a cold cache stampede' });
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const contentType = String(request.headers['content-type'] ?? '');
+    if (request.method !== 'POST' || request.url !== '/stt/v3' || !contentType.startsWith('multipart/form-data')) {
+      json(response, 404, { detail: 'Not Found' });
+      return;
+    }
+    const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': contentType } }).formData();
+    if (!(form.get('audio_file') instanceof Blob)) {
+      json(response, 400, { success: false, error: { type: 'INVALID_REQUEST', message: 'audio_file is required.' } });
+      return;
+    }
+    json(response, 200, { success: true, transcript: 'the failure mode is a cold cache stampede' });
   });
 }
 

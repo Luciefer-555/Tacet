@@ -77,3 +77,51 @@ export function calibrateNoiseFloor(frames: readonly Float32Array[]): number {
   // The median, so one cough during calibration does not set the floor.
   return energies[Math.floor(energies.length / 2)];
 }
+
+/** The rate Gnani converts everything to, so nothing higher is worth uploading. */
+const UPLOAD_SAMPLE_RATE = 16_000;
+
+/**
+ * Samples as a 16-bit mono PCM WAV file. Chrome and Edge record WebM, which
+ * Gnani's REST API answers with HTTP 400; WAV is on its documented list.
+ */
+export function encodeWav(channels: readonly Float32Array[], sampleRate: number): Uint8Array<ArrayBuffer> {
+  const frames = channels[0]?.length ?? 0;
+  const dataBytes = frames * 2;
+  const wav = new Uint8Array(44 + dataBytes);
+  const view = new DataView(wav.buffer);
+  const tag = (offset: number, text: string) => {
+    for (let index = 0; index < text.length; index += 1) wav[offset + index] = text.charCodeAt(index);
+  };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  tag(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  for (let frame = 0; frame < frames; frame += 1) {
+    let total = 0;
+    for (const channel of channels) total += channel[frame];
+    const sample = Math.max(-1, Math.min(1, total / channels.length));
+    view.setInt16(44 + frame * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+  }
+  return wav;
+}
+
+/**
+ * A browser recording, whatever its container, re-written as a WAV. The browser
+ * that recorded it can decode it, and decoding in a 16 kHz context resamples it,
+ * so this needs no library. Throws if the audio cannot be decoded.
+ */
+export async function toWav(recording: Blob): Promise<Blob> {
+  const context = new OfflineAudioContext(1, 1, UPLOAD_SAMPLE_RATE);
+  const decoded = await context.decodeAudioData(await recording.arrayBuffer());
+  const channels = Array.from({ length: decoded.numberOfChannels }, (_, index) => decoded.getChannelData(index));
+  return new Blob([encodeWav(channels, decoded.sampleRate)], { type: 'audio/wav' });
+}

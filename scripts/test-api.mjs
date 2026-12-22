@@ -50,6 +50,8 @@ let startupOutput = '';
 let defaultLoginIpSequence = 0;
 
 let fakeServices;
+/** What the local Gnani stand-in answers next, and what it was last sent. */
+const fakeGnani = { status: 200, seen: [] };
 let fixtureTlsDir;
 let fixtureCaPath;
 const runnerRequests = [];
@@ -72,6 +74,21 @@ async function startFakeServices() {
   const handleRequest = async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    if (request.url.startsWith('/gnani/')) {
+      // Local stand-in for Gnani speech to text. It answers only the documented
+      // request (multipart to /stt/v3 with audio_file) and 404s anything else,
+      // as the live API did. `fakeGnani.status` makes it fail on purpose.
+      const contentType = String(request.headers['content-type'] ?? '');
+      const documented = request.method === 'POST' && request.url === '/gnani/stt/v3' && contentType.startsWith('multipart/form-data');
+      const form = documented ? await new Response(Buffer.concat(chunks), { headers: { 'content-type': contentType } }).formData() : null;
+      fakeGnani.seen.push({ key: request.headers['x-api-key-id'], url: request.url, fields: form ? [...form.keys()].sort() : [] });
+      const status = !documented ? 404 : fakeGnani.status;
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(status === 200
+        ? { success: true, transcript: 'the cache stampede is the failure mode' }
+        : { detail: 'Not Found', secretLooking: 'gnani-provider-body' }));
+      return;
+    }
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
     if (request.method === 'POST' && request.url === '/emails') {
       response.writeHead(200, { 'content-type': 'application/json' });
@@ -224,6 +241,15 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     RUNNER_SLOT_WAIT_MS: '0',
     PILOT_MODE: 'true',
     PACMAN_ENABLED: 'true',
+    // Voice needs all three keys. Every provider URL is the local stand-in, so
+    // nothing leaves the machine. The STT probes add calls to the Pac-Man
+    // per-minute share, so it is set to its documented maximum here.
+    GNANI_API_KEY: 'test-only-gnani-key',
+    GNANI_STT_URL: `${fixtureOrigin}/gnani/stt/v3`,
+    ELEVENLABS_API_KEY_1: 'test-only-elevenlabs-key-1',
+    ELEVENLABS_API_KEY_2: 'test-only-elevenlabs-key-2',
+    ELEVENLABS_URL: `${fixtureOrigin}/elevenlabs/v1/text-to-speech`,
+    PACMAN_NIM_PER_MINUTE: '40',
     APP_BASE_URL: apiOrigin,
   });
   if (apiMode === 'prod') {
@@ -4494,6 +4520,46 @@ async function run() {
         assert.ok(!(field in stored), `stored round has ${field}`);
       }
     });
+
+    // ------------------------------------------------- speech to text
+
+    const voiceStudent = await freshStudent('pacman-voice', 63);
+    await seedConnection.db.collection('users').updateOne(
+      { _id: new mongoose.Types.ObjectId(voiceStudent.me.userId) },
+      { $set: { pacmanConsent: { version: 1, at: new Date().toISOString(), model_processing: true, voice_processing: true, recording: true } } },
+    );
+    const sendAudio = () => fetch(apiOrigin + '/api/pacman/stt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav', Cookie: voiceStudent.cookie },
+      body: Buffer.from('RIFF test-only audio bytes'),
+    });
+
+    await probe('an utterance is sent to Gnani as documented and comes back as text', async () => {
+      fakeGnani.status = 200;
+      fakeGnani.seen.length = 0;
+      const response = await sendAudio();
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      assert.equal(body.text, 'the cache stampede is the failure mode');
+      assert.deepEqual(fakeGnani.seen, [{ key: 'test-only-gnani-key', url: '/gnani/stt/v3', fields: ['audio_file', 'language_code', 'model'] }]);
+    });
+
+    for (const status of [404, 401, 500]) {
+      await probe(`Gnani answering ${status} gives the candidate the typed-answer fallback, not silence`, async () => {
+        fakeGnani.status = status;
+        try {
+          const response = await sendAudio();
+          const body = await response.json();
+          assert.equal(response.status, 503, JSON.stringify(body));
+          assert.equal(body.code, 'PACMAN_STT_UNAVAILABLE');
+          assert.match(body.error, /type it instead/i);
+          assert.ok(!JSON.stringify(body).includes('gnani-provider-body'));
+          assert.ok(!JSON.stringify(body).includes('test-only-gnani-key'));
+        } finally {
+          fakeGnani.status = 200;
+        }
+      });
+    }
 
     // ------------------------------------------------- the Judge, end to end
 
