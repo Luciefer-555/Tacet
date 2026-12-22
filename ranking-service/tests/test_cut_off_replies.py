@@ -283,3 +283,15 @@ def test_an_unknown_evaluator_thinking_value_is_a_configuration_error(monkeypatc
     monkeypatch.setenv("RANKING_EVALUATOR_THINKING", "sometimes")
     with pytest.raises(agents.ConfigurationError):
         agents.evaluator_thinking()
+
+
+def test_no_library_solution_or_starter_is_flagged_as_prompt_injection():
+    """A reference solution or a starter a student copies must never be flagged:
+    a false positive would rank an honest submission last in its tier (D-62)."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "problems" / "library-src"
+    names = {"reference.py", "solution.py", "starter.py", "main.py", "header.py"}
+    files = [f for f in root.rglob("*.py") if f.name in names]
+    assert len(files) >= 100, "the problem library was not found"
+    flagged = {str(f.relative_to(root)): agents.detect_prompt_injection(f.read_text(encoding="utf-8")) for f in files}
+    assert {path: reason for path, reason in flagged.items() if reason} == {}

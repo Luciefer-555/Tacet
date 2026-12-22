@@ -163,3 +163,47 @@ test('a row flagged before D-62, with the flag only in aiFlags, is treated as fl
     await mongod.stop();
   }
 });
+
+test('a student whose submission is flagged sees the tier and feedback, but no band, flag or reason', async () => {
+  const { studentSafeSubmission } = await import('../lib/submissionAttempts.ts');
+  for (const stored of [
+    { aiInjectionFlagged: true, aiInjectionReason: REASON, aiFlags: [`prompt_injection: ${REASON}`] },
+    { aiFlags: [`prompt_injection: ${REASON}`] }, // scored before D-62
+  ]) {
+    const view = studentSafeSubmission({ _id: 's', status: 'scored', correctnessScore: 1, correctnessTier: 4,
+      aiScore: 100, aiRationale: 'r', testResults: [], attempts: [], ...stored });
+    assert.equal(view.aiScoreBand, null);
+    assert.equal(view.correctnessTier, 4);
+    for (const hidden of ['aiScore', 'aiRationale', 'aiFlags', 'aiInjectionFlagged', 'aiInjectionReason']) {
+      assert.ok(!(hidden in view), `${hidden} reached the student`);
+    }
+  }
+});
+
+test('the owner list returns the flag and the reason, sorted after the clean row', async () => {
+  process.env.MONGOMS_DOWNLOAD_DIR ??= `${process.env.USERPROFILE ?? process.env.HOME}/.cache/mongodb-binaries`;
+  const mongod = await MongoMemoryServer.create();
+  try {
+    const url = new URL(mongod.getUri());
+    url.pathname = '/injection_owner_test';
+    await mongoose.connect(url.toString());
+    const { default: Submission } = await import('../models/submission.ts');
+    const { listProblemSubmissions } = await import('../lib/reviewSubmissions.ts');
+    const problemId = new mongoose.Types.ObjectId();
+    const base = { problemId, studentId: new mongoose.Types.ObjectId(), status: 'scored', correctnessScore: 1, correctnessTier: 4 };
+    await Submission.collection.insertMany([
+      { ...base, _id: new mongoose.Types.ObjectId(), aiScore: 100, aiFlags: [`prompt_injection: ${REASON}`],
+        aiInjectionFlagged: true, aiInjectionReason: REASON, submittedAt: new Date(day(1)) },
+      { ...base, studentId: new mongoose.Types.ObjectId(), _id: new mongoose.Types.ObjectId(), aiScore: 60,
+        aiFlags: [], submittedAt: new Date(day(5)) },
+    ]);
+    const { submissions } = await listProblemSubmissions({ _id: problemId, problemFormat: 'coding' }, 1, 20, 'company');
+    assert.deepEqual(submissions.map((row) => row.aiScore), [60, 100]);
+    assert.equal(submissions[1].aiInjectionFlagged, true);
+    assert.equal(submissions[1].aiInjectionReason, REASON);
+    assert.deepEqual(submissions.map((row) => row.rank), [1, 2]);
+  } finally {
+    await mongoose.disconnect();
+    await mongod.stop();
+  }
+});
