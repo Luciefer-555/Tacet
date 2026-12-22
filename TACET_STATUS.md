@@ -2,8 +2,8 @@
 
 ## Original pilot problems hardened — 22 December 2026
 
-- On `test/original-eight-hardening`. The six Python problems of the original eight now have 9 to 12 cases each (from 3 or 4), with edge cases, a large hidden case and a lazy wrong solution that the hidden cases reject. Statements, starters, references and public examples are unchanged. Generator: `scripts/pilot-original/`; proof: `scripts/problem-library-original.test.mjs`.
-- **Not done:** `rust-caret-range-pick` and `rust-fixed-window-rate-limit`. Their references need a Rust toolchain or an E2B run, and neither was available.
+- On `test/original-eight-hardening`. All eight original coding problems now have 9 to 12 cases each (from 3 or 4), with edge cases, a large hidden case and a lazy wrong solution that the hidden cases reject. Statements, starters, references and public examples are unchanged. Generator: `scripts/pilot-original/`; proof: `scripts/problem-library-original.test.mjs`.
+- The two Rust problems were run with a local rustc 1.100.1 (GNU, Windows), not in the sandbox. Their tests are skipped on a machine without rustc.
 
 ## Problem library, layer 4 — 21 December 2026
 
