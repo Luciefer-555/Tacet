@@ -39,7 +39,7 @@ parser.add_argument("--judge-thinking", choices=["on", "off", "ab"], default=Non
 parser.add_argument("--evaluator-thinking", choices=["on", "off", "ab"], default=None,
                     help="RANKING_EVALUATOR_THINKING for this run (default: the service's); ab runs on, then off")
 parser.add_argument("--repeat-guard", choices=["on", "off", "ab"], default=None,
-                    help="the repetition guard (RANKING_REPEAT_GUARD, default on); ab runs off, then on, in this process")
+                    help="the repetition guard (RANKING_REPEAT_GUARD, default off); ab runs off, then on, in this process")
 parser.add_argument("--only", default=None,
                     help="comma-separated ids: score only these in repeat runs; every submission stays a sibling")
 parser.add_argument("--env-file", action="append", default=[])

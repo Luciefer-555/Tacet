@@ -203,14 +203,18 @@ def test_a_call_the_caller_already_streams_or_that_is_not_chat_is_left_alone():
     assert sent[1].method == "GET"
 
 
-def test_the_guard_is_on_unless_turned_off(monkeypatch):
+def test_the_guard_is_off_unless_turned_on(monkeypatch):
+    """Off by default (D-66): live it made a job 2.6 times faster but left more
+    submissions needing another attempt, so it stays a switch until measured."""
     from nim_transport import repeat_guard_enabled
     monkeypatch.delenv("RANKING_REPEAT_GUARD", raising=False)
+    assert not repeat_guard_enabled()
+    monkeypatch.setenv("RANKING_REPEAT_GUARD", "on")
     assert repeat_guard_enabled()
+    monkeypatch.setenv("RANKING_REPEAT_GUARD", "garbage")
+    assert not repeat_guard_enabled(), "an unreadable value keeps the default"
     monkeypatch.setenv("RANKING_REPEAT_GUARD", "off")
     assert not repeat_guard_enabled()
-    monkeypatch.setenv("RANKING_REPEAT_GUARD", "garbage")
-    assert repeat_guard_enabled(), "an unreadable value keeps the guard"
 
 
 def test_a_server_that_ignores_stream_and_answers_whole_is_handed_back_as_it_answered():

@@ -32,8 +32,8 @@ agents.score_submission) two more rules apply, on that thread only:
   the time left, and a call or retry that cannot start in time raises
   `DeadlineReached` (and marks the scope), so a ranking job cannot overrun.
 
-Every chat call is also **streamed under a repetition guard** (D-66, on unless
-`RANKING_REPEAT_GUARD=off`). The reasoning model's loop repeats itself, so a
+With `RANKING_REPEAT_GUARD=on` (D-66; off by default) every chat call is also
+**streamed under a repetition guard**. The reasoning model's loop repeats itself, so a
 reply that has said the same line REPEAT_GUARD_LINE_LIMIT times is closed there
 and handed back as a cut-off (`finish_reason: "length"`, empty content): the
 cut-off retry above then runs at once instead of after the token cap. A reply
@@ -75,8 +75,9 @@ REPEAT_GUARD_MIN_LINE_CHARS = 24
 
 
 def repeat_guard_enabled() -> bool:
-    """On unless RANKING_REPEAT_GUARD is "off" (or 0/false/no)."""
-    return (os.environ.get("RANKING_REPEAT_GUARD") or "").strip().lower() not in ("off", "0", "false", "no")
+    """Off unless RANKING_REPEAT_GUARD is "on" (or 1/true/yes): D-66 keeps it a
+    switch until it is shown not to leave more submissions needing a retry."""
+    return (os.environ.get("RANKING_REPEAT_GUARD") or "").strip().lower() in ("on", "1", "true", "yes")
 
 
 class RepetitionGuard:
