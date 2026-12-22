@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 
 from openai import OpenAI
 
-from nim_transport import RateLimitedTransport, current_ranking_scope, nim_http_client, ranking_calls, rate_limit_settings
+from nim_transport import FreshPoolOnError, RateLimitedTransport, current_ranking_scope, nim_http_client, ranking_calls, rate_limit_settings
 
 load_dotenv()
 
@@ -108,7 +108,8 @@ def nim_shared_transport() -> RateLimitedTransport:
         if _NIM_TRANSPORT is None:
             settings = rate_limit_settings()
             _NIM_TRANSPORT = RateLimitedTransport(
-                httpx.HTTPTransport(),
+                # A pool that saw a timeout or connection error is not reused.
+                FreshPoolOnError(httpx.HTTPTransport),
                 per_minute=settings["per_minute"],
                 max_concurrency=settings["max_concurrency"],
                 max_retries=settings["max_retries"],
@@ -117,9 +118,13 @@ def nim_shared_transport() -> RateLimitedTransport:
 
 
 def nim_shared_client():
-    """The httpx client every model call goes through."""
+    """The httpx client every model call goes through. A closed one is
+    discarded: a closed client fails every call at once without sending it."""
     global _NIM_CLIENT
     with _NIM_LOCK:
+        if _NIM_CLIENT is not None and _NIM_CLIENT.is_closed:
+            print("[rank] the shared model client was closed; a fresh one is used", flush=True)
+            _NIM_CLIENT = None
         if _NIM_CLIENT is None:
             _NIM_CLIENT = nim_http_client(transport=nim_shared_transport())
         return _NIM_CLIENT
@@ -831,6 +836,9 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list,
                 break
             if failures and _monotonic() - started > JUDGE_RETRY_BUDGET_SECONDS:
                 break  # out of retry time: what failed so far is final
+            if config["config_list"][0]["http_client"].is_closed:
+                # Never retry on a closed client: build the config again.
+                config = {**nvidia_llm_config(), "max_tokens": RANKING_MAX_TOKENS}
             try:
                 sample, reason = _judge_once(
                     problem, submission, sibling_submissions,

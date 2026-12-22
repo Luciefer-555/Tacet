@@ -34,6 +34,10 @@ parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--samples", type=int, default=None, help="RANKING_JUDGE_SAMPLES for this run")
 parser.add_argument("--thinking", choices=["on", "off"], default="on",
                     help="off asks NIM to skip the reasoning trace (a measurement only; the service does not do this)")
+parser.add_argument("--judge-thinking", choices=["on", "off"], default="on",
+                    help="off skips the reasoning trace for the RankingJudge only (an A/B measurement)")
+parser.add_argument("--only", default=None,
+                    help="comma-separated ids: score only these in repeat runs; every submission stays a sibling")
 parser.add_argument("--env-file", action="append", default=[])
 parser.add_argument("--throughput", type=int, default=None, help="time N submissions through the chunked job runner")
 parser.add_argument("--diagnose", default=None,
@@ -67,6 +71,18 @@ import sandbox  # noqa: E402
 if args.thinking == "off":
     _llm_config = agents.nvidia_llm_config
     agents.nvidia_llm_config = lambda: {**_llm_config(), "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+
+if args.judge_thinking == "off":
+    _AssistantAgent = agents.autogen.AssistantAgent
+
+    class _JudgeWithoutThinking(_AssistantAgent):
+        def __init__(self, *agent_args, **agent_kwargs):
+            if agent_kwargs.get("name") == "RankingJudge" and agent_kwargs.get("llm_config"):
+                agent_kwargs["llm_config"] = {**agent_kwargs["llm_config"],
+                                              "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+            super().__init__(*agent_args, **agent_kwargs)
+
+    agents.autogen.AssistantAgent = _JudgeWithoutThinking
 
 problem = json.loads(PROBLEM.read_text(encoding="utf-8"))
 reference = problem["referenceSolution"]
@@ -225,11 +241,13 @@ def pool_state(transport):
     """The network transport's connection pool: open connections and requests it still holds."""
     inner = transport._inner
     network = getattr(inner, "inner", inner)  # under the Recorder
+    replaced = getattr(network, "replaced", None)
+    network = getattr(network, "_current", network)  # under FreshPoolOnError
     pool = getattr(network, "_pool", None)
     if pool is None:
-        return {"pool": "none"}
+        return {"pool": "none", "poolsReplaced": replaced}
     return {"connections": [repr(connection) for connection in getattr(pool, "_connections", [])],
-            "heldRequests": len(getattr(pool, "_requests", []))}
+            "heldRequests": len(getattr(pool, "_requests", [])), "poolsReplaced": replaced}
 
 
 ATTEMPTS = []  # one entry per panel conversation, filled by watch_panel_errors
@@ -307,6 +325,7 @@ def live():
     transport._inner = recorder
     config = agents.nvidia_llm_config()
     print(json.dumps({"settings": {"runs": args.runs, "samples": agents.judge_sample_count(), "thinking": args.thinking,
+                                   "judgeThinking": args.judge_thinking, "only": args.only,
                                    "panel": agents.ranking_panel()["name"], "temperature": config["temperature"],
                                    "seed": config["seed"], "cacheSeed": config["cache_seed"]}}), flush=True)
 
@@ -327,6 +346,9 @@ def live():
     for run in range(1, args.runs + 1):
         rows, latencies = [], []
         for index, submission in enumerate(payloads):
+            if args.only and submission["id"] not in args.only.split(","):
+                continue
+            first_attempt = len(ATTEMPTS)
             before = (recorder.calls, recorder.prompt, recorder.completion)
             started = time.monotonic()
             try:
@@ -346,6 +368,11 @@ def live():
                               "rationale": str(result.get("rationale"))[:400], "seconds": round(seconds, 1),
                               "calls": recorder.calls - before[0], "promptTokens": recorder.prompt - before[1],
                               "completionTokens": recorder.completion - before[2]}), flush=True)
+            if any(not attempt["ok"] and attempt["seconds"] < INSTANT_SECONDS for attempt in ATTEMPTS[first_attempt:]):
+                print(json.dumps({"stopped": "first instant failure", "run": run, "id": name,
+                                  "clientClosed": agents.nim_shared_client().is_closed, **pool_state(transport)}),
+                      flush=True)
+                return
         ordered = final_order(rows)
         orders.append([row["id"] for row in ordered])
         scores_by_run.append({row["id"]: row["aiScore"] for row in rows})
@@ -356,7 +383,9 @@ def live():
     print("\nScores per run (None = judge_failed):")
     print("submission".ljust(12) + "".join(f"run {run}".rjust(8) for run in range(1, args.runs + 1)))
     for name, _code in SUBMISSIONS:
-        print(name.ljust(12) + "".join(str(scores[name]).rjust(8) for scores in scores_by_run))
+        if args.only and name not in args.only.split(","):
+            continue
+        print(name.ljust(12) + "".join(str(scores.get(name)).rjust(8) for scores in scores_by_run))
     print("\nOrder per run:")
     for run, order in enumerate(orders, start=1):
         print(f"run {run}: " + ", ".join(order))

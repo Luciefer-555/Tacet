@@ -285,6 +285,47 @@ class RateLimitedTransport(httpx.BaseTransport):
         self._inner.close()
 
 
+class FreshPoolOnError(httpx.BaseTransport):
+    """The network transport, replaced by a fresh one after any failed call.
+
+    A call that raised a timeout or a connection error (any httpx.TransportError)
+    may leave its connection pool in a state no later call can use. The next
+    call therefore goes out on a new pool built by `factory`. A call that got an
+    answer, whatever its status, keeps the pool. The old pool is not closed
+    here: other threads may still be reading replies from it, and its sockets
+    close when it is collected. A pool closed with the client is rebuilt too.
+    """
+
+    def __init__(self, factory: Callable[[], httpx.BaseTransport]) -> None:
+        self._factory = factory
+        self._lock = threading.Lock()
+        self._current = factory()
+        self._closed = False
+        self.replaced = 0  # how many pools were dropped after a failed call
+
+    def _pool(self) -> httpx.BaseTransport:
+        with self._lock:
+            if self._closed:
+                self._current, self._closed = self._factory(), False
+            return self._current
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        pool = self._pool()
+        try:
+            return pool.handle_request(request)
+        except httpx.TransportError:
+            with self._lock:
+                if self._current is pool:
+                    self._current = self._factory()
+                    self.replaced += 1
+            raise
+
+    def close(self) -> None:
+        with self._lock:
+            self._current.close()
+            self._closed = True
+
+
 class SharedHttpClient(httpx.Client):
     """An httpx client that survives a deepcopy by staying itself.
 
