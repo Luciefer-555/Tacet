@@ -295,3 +295,39 @@ def test_no_library_solution_or_starter_is_flagged_as_prompt_injection():
     assert len(files) >= 100, "the problem library was not found"
     flagged = {str(f.relative_to(root)): agents.detect_prompt_injection(f.read_text(encoding="utf-8")) for f in files}
     assert {path: reason for path, reason in flagged.items() if reason} == {}
+
+
+def _pilot_texts(node, path=""):
+    """Every solution, starter, schema, lazy student answer and statement in a
+    problems/pilot JSON file, with the path it sits at."""
+    code_keys = ("referenceSolution", "referenceQuery", "schemaDefinition", "lazySolution", "lazyBug", "statement", "description")
+    if isinstance(node, dict):
+        for key, value in node.items():
+            here = f"{path}.{key}" if path else key
+            if key == "starterCode" and isinstance(value, dict):
+                for language, code in value.items():
+                    if isinstance(code, str):
+                        yield f"{here}.{language}", code
+            elif key in code_keys and isinstance(value, str):
+                yield here, value
+            else:
+                yield from _pilot_texts(value, here)
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from _pilot_texts(value, f"{path}[{index}]")
+
+
+def test_no_pilot_problem_text_is_flagged_as_prompt_injection():
+    """All 41 pilot problems, the 16 hand-written originals included (D-63)."""
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "problems" / "pilot"
+    files = sorted(root.glob("*.json"))
+    assert len(files) >= 41, "the pilot problems were not found"
+    flagged = {}
+    for file in files:
+        for where, text in _pilot_texts(json.loads(file.read_text(encoding="utf-8"))):
+            reason = agents.detect_prompt_injection(text)
+            if reason:
+                flagged[f"{file.name}:{where}"] = reason
+    assert flagged == {}
