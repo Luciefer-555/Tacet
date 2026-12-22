@@ -82,8 +82,8 @@ export const e2bSmokeCases = [
   { name: 'sql', language: 'sql', code: 'CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (6), (7); SELECT n * 7 FROM t WHERE n = 6;', check: printed('42') },
 ];
 
-/** One pilot problem per language the pilot declares, run as a whole submission (one sandbox). */
-const PILOT_PROBLEMS = ['ml-relu.json', 'rust-caret-range-pick.json'];
+/** Pilot problems run as whole submissions, one sandbox each: one in Python and both in Rust. */
+const PILOT_PROBLEMS = ['ml-relu.json', 'rust-caret-range-pick.json', 'rust-fixed-window-rate-limit.json'];
 
 const TOOLCHAIN_PROBE = [
   'import shutil, subprocess',
