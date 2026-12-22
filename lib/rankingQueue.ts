@@ -17,7 +17,12 @@
  * operations so the caller applies them in one guarded round trip.
  */
 
-export const RANKING_STATUSES = ['unranked', 'queued', 'ranking', 'ranked', 'failed'] as const;
+/**
+ * `judge_failed`: the ranking service's AI judge gave no usable score after its
+ * own bounded retries. It holds no score, waits for a person to retry it, and
+ * blocks the release of results until then.
+ */
+export const RANKING_STATUSES = ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed'] as const;
 export type RankingStatus = (typeof RANKING_STATUSES)[number];
 
 /** Seconds to wait before each retry. Grows, then stops growing. */
@@ -38,6 +43,7 @@ export function rankingProgressLabel(status: string | undefined | null): string 
   if (status === 'queued') return 'Ranking in progress — waiting in the queue.';
   if (status === 'ranking') return 'Ranking in progress.';
   if (status === 'failed') return 'Ranking could not be completed. A reviewer can try again.';
+  if (status === 'judge_failed') return 'The AI judge could not score this submission. A reviewer must retry ranking.';
   // Student only: ranking is done and held as a draft until the owner releases it (D-53).
   if (status === 'awaiting_release') return 'Ranked. Results appear here once your mentor releases them.';
   return null;
@@ -93,7 +99,9 @@ export function submissionsDueForRanking<T extends QueueRow>(
     const status = row.rankingStatus ?? 'unranked';
     if (status === 'unranked') return true;
     if (status === 'ranking' || status === 'ranked') return false;
-    if (status === 'failed') return manual;
+    // Given up on, or the judge failed: only a person pressing the button
+    // retries it, so an automatic drain cannot loop on it.
+    if (status === 'failed' || status === 'judge_failed') return manual;
     if (manual || !row.rankingRetryAt) return true;
     return new Date(row.rankingRetryAt).getTime() <= now.getTime();
   });
@@ -114,7 +122,7 @@ type BulkWrite = {
 export function rankingStatusWritesForJobStart(submissionIds: unknown[], _now: Date = new Date()): BulkWrite[] {
   return submissionIds.map((id) => ({
     updateOne: {
-      filter: { _id: id, rankingStatus: { $in: ['queued', 'unranked', 'failed', null] } },
+      filter: { _id: id, rankingStatus: { $in: ['queued', 'unranked', 'failed', 'judge_failed', null] } },
       update: { $set: { rankingStatus: 'ranking', rankingRetryAt: null } },
     },
   }));
@@ -129,9 +137,11 @@ export function rankingStatusWritesForJobEnd(
   submissionIds: unknown[],
   rankedIds: unknown[],
   now: Date = new Date(),
-  attemptsById: Record<string, number> = {}
+  attemptsById: Record<string, number> = {},
+  judgeFailedIds: unknown[] = []
 ): BulkWrite[] {
   const ranked = new Set(rankedIds.map((id) => String(id)));
+  const judgeFailed = new Set(judgeFailedIds.map((id) => String(id)));
 
   return submissionIds.map((id) => {
     const key = String(id);
@@ -140,6 +150,15 @@ export function rankingStatusWritesForJobEnd(
         updateOne: {
           filter: { _id: id },
           update: { $set: { rankingStatus: 'ranked', rankingRetryAt: null } },
+        },
+      };
+    }
+    if (judgeFailed.has(key)) {
+      // The service already retried; this needs a person, not a back-off.
+      return {
+        updateOne: {
+          filter: { _id: id },
+          update: { $set: { rankingStatus: 'judge_failed', rankingRetryAt: null } },
         },
       };
     }

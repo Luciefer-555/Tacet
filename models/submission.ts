@@ -129,7 +129,7 @@ const SubmissionSchema = new Schema(
      */
     rankingStatus: {
       type: String,
-      enum: ['unranked', 'queued', 'ranking', 'ranked', 'failed'],
+      enum: ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed'],
       default: 'unranked',
     },
     rankingAttempts: {

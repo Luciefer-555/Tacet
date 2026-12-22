@@ -93,6 +93,8 @@ export interface RankingCounts {
   failed: number;
   queued: number;
   ranking: number;
+  /** Submissions the AI judge could not score; each blocks the release until retried. */
+  judgeFailed?: number;
 }
 
 export type RankingState = 'not_ranked' | 'running' | 'ranked' | 'failed';
@@ -110,6 +112,12 @@ export function rankingStateOf({ runningJob, latestJob, counts }: {
   if (runningJob) return { state: 'running', error: null };
   if (latestJob?.status === 'failed') {
     return { state: 'failed', error: latestJob.error ?? 'Ranking could not be completed.' };
+  }
+  if ((counts.judgeFailed ?? 0) > 0) {
+    return {
+      state: 'failed',
+      error: `The AI judge could not score ${counts.judgeFailed} submission(s). Retry ranking before you release results.`,
+    };
   }
   if (counts.failed > 0) {
     return { state: 'failed', error: `Ranking could not be completed for ${counts.failed} submission(s).` };

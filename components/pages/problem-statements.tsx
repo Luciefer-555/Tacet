@@ -3100,6 +3100,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {sub.aiScore != null && <ScoreBadge score={sub.aiScore} />}
+                    {sub.rankingStatus === "judge_failed" && (
+                      <Badge className="text-xs border bg-amber-50 text-amber-800 border-amber-200">Judge failed · needs retry</Badge>
+                    )}
                     <SimilarityIndicator count={similarityCounts[sub._id]} />
                     {sub.correctnessGatePassed !== null && sub.correctnessGatePassed !== undefined && (
                       <Badge className={`text-xs border ${sub.correctnessGatePassed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"}`}>

@@ -15,7 +15,7 @@ import uuid
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
-from agents import score_submission, generate_variants, generate_and_verify_test_cases
+from agents import ConfigurationError, score_submission, generate_variants, generate_and_verify_test_cases
 from sand_flea import extract_document
 
 def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
@@ -85,9 +85,20 @@ class RankRequest(BaseModel):
     submissions: List[Submission]
 
 
+JUDGE_FAILED_RATIONALE = "The AI judge could not score this submission. Retry ranking for this submission."
+
+
 def _score_batch(req: RankRequest) -> list:
+    """Score every submission on its own.
+
+    One submission whose scoring raises becomes "judge_failed" and the rest keep
+    their scores; it used to discard the whole batch. If every submission
+    raises, that is an outage rather than a verdict on each student, so the
+    batch fails and the app requeues it with a back-off as before.
+    """
     results = []
     all_submissions = [s.dict() for s in req.submissions]
+    raised = 0
 
     for i, submission in enumerate(req.submissions):
         siblings = [s for j, s in enumerate(all_submissions) if j != i]
@@ -95,15 +106,32 @@ def _score_batch(req: RankRequest) -> list:
         if submission.stageIndex is not None:
             problem = {**problem, 'title': submission.stageTitle or problem['title'],
                        'description': submission.stageDescription or problem['description']}
-        score_result = score_submission(problem, submission.dict(), siblings)
-        results.append({
+        try:
+            score_result = score_submission(problem, submission.dict(), siblings)
+        except ConfigurationError:
+            raise
+        except Exception as error:  # the class name only; details stay out of the result
+            raised += 1
+            print(f"[rank] scoring one submission failed: {type(error).__name__}", flush=True)
+            score_result = {"status": "judge_failed", "finalScore": None, "rationale": JUDGE_FAILED_RATIONALE,
+                            "flags": ["judge_failed"], "evaluators": [], "failures": [type(error).__name__]}
+        status = score_result.get("status") or ("scored" if score_result.get("finalScore") is not None else "judge_failed")
+        row = {
             "submissionId": submission.id,
-            "finalScore": score_result.get("finalScore"),
+            "status": status,
+            "finalScore": score_result.get("finalScore") if status == "scored" else None,
             "rationale": score_result.get("rationale"),
             "flags": score_result.get("flags", []),
             "evaluators": score_result.get("evaluators", []),
-        })
+            "samples": score_result.get("samples", []),
+            "failures": score_result.get("failures", []),
+        }
+        if score_result.get("injection"):
+            row["injection"] = score_result["injection"]
+        results.append(row)
 
+    if req.submissions and raised == len(req.submissions):
+        raise RuntimeError("Every submission in the batch failed to score.")
     return results
 
 

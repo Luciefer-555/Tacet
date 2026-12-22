@@ -28,9 +28,12 @@ function startFakeRankingService() {
         service.posts += 1;
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         const jobId = `job-${service.posts}`;
-        service.jobs.set(jobId, body.submissions.map((submission, index) => ({
-          submissionId: submission.id, finalScore: 90 - index, rationale: 'fake', flags: [],
-        })));
+        service.jobs.set(jobId, body.submissions.map((submission, index) => (
+          // 'judgeFailsLast': the service's judge gave up on the last submission of the batch.
+          service.mode === 'judgeFailsLast' && index === body.submissions.length - 1
+            ? { submissionId: submission.id, status: 'judge_failed', finalScore: null, rationale: 'The AI judge did not return a usable score after 3 attempts. Retry ranking for this submission.', flags: ['judge_failed'] }
+            : { submissionId: submission.id, status: 'scored', finalScore: 90 - index, rationale: 'fake', flags: [] }
+        )));
         return send(202, { jobId, status: 'running' });
       }
       const jobId = decodeURIComponent((request.url ?? '').slice('/rank-jobs/'.length));
@@ -304,4 +307,43 @@ test('no "ready to review" email for results the owner already released', async 
   await sweepUntilQuiet(mail);
   assert.equal(mail.sent.length, 0);
   assert.ok((await db().collection('problems').findOne({ _id: problemId })).autoRank.doneAt, 'the sweep is finished with it');
+});
+
+test('a judge failure is kept as a visible state, never a 0, and blocks release until it is retried', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 3 });
+  const mail = mailbox();
+  service.mode = 'judgeFailsLast';
+  await sweepUntilQuiet(mail);
+
+  const rows = await db().collection('submissions').find({ problemId }).toArray();
+  const failed = rows.filter((row) => row.rankingStatus === 'judge_failed');
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].aiScore ?? null, null, 'no score was stored for it');
+  assert.notEqual(failed[0].status, 'scored');
+  assert.deepEqual(failed[0].aiFlags, ['judge_failed']);
+  assert.equal(rows.filter((row) => row.status === 'scored').length, 2, 'the others keep their scores');
+  assert.equal(service.posts, 1, 'the sweep does not loop on a judge failure');
+
+  const overview = await sweep.rankingOverview(problemId);
+  assert.equal(overview.counts.judgeFailed, 1);
+  assert.equal(overview.ranking.state, 'failed');
+  assert.match(overview.ranking.error, /judge/i);
+  assert.equal(mail.sent.length, 1);
+  assert.equal(mail.sent[0].kind, 'failed', 'the owner is told it needs a retry, not that it is ready');
+
+  const session = { userId: owner.toString(), role: 'mentor' };
+  const blocked = await sweep.releaseResults(problemId, session);
+  assert.deepEqual(blocked, { status: 'judge_failed', count: 1 });
+  assert.equal((await db().collection('problems').findOne({ _id: problemId })).resultsReleasedAt ?? null, null);
+
+  // The owner retries; this time the judge answers.
+  service.mode = 'ok';
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  assert.equal(job.snapshot.length, 1, 'only the judge-failed submission is sent again');
+  await refreshRankJob(job);
+  assert.equal(await db().collection('submissions').countDocuments({ problemId, status: 'scored' }), 3);
+  assert.equal((await sweep.rankingOverview(problemId)).ranking.state, 'ranked');
+  assert.equal((await sweep.releaseResults(problemId, session)).status, 'released');
 });

@@ -3,7 +3,7 @@ import Submission from '@/models/submission';
 import Problem from '@/models/problem';
 import RankJob from '@/models/rankJob';
 import { rankingServiceHeaders } from '@/lib/rankingService';
-import { buildRankWrites, filterRankingResults, rankingEligibility, rankingExplainScore, rankingProblemSecurityTagged, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
+import { buildJudgeFailedWrites, buildRankWrites, filterJudgeFailures, filterRankingResults, rankingEligibility, rankingExplainScore, rankingProblemSecurityTagged, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
 export { publicRankJob } from '@/lib/rankingResultPolicy';
 import { syncSubmission } from '@/lib/graphSync';
 import {
@@ -195,18 +195,25 @@ export async function refreshRankJob(job: any) {
 
   const problemId = String(job.problemId);
   const snapshot: RankSnapshotEntry[] = job.snapshot ?? [];
-  const sorted = filterRankingResults(body.results, snapshot.map((entry) => String(entry.submissionId)));
+  const sentIds = snapshot.map((entry) => String(entry.submissionId));
+  const sorted = filterRankingResults(body.results, sentIds);
   const writes = buildRankWrites(problemId, sorted, snapshot);
   const outcome = writes.length ? await Submission.bulkWrite(writes, { ordered: false }) : null;
+  // A judge failure is stored as a state with no score, never as a number.
+  const judgeFailures = filterJudgeFailures(body.results, sentIds);
+  const judgeFailedWrites = buildJudgeFailedWrites(problemId, judgeFailures, snapshot);
+  if (judgeFailedWrites.length) await Submission.bulkWrite(judgeFailedWrites, { ordered: false });
 
   // Per-submission status: the ones that came back with a result are ranked,
-  // and anything the service skipped goes round again rather than being lost.
+  // judge failures wait for the owner's retry, and anything the service
+  // skipped goes round again rather than being lost.
   const heldIds = snapshot.map((entry) => entry.submissionId);
   await applyQueueWrites(rankingStatusWritesForJobEnd(
     heldIds,
     sorted.map((result) => result.submissionId),
     new Date(),
     await attemptsFor(heldIds),
+    judgeFailures.map((failure) => failure.submissionId),
   ));
 
   // Writes are guarded, so a repeated poll after a crash here re-applies nothing.

@@ -159,7 +159,9 @@ def test_rubric_mode_with_no_judgments_gives_no_score(monkeypatch):
     _fake_model(monkeypatch, json.dumps({"finalScore": 99, "rationale": "x", "flags": []}))
     result = agents.score_submission(PROBLEM, SUBMISSION, [])
     assert result["finalScore"] is None
-    assert "rubric_incomplete" in result["flags"]
+    # No score is a judge failure: retried, then reported, never stored as a number.
+    assert result["status"] == "judge_failed"
+    assert set(result["failures"]) == {"rubric_incomplete"}
 
 
 def test_off_mode_still_uses_the_judges_final_score(monkeypatch):

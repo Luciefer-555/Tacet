@@ -87,7 +87,10 @@ def test_an_evaluator_the_conversation_never_reached_is_not_listed(fake_model, m
     short = {"name": "short", "evaluators": ["technical", "business", "originality"], "max_round": 2}
     monkeypatch.setattr(agents, "ranking_panel", lambda: short)
     result = agents.score_submission(PROBLEM, SUBMISSION, [])
-    assert result["evaluators"] == ["technical"], result
+    # The judge is never reached either, so nothing scored: no score and no
+    # evaluator reported as if it had contributed to one.
+    assert result["status"] == "judge_failed", result
+    assert result["evaluators"] == [], result
 
 
 def test_the_service_returns_the_evaluators_with_each_result(monkeypatch):

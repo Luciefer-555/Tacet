@@ -159,7 +159,8 @@ async function advanceProblem(problem: SweptProblem, now: Date, notify: RankNoti
 
   const [ranked, failed] = await Promise.all([
     Submission.countDocuments({ problemId, status: 'scored' }),
-    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'failed' }),
+    // A judge failure needs the owner's retry exactly as a given-up one does.
+    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: { $in: ['failed', 'judge_failed'] } }),
   ]);
   if (ranked === 0 && failed === 0) {
     // Nothing that could be ranked: no draft, nothing to tell anyone.
@@ -236,6 +237,7 @@ export async function rankingOverview(problemId: unknown, now: Date = new Date()
     failed: countOf('failed'),
     queued: countOf('queued'),
     ranking: countOf('ranking'),
+    judgeFailed: countOf('judge_failed'),
   };
   const closesAt = problem?.closesAt ? new Date(problem.closesAt) : null;
   return {
@@ -252,6 +254,7 @@ export type ReleaseOutcome =
   | { status: 'already_released'; releasedAt: Date | null }
   | { status: 'nothing_to_release' }
   | { status: 'ranking_running' }
+  | { status: 'judge_failed'; count: number }
   | { status: 'not_found' };
 
 /**
@@ -271,6 +274,10 @@ export async function releaseResults(problemId: unknown, actor: { userId: string
 
   // Releasing while a re-rank runs would publish half a list.
   if (await RankJob.exists({ problemId: id, status: 'running' })) return { status: 'ranking_running' };
+  // A submission the AI judge could not score has no place in the list yet;
+  // releasing now would publish an order with a hole in it.
+  const judgeFailed = await Submission.countDocuments({ problemId: id, rankingStatus: 'judge_failed' });
+  if (judgeFailed > 0) return { status: 'judge_failed', count: judgeFailed };
   if (await Submission.countDocuments({ problemId: id, status: 'scored' }) === 0) return { status: 'nothing_to_release' };
 
   const releasedAt = new Date();
