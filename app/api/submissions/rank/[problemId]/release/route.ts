@@ -60,6 +60,14 @@ export async function POST(
           },
           { status: 409 },
         );
+      case 'ranking_failed':
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Ranking could not be completed for ${outcome.count} submission(s). Retry ranking before you release results.`,
+          },
+          { status: 409 },
+        );
       case 'nothing_to_release':
         return NextResponse.json(
           { success: false, error: 'Nothing has been ranked yet, so there is nothing to release.' },

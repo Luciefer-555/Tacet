@@ -121,15 +121,26 @@ def test_a_score_that_is_not_a_number_from_0_to_100_is_a_failure(model, bad):
     assert result["failures"] == ["invalid_score"] * 3
 
 
-def test_a_model_timeout_becomes_judge_failed_and_does_not_raise(model):
+def test_a_model_that_never_answers_is_an_outage_not_a_judge_failure(model):
+    # Every attempt timed out: nothing was judged, so this is not a verdict on
+    # the student. The batch skips the submission and the app requeues it with
+    # its usual back-off; after the last retry it is "failed", which also
+    # blocks the release.
     scripted = model([httpx.ReadTimeout] * 3)
+    with pytest.raises(agents.ModelUnavailableError):
+        agents.score_submission(PROBLEM, CLEAN, [])
+    # No hidden retries inside the OpenAI client: each attempt is one request,
+    # three attempts, then it stops (the live hang was 3 x 120 s inside one call).
+    assert len(scripted.requests) == 3
+
+
+def test_a_timeout_mixed_with_bad_replies_is_a_judge_failure(model):
+    model([httpx.ReadTimeout, "TECHNICAL_SCORE: 80", "not json", "TECHNICAL_SCORE: 80", "still not json"])
     result = agents.score_submission(PROBLEM, CLEAN, [])
     assert result["status"] == "judge_failed"
     assert result["finalScore"] is None
     # AutoGen re-raises the client's timeout as TimeoutError; the class name is all that is kept.
-    assert result["failures"] == ["TimeoutError"] * 3
-    # No hidden retries inside the OpenAI client: each attempt is one request.
-    assert len(scripted.requests) == 3
+    assert result["failures"] == ["TimeoutError", "parse_error", "parse_error"]
 
 
 def test_missing_configuration_still_raises_rather_than_becoming_judge_failed(model, monkeypatch):
@@ -288,6 +299,22 @@ def test_the_batch_passes_judge_failed_and_the_injection_reason_through(monkeypa
     assert row["status"] == "judge_failed"
     assert row["finalScore"] is None
     assert row["injection"] == "reason"
+
+
+def test_an_unavailable_model_skips_that_submission_so_the_app_requeues_it(monkeypatch):
+    import main
+
+    def score(problem, submission, siblings):
+        if submission["id"] == "b":
+            raise agents.ModelUnavailableError("no reply")
+        return {"status": "scored", "finalScore": 70, "rationale": "ok", "flags": [], "evaluators": ["technical"]}
+
+    monkeypatch.setattr(main, "score_submission", score)
+    request = main.RankRequest(problem=main.Problem(**PROBLEM), submissions=[
+        main.Submission(id="a", code="print(1)"), main.Submission(id="b", code="print(2)"),
+    ])
+    rows = main._score_batch(request)
+    assert [row["submissionId"] for row in rows] == ["a"], "no result at all, so the app puts it back in the queue"
 
 
 def test_a_batch_where_every_submission_fails_fails_the_job(monkeypatch):

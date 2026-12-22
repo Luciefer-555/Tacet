@@ -214,6 +214,20 @@ test('a ranking service outage leaves a visible failed state; after every retry 
   assert.equal(mail.sent[0].kind, 'failed');
 });
 
+test('release is refused while a submission was given up on, as for a judge failure', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 3 });
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  await refreshRankJob(await startRankJob(problem, owner.toString()));
+  // One submission exhausted every retry during an outage (MAX_RANKING_ATTEMPTS).
+  await db().collection('submissions').updateOne(
+    { problemId, status: 'scored' },
+    { $set: { status: 'submitted', aiScore: null, rankingStatus: 'failed' } },
+  );
+  const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
+  assert.deepEqual(result, { status: 'ranking_failed', count: 1 });
+});
+
 test('the owner can retry after a failure, and the retry ranks', async () => {
   const { problemId, owner } = await insertChallenge();
   const mail = mailbox();

@@ -255,6 +255,7 @@ export type ReleaseOutcome =
   | { status: 'nothing_to_release' }
   | { status: 'ranking_running' }
   | { status: 'judge_failed'; count: number }
+  | { status: 'ranking_failed'; count: number }
   | { status: 'not_found' };
 
 /**
@@ -278,6 +279,9 @@ export async function releaseResults(problemId: unknown, actor: { userId: string
   // releasing now would publish an order with a hole in it.
   const judgeFailed = await Submission.countDocuments({ problemId: id, rankingStatus: 'judge_failed' });
   if (judgeFailed > 0) return { status: 'judge_failed', count: judgeFailed };
+  // The same for one given up on after every retry during an outage.
+  const givenUp = await Submission.countDocuments({ problemId: id, rankingStatus: 'failed' });
+  if (givenUp > 0) return { status: 'ranking_failed', count: givenUp };
   if (await Submission.countDocuments({ problemId: id, status: 'scored' }) === 0) return { status: 'nothing_to_release' };
 
   const releasedAt = new Date();

@@ -15,7 +15,7 @@ import uuid
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
-from agents import ConfigurationError, score_submission, generate_variants, generate_and_verify_test_cases
+from agents import ConfigurationError, ModelUnavailableError, score_submission, generate_variants, generate_and_verify_test_cases
 from sand_flea import extract_document
 
 def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
@@ -92,9 +92,11 @@ def _score_batch(req: RankRequest) -> list:
     """Score every submission on its own.
 
     One submission whose scoring raises becomes "judge_failed" and the rest keep
-    their scores; it used to discard the whole batch. If every submission
-    raises, that is an outage rather than a verdict on each student, so the
-    batch fails and the app requeues it with a back-off as before.
+    their scores; it used to discard the whole batch. A submission the model
+    never answered for (ModelUnavailableError) gets no result at all, so the
+    app requeues it with its back-off. If every submission raises, that is an
+    outage rather than a verdict on each student, so the batch fails and the
+    app requeues all of it, as before.
     """
     results = []
     all_submissions = [s.dict() for s in req.submissions]
@@ -110,6 +112,10 @@ def _score_batch(req: RankRequest) -> list:
             score_result = score_submission(problem, submission.dict(), siblings)
         except ConfigurationError:
             raise
+        except ModelUnavailableError:
+            raised += 1
+            print("[rank] the model did not answer for one submission; it is left for the queue", flush=True)
+            continue
         except Exception as error:  # the class name only; details stay out of the result
             raised += 1
             print(f"[rank] scoring one submission failed: {type(error).__name__}", flush=True)

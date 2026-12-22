@@ -53,6 +53,13 @@ NVIDIA_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 
+class ModelUnavailableError(RuntimeError):
+    """Every attempt to score one submission ended without any model reply
+    (timeouts, refused connections, provider errors). Nothing was judged, so it
+    is an outage, not a judge failure: the batch leaves the submission out and
+    the app requeues it with its back-off."""
+
+
 class ConfigurationError(RuntimeError):
     """Required configuration is missing. Raised before any client call, so a
     missing key reads as our own configuration error rather than as
@@ -748,6 +755,7 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     injection_flags = [f"prompt_injection: {injection}"] if injection else []
 
     samples, failures = [], []
+    answered = False  # whether any attempt got a reply from the model at all
     for _attempt in range(wanted + JUDGE_EXTRA_ATTEMPTS):
         if len(samples) == wanted:
             break
@@ -759,12 +767,16 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
         except ConfigurationError:
             raise
         except Exception as error:  # the class name only: provider messages can carry internals
-            sample, reason = None, type(error).__name__
+            failures.append(type(error).__name__)
+            continue
+        answered = True
         if sample is None:
             failures.append(reason)
         else:
             samples.append(sample)
 
+    if not answered:
+        raise ModelUnavailableError(f"No model reply in {len(failures)} attempts: {', '.join(failures)}")
     extra = {"injection": injection} if injection else {}
     if len(samples) < wanted:
         return {
