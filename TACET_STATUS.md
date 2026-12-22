@@ -1,5 +1,10 @@
 # TACET status
 
+## Original pilot problems hardened — 22 December 2026
+
+- On `test/original-eight-hardening`. The six Python problems of the original eight now have 9 to 12 cases each (from 3 or 4), with edge cases, a large hidden case and a lazy wrong solution that the hidden cases reject. Statements, starters, references and public examples are unchanged. Generator: `scripts/pilot-original/`; proof: `scripts/problem-library-original.test.mjs`.
+- **Not done:** `rust-caret-range-pick` and `rust-fixed-window-rate-limit`. Their references need a Rust toolchain or an E2B run, and neither was available.
+
 ## Problem library, layer 4 — 21 December 2026
 
 - On `feat/problem-library-layer4` from `main` at `4d618b7` (after #47 and #48). **5 new business scenario problems**: `biz-llm-bill`, `biz-latency-slo`, `biz-retry-policy`, `biz-clean-applicants` and `biz-cost-per-ticket`. Each has real numbers and a goal the program reports as met or missed (D-57). Python 3.8 standard library only, Python starters only. The library now has 25 problems and all four planned layers. See [the problem library](docs/STAGED_PROBLEMS.md#problem-library).
