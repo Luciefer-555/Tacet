@@ -244,6 +244,7 @@ def live():
                          "aiScore": score if isinstance(score, (int, float)) else None, "submittedAt": index * 1000 + 1})
             print(json.dumps({"run": run, "id": name, "status": result.get("status"), "score": score,
                               "samples": result.get("samples"), "failures": result.get("failures"),
+                              "cutOffReplies": result.get("cutOffReplies"),
                               "flags": result.get("flags"),
                               "rationale": str(result.get("rationale"))[:400], "seconds": round(seconds, 1),
                               "calls": recorder.calls - before[0], "promptTokens": recorder.prompt - before[1],
@@ -280,6 +281,7 @@ def throughput(payloads, recorder, transport):
     print(json.dumps({"throughput": args.throughput, "concurrency": main.rate_limit_settings()["max_concurrency"],
                       "startCutoffSeconds": main.RANK_JOB_START_CUTOFF_SECONDS}), flush=True)
     pending, outcomes, chunk, started = batch, {}, 0, time.monotonic()
+    cut_off = [0]
     while pending and chunk < 10:
         chunk += 1
         job_id = f"timing-{chunk}"
@@ -291,6 +293,7 @@ def throughput(payloads, recorder, transport):
         job = main.RANK_JOBS[job_id]
         for row in job.get("results", []):
             outcomes[row["submissionId"]] = row["status"]
+            cut_off[0] += row.get("cutOffReplies", 0)
         deferred = set(job.get("deferred", []))
         answered = {row["submissionId"] for row in job.get("results", [])}
         # Not answered and not deferred: the app requeues these with a back-off.
@@ -307,6 +310,7 @@ def throughput(payloads, recorder, transport):
         counts[status] = counts.get(status, 0) + 1
     print(json.dumps({"totalSeconds": round(time.monotonic() - started, 1), "chunks": chunk, "outcomes": counts,
                       "notRanked": args.throughput - len(outcomes), "calls": recorder.calls,
+                      "cutOffReplies": cut_off[0],
                       "rateLimited": transport.rate_limited}), flush=True)
 
 

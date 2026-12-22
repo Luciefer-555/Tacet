@@ -423,3 +423,31 @@ test('a chunk the service deferred is requeued without an attempt and the next c
   assert.ok(rows.every((row) => (row.rankingAttempts ?? 0) === 0), 'a deferral is not a failed attempt');
   assert.deepEqual((await sweep.rankingOverview(problemId)).progress, { ranked: 5, total: 5 });
 });
+
+test('a job the service finished is applied even when the poll comes after the 10-minute deadline', async () => {
+  // Nobody has the page open: only the 5-minute sweep polls, and its second
+  // poll can land just past ten minutes although the service finished in nine.
+  const { problemId, owner } = await insertChallenge({ passing: 2 });
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  await db().collection('rankjobs').updateOne({ _id: job._id }, { $set: { createdAt: new Date(Date.now() - 601 * 1000) } });
+  const late = await db().collection('rankjobs').findOne({ _id: job._id });
+  const finished = await refreshRankJob(late);
+  assert.equal(finished.status, 'done');
+  const rows = await db().collection('submissions').find({ problemId }).toArray();
+  assert.equal(rows.filter((row) => row.status === 'scored').length, 2);
+  assert.ok(rows.every((row) => (row.rankingAttempts ?? 0) === 0), 'no attempt used');
+});
+
+test('a job still running past the deadline is failed and requeued', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 1 });
+  service.mode = 'slow';
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  await db().collection('rankjobs').updateOne({ _id: job._id }, { $set: { createdAt: new Date(Date.now() - 601 * 1000) } });
+  const failed = await refreshRankJob(await db().collection('rankjobs').findOne({ _id: job._id }));
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /10 minutes/);
+});

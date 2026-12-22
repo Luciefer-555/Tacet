@@ -174,8 +174,10 @@ export async function startRankJob(
 /** Advance a running job by asking the ranking service; applies results when the batch is done. */
 export async function refreshRankJob(job: any) {
   if (job.status !== 'running') return job;
-  if (isPastDeadline(job)) return failJob(job._id, RANK_JOB_MESSAGES.timedOut);
-  if (!job.serviceJobId) return failJob(job._id, RANK_JOB_MESSAGES.unavailable);
+  // Past the deadline the service is still asked once: a chunk that finished in
+  // time is applied even when the only poll (the 5-minute sweep) comes late.
+  const late = isPastDeadline(job);
+  if (!job.serviceJobId) return failJob(job._id, late ? RANK_JOB_MESSAGES.timedOut : RANK_JOB_MESSAGES.unavailable);
 
   let response: Response;
   try {
@@ -184,13 +186,14 @@ export async function refreshRankJob(job: any) {
       signal: AbortSignal.timeout(SERVICE_TIMEOUT_MS),
     });
   } catch {
-    return job; // transient: keep running and let the next poll retry
+    // Transient: keep running and let the next poll retry, unless time is up.
+    return late ? failJob(job._id, RANK_JOB_MESSAGES.timedOut) : job;
   }
   if (response.status === 404) return failJob(job._id, RANK_JOB_MESSAGES.interrupted);
-  if (!response.ok) return job;
+  if (!response.ok) return late ? failJob(job._id, RANK_JOB_MESSAGES.timedOut) : job;
 
   const body = await response.json();
-  if (body.status === 'running') return job;
+  if (body.status === 'running') return late ? failJob(job._id, RANK_JOB_MESSAGES.timedOut) : job;
   if (body.status !== 'done') return failJob(job._id, RANK_JOB_MESSAGES.failed);
 
   const problemId = String(job.problemId);

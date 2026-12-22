@@ -45,7 +45,7 @@ def clear_jobs():
 async def test_rank_job_runs_in_background_and_reports_results(client, monkeypatch):
     seen = []
 
-    def fake_score(problem, submission, siblings):
+    def fake_score(problem, submission, siblings, deadline=None):
         seen.append((submission["id"], len(siblings)))
         return {"finalScore": 70, "rationale": "ok", "flags": ["f"]}
 
@@ -64,7 +64,7 @@ async def test_rank_job_runs_in_background_and_reports_results(client, monkeypat
 
 @pytest.mark.anyio
 async def test_rank_job_failure_is_reported_without_internal_details(client, monkeypatch):
-    def broken_score(problem, submission, siblings):
+    def broken_score(problem, submission, siblings, deadline=None):
         raise RuntimeError("model endpoint secret detail")
 
     monkeypatch.setattr(main, "score_submission", broken_score)

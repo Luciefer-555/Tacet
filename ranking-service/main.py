@@ -16,7 +16,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Up
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from nim_transport import rate_limit_settings
-from agents import ConfigurationError, ModelUnavailableError, score_submission, generate_variants, generate_and_verify_test_cases
+from agents import ConfigurationError, ModelUnavailableError, ScoringDeadlineReached, score_submission, generate_variants, generate_and_verify_test_cases
 from sand_flea import extract_document
 
 def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
@@ -89,18 +89,22 @@ class RankRequest(BaseModel):
 JUDGE_FAILED_RATIONALE = "The AI judge could not score this submission. Retry ranking for this submission."
 
 
-# A job stops *starting* submissions this long after it began. One started just
-# before the cutoff may still retry until the judge's budget runs out and make
-# one more worst-case attempt (agents.JUDGE_RETRY_BUDGET_SECONDS + two calls at
-# the 120 s read timeout = 390 s), so 180 s keeps it inside the 10-minute job
-# deadline with room for the rate limiter's waits. The rest are returned as
-# "deferred" and the app requeues them for the next chunk.
-RANK_JOB_START_CUTOFF_SECONDS = 180
+# A job's hard time budget, under the app's and the service's 10-minute job
+# deadline. Worst case per model call is a cut-off reply plus its retry, each
+# up to the 150 s read timeout, so no start cutoff alone can bound a job: every
+# submission is scored with the budget's end as its deadline, no call runs past
+# it, and one that reaches it is handed back as deferred.
+RANK_JOB_BUDGET_SECONDS = 540
+# A job stops *starting* submissions this long after it began, so one started
+# just before still has room for one worst-case call pair (2 x 150 s) inside the
+# budget. The rest are returned as "deferred" and the app requeues them for the
+# next chunk.
+RANK_JOB_START_CUTOFF_SECONDS = 240
 _monotonic = time.monotonic
 
 
-def _score_one(req: RankRequest, index: int, all_submissions: list):
-    """Score one submission. Returns (row or None, raised)."""
+def _score_one(req: RankRequest, index: int, all_submissions: list, deadline: Optional[float] = None):
+    """Score one submission. Returns (row or None, raised); raises ScoringDeadlineReached."""
     submission = req.submissions[index]
     siblings = [s for j, s in enumerate(all_submissions) if j != index]
     problem = req.problem.dict()
@@ -108,8 +112,11 @@ def _score_one(req: RankRequest, index: int, all_submissions: list):
         problem = {**problem, 'title': submission.stageTitle or problem['title'],
                    'description': submission.stageDescription or problem['description']}
     try:
-        score_result = score_submission(problem, submission.dict(), siblings)
-    except ConfigurationError:
+        if deadline is None:
+            score_result = score_submission(problem, submission.dict(), siblings)
+        else:
+            score_result = score_submission(problem, submission.dict(), siblings, deadline=deadline)
+    except (ConfigurationError, ScoringDeadlineReached):
         raise
     except ModelUnavailableError:
         print("[rank] the model did not answer for one submission; it is left for the queue", flush=True)
@@ -131,7 +138,10 @@ def _score_one(req: RankRequest, index: int, all_submissions: list):
         "evaluators": score_result.get("evaluators", []),
         "samples": score_result.get("samples", []),
         "failures": score_result.get("failures", []),
+        "cutOffReplies": score_result.get("cutOffReplies", 0),
     }
+    # Measures how often the model loops into its token cap (docs/LIVE-CHECKS-2026-12.md).
+    print(f"[rank] {submission.id}: {row['cutOffReplies']} cut-off or empty model replies, {status}", flush=True)
     if score_result.get("injection"):
         row["injection"] = score_result["injection"]
     return row, raised
@@ -154,6 +164,7 @@ def _score_chunk(req: RankRequest, start_cutoff_seconds: Optional[float] = None)
     count = len(req.submissions)
     workers = max(1, min(rate_limit_settings()["max_concurrency"], count or 1))
     started_at = _monotonic()
+    deadline = started_at + RANK_JOB_BUDGET_SECONDS if start_cutoff_seconds is not None else None
     lock = threading.Lock()
     next_index = [0]
     rows: list = [None] * count
@@ -174,7 +185,12 @@ def _score_chunk(req: RankRequest, start_cutoff_seconds: Optional[float] = None)
                     continue
                 started[index] = True
             try:
-                rows[index], raised_flags[index] = _score_one(req, index, all_submissions)
+                rows[index], raised_flags[index] = _score_one(req, index, all_submissions, deadline)
+            except ScoringDeadlineReached:
+                # Out of job time: not judged, so not a failure. Next chunk.
+                with lock:
+                    started[index] = False
+                    deferred.append(index)
             except ConfigurationError as error:
                 with lock:
                     fatal.append(error)

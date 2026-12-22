@@ -20,6 +20,18 @@ Three things it does:
   lost. Only a 429 is retried — a 500 is a different problem and retrying it
   blindly would hide it.
 
+Inside a ranking scope (`ranking_calls`, opened per submission by
+agents.score_submission) two more rules apply, on that thread only:
+
+* **A cut-off or empty reply is retried once.** NIM's reasoning model can loop
+  until its token cap cuts it off (`finish_reason: "length"`, empty content).
+  The retry is a fresh attempt: sampling is not repeatable on NIM even at
+  temperature 0. A second unusable reply is handed back and the scope is
+  marked `exhausted`, so the caller can report the submission as judge failed.
+* **No call runs past the scope's deadline.** Each call's timeouts are cut to
+  the time left, and a call or retry that cannot start in time raises
+  `DeadlineReached` (and marks the scope), so a ranking job cannot overrun.
+
 `sleep` and `monotonic` are injectable so a test can drive a hundred requests
 through a virtual clock in milliseconds.
 """
@@ -30,7 +42,8 @@ import os
 import threading
 import time
 from collections import deque
-from typing import Callable, Deque, Optional
+from contextlib import contextmanager
+from typing import Callable, Deque, Iterator, Optional
 
 import httpx
 
@@ -40,6 +53,63 @@ DEFAULT_MAX_RETRIES = 5
 DEFAULT_BASE_BACKOFF_SECONDS = 2.0
 DEFAULT_MAX_BACKOFF_SECONDS = 60.0
 WINDOW_SECONDS = 60.0
+# Read timeout for every model call. A capped reply (agents.RANKING_MAX_TOKENS)
+# at the slowest rate measured live, 59 tokens/s, ends in about 139 s, so a
+# looping call is stopped by the token cap rather than by this timeout.
+DEFAULT_TIMEOUT_SECONDS = 150.0
+# A call with less time than this left before the scope's deadline is not sent.
+MIN_CALL_SECONDS = 5.0
+
+
+class DeadlineReached(Exception):
+    """A ranking call could not start, or be retried, before the scope's deadline."""
+
+
+class RankingCallScope:
+    """What the ranking calls on one thread did: unusable replies and the deadline."""
+
+    def __init__(self, deadline: Optional[float], clock: Callable[[], float]) -> None:
+        self.deadline = deadline
+        self.clock = clock
+        self.unusable_replies = 0  # cut off (finish_reason "length") or empty
+        self.exhausted = False  # a retried call was unusable again
+        self.deadline_reached = False
+
+    def remaining(self) -> Optional[float]:
+        return None if self.deadline is None else self.deadline - self.clock()
+
+
+_SCOPE = threading.local()
+
+
+@contextmanager
+def ranking_calls(deadline: Optional[float] = None, clock: Callable[[], float] = time.monotonic) -> Iterator[RankingCallScope]:
+    """Apply the ranking rules to every model call made on this thread inside the block."""
+    previous = getattr(_SCOPE, "current", None)
+    scope = RankingCallScope(deadline, clock)
+    _SCOPE.current = scope
+    try:
+        yield scope
+    finally:
+        _SCOPE.current = previous
+
+
+def current_ranking_scope() -> Optional[RankingCallScope]:
+    """The ranking scope open on this thread, if any."""
+    return getattr(_SCOPE, "current", None)
+
+
+def _unusable(response: httpx.Response) -> bool:
+    """A 200 whose reply was cut off by the token cap or has no content."""
+    if response.status_code != 200:
+        return False
+    try:
+        response.read()
+        choice = (response.json().get("choices") or [{}])[0]
+    except (ValueError, AttributeError, IndexError):
+        return False
+    message = choice.get("message") or {}
+    return choice.get("finish_reason") == "length" or not str(message.get("content") or "").strip()
 
 
 def _positive_int(name: str, fallback: int) -> int:
@@ -133,11 +203,50 @@ class RateLimitedTransport(httpx.BaseTransport):
 
     # ── httpx entry point ─────────────────────────────────────────────────────
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        scope = getattr(_SCOPE, "current", None)
+        if scope is None:
+            return self._send(request, None)
+        response = self._send(request, scope)
+        if not _unusable(response):
+            return response
+        scope.unusable_replies += 1
+        response.close()
+        retry = self._send(request, scope)  # once; raises if there is no time left
+        if _unusable(retry):
+            scope.unusable_replies += 1
+            scope.exhausted = True
+        return retry
+
+    def _limit_to_deadline(self, request: httpx.Request, scope: Optional[RankingCallScope]) -> bool:
+        """Cut the call's timeouts to the time left. True when that shortened them."""
+        remaining = scope.remaining() if scope else None
+        if remaining is None:
+            return False
+        if remaining < MIN_CALL_SECONDS:
+            scope.deadline_reached = True
+            raise DeadlineReached("No time left before the ranking job's deadline.")
+        timeout = dict(request.extensions.get("timeout") or {})
+        clamped = False
+        for key in ("connect", "read", "write", "pool"):
+            current = timeout.get(key)
+            clamped = clamped or current is None or remaining < current
+            timeout[key] = remaining if current is None else min(current, remaining)
+        request.extensions = {**request.extensions, "timeout": timeout}
+        return clamped
+
+    def _send(self, request: httpx.Request, scope: Optional[RankingCallScope]) -> httpx.Response:
         attempt = 0
         while True:
             with self._semaphore:
                 self._wait_for_slot()
-                response = self._inner.handle_request(request)
+                clamped = self._limit_to_deadline(request, scope)
+                try:
+                    response = self._inner.handle_request(request)
+                except httpx.TimeoutException:
+                    if clamped:
+                        # It ran out of the job's time, not the model's.
+                        scope.deadline_reached = True
+                    raise
                 with self._counter_lock:
                     self._calls_made += 1
 
@@ -158,7 +267,13 @@ class RateLimitedTransport(httpx.BaseTransport):
             except Exception:
                 pass
 
-            self._sleep(self._backoff_for(attempt, response))
+            wait = self._backoff_for(attempt, response)
+            remaining = scope.remaining() if scope else None
+            if remaining is not None and wait > remaining - MIN_CALL_SECONDS:
+                # The back-off would end past the deadline: hand the 429 back now.
+                scope.deadline_reached = True
+                raise DeadlineReached("A 429 back-off would run past the ranking job's deadline.")
+            self._sleep(wait)
             attempt += 1
 
     def close(self) -> None:
@@ -184,7 +299,7 @@ class SharedHttpClient(httpx.Client):
 
 def nim_http_client(
     transport: Optional[RateLimitedTransport] = None,
-    timeout: float = 120.0,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> httpx.Client:
     """An httpx client whose every request is paced, bounded and 429-aware. Pass
     it to the OpenAI client, and to AutoGen through `http_client` in its config."""

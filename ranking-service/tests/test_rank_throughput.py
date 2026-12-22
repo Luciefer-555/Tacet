@@ -66,7 +66,7 @@ def test_a_job_starts_no_submission_after_the_cutoff_and_returns_the_rest_as_def
     now = {"t": 0.0}
     monkeypatch.setattr(main, "_monotonic", lambda: now["t"])
 
-    def score(problem, submission, siblings):
+    def score(problem, submission, siblings, **_options):
         now["t"] += main.RANK_JOB_START_CUTOFF_SECONDS / 2 + 1  # two submissions pass the cutoff
         return scored(submission["id"])
 
@@ -81,13 +81,62 @@ def test_a_job_starts_no_submission_after_the_cutoff_and_returns_the_rest_as_def
     assert body["deferred"] == ["s2", "s3", "s4"], "the app reads deferred ids from the job"
 
 
-def test_the_cutoff_leaves_room_for_one_worst_case_submission_inside_the_deadline():
-    # A submission started just before the cutoff may retry until the judge's
-    # budget runs out and then make one more worst-case attempt (two calls at
-    # the 120 s read timeout). It must still finish inside the 10-minute job.
+def test_a_job_stops_inside_the_deadline_even_with_worst_case_calls():
+    # Worst case per model call: a cut-off reply and its retry, each running to
+    # the 150 s read timeout. No fixed cutoff can absorb several of those, so a
+    # job has a hard budget under the 10-minute deadline, every call inside it
+    # gets at most the time left, and a submission started late still has room
+    # for one worst-case call pair before the budget ends.
     import agents
-    worst_submission = agents.JUDGE_RETRY_BUDGET_SECONDS + 2 * 120
-    assert main.RANK_JOB_START_CUTOFF_SECONDS + worst_submission < main.RANK_JOB_DEADLINE_SECONDS
+    import nim_transport
+    assert main.RANK_JOB_BUDGET_SECONDS < main.RANK_JOB_DEADLINE_SECONDS
+    worst_call = nim_transport.DEFAULT_TIMEOUT_SECONDS
+    assert main.RANK_JOB_START_CUTOFF_SECONDS + 2 * worst_call <= main.RANK_JOB_BUDGET_SECONDS
+    assert agents.RANKING_MAX_TOKENS / 59 < worst_call
+
+
+def test_each_submission_in_a_job_is_given_the_job_budget_as_its_deadline(monkeypatch):
+    monkeypatch.setenv("NIM_MAX_CONCURRENCY", "2")
+    monkeypatch.setattr(main, "_monotonic", lambda: 1000.0)
+    seen = []
+
+    def score(problem, submission, siblings, deadline=None):
+        seen.append(deadline)
+        return scored(submission["id"])
+
+    monkeypatch.setattr(main, "score_submission", score)
+    main.RANK_JOBS["budget"] = {"status": "running", "createdAt": time.time()}
+    main._run_rank_job("budget", request_of(3))
+    assert seen == [1000.0 + main.RANK_JOB_BUDGET_SECONDS] * 3
+
+
+def test_a_submission_that_runs_out_of_job_time_is_deferred_not_failed(monkeypatch):
+    import agents
+    monkeypatch.setenv("NIM_MAX_CONCURRENCY", "1")
+
+    def score(problem, submission, siblings, deadline=None):
+        if submission["id"] == "s1":
+            raise agents.ScoringDeadlineReached("out of job time")
+        return scored(submission["id"])
+
+    monkeypatch.setattr(main, "score_submission", score)
+    main.RANK_JOBS["late"] = {"status": "running", "createdAt": time.time()}
+    main._run_rank_job("late", request_of(3))
+    job = main.RANK_JOBS["late"]
+    assert job["status"] == "done"
+    assert [row["submissionId"] for row in job["results"]] == ["s0", "s2"]
+    assert job["deferred"] == ["s1"], "requeued for the next chunk with no attempt used"
+
+
+def test_each_result_carries_its_cut_off_reply_count_and_the_log_says_it(monkeypatch, capsys):
+    def score(problem, submission, siblings, **_options):
+        return {**scored(submission["id"]), "cutOffReplies": 2}
+
+    monkeypatch.setattr(main, "score_submission", score)
+    rows = main._score_batch(request_of(1))
+    assert rows[0]["cutOffReplies"] == 2
+    out = capsys.readouterr().out
+    assert "[rank] s0: 2 cut-off or empty model replies" in out
 
 
 def test_the_plain_rank_endpoint_scores_everything_without_a_cutoff(monkeypatch):
@@ -109,7 +158,7 @@ def test_a_job_whose_started_submissions_all_raise_fails_even_when_some_were_def
     now = {"t": 0.0}
     monkeypatch.setattr(main, "_monotonic", lambda: now["t"])
 
-    def broken(problem, submission, siblings):
+    def broken(problem, submission, siblings, **_options):
         now["t"] += main.RANK_JOB_START_CUTOFF_SECONDS + 1
         raise RuntimeError("down")
 

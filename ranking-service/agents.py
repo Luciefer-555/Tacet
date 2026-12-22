@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 
 from openai import OpenAI
 
-from nim_transport import RateLimitedTransport, nim_http_client, rate_limit_settings
+from nim_transport import RateLimitedTransport, current_ranking_scope, nim_http_client, ranking_calls, rate_limit_settings
 
 load_dotenv()
 
@@ -59,6 +59,12 @@ class ModelUnavailableError(RuntimeError):
     (timeouts, refused connections, provider errors). Nothing was judged, so it
     is an outage, not a judge failure: the batch leaves the submission out and
     the app requeues it with its back-off."""
+
+
+class ScoringDeadlineReached(RuntimeError):
+    """The ranking job's time ran out before this submission could be scored.
+    Nothing was judged: the job hands it back as deferred and the app queues it
+    for the next chunk without using an attempt."""
 
 
 class ConfigurationError(RuntimeError):
@@ -113,6 +119,12 @@ def nim_shared_client():
             _NIM_CLIENT = nim_http_client(transport=nim_shared_transport())
         return _NIM_CLIENT
 
+
+# The most tokens one ranking reply may use. Live, the reasoning model looped
+# in 4 of 10 calls until NIM's 16,384-token default cut it off (202-277 s); the
+# longest good reply was 6,083 tokens. The cap ends a loop in about 139 s at the
+# slowest rate measured, inside the 150 s read timeout.
+RANKING_MAX_TOKENS = 8192
 
 # The fixed sampling seed for every ranking call. Any constant does; changing it
 # changes scores, so treat it like the calibration set: fixed.
@@ -648,9 +660,9 @@ EVALUATOR_SCORE = re.compile(r"[A-Z_]+_SCORE:\W*(\d{1,3})")
 # Retries on top of the samples wanted, per submission. Bounded so one
 # submission cannot hold a job: at most samples + 2 panel conversations.
 JUDGE_EXTRA_ATTEMPTS = 2
-# No retry starts after one submission has spent this long. With one more
-# worst-case attempt (two calls at the 120 s read timeout) a submission stays
-# inside the app's 10-minute job deadline (lib/rankingJobs.ts).
+# No retry starts after one submission has spent this long. Inside a ranking
+# job the job's own deadline (main.RANK_JOB_BUDGET_SECONDS) bounds every call as
+# well, so a slow submission is handed back as deferred rather than overrunning.
 JUDGE_RETRY_BUDGET_SECONDS = 150
 _monotonic = time.monotonic
 MAX_JUDGE_SAMPLES = 5
@@ -684,11 +696,26 @@ def _judge_once(problem: dict, submission: dict, sibling_submissions: list, *, c
 
     # Each evaluator and the judge speaks once per round, so the panel's shape
     # and max_round together are what one ranking costs in model calls.
+    evaluator_names = {agent.name for agent in evaluators}
+    stopped = {"evaluator_unusable": False}
+
+    def next_speaker(last_speaker, chat):
+        """Round robin, except that the judge never scores after an evaluator
+        reply that is empty or was cut off twice (live, it then gave messy code
+        100 on its own). The transport has already retried that reply once."""
+        if last_speaker.name in evaluator_names:
+            last = chat.messages[-1] if chat.messages else {}
+            scope = current_ranking_scope()
+            if not str(last.get("content") or "").strip() or (scope is not None and scope.exhausted):
+                stopped["evaluator_unusable"] = True
+                return None  # ends the conversation
+        return chat.next_agent(last_speaker, chat.agents)
+
     groupchat = autogen.GroupChat(
         agents=[user_proxy, *evaluators, judge],
         messages=[],
         max_round=panel["max_round"],
-        speaker_selection_method="round_robin",
+        speaker_selection_method=next_speaker,
     )
     manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=config)
 
@@ -700,6 +727,8 @@ def _judge_once(problem: dict, submission: dict, sibling_submissions: list, *, c
     ensure_utf8_stream(sys.stdout)
     ensure_utf8_stream(sys.stderr)
     user_proxy.initiate_chat(manager, message=context, silent=True)
+    if stopped["evaluator_unusable"]:
+        return None, "evaluator_unusable"
 
     # Only the evaluators that actually spoke, in panel order. A panel member the
     # conversation never reached did not score, so it is not reported as if it had.
@@ -756,7 +785,8 @@ def _judge_once(problem: dict, submission: dict, sibling_submissions: list, *, c
     return {"finalScore": score, "rationale": rationale, "flags": model_flags, "evaluators": ran}, None
 
 
-def score_submission(problem: dict, submission: dict, sibling_submissions: list) -> dict:
+def score_submission(problem: dict, submission: dict, sibling_submissions: list,
+                     deadline: Optional[float] = None) -> dict:
     """Score one submission, or say plainly that the judge failed.
 
     A judge failure never becomes a number. Each panel conversation is a sample;
@@ -765,8 +795,15 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     JUDGE_EXTRA_ATTEMPTS times beyond the samples wanted. With enough good
     samples the score is their median; otherwise the result is "judge_failed"
     with no score, for the owner to retry.
+
+    A model reply that is cut off or empty is retried once by the transport; a
+    second unusable reply ends the scoring as "judge_failed" at once, and the
+    evaluator's never lets the judge score alone. `deadline` (time.monotonic)
+    is the ranking job's: no call runs past it, and a submission that reaches it
+    raises ScoringDeadlineReached. `cutOffReplies` counts the unusable replies.
     """
-    config = nvidia_llm_config()  # a missing key raises here, before any attempt
+    # A missing key raises here, before any attempt.
+    config = {**nvidia_llm_config(), "max_tokens": RANKING_MAX_TOKENS}
     panel = ranking_panel()
     score_mode = ranking_score_mode()
     security_tagged = problem.get("securityTagged") is True
@@ -783,29 +820,38 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     disagreed = []
     answered = False  # whether any attempt got a reply from the model at all
     started = _monotonic()
-    for _attempt in range(wanted + JUDGE_EXTRA_ATTEMPTS):
-        if len(samples) == wanted:
-            break
-        if failures and _monotonic() - started > JUDGE_RETRY_BUDGET_SECONDS:
-            break  # out of retry time: what failed so far is final
-        try:
-            sample, reason = _judge_once(
-                problem, submission, sibling_submissions,
-                config=config, panel=panel, score_mode=score_mode, security_tagged=security_tagged,
-            )
-        except ConfigurationError:
-            raise
-        except Exception as error:  # the class name only: provider messages can carry internals
-            failures.append(type(error).__name__)
-            continue
-        answered = True
-        if reason == "judge_disagreed":
-            failures.append(reason)
-            disagreed.append(sample)
-        elif sample is None:
-            failures.append(reason)
-        else:
-            samples.append(sample)
+    with ranking_calls(deadline=deadline) as scope:
+        for _attempt in range(wanted + JUDGE_EXTRA_ATTEMPTS):
+            if len(samples) == wanted:
+                break
+            if failures and _monotonic() - started > JUDGE_RETRY_BUDGET_SECONDS:
+                break  # out of retry time: what failed so far is final
+            try:
+                sample, reason = _judge_once(
+                    problem, submission, sibling_submissions,
+                    config=config, panel=panel, score_mode=score_mode, security_tagged=security_tagged,
+                )
+            except ConfigurationError:
+                raise
+            except Exception as error:  # the class name only: provider messages can carry internals
+                if scope.deadline_reached:
+                    raise ScoringDeadlineReached("The ranking job's time ran out.") from None
+                failures.append(type(error).__name__)
+                continue
+            answered = True
+            if scope.exhausted:
+                # Cut off or empty twice: a further conversation would only
+                # repeat the cost. Never a score, never a 0.
+                failures.append("cut_off_reply")
+                break
+            if reason == "judge_disagreed":
+                failures.append(reason)
+                disagreed.append(sample)
+            elif sample is None:
+                failures.append(reason)
+            else:
+                samples.append(sample)
+    cut_off = scope.unusable_replies
 
     if not answered:
         raise ModelUnavailableError(f"No model reply in {len(failures)} attempts: {', '.join(failures)}")
@@ -824,6 +870,7 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
             "evaluators": [],
             "samples": [sample["finalScore"] for sample in samples],
             "failures": failures,
+            "cutOffReplies": cut_off,
             **extra,
         }
 
@@ -838,6 +885,7 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
         "evaluators": middle["evaluators"],
         "samples": [sample["finalScore"] for sample in samples],
         "failures": failures,
+        "cutOffReplies": cut_off,
         **extra,
     }
 
