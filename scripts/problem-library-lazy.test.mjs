@@ -14,13 +14,6 @@ import { executeSqlQuery, gradeMongoQuery } from '../lib/dbSandbox.ts';
 const CODING = ['staged-token-predictor', 'tacet-hint-leak-check', 'tacet-shared-fingerprints', 'tacet-stable-ranks'];
 const DATABASE = ['mongo-duplicate-contacts', 'mongo-slow-endpoints', 'sql-refund-rate-by-plan', 'sql-stalled-signups'];
 
-// Real gaps, reported in docs/PROBLEM-SWEEP-2026-12.md: the hidden cases accept
-// these wrong answers. Remove an entry when its problem gets a stronger case.
-const HARDENING_GAPS = {
-  'staged-token-predictor stage 3': 'no case breaks a tie whose smallest token is not also the first seen',
-  'tacet-shared-fingerprints': 'no hidden case where keeping blank lines changes the answer',
-};
-
 test('every pilot problem has a lazy wrong solution', () => {
   const missing = readdirSync(PILOT_DIR).filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -5)).filter((slug) => {
     const { raw } = loadLibraryProblem(slug);
@@ -39,10 +32,25 @@ for (const slug of CODING) {
     test(`${name}: the lazy solution passes a visible case`, async () => {
       assert.notEqual(await firstPass(unit.meta.lazySolution, unit.testCases.filter((c) => !c.hidden)), -1);
     });
-    test(`${name}: a hidden case rejects the lazy solution`, { todo: HARDENING_GAPS[name] }, async () => {
+    test(`${name}: a hidden case rejects the lazy solution`, async () => {
       assert.notEqual(await firstFailure(unit.meta.lazySolution, unit.testCases.filter((c) => c.hidden)), -1);
     });
   }
+}
+
+// Two more rules the fingerprint statement spells out, each broken on purpose.
+const BROKEN_RULES = {
+  'case is kept': ['stripped = line.strip()', 'stripped = line.strip().lower()'],
+  'whitespace runs collapse to one space': ['" ".join(stripped.split())', 'stripped'],
+};
+
+for (const [rule, [from, to]] of Object.entries(BROKEN_RULES)) {
+  test(`tacet-shared-fingerprints: a hidden case checks that ${rule}`, async () => {
+    const { raw } = loadLibraryProblem('tacet-shared-fingerprints');
+    assert.ok(raw.referenceSolution.includes(from));
+    const broken = raw.referenceSolution.replace(from, to);
+    assert.notEqual(await firstFailure(broken, raw.testCases.filter((c) => c.hidden)), -1);
+  });
 }
 
 let server;

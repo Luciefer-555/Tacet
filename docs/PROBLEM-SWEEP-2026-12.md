@@ -93,7 +93,7 @@ The first run had no lazy wrong solution for `staged-token-predictor`, the three
 
 ### Coding problems on E2B
 
-18 runs, no runner errors, no difference from the local run, about $0.009.
+Results before the hardening below. 18 runs, no runner errors, no difference from the local run, about $0.009.
 
 | Problem | Wrong answer | Cases passed | Rejected by Submit | Rejected by a hidden case |
 |---|---|---|---|---|
@@ -104,18 +104,25 @@ The first run had no lazy wrong solution for `staged-token-predictor`, the three
 | tacet-shared-fingerprints | keeps blank lines | 6/6 | **no** | **no** |
 | tacet-stable-ranks | compares total scores, not every run | 4/7 | yes | yes |
 
-### Hardening gaps, not fixed
+### Hardening gaps, fixed
 
-The two "no" rows are real. `scripts/problem-library-lazy.test.mjs` marks them `todo`. Extra wrong answers, run locally only, found one more: a fingerprint solution that lowercases lines passes every case. Proposed hidden cases, each checked against the reference solution:
+The two "no" rows were real. Extra wrong answers, run locally, found that lowercasing lines also passed every case. Four hidden cases now close this. Each rule is in the problem statement, and each expected output is what the reference solution printed. No existing case, reference solution or starter changed. The count asserted in `staged-reference.test.mjs` went from 24 to 25.
 
-| Problem | Input | Expected | Catches |
+| Problem | Input | Expected | Statement rule |
 |---|---|---|---|
-| staged-token-predictor stage 3 | `{"text": "go z go a", "token": "go"}` | `"a"` | ignoring the tie rule |
-| tacet-shared-fingerprints | `"2\n3\na\n\nb\n-\na\nb\n"` | `shared 1 of 1` | keeping blank lines |
-| tacet-shared-fingerprints | `"1\n1\nX = 1\n-\nx = 1\n"` | `shared 0 of 1` | ignoring case |
-| tacet-shared-fingerprints | `"1\n1\nx   =\t1\n-\nx = 1\n"` | `shared 1 of 1` | not collapsing whitespace (today only a visible case catches it) |
+| staged-token-predictor stage 3 | `{"text": "go z go a", "token": "go"}` | `"a"` | "Break ties by lexicographically smallest next token." |
+| tacet-shared-fingerprints | `"2\n3\na\n\nb\n-\na\nb\n"` | `shared 1 of 1` | "drop blank lines" |
+| tacet-shared-fingerprints | `"1\n1\nX = 1\n-\nx = 1\n"` | `shared 0 of 1` | "Case is kept." |
+| tacet-shared-fingerprints | `"1\n1\nx   =\t1\n-\nx = 1\n"` | `shared 1 of 1` | "collapse every run of whitespace inside a line to one space" |
 
-Each would be added as a hidden case. No existing case changes.
+E2B rerun of the two changed problems: 12 runs, no runner errors, no difference from the local run, about $0.006.
+
+| Problem | Reference | Starter | Lazy solution |
+|---|---|---|---|
+| staged-token-predictor stage 1 | pass 8/8 | fails 0/8 | rejected 7/8 |
+| staged-token-predictor stage 2 | pass 8/8 | fails 0/8 | rejected 5/8 |
+| staged-token-predictor stage 3 | pass 9/9 | fails 0/9 | rejected 7/9 |
+| tacet-shared-fingerprints | pass 9/9 | fails 0/9 | rejected 8/9 |
 
 ### Database problems, real grading paths
 

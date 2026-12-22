@@ -33,6 +33,21 @@
       "input": "1\n4\ndup\n\ndup\nuniq\n-\ndup\nother\n",
       "expectedOutput": "shared 1 of 2",
       "hidden": true
+    },
+    {
+      "input": "2\n3\na\n\nb\n-\na\nb\n",
+      "expectedOutput": "shared 1 of 1",
+      "hidden": true
+    },
+    {
+      "input": "1\n1\nX = 1\n-\nx = 1\n",
+      "expectedOutput": "shared 0 of 1",
+      "hidden": true
+    },
+    {
+      "input": "1\n1\nx   =\t1\n-\nx = 1\n",
+      "expectedOutput": "shared 1 of 1",
+      "hidden": true
     }
   ],
   "starterCode": {

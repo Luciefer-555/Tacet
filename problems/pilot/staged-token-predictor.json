@@ -237,6 +237,11 @@
           "input": "{\"text\": \"Z caf\\u00e9 Z\", \"token\": \"z\"}",
           "expectedOutput": "\"caf\"",
           "hidden": true
+        },
+        {
+          "input": "{\"text\": \"go z go a\", \"token\": \"go\"}",
+          "expectedOutput": "\"a\"",
+          "hidden": true
         }
       ],
       "referenceSolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z0-9]+\", text.lower())\n\n\ndef count_pairs(tokens):\n    counts = {}\n    for left, right in zip(tokens, tokens[1:]):\n        pair = (left, right)\n        counts[pair] = counts.get(pair, 0) + 1\n    return counts\n\n\ndef predict_next(counts, token):\n    choices = [(right, count) for (left, right), count in counts.items() if left == token]\n    if not choices:\n        return None\n    return min(choices, key=lambda item: (-item[1], item[0]))[0]\n\ndata = json.loads(sys.stdin.read())\ncounts = count_pairs(tokenize(data[\"text\"]))\nprint(json.dumps(predict_next(counts, data[\"token\"])))\n",
