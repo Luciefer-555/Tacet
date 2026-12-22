@@ -76,7 +76,7 @@ sudo docker run --rm hello-world
 
 ## 3. The E2B template
 
-Code runs in a custom E2B template, `tacet-runner`, with every toolchain the challenge languages need (Python 3, gcc, g++, a JDK, rustc and sqlite3). It is defined in `scripts/e2b-template/template.mjs`. **Build it once per E2B account before the first run, with `scripts/e2b-template/build.mjs`, and again whenever that file changes.** Until it exists every Run and Submit fails: the app logs `misconfigured` with the build command and does not retry. Build it from any machine with the repository and Node 22:
+Code runs in a custom E2B template, `tacet-runner`, with every toolchain the challenge languages need (Python 3, gcc, g++, a JDK, Rust 1.100.1 through rustup, and sqlite3). It is defined in `scripts/e2b-template/template.mjs`. **Build it once per E2B account before the first run, with `scripts/e2b-template/build.mjs`, and again whenever that file changes.** Until it exists every Run and Submit fails: the app logs `misconfigured` with the build command and does not retry. To upgrade Rust, change `RUST_VERSION` in that file, rebuild with the same command and run the check below. A rebuild replaces the template for every app that uses it. Build it from any machine with the repository and Node 22:
 
 ```bash
 npm ci

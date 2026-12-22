@@ -519,3 +519,8 @@ comparison to an explicitly approved manual run.
 - **Variants:** the specs reuse `lib/seededVariants.ts` unchanged. Slots are placed inside the numbers of every dataset, which stays within its limits of 8 slots and 200 characters per option. The spec lives in the `library` block with `enabled: false`; the published problem uses default values. This keeps the rule from D-38 that open practice never varies.
 - **Verification:** first cases worked by hand, plus a brute-force second method per problem in `scripts/problem-library/knownvalues.py`.
 - **Options rejected:** scoring plans by quality with a checker program (the grader compares output only); a random seed in the input that students expand into data themselves (it tests the generator, not the problem); storing whole datasets as slot options (over the 200-character limit); switching variants on in the seeder (it publishes open practice).
+
+## D-58 — The sandbox's Rust comes from rustup at one pinned version
+- **Decision:** `scripts/e2b-template/template.mjs` installs Rust `RUST_VERSION` (1.100.1) through a checksum-verified, pinned `rustup-init`, minimal profile. Debian's `rustc` 1.63.0 is removed from the apt list.
+- **Why:** 1.63 rejects ordinary student code, such as `let-else`.
+- **Options rejected:** the `stable` channel (a rebuild would silently change the compiler); a Rust base image (the other toolchains come from E2B's base image and apt).
