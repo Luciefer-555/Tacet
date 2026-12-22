@@ -15,6 +15,8 @@ Run on 2026-12-22 against `origin/main` at `f5ee10e`, from a Windows laptop. No 
 
 ## Part 1: voice (Pac-Man)
 
+**Fixed later** (branch `fix/gnani-stt-request`): the app now sends Gnani's documented request and the browser uploads WAV, because Gnani also answered Chrome's WebM with HTTP 400. The tables below are the results from before that fix, and `--documented-stt` no longer exists.
+
 Path: `lib/pacman/gnani.ts` (STT), `lib/pacmanStore.ts` with `lib/pacman/ghostReply.ts` and `prompt.ts` (reply, NVIDIA NIM), `lib/pacman/elevenlabs.ts` (TTS), `app/api/pacman/{stt,session,voice}`, `app/pacman/CallPanel.tsx` (browser).
 
 Environment variables, by name:
@@ -165,9 +167,12 @@ Both load nothing secret on their own and print no keys.
 ```bash
 # Voice, offline failure paths (free)
 node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/live-voice-turn.mjs --failures
-# Voice, live (paid). Drop --documented-stt to test the app's own STT request.
+# Voice, one real call through the app's own STT code (paid)
 node --env-file=.env.local --import ./scripts/register-loader.mjs --experimental-strip-types \
-  scripts/live-voice-turn.mjs --allow --documented-stt --runs 10 --audio answer.wav
+  scripts/live-voice-turn.mjs --allow --stt-only --audio answer.wav
+# Voice, full turns, live (paid)
+node --env-file=.env.local --import ./scripts/register-loader.mjs --experimental-strip-types \
+  scripts/live-voice-turn.mjs --allow --runs 10 --audio answer.wav
 
 # Ranking (install ranking-service/requirements.txt on Python 3.12 first)
 python scripts/live-ranking-check.py --failures
