@@ -59,11 +59,11 @@ export function tierLabel(rank: number | null | undefined): string {
  * Ranked-list order in the database: tier, then the panel's band, then the
  * earliest submission. The raw pass rate is deliberately absent - including it
  * would order within a tier and undo the point of having tiers - and so is the
- * raw panel score (D-58): three live runs over the same six submissions moved
+ * raw panel score (D-59): three live runs over the same six submissions moved
  * scores by up to 28 points, and the raw order moved with them. The band rank
  * is derived in `correctnessTierStage`.
  */
-// aiInjectionRank (D-62): a submission flagged for prompt injection keeps its
+// aiInjectionRank (D-63): a submission flagged for prompt injection keeps its
 // tier and stage but sorts after every unflagged one in them, by submittedAt.
 export const RANKED_LIST_SORT = { stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiInjectionRank: 1, aiScoreBandRank: -1, submittedAt: 1 } as const;
 
@@ -71,7 +71,7 @@ export const RANKED_LIST_SORT = { stagesCompleted: -1, correctnessTier: -1, deep
 export const INJECTION_FLAG_PREFIX = 'prompt_injection';
 
 /**
- * Whether a row carries a prompt-injection finding (D-62): the stored field,
+ * Whether a row carries a prompt-injection finding (D-63): the stored field,
  * or, for a row scored before the field existed, its aiFlags entry.
  */
 export function isInjectionFlagged(row: { aiInjectionFlagged?: boolean | null; aiFlags?: string[] | null }): boolean {
@@ -121,14 +121,14 @@ export function finalRankingOrder<T extends RankableRow>(rows: T[]): T[] {
     const stageDifference = (right.deepestStageIndex ?? 0) - (left.deepestStageIndex ?? 0);
     if (stageDifference !== 0) return stageDifference;
 
-    // A prompt-injection flag (D-62): after every unflagged submission in the
+    // A prompt-injection flag (D-63): after every unflagged submission in the
     // tier, and its AI score is ignored, so flagged ones go by submittedAt.
     const leftFlagged = isInjectionFlagged(left);
     const rightFlagged = isInjectionFlagged(right);
     if (leftFlagged !== rightFlagged) return leftFlagged ? 1 : -1;
     if (leftFlagged && rightFlagged) return time(left.submittedAt) - time(right.submittedAt);
 
-    // Bands, not raw scores (D-58): noise inside a band cannot reorder, and a
+    // Bands, not raw scores (D-59): noise inside a band cannot reorder, and a
     // tie inside a band goes to the earlier submission.
     const leftBand = aiScoreBandRank(left.aiScore);
     const rightBand = aiScoreBandRank(right.aiScore);
@@ -210,7 +210,7 @@ export function publicScoreView<T extends ScoredFields>(submission: T) {
     ...rest,
     correctnessTier: tier,
     correctnessTierLabel: tierLabel(tier),
-    // A flagged submission's AI score is ignored (D-62), so it has no band.
+    // A flagged submission's AI score is ignored (D-63), so it has no band.
     aiScoreBand: isInjectionFlagged({ aiInjectionFlagged, aiFlags: submission.aiFlags }) ? null : aiScoreBand(aiScore),
   };
 }

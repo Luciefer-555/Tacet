@@ -144,7 +144,7 @@ const SubmissionSchema = new Schema(
       type: [String],
       default: [],
     },
-    // A prompt-injection finding (D-62): the AI score is ignored and the
+    // A prompt-injection finding (D-63): the AI score is ignored and the
     // submission sorts after the unflagged ones in its tier. Owner-only.
     aiInjectionFlagged: {
       type: Boolean,

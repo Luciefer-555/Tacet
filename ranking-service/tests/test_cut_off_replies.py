@@ -287,7 +287,7 @@ def test_an_unknown_evaluator_thinking_value_is_a_configuration_error(monkeypatc
 
 def test_no_library_solution_or_starter_is_flagged_as_prompt_injection():
     """A reference solution or a starter a student copies must never be flagged:
-    a false positive would rank an honest submission last in its tier (D-62)."""
+    a false positive would rank an honest submission last in its tier (D-63)."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[2] / "problems" / "library-src"
     names = {"reference.py", "solution.py", "starter.py", "main.py", "header.py"}

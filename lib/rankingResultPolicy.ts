@@ -5,7 +5,7 @@ export interface TrustedRankingResult {
   finalScore: number;
   rationale: string;
   flags: unknown[];
-  /** The prompt-injection finding's reason, or null (D-62). */
+  /** The prompt-injection finding's reason, or null (D-63). */
   injection: string | null;
 }
 

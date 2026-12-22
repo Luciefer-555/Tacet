@@ -159,7 +159,7 @@ def nvidia_llm_config() -> dict:
                 "max_retries": 0,
             }
         ],
-        # Deterministic sampling where the model allows it (D-58). At 0.2 with
+        # Deterministic sampling where the model allows it (D-59). At 0.2 with
         # no seed, three live runs over the same six submissions gave three
         # different orders. Greedy decoding with a fixed seed is the most a
         # request can ask for; RANKING_JUDGE_SAMPLES covers what it cannot.

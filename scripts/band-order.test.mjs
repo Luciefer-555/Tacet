@@ -12,7 +12,7 @@ import {
 } from '../lib/correctnessTier.ts';
 
 /**
- * Inside a tier, the AI panel orders by band, not by raw score (D-58).
+ * Inside a tier, the AI panel orders by band, not by raw score (D-59).
  *
  * Three live runs over the same six submissions moved one solution's score
  * from 45 to 62 to 73 and swapped two clean solutions at 95/98 and 100/100
