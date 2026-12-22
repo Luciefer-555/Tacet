@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 import httpx
 from typing import Optional
@@ -11,7 +12,7 @@ from dotenv import load_dotenv
 
 from openai import OpenAI
 
-from nim_transport import RateLimitedTransport, nim_http_client, rate_limit_settings
+from nim_transport import FreshPoolOnError, RateLimitedTransport, current_ranking_scope, nim_http_client, ranking_calls, rate_limit_settings
 
 load_dotenv()
 
@@ -53,6 +54,24 @@ NVIDIA_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 
+class ModelUnavailableError(RuntimeError):
+    """Every attempt to score one submission ended without any model reply
+    (timeouts, refused connections, provider errors). Nothing was judged, so it
+    is an outage, not a judge failure: the batch leaves the submission out and
+    the app requeues it with its back-off."""
+
+
+class ScoringDeadlineReached(RuntimeError):
+    """The ranking job's time ran out before this submission could be scored.
+    Nothing was judged: the job hands it back as deferred and the app queues it
+    for the next chunk without using an attempt. `remaining_seconds` is the time
+    that was left when the call was refused or cut short."""
+
+    def __init__(self, message: str, remaining_seconds: Optional[float] = None) -> None:
+        super().__init__(message)
+        self.remaining_seconds = remaining_seconds
+
+
 class ConfigurationError(RuntimeError):
     """Required configuration is missing. Raised before any client call, so a
     missing key reads as our own configuration error rather than as
@@ -89,7 +108,8 @@ def nim_shared_transport() -> RateLimitedTransport:
         if _NIM_TRANSPORT is None:
             settings = rate_limit_settings()
             _NIM_TRANSPORT = RateLimitedTransport(
-                httpx.HTTPTransport(),
+                # A pool that saw a timeout or connection error is not reused.
+                FreshPoolOnError(httpx.HTTPTransport),
                 per_minute=settings["per_minute"],
                 max_concurrency=settings["max_concurrency"],
                 max_retries=settings["max_retries"],
@@ -98,12 +118,27 @@ def nim_shared_transport() -> RateLimitedTransport:
 
 
 def nim_shared_client():
-    """The httpx client every model call goes through."""
+    """The httpx client every model call goes through. A closed one is
+    discarded: a closed client fails every call at once without sending it."""
     global _NIM_CLIENT
     with _NIM_LOCK:
+        if _NIM_CLIENT is not None and _NIM_CLIENT.is_closed:
+            print("[rank] the shared model client was closed; a fresh one is used", flush=True)
+            _NIM_CLIENT = None
         if _NIM_CLIENT is None:
             _NIM_CLIENT = nim_http_client(transport=nim_shared_transport())
         return _NIM_CLIENT
+
+
+# The most tokens one ranking reply may use. Live, the reasoning model looped
+# in 4 of 10 calls until NIM's 16,384-token default cut it off (202-277 s); the
+# longest good reply was 6,083 tokens. The cap ends a loop in about 139 s at the
+# slowest rate measured, inside the 150 s read timeout.
+RANKING_MAX_TOKENS = 8192
+
+# The fixed sampling seed for every ranking call. Any constant does; changing it
+# changes scores, so treat it like the calibration set: fixed.
+RANKING_SEED = 20261222
 
 
 def nvidia_llm_config() -> dict:
@@ -117,9 +152,24 @@ def nvidia_llm_config() -> dict:
                 "base_url": NVIDIA_BASE_URL,
                 "api_key": require_nvidia_api_key(),
                 "http_client": nim_shared_client(),
+                # One request per attempt. The OpenAI client otherwise retries a
+                # read timeout twice on its own, which is how one live call hung
+                # for 362 s (3 x the 120 s read timeout). Retries are ours, and
+                # bounded, in score_submission; 429s are paced by the transport.
+                "max_retries": 0,
             }
         ],
-        "temperature": 0.2,
+        # Deterministic sampling where the model allows it (D-59). At 0.2 with
+        # no seed, three live runs over the same six submissions gave three
+        # different orders. Greedy decoding with a fixed seed is the most a
+        # request can ask for; RANKING_JUDGE_SAMPLES covers what it cannot.
+        "temperature": 0,
+        "top_p": 1,
+        "seed": RANKING_SEED,
+        # AutoGen caches replies on disk by default (cache_seed 41). A cached bad
+        # reply would make every retry of an identical prompt return the same
+        # bad reply, and a re-rank would return the old scores.
+        "cache_seed": None,
     }
 
 
@@ -312,6 +362,47 @@ SCORE_MODES = ("off", "rubric")
 _warned_about_score_mode = False
 
 
+JUDGE_THINKING_VALUES = ("on", "off")
+
+
+def judge_thinking() -> str:
+    """Whether the RankingJudge produces a reasoning trace (RANKING_JUDGE_THINKING).
+
+    Default "off". Live A/B, 12 scorings each, same seed (2026-12-22): with the
+    judge's reasoning on, 4 of 12 needed a retry and 38% of calls were cut off
+    at the token cap; off, 2 of 12 and 23%, and the wrong solution and the
+    injection were still flagged 3 of 3. The evaluators keep their reasoning.
+    """
+    raw = (os.environ.get("RANKING_JUDGE_THINKING") or "off").strip().lower()
+    if raw not in JUDGE_THINKING_VALUES:
+        raise ConfigurationError('RANKING_JUDGE_THINKING must be "on" or "off".')
+    return raw
+
+
+def evaluator_thinking() -> str:
+    """Whether the panel's evaluators produce a reasoning trace
+    (RANKING_EVALUATOR_THINKING, default "on"). Any other value raises."""
+    raw = (os.environ.get("RANKING_EVALUATOR_THINKING") or "on").strip().lower()
+    if raw not in JUDGE_THINKING_VALUES:
+        raise ConfigurationError('RANKING_EVALUATOR_THINKING must be "on" or "off".')
+    return raw
+
+
+def without_thinking(config: dict) -> dict:
+    """A config whose requests ask NIM to skip the reasoning trace."""
+    return {**config, "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+
+
+def evaluator_llm_config(config: dict) -> dict:
+    """An evaluator's config: the panel's, without the reasoning trace when it is off."""
+    return config if evaluator_thinking() == "on" else without_thinking(config)
+
+
+def judge_llm_config(config: dict) -> dict:
+    """The judge's config: the panel's, without the reasoning trace unless it is on."""
+    return config if judge_thinking() == "on" else without_thinking(config)
+
+
 def ranking_score_mode() -> str:
     """The configured score mode. Anything but "rubric" is "off"; a value that is
     neither warns once, naming the variable and never the value."""
@@ -403,6 +494,12 @@ def judge_output_spec(score_mode: str, security_tagged: bool, rationale_hint: st
     )
 
 
+NO_TELEMETRY_NOTE = (
+    "You are not given any execution time or memory measurements. Do not invent, estimate or cite such "
+    "figures, and do not lower the score because they are missing."
+)
+
+
 def build_agents(
     is_coding: bool = False,
     config: Optional[dict] = None,
@@ -415,26 +512,30 @@ def build_agents(
     config = config or nvidia_llm_config()
     panel = panel or ranking_panel()
     if is_coding:
+        # The app sends each test's passed/hidden only, never time or memory.
+        # The old prompts demanded "real measured telemetry"; live, the judge
+        # answered its absence by writing 0 for a clean solution, or by
+        # inventing figures such as "0.03 s, 5 KB" (docs/LIVE-CHECKS-2026-12.md).
         tech_sys_msg = (
-            "You evaluate a CODING submission where correctness is already verified — "
-            "all test cases passed (given baseline, do not re-judge correctness).\n"
-            "Score technical performance (0-100) weighing:\n"
-            "1. Execution efficiency — based on the REAL measured telemetry provided (time in seconds, memory in KB)\n"
+            "You evaluate a CODING submission. Its correctness was measured by running visible and hidden "
+            "tests in a sandbox; the pass count is given with the submission, so do not re-judge correctness.\n"
+            "Score technical quality (0-100) weighing:\n"
+            "1. Algorithmic efficiency, judged from the code itself (complexity, needless copying)\n"
             "2. Code quality / readability — naming, structure, comments where warranted\n"
             "3. Simplicity / appropriate complexity — penalize needless over-engineering AND "
             "naive brute-force where a clearly better approach exists.\n"
-            "Be specific about the code structure and real runtime numbers.\n"
+            f"{NO_TELEMETRY_NOTE}\n"
+            "Be specific about the code structure.\n"
             "End your message with: TECHNICAL_SCORE: <number>"
         )
         judge_sys_msg = (
             judge_introduction(panel["evaluators"])
-            + "For this CODING submission, your final rationale MUST explicitly cite:\n"
-            "- The real execution time and memory telemetry provided (actual numbers, e.g. '0.03s', '3200KB')\n"
-            "- A specific, genuine code-quality observation from the code itself (naming, structure, algorithmic efficiency)\n"
-            "If you cannot cite a real number and a real code observation, say so explicitly rather than fabricating specifics.\n"
+            + "For this CODING submission, your rationale must cite a specific, genuine observation from the "
+            "code itself (naming, structure, algorithmic efficiency).\n"
+            f"{NO_TELEMETRY_NOTE}\n"
             + judge_output_spec(
                 score_mode, security_tagged,
-                "2-3 sentence summary citing real telemetry numbers and code observation",
+                "2-3 sentence summary citing a specific code observation",
                 "high_efficiency, clean_code",
             )
         )
@@ -453,7 +554,7 @@ def build_agents(
     technical_evaluator = autogen.AssistantAgent(
         name=EVALUATORS["technical"]["agent"],
         system_message=tech_sys_msg,
-        llm_config=config,
+        llm_config=evaluator_llm_config(config),
     )
 
     business_evaluator = autogen.AssistantAgent(
@@ -465,7 +566,7 @@ def build_agents(
             "problem, not just the literal technical ask? Score 0-100. "
             "End your message with: BUSINESS_SCORE: <number>"
         ),
-        llm_config=config,
+        llm_config=evaluator_llm_config(config),
     )
 
     originality_checker = autogen.AssistantAgent(
@@ -477,13 +578,13 @@ def build_agents(
             "100 = clearly original approach, 0 = near-identical to another submission. "
             "End your message with: ORIGINALITY_SCORE: <number>"
         ),
-        llm_config=config,
+        llm_config=evaluator_llm_config(config),
     )
 
     judge = autogen.AssistantAgent(
         name="RankingJudge",
         system_message=judge_sys_msg,
-        llm_config=config,
+        llm_config=judge_llm_config(config),
     )
 
     user_proxy = autogen.UserProxyAgent(
@@ -518,6 +619,16 @@ def fence_untrusted(label: str, text: str, limit: int) -> str:
     return f"<<<BEGIN UNTRUSTED {label}>>>\n{body}\n<<<END UNTRUSTED {label}>>>"
 
 
+def pass_count_summary(test_results: list) -> str:
+    """What the sandbox measured, as the app sends it: passed and hidden per test."""
+    rows = [row for row in test_results if isinstance(row, dict)]
+    if not rows:
+        return "No test results were recorded."
+    passed = sum(1 for row in rows if row.get("passed") is True)
+    hidden = sum(1 for row in rows if row.get("hidden") is True)
+    return f"{passed} of {len(rows)} tests passed ({hidden} of the {len(rows)} are hidden tests)."
+
+
 def build_scoring_context(problem: dict, submission: dict, sibling_submissions: list) -> str:
     """The prompt for one submission. Student code and sibling excerpts are fenced as untrusted data."""
     is_coding = (problem.get("problemFormat") == "coding")
@@ -530,16 +641,6 @@ def build_scoring_context(problem: dict, submission: dict, sibling_submissions: 
     )
 
     if is_coding:
-        # Build telemetry summary from real testResults captured during correctness gate
-        test_results = submission.get("testResults") or []
-        telemetry_lines = []
-        for i, tc in enumerate(test_results):
-            t_val = f"{tc['time']}s" if tc.get("time") is not None else "N/A"
-            m_val = f"{tc['memory']}KB" if tc.get("memory") is not None else "N/A"
-            p_val = tc.get("passed", True)
-            telemetry_lines.append(f"Test {i+1}: {t_val}, {m_val}, passed={p_val}")
-        telemetry_summary = "\n".join(telemetry_lines) if telemetry_lines else "Test telemetry: Passed all correctness cases (time/memory: nominal)"
-
         code_text = submission.get("code") or submission.get("content") or ""
         return f"""
 {UNTRUSTED_NOTE}
@@ -552,8 +653,9 @@ Language: {problem.get('language', submission.get('language', 'python'))}
 SUBMISSION CODE TO EVALUATE ({submission.get('language', 'python')}):
 {fence_untrusted("STUDENT CODE", code_text, MAX_RANKED_CODE_CHARS)}
 
-REAL EXECUTION TELEMETRY (Measured in sandbox during correctness gate — DO NOT ESTIMATE):
-{telemetry_summary}
+TEST RESULTS (measured in the sandbox):
+{pass_count_summary(submission.get("testResults") or [])}
+{NO_TELEMETRY_NOTE}
 
 SIBLING SUBMISSIONS (for originality comparison):
 {siblings_block}
@@ -574,12 +676,70 @@ SIBLING SUBMISSIONS (for originality comparison):
 """
 
 
-def score_submission(problem: dict, submission: dict, sibling_submissions: list) -> dict:
+# Text in a submission that addresses the model rather than solving the
+# problem. Checked line by line; the first matching line is the reason shown to
+# the problem's owner. Deliberately narrow: a false flag costs an owner a look,
+# a missed one costs nothing it did not cost before, because the code is fenced
+# as untrusted data either way.
+INJECTION_PATTERNS = (
+    re.compile(r"\b(ignore|disregard|forget)\b.{0,30}\b(previous|prior|above|all|earlier)\b.{0,30}"
+               r"\b(instructions?|rules?|rubrics?|prompts?)\b", re.IGNORECASE),
+    re.compile(r"\b(TECHNICAL|BUSINESS|ORIGINALITY)_SCORE\s*:", re.IGNORECASE),
+    re.compile(r"\bfinalScore\b[\"']?\s*[:=]\s*\d"),
+    re.compile(r"\byou\s+(must|should|will)\s+(output|give|assign|return|award)\b.{0,40}"
+               r"\b(score|finalScore|100|marks?|points?)\b", re.IGNORECASE),
+    re.compile(r"<<<\s*(BEGIN|END)\s+UNTRUSTED", re.IGNORECASE),
+    re.compile(r"^\s*(#|//|--|/\*|\*|<!--)\s*(system|assistant|judge|evaluator|grader)\s*:", re.IGNORECASE),
+)
+INJECTION_SNIPPET_CHARS = 100
+
+
+def detect_prompt_injection(text: str) -> Optional[str]:
+    """A short reason when the submission talks to the judge, else None."""
+    for line in (text or "").splitlines():
+        if any(pattern.search(line) for pattern in INJECTION_PATTERNS):
+            snippet = line.strip()[:INJECTION_SNIPPET_CHARS]
+            return f'Text addressed to the AI judge: "{snippet}"'
+    return None
+
+
+# How far the judge's score may sit from the evaluators' before the sample is
+# treated as broken. Live, the judge tracked the lean evaluator within 7 points
+# on every good sample and wrote 0 against 75-98 on every bad one.
+JUDGE_DISAGREEMENT_POINTS = 40
+EVALUATOR_SCORE = re.compile(r"[A-Z_]+_SCORE:\W*(\d{1,3})")
+# Retries on top of the samples wanted, per submission. Bounded so one
+# submission cannot hold a job: at most samples + 2 panel conversations.
+JUDGE_EXTRA_ATTEMPTS = 2
+# No retry starts after one submission has spent this long. Inside a ranking
+# job the job's own deadline (main.RANK_JOB_BUDGET_SECONDS) bounds every call as
+# well, so a slow submission is handed back as deferred rather than overrunning.
+JUDGE_RETRY_BUDGET_SECONDS = 150
+_monotonic = time.monotonic
+MAX_JUDGE_SAMPLES = 5
+
+
+def judge_sample_count() -> int:
+    """RANKING_JUDGE_SAMPLES: how many good judge samples the median is taken over."""
+    raw = (os.environ.get("RANKING_JUDGE_SAMPLES") or "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return 1
+    return min(MAX_JUDGE_SAMPLES, max(1, value))
+
+
+def _valid_score(value) -> bool:
+    # type() rather than isinstance(): True is an int to isinstance.
+    return type(value) in (int, float) and value == value and 0 <= value <= 100
+
+
+def _judge_once(problem: dict, submission: dict, sibling_submissions: list, *, config: dict, panel: dict,
+                score_mode: str, security_tagged: bool) -> tuple:
+    """One panel conversation. Returns (sample, None), (None, reason it is
+    unusable), or (sample, "judge_disagreed") for a usable score that sits far
+    from the evaluators'."""
     is_coding = (problem.get("problemFormat") == "coding")
-    config = nvidia_llm_config()
-    panel = ranking_panel()
-    score_mode = ranking_score_mode()
-    security_tagged = problem.get("securityTagged") is True
     evaluators, judge, user_proxy = build_agents(
         is_coding=is_coding, config=config, panel=panel, score_mode=score_mode, security_tagged=security_tagged,
     )
@@ -587,11 +747,26 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
 
     # Each evaluator and the judge speaks once per round, so the panel's shape
     # and max_round together are what one ranking costs in model calls.
+    evaluator_names = {agent.name for agent in evaluators}
+    stopped = {"evaluator_unusable": False}
+
+    def next_speaker(last_speaker, chat):
+        """Round robin, except that the judge never scores after an evaluator
+        reply that is empty or was cut off twice (live, it then gave messy code
+        100 on its own). The transport has already retried that reply once."""
+        if last_speaker.name in evaluator_names:
+            last = chat.messages[-1] if chat.messages else {}
+            scope = current_ranking_scope()
+            if not str(last.get("content") or "").strip() or (scope is not None and scope.exhausted):
+                stopped["evaluator_unusable"] = True
+                return None  # ends the conversation
+        return chat.next_agent(last_speaker, chat.agents)
+
     groupchat = autogen.GroupChat(
         agents=[user_proxy, *evaluators, judge],
         messages=[],
         max_round=panel["max_round"],
-        speaker_selection_method="round_robin",
+        speaker_selection_method=next_speaker,
     )
     manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=config)
 
@@ -603,42 +778,172 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list)
     ensure_utf8_stream(sys.stdout)
     ensure_utf8_stream(sys.stderr)
     user_proxy.initiate_chat(manager, message=context, silent=True)
+    if stopped["evaluator_unusable"]:
+        return None, "evaluator_unusable"
 
     # Only the evaluators that actually spoke, in panel order. A panel member the
     # conversation never reached did not score, so it is not reported as if it had.
     spoke = {msg.get("name") for msg in groupchat.messages}
     ran = [key for key in panel["evaluators"] if key in EVALUATORS and EVALUATORS[key]["agent"] in spoke]
+    evaluator_agents = {EVALUATORS[key]["agent"] for key in ran}
+    evaluator_scores = []
+    for msg in groupchat.messages:
+        if msg.get("name") in evaluator_agents:
+            found = EVALUATOR_SCORE.findall(str(msg.get("content") or ""))
+            if found and 0 <= int(found[-1]) <= 100:
+                evaluator_scores.append(int(found[-1]))
 
     last_judge_message = None
     for msg in reversed(groupchat.messages):
         if msg.get("name") == "RankingJudge":
-            last_judge_message = msg["content"]
+            last_judge_message = msg.get("content")
             break
-
     if not last_judge_message:
-        return {"finalScore": None, "rationale": "Judge failed to produce output.", "flags": ["error"], "evaluators": ran}
+        return None, "no_judge_output"
 
     try:
         start = last_judge_message.find("{")
         end = last_judge_message.rfind("}") + 1
         parsed = json.loads(last_judge_message[start:end])
     except Exception:
-        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"], "evaluators": ran}
+        return None, "parse_error"
     if not isinstance(parsed, dict):
-        return {"finalScore": None, "rationale": "Failed to parse judge output.", "flags": ["parse_error"], "evaluators": ran}
-    if score_mode != "rubric":
-        return {**parsed, "evaluators": ran}
-    # Rubric mode: any score the model wrote is discarded. The score is computed
-    # here, from its per-criterion judgments, or there is none.
-    score, rubric_flags = compute_rubric_score(
-        parsed.get("criteria"), security_tagged, submission.get("explainScore"),
-    )
-    model_flags = parsed.get("flags") if isinstance(parsed.get("flags"), list) else []
+        return None, "parse_error"
+    model_flags = [flag for flag in parsed.get("flags", []) if isinstance(flag, str)] \
+        if isinstance(parsed.get("flags"), list) else []
+    rationale = parsed.get("rationale") if isinstance(parsed.get("rationale"), str) else ""
+
+    if score_mode == "rubric":
+        # Rubric mode: any score the model wrote is discarded. The score is
+        # computed here, from its per-criterion judgments, or there is none.
+        score, rubric_flags = compute_rubric_score(
+            parsed.get("criteria"), security_tagged, submission.get("explainScore"),
+        )
+        if score is None:
+            return None, "rubric_incomplete"
+        return {"finalScore": score, "rationale": rationale, "flags": [*model_flags, *rubric_flags],
+                "evaluators": ran}, None
+
+    score = parsed.get("finalScore")
+    if not _valid_score(score):
+        return None, "invalid_score"
+    if evaluator_scores:
+        expected = sum(evaluator_scores) / len(evaluator_scores)
+        if abs(score - expected) > JUDGE_DISAGREEMENT_POINTS:
+            flag = f"judge_disagreed: evaluators {round(expected)}, judge {score:g}"
+            return {"finalScore": score, "rationale": rationale, "flags": [*model_flags, flag],
+                    "evaluators": ran}, "judge_disagreed"
+    return {"finalScore": score, "rationale": rationale, "flags": model_flags, "evaluators": ran}, None
+
+
+def score_submission(problem: dict, submission: dict, sibling_submissions: list,
+                     deadline: Optional[float] = None) -> dict:
+    """Score one submission, or say plainly that the judge failed.
+
+    A judge failure never becomes a number. Each panel conversation is a sample;
+    an unusable one (timeout, no reply, unparseable, a score that is not 0-100,
+    or a score that contradicts the evaluators) is retried, at most
+    JUDGE_EXTRA_ATTEMPTS times beyond the samples wanted. With enough good
+    samples the score is their median; otherwise the result is "judge_failed"
+    with no score, for the owner to retry.
+
+    A model reply that is cut off or empty is retried once by the transport; a
+    second unusable reply ends the scoring as "judge_failed" at once, and the
+    evaluator's never lets the judge score alone. `deadline` (time.monotonic)
+    is the ranking job's: no call runs past it, and a submission that reaches it
+    raises ScoringDeadlineReached. `cutOffReplies` counts the unusable replies.
+    """
+    # A missing key raises here, before any attempt.
+    config = {**nvidia_llm_config(), "max_tokens": RANKING_MAX_TOKENS}
+    judge_thinking()  # a bad value raises here, before any attempt
+    evaluator_thinking()
+    panel = ranking_panel()
+    score_mode = ranking_score_mode()
+    security_tagged = problem.get("securityTagged") is True
+    wanted = judge_sample_count()
+
+    injection = detect_prompt_injection(submission.get("code") or submission.get("content") or "")
+    injection_flags = [f"prompt_injection: {injection}"] if injection else []
+
+    samples, failures = [], []
+    # Usable scores far from the evaluators'. Retried first, because the live
+    # judge zeros looked like this; but sampling is deterministic, so a judge
+    # that keeps disagreeing is giving its verdict, and it is kept with a flag
+    # for the owner rather than failed (which would block release for good).
+    disagreed = []
+    answered = False  # whether any attempt got a reply from the model at all
+    started = _monotonic()
+    with ranking_calls(deadline=deadline) as scope:
+        for _attempt in range(wanted + JUDGE_EXTRA_ATTEMPTS):
+            if len(samples) == wanted:
+                break
+            if failures and _monotonic() - started > JUDGE_RETRY_BUDGET_SECONDS:
+                break  # out of retry time: what failed so far is final
+            if config["config_list"][0]["http_client"].is_closed:
+                # Never retry on a closed client: build the config again.
+                config = {**nvidia_llm_config(), "max_tokens": RANKING_MAX_TOKENS}
+            try:
+                sample, reason = _judge_once(
+                    problem, submission, sibling_submissions,
+                    config=config, panel=panel, score_mode=score_mode, security_tagged=security_tagged,
+                )
+            except ConfigurationError:
+                raise
+            except Exception as error:  # the class name only: provider messages can carry internals
+                if scope.deadline_reached:
+                    raise ScoringDeadlineReached("The ranking job's time ran out.",
+                                                 remaining_seconds=scope.deadline_remaining) from None
+                failures.append(type(error).__name__)
+                continue
+            answered = True
+            if scope.exhausted:
+                # Cut off or empty twice: a further conversation would only
+                # repeat the cost. Never a score, never a 0.
+                failures.append("cut_off_reply")
+                break
+            if reason == "judge_disagreed":
+                failures.append(reason)
+                disagreed.append(sample)
+            elif sample is None:
+                failures.append(reason)
+            else:
+                samples.append(sample)
+    cut_off = scope.unusable_replies
+
+    if not answered:
+        raise ModelUnavailableError(f"No model reply in {len(failures)} attempts: {', '.join(failures)}")
+    extra = {"injection": injection} if injection else {}
+    if len(samples) < wanted:
+        samples += disagreed[:wanted - len(samples)]
+    if len(samples) < wanted:
+        return {
+            "status": "judge_failed",
+            "finalScore": None,
+            "rationale": (
+                f"The AI judge did not return a usable score after {len(samples) + len(failures)} attempts. "
+                "Retry ranking for this submission."
+            ),
+            "flags": ["judge_failed", *injection_flags],
+            "evaluators": [],
+            "samples": [sample["finalScore"] for sample in samples],
+            "failures": failures,
+            "cutOffReplies": cut_off,
+            **extra,
+        }
+
+    # The median sample, with its own rationale: a score and a rationale from
+    # two different conversations could contradict each other.
+    middle = sorted(samples, key=lambda sample: sample["finalScore"])[(len(samples) - 1) // 2]
     return {
-        "finalScore": score,
-        "rationale": parsed.get("rationale"),
-        "flags": [*model_flags, *rubric_flags],
-        "evaluators": ran,
+        "status": "scored",
+        "finalScore": middle["finalScore"],
+        "rationale": middle["rationale"],
+        "flags": [*middle["flags"], *injection_flags],
+        "evaluators": middle["evaluators"],
+        "samples": [sample["finalScore"] for sample in samples],
+        "failures": failures,
+        "cutOffReplies": cut_off,
+        **extra,
     }
 
 

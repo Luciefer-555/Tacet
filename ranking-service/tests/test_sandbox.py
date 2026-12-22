@@ -5,6 +5,7 @@ needs a key. It interprets the two scripts the runner writes, which is enough
 to check the limits, the one-sandbox-per-call rule and every failure path.
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -231,3 +232,23 @@ def test_the_ranking_service_has_no_judge0_left():
     for name in ("agents.py", "sandbox.py"):
         source = (Path(__file__).resolve().parents[1] / name).read_text(encoding="utf-8").lower()
         assert "judge0" not in source, name
+
+
+def test_the_compile_step_may_write_a_linked_rust_binary_and_run_limits_are_unchanged(monkeypatch):
+    # The same fix as the app runner (#53): the compile step shared a 1 MiB
+    # file-size limit, so rustc's linker died with SIGXFSZ on an ~11.6 MB
+    # binary ("linking with `cc` failed" in the live check).
+    created = install_fake(monkeypatch)
+    sandbox.run_cases_in_sandbox("fn main() {}", "rust", ["x"])
+    files = created[0][1].files.store
+    compile_blocks = int(re.search(r"ulimit -f (\d+)", files[f"{sandbox.ROOT}/compile.sh"]).group(1))
+    run_blocks = int(re.search(r"ulimit -f (\d+)", files[f"{sandbox.ROOT}/case.sh"]).group(1))
+    assert compile_blocks * 1024 == sandbox.COMPILE_MAX_FILE_BYTES == 256 * 1024 * 1024
+    assert run_blocks == sandbox.MAX_OUTPUT_BYTES // 1024 + 1, "the run step still catches an output flood"
+    assert sandbox.MAX_OUTPUT_BYTES == 64 * 1024
+    assert "ulimit -u 256" in files[f"{sandbox.ROOT}/case.sh"]
+
+
+def test_the_compile_file_limit_matches_the_app_runner():
+    policy = (Path(__file__).resolve().parents[2] / "lib" / "runner" / "policy.ts").read_text(encoding="utf-8")
+    assert "compileMaxFileBytes: 256 * 1024 * 1024" in policy

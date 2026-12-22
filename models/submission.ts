@@ -129,7 +129,7 @@ const SubmissionSchema = new Schema(
      */
     rankingStatus: {
       type: String,
-      enum: ['unranked', 'queued', 'ranking', 'ranked', 'failed'],
+      enum: ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed'],
       default: 'unranked',
     },
     rankingAttempts: {
@@ -143,6 +143,17 @@ const SubmissionSchema = new Schema(
     aiFlags: {
       type: [String],
       default: [],
+    },
+    // A prompt-injection finding (D-63): the AI score is ignored and the
+    // submission sorts after the unflagged ones in its tier. Owner-only.
+    aiInjectionFlagged: {
+      type: Boolean,
+      default: false,
+    },
+    aiInjectionReason: {
+      type: String,
+      default: null,
+      maxlength: 300,
     },
     rankStale: {
       type: Boolean,

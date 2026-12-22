@@ -137,6 +137,7 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
   // The attempt count and the retry time are our scheduling, not theirs.
   const {
     attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale,
+    aiInjectionReason: _aiInjectionReason,
     rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt,
     stageProgress: _stageProgress, stageRevision: _stageRevision, ...rest
   } = submission;
@@ -144,7 +145,9 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
   // a student is told where their work stands, not handed a number to argue
   // about that three identical panel runs would have moved anyway.
   return {
-    ...publicScoreView(rest),
+    // aiFlags goes in only so a flag from before D-63 still hides the band;
+    // publicScoreView removes it again.
+    ...publicScoreView({ ...rest, aiFlags: _aiFlags }),
     // Feedback generated from the correctness tier, which came from running
     // hidden tests. Never the panel's score: see lib/tierFeedback.
     feedback: tierFeedback(

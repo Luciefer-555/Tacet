@@ -119,6 +119,8 @@ def test_ranking_request_body_ignores_pacman_ghost_settings(monkeypatch):
     assert sent == [{
         "model": agents.NVIDIA_MODEL,
         "messages": messages,
-        "temperature": 0.2,
+        "temperature": 0,
+        "top_p": 1,
+        "seed": agents.RANKING_SEED,
         "stream": False,
     }]

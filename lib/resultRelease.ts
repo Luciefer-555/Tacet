@@ -52,6 +52,8 @@ export function withheldUntilRelease<T extends RankedFields>(submission: T, rele
     aiScore: null,
     aiRationale: null,
     aiFlags: [],
+    aiInjectionFlagged: false,
+    aiInjectionReason: null,
     rankingStatus: submission.rankingStatus === 'ranked' ? AWAITING_RELEASE : submission.rankingStatus,
     resultsReleased: false,
   };
@@ -93,9 +95,30 @@ export interface RankingCounts {
   failed: number;
   queued: number;
   ranking: number;
+  /** Submissions the AI judge could not score; each blocks the release until retried. */
+  judgeFailed?: number;
 }
 
 export type RankingState = 'not_ranked' | 'running' | 'ranked' | 'failed';
+
+/** How far a challenge's ranking has got: `ranked` of the `total` in the queue's hands. */
+export interface RankingProgress {
+  ranked: number;
+  total: number;
+}
+
+export function rankingProgressOf(counts: RankingCounts): RankingProgress {
+  return {
+    ranked: counts.ranked,
+    total: counts.ranked + counts.queued + counts.ranking + counts.failed + (counts.judgeFailed ?? 0),
+  };
+}
+
+/** "12 of 30 ranked", or null when there is nothing to rank. */
+export function rankedProgressText(progress: RankingProgress | null | undefined): string | null {
+  if (!progress || progress.total <= 0) return null;
+  return `${progress.ranked} of ${progress.total} ranked`;
+}
 
 /**
  * The one ranking state a reviewer sees for a challenge. A failure wins over
@@ -110,6 +133,12 @@ export function rankingStateOf({ runningJob, latestJob, counts }: {
   if (runningJob) return { state: 'running', error: null };
   if (latestJob?.status === 'failed') {
     return { state: 'failed', error: latestJob.error ?? 'Ranking could not be completed.' };
+  }
+  if ((counts.judgeFailed ?? 0) > 0) {
+    return {
+      state: 'failed',
+      error: `The AI judge could not score ${counts.judgeFailed} submission(s). Retry ranking before you release results.`,
+    };
   }
   if (counts.failed > 0) {
     return { state: 'failed', error: `Ranking could not be completed for ${counts.failed} submission(s).` };

@@ -6,6 +6,7 @@ import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage 
 import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
 import { isRankingInProgress } from "@/lib/rankingQueue"
+import { rankedProgressText } from "@/lib/resultRelease"
 import { SkillProfileRadar } from "@/components/skill-profile-radar"
 import { InjectionAttemptsPanel } from "@/components/pages/injection-attempts-panel"
 import { SimilarityPanel } from "@/components/pages/similarity-panel"
@@ -91,6 +92,8 @@ type Submission = {
   rank?: number | null
   flags?: string[]
   aiFlags?: string[]
+  aiInjectionFlagged?: boolean
+  aiInjectionReason?: string | null
   rankStale?: boolean
   rankingStatus?: string
   attempts?: ReviewAttempt[]
@@ -112,6 +115,8 @@ type RankingResults = {
   released: boolean
   releasedAt: string | null
   deadlinePassed: boolean
+  // "n of m ranked" while the ranking chunks run.
+  progress?: { ranked: number; total: number }
 }
 
 type Variant = {
@@ -2987,7 +2992,8 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
           reading a blank AI score as a verdict. */}
       {submissions.some((sub) => isRankingInProgress(sub.rankingStatus)) && (
         <StatusBanner kind="info">
-          Ranking in progress for {submissions.filter((sub) => isRankingInProgress(sub.rankingStatus)).length} submission(s).
+          Ranking in progress for {submissions.filter((sub) => isRankingInProgress(sub.rankingStatus)).length} submission(s)
+          {rankedProgressText(results?.progress) ? ` (${rankedProgressText(results?.progress)})` : ""}.
           Pass rates are final; AI scores appear as each one finishes.
         </StatusBanner>
       )}
@@ -3100,6 +3106,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {sub.aiScore != null && <ScoreBadge score={sub.aiScore} />}
+                    {sub.rankingStatus === "judge_failed" && (
+                      <Badge className="text-xs border bg-amber-50 text-amber-800 border-amber-200">Judge failed · needs retry</Badge>
+                    )}
                     <SimilarityIndicator count={similarityCounts[sub._id]} />
                     {sub.correctnessGatePassed !== null && sub.correctnessGatePassed !== undefined && (
                       <Badge className={`text-xs border ${sub.correctnessGatePassed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"}`}>
@@ -3126,6 +3135,12 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                 )}
                 {sub.rankStale && (
                   <p className="mt-1 text-xs text-amber-700 font-sans">Improved after ranking — re-rank needed</p>
+                )}
+                {sub.aiInjectionFlagged && (
+                  <p className="mt-1 text-xs text-red-600 font-sans">
+                    Prompt injection flagged — AI score ignored, ranked after unflagged submissions in its tier
+                    {sub.aiInjectionReason ? `: ${sub.aiInjectionReason}` : ""}
+                  </p>
                 )}
                 {flags && flags.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">

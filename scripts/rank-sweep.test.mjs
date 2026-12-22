@@ -15,7 +15,7 @@ let sweep;
 let ApprovalAudit;
 
 // The stand-in ranking service. `mode` decides how it answers.
-const service = { mode: 'ok', posts: 0, jobs: new Map() };
+const service = { mode: 'ok', posts: 0, jobs: new Map(), deferAfter: null, deferred: new Map(), sent: [] };
 
 function startFakeRankingService() {
   return new Promise((resolve) => {
@@ -28,15 +28,22 @@ function startFakeRankingService() {
         service.posts += 1;
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         const jobId = `job-${service.posts}`;
-        service.jobs.set(jobId, body.submissions.map((submission, index) => ({
-          submissionId: submission.id, finalScore: 90 - index, rationale: 'fake', flags: [],
-        })));
+        service.sent.push(body.submissions.map((submission) => submission.id));
+        // 'deferAfter': the first job reached its start cutoff after that many submissions.
+        const cut = service.posts === 1 && service.deferAfter != null ? service.deferAfter : body.submissions.length;
+        service.deferred.set(jobId, body.submissions.slice(cut).map((submission) => submission.id));
+        service.jobs.set(jobId, body.submissions.slice(0, cut).map((submission, index) => (
+          // 'judgeFailsLast': the service's judge gave up on the last submission of the batch.
+          service.mode === 'judgeFailsLast' && index === body.submissions.length - 1
+            ? { submissionId: submission.id, status: 'judge_failed', finalScore: null, rationale: 'The AI judge did not return a usable score after 3 attempts. Retry ranking for this submission.', flags: ['judge_failed'] }
+            : { submissionId: submission.id, status: 'scored', finalScore: 90 - index, rationale: 'fake', flags: [] }
+        )));
         return send(202, { jobId, status: 'running' });
       }
       const jobId = decodeURIComponent((request.url ?? '').slice('/rank-jobs/'.length));
       if (!service.jobs.has(jobId)) return send(404, {});
       if (service.mode === 'slow') return send(200, { jobId, status: 'running' });
-      return send(200, { jobId, status: 'done', results: service.jobs.get(jobId) });
+      return send(200, { jobId, status: 'done', results: service.jobs.get(jobId), deferred: service.deferred.get(jobId) ?? [] });
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
@@ -68,6 +75,9 @@ test.beforeEach(async () => {
   service.mode = 'ok';
   service.posts = 0;
   service.jobs.clear();
+  service.deferAfter = null;
+  service.deferred.clear();
+  service.sent = [];
 });
 
 const db = () => mongoose.connection.db;
@@ -211,6 +221,20 @@ test('a ranking service outage leaves a visible failed state; after every retry 
   assert.equal(mail.sent[0].kind, 'failed');
 });
 
+test('release is refused while a submission was given up on, as for a judge failure', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 3 });
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  await refreshRankJob(await startRankJob(problem, owner.toString()));
+  // One submission exhausted every retry during an outage (MAX_RANKING_ATTEMPTS).
+  await db().collection('submissions').updateOne(
+    { problemId, status: 'scored' },
+    { $set: { status: 'submitted', aiScore: null, rankingStatus: 'failed' } },
+  );
+  const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
+  assert.deepEqual(result, { status: 'ranking_failed', count: 1 });
+});
+
 test('the owner can retry after a failure, and the retry ranks', async () => {
   const { problemId, owner } = await insertChallenge();
   const mail = mailbox();
@@ -304,4 +328,126 @@ test('no "ready to review" email for results the owner already released', async 
   await sweepUntilQuiet(mail);
   assert.equal(mail.sent.length, 0);
   assert.ok((await db().collection('problems').findOne({ _id: problemId })).autoRank.doneAt, 'the sweep is finished with it');
+});
+
+test('a judge failure is kept as a visible state, never a 0, and blocks release until it is retried', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 3 });
+  const mail = mailbox();
+  service.mode = 'judgeFailsLast';
+  await sweepUntilQuiet(mail);
+
+  const rows = await db().collection('submissions').find({ problemId }).toArray();
+  const failed = rows.filter((row) => row.rankingStatus === 'judge_failed');
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].aiScore ?? null, null, 'no score was stored for it');
+  assert.notEqual(failed[0].status, 'scored');
+  assert.deepEqual(failed[0].aiFlags, ['judge_failed']);
+  assert.equal(rows.filter((row) => row.status === 'scored').length, 2, 'the others keep their scores');
+  assert.equal(service.posts, 1, 'the sweep does not loop on a judge failure');
+
+  const overview = await sweep.rankingOverview(problemId);
+  assert.equal(overview.counts.judgeFailed, 1);
+  assert.equal(overview.ranking.state, 'failed');
+  assert.match(overview.ranking.error, /judge/i);
+  assert.equal(mail.sent.length, 1);
+  assert.equal(mail.sent[0].kind, 'failed', 'the owner is told it needs a retry, not that it is ready');
+
+  const session = { userId: owner.toString(), role: 'mentor' };
+  const blocked = await sweep.releaseResults(problemId, session);
+  assert.deepEqual(blocked, { status: 'judge_failed', count: 1 });
+  assert.equal((await db().collection('problems').findOne({ _id: problemId })).resultsReleasedAt ?? null, null);
+
+  // The owner retries; this time the judge answers.
+  service.mode = 'ok';
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  assert.equal(job.snapshot.length, 1, 'only the judge-failed submission is sent again');
+  await refreshRankJob(job);
+  assert.equal(await db().collection('submissions').countDocuments({ problemId, status: 'scored' }), 3);
+  assert.equal((await sweep.rankingOverview(problemId)).ranking.state, 'ranked');
+  assert.equal((await sweep.releaseResults(problemId, session)).status, 'released');
+});
+
+test('a stale failure on a submission that is no longer eligible does not block release', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 2, failing: 2 });
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  await refreshRankJob(await startRankJob(problem, owner.toString()));
+  // Left over from an earlier round: neither can be ranked any more, so no
+  // retry will ever reach them.
+  const ineligible = await db().collection('submissions').find({ problemId, status: 'failed_gate' }).toArray();
+  await db().collection('submissions').updateOne({ _id: ineligible[0]._id }, { $set: { rankingStatus: 'judge_failed' } });
+  await db().collection('submissions').updateOne({ _id: ineligible[1]._id }, { $set: { rankingStatus: 'failed' } });
+  const overview = await sweep.rankingOverview(problemId);
+  assert.equal(overview.ranking.state, 'ranked');
+  const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
+  assert.equal(result.status, 'released');
+});
+
+test('a better attempt submitted while ranking runs is not marked with the old attempt\'s judge failure', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 1 });
+  service.mode = 'judgeFailsLast';
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  // What lib/stageStore.ts does for an improved attempt during the job.
+  await db().collection('submissions').updateOne(
+    { problemId },
+    { $set: { submittedAt: new Date(), rankingStatus: 'unranked', aiScore: null, rankStale: true } },
+  );
+  await refreshRankJob(job);
+  const row = await db().collection('submissions').findOne({ problemId });
+  assert.equal(row.rankingStatus, 'unranked', 'the new attempt waits for its own ranking');
+  const result = await sweep.releaseResults(problemId, { userId: owner.toString(), role: 'mentor' });
+  assert.notEqual(result.status, 'judge_failed');
+});
+
+test('a chunk the service deferred is requeued without an attempt and the next chunk starts at once', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 5 });
+  service.deferAfter = 2;
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const first = await startRankJob(problem, owner.toString());
+  await refreshRankJob(first);
+
+  assert.equal(service.posts, 2, 'the next chunk was started without waiting for a sweep');
+  assert.equal(service.sent[1].length, 3, 'only the deferred submissions are sent again');
+  const progress = (await sweep.rankingOverview(problemId)).progress;
+  assert.deepEqual(progress, { ranked: 2, total: 5 }, 'the owner sees 2 of 5 ranked while the next chunk runs');
+
+  const next = await db().collection('rankjobs').findOne({ problemId, status: 'running' });
+  await refreshRankJob(next);
+  const rows = await db().collection('submissions').find({ problemId }).toArray();
+  assert.equal(rows.filter((row) => row.status === 'scored').length, 5);
+  assert.ok(rows.every((row) => (row.rankingAttempts ?? 0) === 0), 'a deferral is not a failed attempt');
+  assert.deepEqual((await sweep.rankingOverview(problemId)).progress, { ranked: 5, total: 5 });
+});
+
+test('a job the service finished is applied even when the poll comes after the 10-minute deadline', async () => {
+  // Nobody has the page open: only the 5-minute sweep polls, and its second
+  // poll can land just past ten minutes although the service finished in nine.
+  const { problemId, owner } = await insertChallenge({ passing: 2 });
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  await db().collection('rankjobs').updateOne({ _id: job._id }, { $set: { createdAt: new Date(Date.now() - 601 * 1000) } });
+  const late = await db().collection('rankjobs').findOne({ _id: job._id });
+  const finished = await refreshRankJob(late);
+  assert.equal(finished.status, 'done');
+  const rows = await db().collection('submissions').find({ problemId }).toArray();
+  assert.equal(rows.filter((row) => row.status === 'scored').length, 2);
+  assert.ok(rows.every((row) => (row.rankingAttempts ?? 0) === 0), 'no attempt used');
+});
+
+test('a job still running past the deadline is failed and requeued', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 1 });
+  service.mode = 'slow';
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  await db().collection('rankjobs').updateOne({ _id: job._id }, { $set: { createdAt: new Date(Date.now() - 601 * 1000) } });
+  const failed = await refreshRankJob(await db().collection('rankjobs').findOne({ _id: job._id }));
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /10 minutes/);
 });

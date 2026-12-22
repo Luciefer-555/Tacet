@@ -52,6 +52,22 @@ export async function POST(
           { success: false, error: 'Ranking is still running. Release once it finishes.' },
           { status: 409 },
         );
+      case 'judge_failed':
+        return NextResponse.json(
+          {
+            success: false,
+            error: `The AI judge could not score ${outcome.count} submission(s). Retry ranking for them before you release results.`,
+          },
+          { status: 409 },
+        );
+      case 'ranking_failed':
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Ranking could not be completed for ${outcome.count} submission(s). Retry ranking before you release results.`,
+          },
+          { status: 409 },
+        );
       case 'nothing_to_release':
         return NextResponse.json(
           { success: false, error: 'Nothing has been ranked yet, so there is nothing to release.' },

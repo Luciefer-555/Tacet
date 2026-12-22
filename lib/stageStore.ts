@@ -71,7 +71,7 @@ export async function saveStageAttempt(problem: StageProblem, studentId: string,
     const { attemptNo, stagePassed, ...fields } = transition;
     const improved = !stored || stored.deepestStageIndex !== fields.deepestStageIndex ||
       stored.correctnessScore !== fields.correctnessScore || stored.stagesCompleted !== fields.stagesCompleted;
-    const scoring = improved ? { aiScore: null, aiRationale: null, aiFlags: [], rankingStatus: 'unranked', rankStale: true } : {
+    const scoring = improved ? { aiScore: null, aiRationale: null, aiFlags: [], aiInjectionFlagged: false, aiInjectionReason: null, rankingStatus: 'unranked', rankStale: true } : {
       status: stored!.status,
     };
     if (!stored) {

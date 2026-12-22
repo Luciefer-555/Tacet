@@ -20,6 +20,11 @@ ROOT = "/tmp/tacet"
 TIME_LIMIT_SECONDS = 5
 COMPILE_LIMIT_SECONDS = 30
 MAX_OUTPUT_BYTES = 64 * 1024
+# The largest file the compile step may write, compiler and linker together.
+# Separate from MAX_OUTPUT_BYTES, which caps what a program prints: a linked
+# Rust binary is about 11.6 MB, so a 1 MiB limit killed the linker with SIGXFSZ.
+# Matches compileMaxFileBytes in lib/runner/policy.ts (#53).
+COMPILE_MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_CODE_BYTES = 64 * 1024
 MAX_STDIN_BYTES = 32 * 1024
 SANDBOX_BASE_SECONDS = 60
@@ -88,7 +93,8 @@ def _compile_script(compile_command: str) -> str:
         "#!/bin/bash",
         "# compile.sh <program-dir>: compile one program under the compile limit.",
         f'cd "{ROOT}/$1" || exit 2',
-        f"( ulimit -f 1024; exec timeout -s KILL {COMPILE_LIMIT_SECONDS}s {compile_command} ) > compile.log 2>&1",
+        f"( ulimit -f {COMPILE_MAX_FILE_BYTES // 1024}; exec timeout -s KILL {COMPILE_LIMIT_SECONDS}s {compile_command} ) "
+        "> compile.log 2>&1",
         "",
     ])
 

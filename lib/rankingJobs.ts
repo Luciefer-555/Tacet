@@ -3,7 +3,7 @@ import Submission from '@/models/submission';
 import Problem from '@/models/problem';
 import RankJob from '@/models/rankJob';
 import { rankingServiceHeaders } from '@/lib/rankingService';
-import { buildRankWrites, filterRankingResults, rankingEligibility, rankingExplainScore, rankingProblemSecurityTagged, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
+import { buildJudgeFailedWrites, buildRankWrites, filterDeferredIds, filterJudgeFailures, filterRankingResults, rankingEligibility, rankingExplainScore, rankingProblemSecurityTagged, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
 export { publicRankJob } from '@/lib/rankingResultPolicy';
 import { syncSubmission } from '@/lib/graphSync';
 import {
@@ -174,8 +174,10 @@ export async function startRankJob(
 /** Advance a running job by asking the ranking service; applies results when the batch is done. */
 export async function refreshRankJob(job: any) {
   if (job.status !== 'running') return job;
-  if (isPastDeadline(job)) return failJob(job._id, RANK_JOB_MESSAGES.timedOut);
-  if (!job.serviceJobId) return failJob(job._id, RANK_JOB_MESSAGES.unavailable);
+  // Past the deadline the service is still asked once: a chunk that finished in
+  // time is applied even when the only poll (the 5-minute sweep) comes late.
+  const late = isPastDeadline(job);
+  if (!job.serviceJobId) return failJob(job._id, late ? RANK_JOB_MESSAGES.timedOut : RANK_JOB_MESSAGES.unavailable);
 
   let response: Response;
   try {
@@ -184,29 +186,43 @@ export async function refreshRankJob(job: any) {
       signal: AbortSignal.timeout(SERVICE_TIMEOUT_MS),
     });
   } catch {
-    return job; // transient: keep running and let the next poll retry
+    // Transient: keep running and let the next poll retry, unless time is up.
+    return late ? failJob(job._id, RANK_JOB_MESSAGES.timedOut) : job;
   }
   if (response.status === 404) return failJob(job._id, RANK_JOB_MESSAGES.interrupted);
-  if (!response.ok) return job;
+  if (!response.ok) return late ? failJob(job._id, RANK_JOB_MESSAGES.timedOut) : job;
 
   const body = await response.json();
-  if (body.status === 'running') return job;
+  if (body.status === 'running') return late ? failJob(job._id, RANK_JOB_MESSAGES.timedOut) : job;
   if (body.status !== 'done') return failJob(job._id, RANK_JOB_MESSAGES.failed);
 
   const problemId = String(job.problemId);
   const snapshot: RankSnapshotEntry[] = job.snapshot ?? [];
-  const sorted = filterRankingResults(body.results, snapshot.map((entry) => String(entry.submissionId)));
+  const sentIds = snapshot.map((entry) => String(entry.submissionId));
+  const sorted = filterRankingResults(body.results, sentIds);
   const writes = buildRankWrites(problemId, sorted, snapshot);
   const outcome = writes.length ? await Submission.bulkWrite(writes, { ordered: false }) : null;
+  // A judge failure is stored as a state with no score, never as a number.
+  const judgeFailures = filterJudgeFailures(body.results, sentIds);
+  const judgeFailedWrites = buildJudgeFailedWrites(problemId, judgeFailures, snapshot);
+  if (judgeFailedWrites.length) await Submission.bulkWrite(judgeFailedWrites, { ordered: false });
+
+  // Not started before the service's start cutoff: the next chunk takes them.
+  const deferredIds = filterDeferredIds(body.deferred, sentIds);
 
   // Per-submission status: the ones that came back with a result are ranked,
-  // and anything the service skipped goes round again rather than being lost.
+  // judge failures wait for the owner's retry, deferred ones are queued for the
+  // next chunk, and anything else the service skipped goes round again with a
+  // back-off rather than being lost.
   const heldIds = snapshot.map((entry) => entry.submissionId);
   await applyQueueWrites(rankingStatusWritesForJobEnd(
     heldIds,
     sorted.map((result) => result.submissionId),
     new Date(),
     await attemptsFor(heldIds),
+    judgeFailures.map((failure) => failure.submissionId),
+    Object.fromEntries(snapshot.map((entry) => [String(entry.submissionId), new Date(entry.submittedAt)])),
+    deferredIds,
   ));
 
   // Writes are guarded, so a repeated poll after a crash here re-applies nothing.
@@ -230,6 +246,17 @@ export async function refreshRankJob(job: any) {
         rank: rankOf.get(submission._id.toString()) ?? null,
         submittedAt: submission.submittedAt,
       }).catch((err: unknown) => console.error('Neo4j sync failed for ranked submission:', err));
+    }
+  }
+  if (finished && deferredIds.length) {
+    // The next chunk starts now rather than at the next sweep. Not manual, so
+    // nothing waiting out a back-off or given up on is pulled in with it.
+    const problem = await Problem.findById(job.problemId).lean();
+    if (problem) {
+      await startRankJob(problem, String(job.requestedBy), { manual: false }).catch((err: unknown) => {
+        // The deferred ones stay queued; the next sweep or poll starts them.
+        console.error('Starting the next ranking chunk failed:', err instanceof Error ? err.name : 'error');
+      });
     }
   }
   return finished ?? RankJob.findById(job._id).lean();
