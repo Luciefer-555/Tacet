@@ -8,6 +8,8 @@ import ApprovalAudit from '@/models/approvalAudit';
 import { refreshRankJob, startRankJob } from '@/lib/rankingJobs';
 import { rankingEligibility } from '@/lib/rankingResultPolicy';
 import { getAppBaseUrl, sendEmail } from '@/lib/email';
+import { blindReviewRow, blindStudentFields } from '@/lib/blindReview';
+import { tierLabel, tierOfPassRate } from '@/lib/correctnessTier';
 import {
   isResultsReleased,
   rankNoticeEmail,
@@ -155,16 +157,19 @@ async function advanceProblem(problem: SweptProblem, now: Date, notify: RankNoti
   const pending = await Submission.countDocuments({
     problemId,
     ...eligibility,
-    rankingStatus: { $in: ['unranked', 'queued', 'ranking'] },
+    // A judge failure short of MAX_JUDGE_ATTEMPTS is waiting for its next automatic attempt.
+    rankingStatus: { $in: ['unranked', 'queued', 'ranking', 'judge_failed'] },
   });
   if (pending > 0) return { started: false, notified: false }; // waiting out a back-off
 
-  const [ranked, failed] = await Promise.all([
+  const [ranked, failed, unavailable] = await Promise.all([
     Submission.countDocuments({ problemId, status: 'scored' }),
-    // A judge failure needs the owner's retry exactly as a given-up one does.
-    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: { $in: ['failed', 'judge_failed'] } }),
+    // Given up on during an outage: the owner's retry is needed. AI review
+    // unavailable does not block the release, so the challenge is ready (D-65).
+    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'failed' }),
+    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'ai_unavailable' }),
   ]);
-  if (ranked === 0 && failed === 0) {
+  if (ranked === 0 && failed === 0 && unavailable === 0) {
     // Nothing that could be ranked: no draft, nothing to tell anyone.
     await Problem.updateOne({ _id: problemId }, { $set: { 'autoRank.doneAt': now } });
     return { started: false, notified: false };
@@ -230,11 +235,20 @@ export interface RankingOverview {
  */
 async function blockingRankingFailures(problemId: Types.ObjectId, problemFormat: string | undefined) {
   const eligibility = rankingEligibility(problemFormat === 'coding');
-  const [judgeFailed, failed] = await Promise.all([
+  const [judgeFailed, failed, aiUnavailable] = await Promise.all([
     Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'judge_failed' }),
     Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'failed' }),
+    Submission.countDocuments({ problemId, ...eligibility, rankingStatus: 'ai_unavailable' }),
   ]);
-  return { judgeFailed, failed };
+  return { judgeFailed, failed, aiUnavailable };
+}
+
+/** The AI-unavailable submissions a release would go past, oldest first (D-65). */
+async function unavailableSubmissionIds(problemId: Types.ObjectId, problemFormat: string | undefined): Promise<string[]> {
+  const rows = await Submission.find({
+    problemId, ...rankingEligibility(problemFormat === 'coding'), rankingStatus: 'ai_unavailable',
+  }).sort({ submittedAt: 1 }).select('_id').lean() as Array<{ _id: Types.ObjectId }>;
+  return rows.map((row) => String(row._id));
 }
 
 /** What the challenge owner's ranked page shows about ranking and release. */
@@ -257,6 +271,7 @@ export async function rankingOverview(problemId: unknown, now: Date = new Date()
     queued: countOf('queued'),
     ranking: countOf('ranking'),
     judgeFailed: blocking.judgeFailed,
+    aiUnavailable: blocking.aiUnavailable,
   };
   const closesAt = problem?.closesAt ? new Date(problem.closesAt) : null;
   return {
@@ -269,6 +284,28 @@ export async function rankingOverview(problemId: unknown, now: Date = new Date()
   };
 }
 
+/**
+ * The submissions the owner is asked to confirm, as the owner list shows them:
+ * a company sees no student identity unless the candidate is shortlisted.
+ */
+export async function unavailableConfirmationRows(problemId: unknown, ids: string[], viewerRole: string) {
+  const rows = (await Submission.find({ _id: { $in: ids }, problemId })
+    .select('_id studentId correctnessTier correctnessScore submittedAt shortlistedAt')
+    .sort({ submittedAt: 1 })
+    .populate('studentId', blindStudentFields(viewerRole))
+    .lean()) as unknown as Array<{ _id: Types.ObjectId; correctnessTier?: number; correctnessScore?: number; submittedAt?: Date }>;
+  return rows.map((row) => {
+    const blinded = blindReviewRow(row as never, { viewerRole }) as { name?: string };
+    return {
+      submissionId: String(row._id),
+      ...(blinded.name ? { name: blinded.name } : {}),
+      // Rows from before tiers were stored carry only the pass rate, as in publicScoreView.
+      correctnessTierLabel: tierLabel(typeof row.correctnessTier === 'number' ? row.correctnessTier : tierOfPassRate(row.correctnessScore)),
+      submittedAt: row.submittedAt ?? null,
+    };
+  });
+}
+
 export type ReleaseOutcome =
   | { status: 'released'; releasedAt: Date }
   | { status: 'already_released'; releasedAt: Date | null }
@@ -276,7 +313,16 @@ export type ReleaseOutcome =
   | { status: 'ranking_running' }
   | { status: 'judge_failed'; count: number }
   | { status: 'ranking_failed'; count: number }
+  | { status: 'needs_confirmation'; unavailable: Array<{ submissionId: string }> }
   | { status: 'not_found' };
+
+export interface ReleaseOptions {
+  /**
+   * The AI-unavailable submissions the owner saw listed and confirmed. The
+   * release goes ahead only if this is exactly the current list (D-65).
+   */
+  acknowledgedUnavailableIds?: string[];
+}
 
 /**
  * Release a challenge's ranked results to its students: one atomic write and
@@ -287,7 +333,11 @@ export type ReleaseOutcome =
  * Idempotent: a second release, or two at once, changes nothing and writes no
  * second audit record.
  */
-export async function releaseResults(problemId: unknown, actor: { userId: string }): Promise<ReleaseOutcome> {
+export async function releaseResults(
+  problemId: unknown,
+  actor: { userId: string },
+  { acknowledgedUnavailableIds }: ReleaseOptions = {},
+): Promise<ReleaseOutcome> {
   const id = new Types.ObjectId(String(problemId));
   const current = await Problem.findById(id).select('resultsReleasedAt problemFormat').lean() as { resultsReleasedAt?: Date | null; problemFormat?: string } | null;
   if (!current) return { status: 'not_found' };
@@ -301,7 +351,18 @@ export async function releaseResults(problemId: unknown, actor: { userId: string
   const blocking = await blockingRankingFailures(id, current.problemFormat);
   if (blocking.judgeFailed > 0) return { status: 'judge_failed', count: blocking.judgeFailed };
   if (blocking.failed > 0) return { status: 'ranking_failed', count: blocking.failed };
-  if (await Submission.countDocuments({ problemId: id, status: 'scored' }) === 0) return { status: 'nothing_to_release' };
+  // AI review unavailable (D-65): no score, test tier kept. Released past only
+  // once the owner has confirmed exactly this list; a list that changed since
+  // they saw it is asked about again.
+  const unavailable = blocking.aiUnavailable > 0 ? await unavailableSubmissionIds(id, current.problemFormat) : [];
+  if (unavailable.length > 0) {
+    const confirmed = new Set(acknowledgedUnavailableIds ?? []);
+    const sameList = confirmed.size === unavailable.length && unavailable.every((submissionId) => confirmed.has(submissionId));
+    if (!sameList) return { status: 'needs_confirmation', unavailable: unavailable.map((submissionId) => ({ submissionId })) };
+  }
+  if (unavailable.length === 0 && await Submission.countDocuments({ problemId: id, status: 'scored' }) === 0) {
+    return { status: 'nothing_to_release' };
+  }
 
   const releasedAt = new Date();
   const actorId = new Types.ObjectId(actor.userId);
@@ -322,7 +383,9 @@ export async function releaseResults(problemId: unknown, actor: { userId: string
       decision: 'release_results',
       fromStatus: 'draft',
       toStatus: 'released',
-      reason: null,
+      reason: unavailable.length > 0
+        ? `Released past ${unavailable.length} submission(s) with AI review unavailable, as confirmed by the owner.`
+        : null,
       decidedVia: 'owner',
       decidedBy: actorId,
       decidedAt: releasedAt,

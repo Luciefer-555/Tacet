@@ -9,6 +9,16 @@ import { applyStageAttempt, StageUnavailableError, type GradedStage } from './st
 import type { NewAttempt } from './submissionAttempts';
 
 type Student = { userId: string; collegeId?: string; emailVerified?: boolean };
+
+/**
+ * What an improved attempt clears: everything the AI ranking wrote, and the
+ * judge attempts, so the new attempt gets its own MAX_JUDGE_ATTEMPTS (D-65).
+ */
+export const STAGE_RESET_SCORING = {
+  aiScore: null, aiRationale: null, aiFlags: [], aiInjectionFlagged: false, aiInjectionReason: null,
+  rankingStatus: 'unranked', judgeAttempts: 0, rankStale: true,
+} as const;
+
 export type StageProblem = Partial<Omit<ProblemDocument, keyof Document | 'seededVariants' | 'postedByRole' | 'timeLimit'>> & {
   _id: unknown;
   postedByRole?: 'mentor' | 'hiring_manager';
@@ -71,7 +81,7 @@ export async function saveStageAttempt(problem: StageProblem, studentId: string,
     const { attemptNo, stagePassed, ...fields } = transition;
     const improved = !stored || stored.deepestStageIndex !== fields.deepestStageIndex ||
       stored.correctnessScore !== fields.correctnessScore || stored.stagesCompleted !== fields.stagesCompleted;
-    const scoring = improved ? { aiScore: null, aiRationale: null, aiFlags: [], aiInjectionFlagged: false, aiInjectionReason: null, rankingStatus: 'unranked', rankStale: true } : {
+    const scoring = improved ? STAGE_RESET_SCORING : {
       status: stored!.status,
     };
     if (!stored) {

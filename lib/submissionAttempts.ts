@@ -105,6 +105,12 @@ export function buildAttemptPushUpdate(match: Record<string, unknown>, attempt: 
           { $and: [better, { $ne: [{ $ifNull: ['$aiScore', null] }, null] }] },
         ],
       },
+      // A better attempt of one the judge gave up on gets its own AI review
+      // and its own MAX_JUDGE_ATTEMPTS (D-65); any other status stays.
+      rankingStatus: {
+        $cond: [{ $and: [better, { $in: [{ $ifNull: ['$rankingStatus', null] }, ['judge_failed', 'ai_unavailable']] }] }, 'unranked', '$rankingStatus'],
+      },
+      judgeAttempts: { $cond: [better, 0, { $ifNull: ['$judgeAttempts', 0] }] },
       updatedAt: { $literal: attempt.createdAt },
     },
   }];
@@ -138,7 +144,7 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
   const {
     attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale,
     aiInjectionReason: _aiInjectionReason,
-    rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt,
+    rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt, judgeAttempts: _judgeAttempts,
     stageProgress: _stageProgress, stageRevision: _stageRevision, ...rest
   } = submission;
   // publicScoreView removes the raw panel score and leaves the tier and a band:

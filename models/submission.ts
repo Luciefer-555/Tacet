@@ -132,6 +132,13 @@ const SubmissionSchema = new Schema(
       enum: ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed'],
       default: 'unranked',
     },
+    // Judge failures on this attempt, automatic retries included (D-65).
+    // MAX_JUDGE_ATTEMPTS of them make it ai_unavailable.
+    judgeAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     rankingAttempts: {
       type: Number,
       default: 0,
@@ -213,6 +220,8 @@ const SubmissionSchema = new Schema(
 SubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
 // The ranking drain asks for queued submissions whose wait has passed.
 SubmissionSchema.index({ rankingStatus: 1, rankingRetryAt: 1 });
+// A challenge's submissions in one ranking state (release checks, the AI-unavailable list), oldest first.
+SubmissionSchema.index({ problemId: 1, rankingStatus: 1, submittedAt: 1 });
 // Ranked list order: pass rate, then AI score, then earliest best attempt.
 SubmissionSchema.index({ problemId: 1, correctnessTier: -1, aiScore: -1, submittedAt: 1 });
 SubmissionSchema.index({ problemId: 1, stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiScore: -1, submittedAt: 1 });

@@ -26,8 +26,8 @@ import {
 const now = new Date('2026-12-09T12:00:00.000Z');
 const at = (seconds) => new Date(now.getTime() + seconds * 1000);
 
-test('the statuses are the four the views have to show, plus unranked and judge_failed', () => {
-  assert.deepEqual(RANKING_STATUSES, ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed']);
+test('the statuses are the four the views have to show, plus unranked, judge_failed and ai_unavailable', () => {
+  assert.deepEqual(RANKING_STATUSES, ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed', 'ai_unavailable']);
 });
 
 test('queued and ranking are in progress; the rest are not', () => {

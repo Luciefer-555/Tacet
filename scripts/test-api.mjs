@@ -1753,6 +1753,49 @@ async function run() {
       assert.equal(released.resultsReleased, true);
     });
 
+    await probe('release goes past AI-review-unavailable submissions only once the owner confirms the listed ones', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AIUNAVAIL' });
+      await unlockFor(problemId, 'AIUNAVAIL');
+      assert.equal((await submitAs(problemId, '# PASS_ALL')).status, 201);
+      const releaseUrl = apiOrigin + '/api/submissions/rank/' + problemId + '/release';
+      const release = (body) => fetch(releaseUrl, {
+        method: 'POST',
+        headers: { Cookie: mentorCookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+      });
+      // What three failed judge attempts leave behind (lib/rankingQueue statusAfterJudgeFailure).
+      const filter = { problemId: new mongoose.Types.ObjectId(problemId) };
+      await seedConnection.db.collection('submissions').updateOne(filter, {
+        $set: { rankingStatus: 'ai_unavailable', judgeAttempts: 3, aiScore: null, aiFlags: ['judge_failed'] },
+      });
+      const stored = await seedConnection.db.collection('submissions').findOne(filter);
+
+      const asked = await release();
+      assert.equal(asked.status, 409, 'no release without the confirmation');
+      const askedBody = await asked.json();
+      assert.equal(askedBody.code, 'confirm_ai_unavailable');
+      assert.deepEqual(askedBody.unavailable.map((row) => row.submissionId), [String(stored._id)]);
+      assert.equal(askedBody.unavailable[0].correctnessTierLabel, 'Passes all tests');
+      assert.equal('aiScore' in askedBody.unavailable[0], false);
+
+      assert.equal((await release({ acknowledgedUnavailableIds: ['not-an-id'] })).status, 400, 'ids are validated');
+      assert.equal((await release({ acknowledgedUnavailableIds: [String(stored._id)], role: 'admin' })).status, 400, 'unknown fields are refused');
+      assert.equal((await release('{not json')).status, 400);
+      const wrongList = await release({ acknowledgedUnavailableIds: [new mongoose.Types.ObjectId().toString()] });
+      assert.equal(wrongList.status, 409, 'a confirmation of another list is not this one');
+
+      const released = await release({ acknowledgedUnavailableIds: [String(stored._id)] });
+      assert.equal(released.status, 200);
+      assert.equal((await released.json()).alreadyReleased, false);
+
+      const mine = await (await fetch(apiOrigin + '/api/submissions/mine', { headers: { Cookie: attemptsStudent.cookie } })).json();
+      const view = mine.submissions.find((submission) => String(submission.problemId?._id ?? submission.problemId) === problemId);
+      assert.equal(view.aiScoreBand, null, 'no band for an AI review that never happened');
+      assert.equal(view.correctnessTierLabel, 'Passes all tests');
+      assert.equal(view.rankingStatus, 'ai_unavailable');
+      assert.equal('judgeAttempts' in view, false);
+    });
+
     await probe('a ranking that fails is shown as failed with a retry, and the retry ranks', async () => {
       const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'RANKFAIL' });
       await unlockFor(problemId, 'RANKFAIL');

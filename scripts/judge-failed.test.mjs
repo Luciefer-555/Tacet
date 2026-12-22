@@ -70,19 +70,21 @@ test('a judge failure is written with no score and keeps the injection flag', ()
 
 test('judge_failed is a status of its own', () => {
   assert.ok(RANKING_STATUSES.includes('judge_failed'));
-  assert.match(rankingProgressLabel('judge_failed'), /retry/i);
+  assert.match(rankingProgressLabel('judge_failed'), /try again/i);
 });
 
 test('a job ends with judge-failed submissions marked so, without spending a queue attempt', () => {
   const writes = rankingStatusWritesForJobEnd([A, B], [A], now, { [B]: 2 }, [B]);
   const byId = Object.fromEntries(writes.map((write) => [write.updateOne.filter._id, write.updateOne.update.$set]));
   assert.equal(byId[A].rankingStatus, 'ranked');
-  assert.deepEqual(byId[B], { rankingStatus: 'judge_failed', rankingRetryAt: null });
+  assert.equal(byId[B].rankingStatus, 'judge_failed');
+  assert.equal(byId[B].judgeAttempts, 1);
+  assert.equal(byId[B].rankingAttempts, undefined, 'no queue attempt is spent: the service answered');
 });
 
-test('a judge-failed submission waits for a person to retry it', () => {
-  const rows = [{ _id: B, rankingStatus: 'judge_failed', rankingRetryAt: null }];
-  assert.equal(submissionsDueForRanking(rows, now, { manual: false }).length, 0, 'the sweep does not loop on it');
+test('a judge-failed submission waits out its back-off, and Retry ranking takes it at once', () => {
+  const rows = [{ _id: B, rankingStatus: 'judge_failed', rankingRetryAt: new Date(now.getTime() + 60_000) }];
+  assert.equal(submissionsDueForRanking(rows, now, { manual: false }).length, 0, 'the sweep waits out the back-off');
   assert.equal(submissionsDueForRanking(rows, now, { manual: true }).length, 1, 'Retry ranking picks it up');
   const [start] = rankingStatusWritesForJobStart([B]);
   assert.ok(start.updateOne.filter.rankingStatus.$in.includes('judge_failed'));
