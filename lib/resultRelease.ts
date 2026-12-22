@@ -52,6 +52,8 @@ export function withheldUntilRelease<T extends RankedFields>(submission: T, rele
     aiScore: null,
     aiRationale: null,
     aiFlags: [],
+    aiInjectionFlagged: false,
+    aiInjectionReason: null,
     rankingStatus: submission.rankingStatus === 'ranked' ? AWAITING_RELEASE : submission.rankingStatus,
     resultsReleased: false,
   };

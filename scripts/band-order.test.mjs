@@ -67,7 +67,7 @@ test('a different band still orders, and tier still beats any band', () => {
 
 test('the database sorts by the band rank, never the raw score', () => {
   assert.deepEqual(Object.keys(RANKED_LIST_SORT), [
-    'stagesCompleted', 'correctnessTier', 'deepestStageIndex', 'aiScoreBandRank', 'submittedAt',
+    'stagesCompleted', 'correctnessTier', 'deepestStageIndex', 'aiInjectionRank', 'aiScoreBandRank', 'submittedAt',
   ]);
   assert.equal(RANKED_LIST_SORT.aiScoreBandRank, -1);
   assert.ok(!('aiScore' in RANKED_LIST_SORT), 'a raw score would carry the noise back into the order');

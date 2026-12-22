@@ -63,7 +63,9 @@ export function tierLabel(rank: number | null | undefined): string {
  * scores by up to 28 points, and the raw order moved with them. The band rank
  * is derived in `correctnessTierStage`.
  */
-export const RANKED_LIST_SORT = { stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiScoreBandRank: -1, submittedAt: 1 } as const;
+// aiInjectionRank (D-62): a submission flagged for prompt injection keeps its
+// tier and stage but sorts after every unflagged one in them, by submittedAt.
+export const RANKED_LIST_SORT = { stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiInjectionRank: 1, aiScoreBandRank: -1, submittedAt: 1 } as const;
 
 interface RankableRow {
   stagesCompleted?: number;
@@ -71,6 +73,7 @@ interface RankableRow {
   correctnessScore?: number | null;
   correctnessTier?: number | null;
   aiScore?: number | null;
+  aiInjectionFlagged?: boolean | null;
   submittedAt?: Date | string | null;
 }
 
@@ -88,6 +91,13 @@ export function finalRankingOrder<T extends RankableRow>(rows: T[]): T[] {
     if (tierDifference !== 0) return tierDifference;
     const stageDifference = (right.deepestStageIndex ?? 0) - (left.deepestStageIndex ?? 0);
     if (stageDifference !== 0) return stageDifference;
+
+    // A prompt-injection flag (D-62): after every unflagged submission in the
+    // tier, and its AI score is ignored, so flagged ones go by submittedAt.
+    const leftFlagged = left.aiInjectionFlagged === true;
+    const rightFlagged = right.aiInjectionFlagged === true;
+    if (leftFlagged !== rightFlagged) return leftFlagged ? 1 : -1;
+    if (leftFlagged && rightFlagged) return time(left.submittedAt) - time(right.submittedAt);
 
     // Bands, not raw scores (D-58): noise inside a band cannot reorder, and a
     // tie inside a band goes to the earlier submission.
@@ -155,10 +165,15 @@ interface ScoredFields {
   aiScore?: number | null;
   aiRationale?: string | null;
   aiFlags?: string[] | null;
+  aiInjectionFlagged?: boolean | null;
+  aiInjectionReason?: string | null;
 }
 
 export function publicScoreView<T extends ScoredFields>(submission: T) {
-  const { aiScore, aiRationale: _aiRationale, aiFlags: _aiFlags, ...rest } = submission;
+  const {
+    aiScore, aiRationale: _aiRationale, aiFlags: _aiFlags,
+    aiInjectionFlagged, aiInjectionReason: _aiInjectionReason, ...rest
+  } = submission;
   const tier = typeof submission.correctnessTier === 'number'
     ? submission.correctnessTier
     : (typeof submission.correctnessScore === 'number' ? tierOfPassRate(submission.correctnessScore) : null);
@@ -166,7 +181,8 @@ export function publicScoreView<T extends ScoredFields>(submission: T) {
     ...rest,
     correctnessTier: tier,
     correctnessTierLabel: tierLabel(tier),
-    aiScoreBand: aiScoreBand(aiScore),
+    // A flagged submission's AI score is ignored (D-62), so it has no band.
+    aiScoreBand: aiInjectionFlagged === true ? null : aiScoreBand(aiScore),
   };
 }
 
@@ -188,9 +204,10 @@ export function correctnessTierStage() {
       deepestStageIndex: { $ifNull: ['$deepestStageIndex', 0] },
       // aiScoreBandRank in the pipeline; -1 for no score, so an unscored row
       // waits behind every scored one in its tier, as in finalRankingOrder.
+      aiInjectionRank: { $cond: [{ $eq: ['$aiInjectionFlagged', true] }, 1, 0] },
       aiScoreBandRank: {
         $cond: [
-          { $isNumber: '$aiScore' },
+          { $and: [{ $isNumber: '$aiScore' }, { $ne: ['$aiInjectionFlagged', true] }] },
           { $min: [TOP_BAND_RANK, { $floor: { $divide: [{ $min: [100, { $max: [0, '$aiScore'] }] }, BAND_WIDTH] } }] },
           -1,
         ],

@@ -137,6 +137,7 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
   // The attempt count and the retry time are our scheduling, not theirs.
   const {
     attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale,
+    aiInjectionReason: _aiInjectionReason,
     rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt,
     stageProgress: _stageProgress, stageRevision: _stageRevision, ...rest
   } = submission;

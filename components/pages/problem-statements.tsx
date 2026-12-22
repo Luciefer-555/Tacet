@@ -92,6 +92,8 @@ type Submission = {
   rank?: number | null
   flags?: string[]
   aiFlags?: string[]
+  aiInjectionFlagged?: boolean
+  aiInjectionReason?: string | null
   rankStale?: boolean
   rankingStatus?: string
   attempts?: ReviewAttempt[]
@@ -3133,6 +3135,12 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                 )}
                 {sub.rankStale && (
                   <p className="mt-1 text-xs text-amber-700 font-sans">Improved after ranking — re-rank needed</p>
+                )}
+                {sub.aiInjectionFlagged && (
+                  <p className="mt-1 text-xs text-red-600 font-sans">
+                    Prompt injection flagged — AI score ignored, ranked after unflagged submissions in its tier
+                    {sub.aiInjectionReason ? `: ${sub.aiInjectionReason}` : ""}
+                  </p>
                 )}
                 {flags && flags.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">

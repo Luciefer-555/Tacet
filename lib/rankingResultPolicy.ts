@@ -5,6 +5,22 @@ export interface TrustedRankingResult {
   finalScore: number;
   rationale: string;
   flags: unknown[];
+  /** The prompt-injection finding's reason, or null (D-62). */
+  injection: string | null;
+}
+
+/** The service's injection reason, as text of bounded length, or null. */
+function trustedInjection(result: Record<string, unknown>): string | null {
+  return typeof result.injection === 'string' && result.injection.trim()
+    ? result.injection.slice(0, 300)
+    : null;
+}
+
+/** The writes that record, or clear, a submission's prompt-injection flag. */
+function injectionFields(injection: string | null | undefined) {
+  // Only a non-empty reason flags: a result without the field is unflagged.
+  const flagged = typeof injection === 'string' && injection.length > 0;
+  return { aiInjectionFlagged: flagged, aiInjectionReason: flagged ? injection : null };
 }
 
 /** Keep only model results for submissions sent in this problem's ranking batch. */
@@ -25,6 +41,7 @@ export function filterRankingResults(results: unknown, eligibleIds: Iterable<str
       flags: Array.isArray(result.flags)
         ? result.flags.filter((flag): flag is string => typeof flag === 'string').slice(0, 20).map((flag) => flag.slice(0, 160))
         : [],
+      injection: trustedInjection(result),
     }))
     .sort((a, b) => b.finalScore - a.finalScore);
 }
@@ -46,6 +63,7 @@ export interface JudgeFailure {
   submissionId: string;
   rationale: string;
   flags: string[];
+  injection: string | null;
 }
 
 /** Judge failures for submissions sent in this problem's ranking batch, and no others. */
@@ -63,6 +81,7 @@ export function filterJudgeFailures(results: unknown, eligibleIds: Iterable<stri
       flags: Array.isArray(result.flags)
         ? result.flags.filter((flag): flag is string => typeof flag === 'string').slice(0, 20).map((flag) => flag.slice(0, 160))
         : [],
+      injection: trustedInjection(result),
     }));
 }
 
@@ -89,6 +108,7 @@ export function buildJudgeFailedWrites(problemId: string, failures: JudgeFailure
             aiScore: null,
             aiRationale: failure.rationale,
             aiFlags: failure.flags,
+            ...injectionFields(failure.injection),
           },
         },
       },
@@ -126,6 +146,7 @@ export function buildRankWrites(problemId: string, results: TrustedRankingResult
             aiScore: result.finalScore,
             aiRationale: result.rationale,
             aiFlags: result.flags,
+            ...injectionFields(result.injection),
             rankStale: false,
             status: 'scored',
           },
