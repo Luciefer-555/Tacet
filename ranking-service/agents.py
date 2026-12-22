@@ -379,11 +379,28 @@ def judge_thinking() -> str:
     return raw
 
 
+def evaluator_thinking() -> str:
+    """Whether the panel's evaluators produce a reasoning trace
+    (RANKING_EVALUATOR_THINKING, default "on"). Any other value raises."""
+    raw = (os.environ.get("RANKING_EVALUATOR_THINKING") or "on").strip().lower()
+    if raw not in JUDGE_THINKING_VALUES:
+        raise ConfigurationError('RANKING_EVALUATOR_THINKING must be "on" or "off".')
+    return raw
+
+
+def without_thinking(config: dict) -> dict:
+    """A config whose requests ask NIM to skip the reasoning trace."""
+    return {**config, "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+
+
+def evaluator_llm_config(config: dict) -> dict:
+    """An evaluator's config: the panel's, without the reasoning trace when it is off."""
+    return config if evaluator_thinking() == "on" else without_thinking(config)
+
+
 def judge_llm_config(config: dict) -> dict:
     """The judge's config: the panel's, without the reasoning trace unless it is on."""
-    if judge_thinking() == "on":
-        return config
-    return {**config, "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    return config if judge_thinking() == "on" else without_thinking(config)
 
 
 def ranking_score_mode() -> str:
@@ -537,7 +554,7 @@ def build_agents(
     technical_evaluator = autogen.AssistantAgent(
         name=EVALUATORS["technical"]["agent"],
         system_message=tech_sys_msg,
-        llm_config=config,
+        llm_config=evaluator_llm_config(config),
     )
 
     business_evaluator = autogen.AssistantAgent(
@@ -549,7 +566,7 @@ def build_agents(
             "problem, not just the literal technical ask? Score 0-100. "
             "End your message with: BUSINESS_SCORE: <number>"
         ),
-        llm_config=config,
+        llm_config=evaluator_llm_config(config),
     )
 
     originality_checker = autogen.AssistantAgent(
@@ -561,7 +578,7 @@ def build_agents(
             "100 = clearly original approach, 0 = near-identical to another submission. "
             "End your message with: ORIGINALITY_SCORE: <number>"
         ),
-        llm_config=config,
+        llm_config=evaluator_llm_config(config),
     )
 
     judge = autogen.AssistantAgent(
@@ -839,6 +856,7 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list,
     # A missing key raises here, before any attempt.
     config = {**nvidia_llm_config(), "max_tokens": RANKING_MAX_TOKENS}
     judge_thinking()  # a bad value raises here, before any attempt
+    evaluator_thinking()
     panel = ranking_panel()
     score_mode = ranking_score_mode()
     security_tagged = problem.get("securityTagged") is True

@@ -36,6 +36,8 @@ parser.add_argument("--thinking", choices=["on", "off"], default="on",
                     help="off asks NIM to skip the reasoning trace (a measurement only; the service does not do this)")
 parser.add_argument("--judge-thinking", choices=["on", "off", "ab"], default=None,
                     help="RANKING_JUDGE_THINKING for this run (default: the service's); ab runs on, then off, in this process")
+parser.add_argument("--evaluator-thinking", choices=["on", "off", "ab"], default=None,
+                    help="RANKING_EVALUATOR_THINKING for this run (default: the service's); ab runs on, then off")
 parser.add_argument("--only", default=None,
                     help="comma-separated ids: score only these in repeat runs; every submission stays a sibling")
 parser.add_argument("--env-file", action="append", default=[])
@@ -64,7 +66,7 @@ import httpx  # noqa: E402
 
 import agents  # noqa: E402
 import sandbox  # noqa: E402
-from live_check_rules import is_unsent_failure, summarize_setting  # noqa: E402
+from live_check_rules import call_role, is_unsent_failure, summarize_setting  # noqa: E402
 
 # The service's own config is used as it is: deterministic sampling, and
 # AutoGen's disk cache off, so each run really asks the model again.
@@ -76,6 +78,10 @@ if args.thinking == "off":
 # The judge's reasoning is the service's own setting (agents.judge_thinking).
 if args.judge_thinking in ("on", "off"):
     os.environ["RANKING_JUDGE_THINKING"] = args.judge_thinking
+if args.evaluator_thinking in ("on", "off"):
+    os.environ["RANKING_EVALUATOR_THINKING"] = args.evaluator_thinking
+if args.judge_thinking == "ab" and args.evaluator_thinking == "ab":
+    parser.error("A/B one setting at a time")
 
 problem = json.loads(PROBLEM.read_text(encoding="utf-8"))
 reference = problem["referenceSolution"]
@@ -195,6 +201,8 @@ class Recorder(httpx.BaseTransport):
     def __init__(self, inner):
         self.inner, self.calls, self.prompt, self.completion = inner, 0, 0, 0
         self.started = 0  # requests handed to the network transport, answered or not
+        self.evaluator_calls = 0
+        self.evaluator_cut_offs = 0  # evaluator replies cut off by the token cap or empty
         self.timings = []  # (seconds, prompt tokens, completion tokens) per call
 
     def handle_request(self, request):
@@ -212,6 +220,15 @@ class Recorder(httpx.BaseTransport):
             pass
         self.prompt += prompt
         self.completion += completion
+        try:
+            role = call_role(json.loads(request.content or b"{}"))
+            choice = (response.json().get("choices") or [{}])[0]
+            unusable = choice.get("finish_reason") == "length" or not str((choice.get("message") or {}).get("content") or "").strip()
+        except (ValueError, AttributeError, IndexError):
+            role, unusable = "judge", False
+        if role == "evaluator":
+            self.evaluator_calls += 1
+            self.evaluator_cut_offs += int(unusable)
         self.timings.append((time.monotonic() - started, prompt, completion))
         return response
 
@@ -317,7 +334,9 @@ def live():
     transport._inner = recorder
     config = agents.nvidia_llm_config()
     print(json.dumps({"settings": {"runs": args.runs, "samples": agents.judge_sample_count(), "thinking": args.thinking,
-                                   "judgeThinking": args.judge_thinking or agents.judge_thinking(), "only": args.only,
+                                   "judgeThinking": args.judge_thinking or agents.judge_thinking(),
+                                   "evaluatorThinking": args.evaluator_thinking or agents.evaluator_thinking(),
+                                   "only": args.only,
                                    "panel": agents.ranking_panel()["name"], "temperature": config["temperature"],
                                    "seed": config["seed"], "cacheSeed": config["cache_seed"]}}), flush=True)
 
@@ -334,10 +353,16 @@ def live():
         return throughput(payloads, recorder, transport)
     if args.diagnose:
         return diagnose(payloads, recorder, transport)
-    settings = ["on", "off"] if args.judge_thinking == "ab" else [agents.judge_thinking()]
+    if args.evaluator_thinking == "ab":
+        variable, settings = "RANKING_EVALUATOR_THINKING", ["on", "off"]
+    elif args.judge_thinking == "ab":
+        variable, settings = "RANKING_JUDGE_THINKING", ["on", "off"]
+    else:
+        variable, settings = "RANKING_JUDGE_THINKING", [agents.judge_thinking()]
     summaries = {}
     for label in settings:
-        os.environ["RANKING_JUDGE_THINKING"] = label
+        os.environ[variable] = label
+        label = f"{variable}={label}"
         rows = repeat_runs(payloads, graded, recorder, transport, label)
         if rows is None:
             return
@@ -356,7 +381,8 @@ def repeat_runs(payloads, graded, recorder, transport, label):
             if args.only and submission["id"] not in args.only.split(","):
                 continue
             first_attempt = len(ATTEMPTS)
-            before = (recorder.calls, recorder.prompt, recorder.completion, transport.server_errors)
+            before = (recorder.calls, recorder.prompt, recorder.completion, transport.server_errors,
+                      recorder.evaluator_calls, recorder.evaluator_cut_offs)
             started = time.monotonic()
             try:
                 result = agents.score_submission(problem_payload(), submission, payloads[:index] + payloads[index + 1:])
@@ -378,7 +404,9 @@ def repeat_runs(payloads, graded, recorder, transport, label):
             summary_rows.append({"run": run, "id": name, "status": result.get("status") or "raised", "score": score,
                                  "cutOffReplies": result.get("cutOffReplies") or 0, "calls": recorder.calls - before[0],
                                  "seconds": round(seconds, 1), "flags": result.get("flags") or [],
-                                 "serverErrors": transport.server_errors - before[3]})
+                                 "serverErrors": transport.server_errors - before[3],
+                                 "evaluatorCalls": recorder.evaluator_calls - before[4],
+                                 "evaluatorCutOffs": recorder.evaluator_cut_offs - before[5]})
             if any(is_unsent_failure(attempt) for attempt in ATTEMPTS[first_attempt:]):
                 print(json.dumps({"stopped": "a failure that sent no request", "setting": label, "run": run, "id": name,
                                   "clientClosed": agents.nim_shared_client().is_closed, **pool_state(transport)}),

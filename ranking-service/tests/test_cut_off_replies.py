@@ -260,3 +260,26 @@ def test_an_unknown_judge_thinking_value_is_a_configuration_error(monkeypatch):
     monkeypatch.setenv("RANKING_JUDGE_THINKING", "maybe")
     with pytest.raises(agents.ConfigurationError):
         agents.judge_thinking()
+
+
+def test_evaluator_reasoning_is_on_by_default(model, monkeypatch):
+    monkeypatch.delenv("RANKING_EVALUATOR_THINKING", raising=False)
+    scripted = model(["TECHNICAL_SCORE: 68", judge(70)])
+    agents.score_submission(PROBLEM, MESSY, [])
+    assert "chat_template_kwargs" not in scripted.requests[0]
+
+
+def test_evaluator_reasoning_can_be_turned_off_without_touching_the_judge(model, monkeypatch):
+    monkeypatch.setenv("RANKING_EVALUATOR_THINKING", "off")
+    monkeypatch.setenv("RANKING_JUDGE_THINKING", "on")
+    scripted = model(["TECHNICAL_SCORE: 68", judge(70)])
+    agents.score_submission(PROBLEM, MESSY, [])
+    evaluator_call, judge_call = scripted.requests
+    assert evaluator_call["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "chat_template_kwargs" not in judge_call
+
+
+def test_an_unknown_evaluator_thinking_value_is_a_configuration_error(monkeypatch):
+    monkeypatch.setenv("RANKING_EVALUATOR_THINKING", "sometimes")
+    with pytest.raises(agents.ConfigurationError):
+        agents.evaluator_thinking()

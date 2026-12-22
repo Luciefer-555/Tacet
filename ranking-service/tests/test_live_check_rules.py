@@ -41,3 +41,22 @@ def test_a_setting_summary_gives_spread_cut_off_rate_and_counts():
     assert summary["cutOffRate"] == round(3 / 7, 3)
     assert summary["needsRetry"] == 1
     assert summary["serverErrors"] == 1
+
+
+def test_a_setting_summary_gives_the_evaluator_loop_rate():
+    rows = [
+        {"run": 1, "id": "messy-b", "status": "judge_failed", "score": None, "band": None, "cutOffReplies": 2,
+         "calls": 2, "seconds": 200.0, "flags": [], "serverErrors": 0, "evaluatorCalls": 2, "evaluatorCutOffs": 2},
+        {"run": 2, "id": "messy-b", "status": "scored", "score": 80, "band": "80-89", "cutOffReplies": 0,
+         "calls": 2, "seconds": 50.0, "flags": [], "serverErrors": 0, "evaluatorCalls": 1, "evaluatorCutOffs": 0},
+    ]
+    summary = summarize_setting(rows)
+    assert summary["evaluatorCalls"] == 3
+    assert summary["evaluatorLoopRate"] == round(2 / 3, 3)
+
+
+def test_a_call_is_attributed_to_the_evaluator_by_its_system_prompt():
+    from live_check_rules import call_role
+    assert call_role({"messages": [{"role": "system", "content": "... End your message with: TECHNICAL_SCORE: <number>"}]}) == "evaluator"
+    assert call_role({"messages": [{"role": "system", "content": "You are the RankingJudge."}]}) == "judge"
+    assert call_role({}) == "judge"
