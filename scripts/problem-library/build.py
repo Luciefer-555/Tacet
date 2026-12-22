@@ -114,7 +114,7 @@ def fill(text, values):
     return SLOT.sub(lambda match: str(values[match.group(1)]), text)
 
 
-def build_cases(label, code, raw_cases, defaults=None):
+def build_cases(label, code, raw_cases, defaults=None, allow_empty=False):
     """Run the reference on every input; return test cases plus tagged indexes."""
     cases, edge, large, slowest = [], [], [], 0.0
     for index, case in enumerate(raw_cases):
@@ -124,7 +124,7 @@ def build_cases(label, code, raw_cases, defaults=None):
         status, stdout, stderr, elapsed = run(code, stdin)
         if status != 0:
             raise SystemExit("%s case %d: reference exited %d: %s" % (label, index, status, stderr.strip().splitlines()[-1:]))
-        if not stdout.strip():
+        if not allow_empty and not stdout.strip():
             raise SystemExit("%s case %d: reference printed nothing" % (label, index))
         if ENFORCE_TIME_LIMIT and elapsed > MAX_LOCAL_SECONDS:
             raise SystemExit("%s case %d: reference took %.2fs locally; too slow for Judge0" % (label, index, elapsed))
