@@ -165,12 +165,18 @@ class RateLimitedTransport(httpx.BaseTransport):
         self._sent: Deque[float] = deque()
         self._calls_made = 0
         self._rate_limited = 0
+        self._server_errors = 0
 
     # ── what happened, for the service log and for a measurement run ──────────
     @property
     def calls_made(self) -> int:
         """Requests actually sent to the model, retries included."""
         return self._calls_made
+
+    @property
+    def server_errors(self) -> int:
+        """How many came back 5xx: a transient model-side error, handed back to the caller."""
+        return self._server_errors
 
     @property
     def rate_limited(self) -> int:
@@ -181,6 +187,7 @@ class RateLimitedTransport(httpx.BaseTransport):
         with self._counter_lock:
             self._calls_made = 0
             self._rate_limited = 0
+            self._server_errors = 0
 
     # ── pacing ────────────────────────────────────────────────────────────────
     def _wait_for_slot(self) -> None:
@@ -255,6 +262,10 @@ class RateLimitedTransport(httpx.BaseTransport):
                 with self._counter_lock:
                     self._calls_made += 1
 
+            if response.status_code >= 500:
+                with self._counter_lock:
+                    self._server_errors += 1
+                print(f"[nim] the model answered {response.status_code}; counted as a transient error", flush=True)
             if response.status_code != 429:
                 return response
 

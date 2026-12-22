@@ -228,3 +228,23 @@ def test_the_next_attempt_uses_a_fresh_client_when_the_last_one_was_closed(nim, 
     result = agents.score_submission(PROBLEM, SUBMISSION, [])
     assert result["status"] == "scored"
     assert result["failures"] == ["RuntimeError"]
+
+
+# ------------------------------------------------ a 5xx is a counted transient error
+
+class Statuses(httpx.BaseTransport):
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+
+    def handle_request(self, request):
+        return httpx.Response(self.statuses.pop(0), json={"error": "upstream"})
+
+
+def test_a_5xx_answer_is_counted_and_logged_as_a_transient_error(capsys):
+    transport = RateLimitedTransport(Statuses([502, 200, 503]), per_minute=1000, max_retries=0)
+    client = SharedHttpClient(transport=transport)
+    codes = [client.get("http://nim.test/v1/models").status_code for _ in range(3)]
+    assert codes == [502, 200, 503], "a 5xx is handed back, not retried blindly"
+    assert transport.server_errors == 2
+    log = capsys.readouterr().out
+    assert log.count("[nim] the model answered 5") == 2 and "transient" in log

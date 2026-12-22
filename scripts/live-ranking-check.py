@@ -34,8 +34,8 @@ parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--samples", type=int, default=None, help="RANKING_JUDGE_SAMPLES for this run")
 parser.add_argument("--thinking", choices=["on", "off"], default="on",
                     help="off asks NIM to skip the reasoning trace (a measurement only; the service does not do this)")
-parser.add_argument("--judge-thinking", choices=["on", "off"], default="on",
-                    help="off skips the reasoning trace for the RankingJudge only (an A/B measurement)")
+parser.add_argument("--judge-thinking", choices=["on", "off", "ab"], default="on",
+                    help="off skips the reasoning trace for the RankingJudge only; ab runs on, then off, in this process")
 parser.add_argument("--only", default=None,
                     help="comma-separated ids: score only these in repeat runs; every submission stays a sibling")
 parser.add_argument("--env-file", action="append", default=[])
@@ -64,6 +64,7 @@ import httpx  # noqa: E402
 
 import agents  # noqa: E402
 import sandbox  # noqa: E402
+from live_check_rules import is_unsent_failure, summarize_setting  # noqa: E402
 
 # The service's own config is used as it is: deterministic sampling, and
 # AutoGen's disk cache off, so each run really asks the model again.
@@ -72,12 +73,14 @@ if args.thinking == "off":
     _llm_config = agents.nvidia_llm_config
     agents.nvidia_llm_config = lambda: {**_llm_config(), "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 
-if args.judge_thinking == "off":
+JUDGE_THINKING_OFF = [args.judge_thinking == "off"]
+if args.judge_thinking in ("off", "ab"):
     _AssistantAgent = agents.autogen.AssistantAgent
 
     class _JudgeWithoutThinking(_AssistantAgent):
         def __init__(self, *agent_args, **agent_kwargs):
-            if agent_kwargs.get("name") == "RankingJudge" and agent_kwargs.get("llm_config"):
+            if (JUDGE_THINKING_OFF[0] and agent_kwargs.get("name") == "RankingJudge"
+                    and agent_kwargs.get("llm_config")):
                 agent_kwargs["llm_config"] = {**agent_kwargs["llm_config"],
                                               "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
             super().__init__(*agent_args, **agent_kwargs)
@@ -286,7 +289,6 @@ def watch_panel_errors():
         lambda _request: agents.nim_shared_client_requests.__setitem__(0, agents.nim_shared_client_requests[0] + 1))
 
 
-INSTANT_SECONDS = 1.0
 
 
 def diagnose(payloads, recorder, transport):
@@ -308,8 +310,8 @@ def diagnose(payloads, recorder, transport):
         print(json.dumps({"diagnose": name, **outcome, "seconds": round(time.monotonic() - started, 1),
                           "attempts": attempts, "clientClosed": agents.nim_shared_client().is_closed,
                           **pool_state(transport)}), flush=True)
-        if any(not attempt["ok"] and attempt["seconds"] < INSTANT_SECONDS for attempt in attempts):
-            print(json.dumps({"diagnose": "stopped at the first instant failure"}), flush=True)
+        if any(is_unsent_failure(attempt) for attempt in attempts):
+            print(json.dumps({"diagnose": "stopped at a failure that sent no request"}), flush=True)
             return
     print(json.dumps({"diagnose": "all submissions ran"}), flush=True)
 
@@ -342,6 +344,21 @@ def live():
         return throughput(payloads, recorder, transport)
     if args.diagnose:
         return diagnose(payloads, recorder, transport)
+    settings = ["on", "off"] if args.judge_thinking == "ab" else [args.judge_thinking]
+    summaries = {}
+    for label in settings:
+        JUDGE_THINKING_OFF[0] = label == "off"
+        rows = repeat_runs(payloads, graded, recorder, transport, label)
+        if rows is None:
+            return
+        summaries[label] = summarize_setting(rows)
+        print(json.dumps({"settingSummary": label, **summaries[label]}), flush=True)
+
+
+def repeat_runs(payloads, graded, recorder, transport, label):
+    """args.runs runs over the payloads. Returns the rows with their bands, or
+    None when a run stopped at a failure that sent no request."""
+    summary_rows = []
     orders, scores_by_run = [], []
     for run in range(1, args.runs + 1):
         rows, latencies = [], []
@@ -349,7 +366,7 @@ def live():
             if args.only and submission["id"] not in args.only.split(","):
                 continue
             first_attempt = len(ATTEMPTS)
-            before = (recorder.calls, recorder.prompt, recorder.completion)
+            before = (recorder.calls, recorder.prompt, recorder.completion, transport.server_errors)
             started = time.monotonic()
             try:
                 result = agents.score_submission(problem_payload(), submission, payloads[:index] + payloads[index + 1:])
@@ -361,22 +378,30 @@ def live():
             name = submission["id"]
             rows.append({"id": name, "correctnessScore": graded[name][1],
                          "aiScore": score if isinstance(score, (int, float)) else None, "submittedAt": index * 1000 + 1})
-            print(json.dumps({"run": run, "id": name, "status": result.get("status"), "score": score,
+            print(json.dumps({"setting": label, "run": run, "id": name, "status": result.get("status"), "score": score,
                               "samples": result.get("samples"), "failures": result.get("failures"),
                               "cutOffReplies": result.get("cutOffReplies"),
                               "flags": result.get("flags"), "error": result.get("error"),
                               "rationale": str(result.get("rationale"))[:400], "seconds": round(seconds, 1),
                               "calls": recorder.calls - before[0], "promptTokens": recorder.prompt - before[1],
                               "completionTokens": recorder.completion - before[2]}), flush=True)
-            if any(not attempt["ok"] and attempt["seconds"] < INSTANT_SECONDS for attempt in ATTEMPTS[first_attempt:]):
-                print(json.dumps({"stopped": "first instant failure", "run": run, "id": name,
+            summary_rows.append({"run": run, "id": name, "status": result.get("status") or "raised", "score": score,
+                                 "cutOffReplies": result.get("cutOffReplies") or 0, "calls": recorder.calls - before[0],
+                                 "seconds": round(seconds, 1), "flags": result.get("flags") or [],
+                                 "serverErrors": transport.server_errors - before[3]})
+            if any(is_unsent_failure(attempt) for attempt in ATTEMPTS[first_attempt:]):
+                print(json.dumps({"stopped": "a failure that sent no request", "setting": label, "run": run, "id": name,
                                   "clientClosed": agents.nim_shared_client().is_closed, **pool_state(transport)}),
                       flush=True)
-                return
+                return None
         ordered = final_order(rows)
+        bands = {r["id"]: r["band"] for r in ordered}
+        for row in summary_rows:
+            if row["run"] == run:
+                row["band"] = bands.get(row["id"])
         orders.append([row["id"] for row in ordered])
         scores_by_run.append({row["id"]: row["aiScore"] for row in rows})
-        print(json.dumps({"run": run, "order": [[r["id"], r["aiScore"], r["band"]] for r in ordered],
+        print(json.dumps({"setting": label, "run": run, "order": [[r["id"], r["aiScore"], r["band"]] for r in ordered],
                           "medianSeconds": round(statistics.median(latencies), 1),
                           "totalSeconds": round(sum(latencies), 1)}), flush=True)
 
@@ -396,7 +421,8 @@ def live():
                       "secondsPerCall": {"median": round(statistics.median(seconds), 1), "max": round(seconds[-1], 1),
                                          "total": round(sum(seconds), 1)},
                       "completionTokensPerCall": {"median": statistics.median(completions), "max": completions[-1]},
-                      "rateLimited": transport.rate_limited}))
+                      "rateLimited": transport.rate_limited, "serverErrors": transport.server_errors}))
+    return summary_rows
 
 
 def throughput(payloads, recorder, transport):
