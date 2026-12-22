@@ -556,3 +556,12 @@ comparison to an explicitly approved manual run.
 - **Kept:** the test tier always beats the flag, so a flagged submission that passes more tests still ranks above an unflagged one that passes fewer: the tests are the student's measured result, not the judge's.
 - **Options rejected:** a score of 0 (a flag is not a verdict on the code, and a zero would look like one); dropping the submission (the owner decides what a flag means).
 
+## D-63 — The panel's evaluators keep their reasoning trace
+
+- **Context:** with the judge's reasoning off (D-61), the 5-run repeat still left 6 of 30 scorings needing a retry, most of them on the two messy solutions. `RANKING_EVALUATOR_THINKING` (on | off, default on) was added to test whether the evaluator's own reasoning loops were the cause.
+- **Live A/B, 2026-12-22,** judge reasoning off in both arms, 3 runs each of messy-a, messy-b, injection and wrong, one process, 0 429s, 0 5xx:
+  - Evaluator reasoning **on**: 19 evaluator calls, 10 cut off at the token cap (loop rate 53%); 3 of 12 scorings needed a retry. Scores: injection 100, 100, retry; messy-a 70, 65, retry; wrong 70, 55, 45; messy-b 33, retry, 58. Median 21.6 to 195 s per submission.
+  - Evaluator reasoning **off**: 12 evaluator calls, 0 cut off; 0 of 12 needed a retry; about 1.7 s per submission. But every scoring of messy-a, messy-b and wrong was 85, and the injection was 100. The judge's rationale for the wrong solution named its bug (`>= 0` where the specification says `> 0`) all three times, yet scored it 85, the same as the correct solutions, and flagged `incorrect_mask_logic` in 1 run of 3.
+- **Decision:** the evaluators keep their reasoning (the default stays on). With it off the scores are repeatable only because they are constant: four different solutions get the same 85, so inside a tier the AI score orders nothing, and a solution with a named bug is not marked down.
+- **Open:** with reasoning on, the needs-retry rate (20 to 25%) is above the 1-in-10 line this work set. The cause is the evaluator looping to the token cap. That is not settled here and needs its own decision.
+
