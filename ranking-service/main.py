@@ -186,8 +186,11 @@ def _score_chunk(req: RankRequest, start_cutoff_seconds: Optional[float] = None)
                 started[index] = True
             try:
                 rows[index], raised_flags[index] = _score_one(req, index, all_submissions, deadline)
-            except ScoringDeadlineReached:
+            except ScoringDeadlineReached as reached:
                 # Out of job time: not judged, so not a failure. Next chunk.
+                left = reached.remaining_seconds
+                left_text = "unknown" if left is None else f"{max(left, 0.0):.1f} s"
+                print(f"[rank] {req.submissions[index].id}: deadline exhausted, {left_text} left, deferred", flush=True)
                 with lock:
                     started[index] = False
                     deferred.append(index)

@@ -213,3 +213,25 @@ def test_a_timeout_caused_by_the_deadline_clamp_is_a_deadline_not_a_model_failur
     agents._NIM_TRANSPORT._inner = httpx.MockTransport(reply)
     with pytest.raises(agents.ScoringDeadlineReached):
         agents.score_submission(PROBLEM, MESSY, [], deadline=time.monotonic() + 20)
+
+
+# ------------------------------------------- whose deadline it is (repeat runs)
+
+def test_scoring_with_no_deadline_never_clamps_a_call_even_after_a_deadline_ran_out(model):
+    # The live repeat test scores with no deadline. A submission whose deadline
+    # ran out earlier must leave nothing behind that clamps the next one.
+    model([])
+    with pytest.raises(agents.ScoringDeadlineReached):
+        agents.score_submission(PROBLEM, MESSY, [], deadline=time.monotonic() - 1)
+    scripted = model(["TECHNICAL_SCORE: 68", judge(70), "TECHNICAL_SCORE: 68", judge(70)])
+    for _run in range(2):
+        assert agents.score_submission(PROBLEM, MESSY, [])["finalScore"] == 70
+    assert [timeout["read"] for timeout in scripted.timeouts] == [30.0] * 4
+    assert nim_transport.current_ranking_scope() is None, "no scope outlives its submission"
+
+
+def test_a_deadline_refusal_reports_the_seconds_that_were_left(model):
+    model([])
+    with pytest.raises(agents.ScoringDeadlineReached) as refused:
+        agents.score_submission(PROBLEM, MESSY, [], deadline=time.monotonic() + 2)
+    assert 0 < refused.value.remaining_seconds <= 2

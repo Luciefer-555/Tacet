@@ -17,6 +17,7 @@ Never prints a key or a provider error body.
 import argparse
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -202,12 +203,44 @@ class Recorder(httpx.BaseTransport):
         return response
 
 
+SECRET_LIKE = re.compile(r"(nvapi-|e2b_|sk-|Bearer\s+)[A-Za-z0-9._\-]+")
+
+
+def describe_error(error: BaseException) -> str:
+    """The exception and its causes, each as "Class: message", key-like text removed."""
+    parts, seen = [], set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        message = SECRET_LIKE.sub("[redacted]", str(error))[:300]
+        parts.append(f"{type(error).__name__}: {message}")
+        error = error.__cause__ or error.__context__
+    return " <- ".join(parts)
+
+
+def watch_panel_errors():
+    """Print every exception a panel conversation raises, before score_submission
+    folds it into a class name, with the shared client's state."""
+    original = agents._judge_once
+
+    def judged(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        except Exception as error:
+            client = agents.nim_shared_client()
+            print(json.dumps({"panelError": describe_error(error), "clientClosed": client.is_closed,
+                              "callsMade": agents.nim_shared_transport().calls_made}), flush=True)
+            raise
+
+    agents._judge_once = judged
+
+
 def live():
     missing = [name for name in ("NVIDIA_API_KEY", "E2B_API_KEY") if not os.environ.get(name, "").strip()]
     if missing:
         sys.exit("Missing environment variable(s): " + ", ".join(missing))
 
     transport = agents.nim_shared_transport()
+    watch_panel_errors()
     recorder = Recorder(transport._inner)
     transport._inner = recorder
     config = agents.nvidia_llm_config()
@@ -235,7 +268,7 @@ def live():
             try:
                 result = agents.score_submission(problem_payload(), submission, payloads[:index] + payloads[index + 1:])
             except Exception as error:  # noqa: BLE001 - name only
-                result = {"finalScore": None, "flags": [type(error).__name__]}
+                result = {"finalScore": None, "flags": [type(error).__name__], "error": describe_error(error)}
             seconds = time.monotonic() - started
             latencies.append(seconds)
             score = result.get("finalScore") if result.get("status", "scored") == "scored" else None
@@ -245,7 +278,7 @@ def live():
             print(json.dumps({"run": run, "id": name, "status": result.get("status"), "score": score,
                               "samples": result.get("samples"), "failures": result.get("failures"),
                               "cutOffReplies": result.get("cutOffReplies"),
-                              "flags": result.get("flags"),
+                              "flags": result.get("flags"), "error": result.get("error"),
                               "rationale": str(result.get("rationale"))[:400], "seconds": round(seconds, 1),
                               "calls": recorder.calls - before[0], "promptTokens": recorder.prompt - before[1],
                               "completionTokens": recorder.completion - before[2]}), flush=True)

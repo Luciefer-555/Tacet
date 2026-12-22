@@ -74,6 +74,11 @@ class RankingCallScope:
         self.unusable_replies = 0  # cut off (finish_reason "length") or empty
         self.exhausted = False  # a retried call was unusable again
         self.deadline_reached = False
+        self.deadline_remaining: Optional[float] = None  # seconds left when it was reached
+
+    def mark_deadline_reached(self, remaining: Optional[float]) -> None:
+        self.deadline_reached = True
+        self.deadline_remaining = remaining
 
     def remaining(self) -> Optional[float]:
         return None if self.deadline is None else self.deadline - self.clock()
@@ -223,7 +228,7 @@ class RateLimitedTransport(httpx.BaseTransport):
         if remaining is None:
             return False
         if remaining < MIN_CALL_SECONDS:
-            scope.deadline_reached = True
+            scope.mark_deadline_reached(remaining)
             raise DeadlineReached("No time left before the ranking job's deadline.")
         timeout = dict(request.extensions.get("timeout") or {})
         clamped = False
@@ -245,7 +250,7 @@ class RateLimitedTransport(httpx.BaseTransport):
                 except httpx.TimeoutException:
                     if clamped:
                         # It ran out of the job's time, not the model's.
-                        scope.deadline_reached = True
+                        scope.mark_deadline_reached(scope.remaining())
                     raise
                 with self._counter_lock:
                     self._calls_made += 1
@@ -271,7 +276,7 @@ class RateLimitedTransport(httpx.BaseTransport):
             remaining = scope.remaining() if scope else None
             if remaining is not None and wait > remaining - MIN_CALL_SECONDS:
                 # The back-off would end past the deadline: hand the 429 back now.
-                scope.deadline_reached = True
+                scope.mark_deadline_reached(remaining)
                 raise DeadlineReached("A 429 back-off would run past the ranking job's deadline.")
             self._sleep(wait)
             attempt += 1

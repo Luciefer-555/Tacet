@@ -166,3 +166,38 @@ def test_a_job_whose_started_submissions_all_raise_fails_even_when_some_were_def
     main.RANK_JOBS["outage"] = {"status": "running", "createdAt": time.time()}
     main._run_rank_job("outage", request_of(3))
     assert main.RANK_JOBS["outage"]["status"] == "failed"
+
+
+def test_each_job_gets_its_own_budget_from_its_own_start(monkeypatch):
+    monkeypatch.setenv("NIM_MAX_CONCURRENCY", "1")
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(main, "_monotonic", lambda: clock["t"])
+    seen = []
+
+    def score(problem, submission, siblings, deadline=None):
+        seen.append(deadline)
+        return scored(submission["id"])
+
+    monkeypatch.setattr(main, "score_submission", score)
+    for job_id, start in (("first", 1000.0), ("second", 5000.0)):
+        clock["t"] = start
+        main.RANK_JOBS[job_id] = {"status": "running", "createdAt": time.time()}
+        main._run_rank_job(job_id, request_of(1))
+    assert seen == [1000.0 + main.RANK_JOB_BUDGET_SECONDS, 5000.0 + main.RANK_JOB_BUDGET_SECONDS]
+
+
+def test_an_exhausted_deadline_is_logged_with_the_seconds_left_and_never_judge_failed(monkeypatch, capsys):
+    import agents
+    monkeypatch.setenv("NIM_MAX_CONCURRENCY", "1")
+
+    def score(problem, submission, siblings, deadline=None):
+        raise agents.ScoringDeadlineReached("out of job time", remaining_seconds=2.34)
+
+    monkeypatch.setattr(main, "score_submission", score)
+    main.RANK_JOBS["spent"] = {"status": "running", "createdAt": time.time()}
+    main._run_rank_job("spent", request_of(1))
+    job = main.RANK_JOBS["spent"]
+    assert job["status"] == "done" and job["results"] == [] and job["deferred"] == ["s0"]
+    log = capsys.readouterr().out
+    assert "[rank] s0: deadline exhausted, 2.3 s left, deferred" in log
+    assert "judge_failed" not in log

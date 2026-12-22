@@ -64,7 +64,12 @@ class ModelUnavailableError(RuntimeError):
 class ScoringDeadlineReached(RuntimeError):
     """The ranking job's time ran out before this submission could be scored.
     Nothing was judged: the job hands it back as deferred and the app queues it
-    for the next chunk without using an attempt."""
+    for the next chunk without using an attempt. `remaining_seconds` is the time
+    that was left when the call was refused or cut short."""
+
+    def __init__(self, message: str, remaining_seconds: Optional[float] = None) -> None:
+        super().__init__(message)
+        self.remaining_seconds = remaining_seconds
 
 
 class ConfigurationError(RuntimeError):
@@ -835,7 +840,8 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list,
                 raise
             except Exception as error:  # the class name only: provider messages can carry internals
                 if scope.deadline_reached:
-                    raise ScoringDeadlineReached("The ranking job's time ran out.") from None
+                    raise ScoringDeadlineReached("The ranking job's time ran out.",
+                                                 remaining_seconds=scope.deadline_remaining) from None
                 failures.append(type(error).__name__)
                 continue
             answered = True
