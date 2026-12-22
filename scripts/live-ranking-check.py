@@ -36,6 +36,8 @@ parser.add_argument("--thinking", choices=["on", "off"], default="on",
                     help="off asks NIM to skip the reasoning trace (a measurement only; the service does not do this)")
 parser.add_argument("--env-file", action="append", default=[])
 parser.add_argument("--throughput", type=int, default=None, help="time N submissions through the chunked job runner")
+parser.add_argument("--diagnose", default=None,
+                    help="comma-separated submission ids, scored once each in this order; stops at the first instant failure")
 args = parser.parse_args()
 if args.allow == args.failures:
     parser.error("pass exactly one of --failures (free) or --allow (paid)")
@@ -183,10 +185,12 @@ class Recorder(httpx.BaseTransport):
 
     def __init__(self, inner):
         self.inner, self.calls, self.prompt, self.completion = inner, 0, 0, 0
+        self.started = 0  # requests handed to the network transport, answered or not
         self.timings = []  # (seconds, prompt tokens, completion tokens) per call
 
     def handle_request(self, request):
         started = time.monotonic()
+        self.started += 1
         response = self.inner.handle_request(request)
         response.read()
         self.calls += 1
@@ -217,21 +221,79 @@ def describe_error(error: BaseException) -> str:
     return " <- ".join(parts)
 
 
+def pool_state(transport):
+    """The network transport's connection pool: open connections and requests it still holds."""
+    inner = transport._inner
+    network = getattr(inner, "inner", inner)  # under the Recorder
+    pool = getattr(network, "_pool", None)
+    if pool is None:
+        return {"pool": "none"}
+    return {"connections": [repr(connection) for connection in getattr(pool, "_connections", [])],
+            "heldRequests": len(getattr(pool, "_requests", []))}
+
+
+ATTEMPTS = []  # one entry per panel conversation, filled by watch_panel_errors
+
+
 def watch_panel_errors():
     """Print every exception a panel conversation raises, before score_submission
     folds it into a class name, with the shared client's state."""
     original = agents._judge_once
 
     def judged(*args, **kwargs):
+        transport = agents.nim_shared_transport()
+        recorder = transport._inner
+        before = (agents.nim_shared_client_requests[0], transport.calls_made, getattr(recorder, "started", 0))
+        started = time.monotonic()
         try:
-            return original(*args, **kwargs)
+            result = original(*args, **kwargs)
+            ATTEMPTS.append({"ok": True, "seconds": round(time.monotonic() - started, 1)})
+            return result
         except Exception as error:
             client = agents.nim_shared_client()
-            print(json.dumps({"panelError": describe_error(error), "clientClosed": client.is_closed,
-                              "callsMade": agents.nim_shared_transport().calls_made}), flush=True)
+            entry = {"ok": False, "panelError": describe_error(error), "seconds": round(time.monotonic() - started, 1),
+                     "requestsFromClient": agents.nim_shared_client_requests[0] - before[0],
+                     "requestsSentToNetwork": getattr(recorder, "started", 0) - before[2],
+                     "responses": transport.calls_made - before[1],
+                     "clientClosed": client.is_closed, **pool_state(transport)}
+            ATTEMPTS.append(entry)
+            print(json.dumps({"panelError": entry}), flush=True)
             raise
 
     agents._judge_once = judged
+    # Count requests the shared client builds: the hook runs after httpx's
+    # closed-client check, so a closed client shows up as zero here.
+    agents.nim_shared_client_requests = [0]
+    agents.nim_shared_client().event_hooks["request"].append(
+        lambda _request: agents.nim_shared_client_requests.__setitem__(0, agents.nim_shared_client_requests[0] + 1))
+
+
+INSTANT_SECONDS = 1.0
+
+
+def diagnose(payloads, recorder, transport):
+    """Score the named submissions once each, in order, in this one process, and
+    stop after the first attempt that fails in under a second."""
+    by_id = {submission["id"]: submission for submission in payloads}
+    for name in args.diagnose.split(","):
+        submission = by_id[name]
+        siblings = [other for other in payloads if other["id"] != name]
+        first_attempt = len(ATTEMPTS)
+        started = time.monotonic()
+        try:
+            result = agents.score_submission(problem_payload(), submission, siblings)
+            outcome = {"status": result.get("status"), "score": result.get("finalScore"),
+                       "failures": result.get("failures"), "cutOffReplies": result.get("cutOffReplies")}
+        except Exception as error:  # noqa: BLE001
+            outcome = {"status": "raised", "error": describe_error(error)}
+        attempts = ATTEMPTS[first_attempt:]
+        print(json.dumps({"diagnose": name, **outcome, "seconds": round(time.monotonic() - started, 1),
+                          "attempts": attempts, "clientClosed": agents.nim_shared_client().is_closed,
+                          **pool_state(transport)}), flush=True)
+        if any(not attempt["ok"] and attempt["seconds"] < INSTANT_SECONDS for attempt in attempts):
+            print(json.dumps({"diagnose": "stopped at the first instant failure"}), flush=True)
+            return
+    print(json.dumps({"diagnose": "all submissions ran"}), flush=True)
 
 
 def live():
@@ -259,6 +321,8 @@ def live():
     payloads = [payload(name, code, graded[name][0]) for name, code in SUBMISSIONS]
     if args.throughput:
         return throughput(payloads, recorder, transport)
+    if args.diagnose:
+        return diagnose(payloads, recorder, transport)
     orders, scores_by_run = [], []
     for run in range(1, args.runs + 1):
         rows, latencies = [], []
