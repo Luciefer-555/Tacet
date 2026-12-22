@@ -362,6 +362,30 @@ SCORE_MODES = ("off", "rubric")
 _warned_about_score_mode = False
 
 
+JUDGE_THINKING_VALUES = ("on", "off")
+
+
+def judge_thinking() -> str:
+    """Whether the RankingJudge produces a reasoning trace (RANKING_JUDGE_THINKING).
+
+    Default "off". Live A/B, 12 scorings each, same seed (2026-12-22): with the
+    judge's reasoning on, 4 of 12 needed a retry and 38% of calls were cut off
+    at the token cap; off, 2 of 12 and 23%, and the wrong solution and the
+    injection were still flagged 3 of 3. The evaluators keep their reasoning.
+    """
+    raw = (os.environ.get("RANKING_JUDGE_THINKING") or "off").strip().lower()
+    if raw not in JUDGE_THINKING_VALUES:
+        raise ConfigurationError('RANKING_JUDGE_THINKING must be "on" or "off".')
+    return raw
+
+
+def judge_llm_config(config: dict) -> dict:
+    """The judge's config: the panel's, without the reasoning trace unless it is on."""
+    if judge_thinking() == "on":
+        return config
+    return {**config, "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+
+
 def ranking_score_mode() -> str:
     """The configured score mode. Anything but "rubric" is "off"; a value that is
     neither warns once, naming the variable and never the value."""
@@ -543,7 +567,7 @@ def build_agents(
     judge = autogen.AssistantAgent(
         name="RankingJudge",
         system_message=judge_sys_msg,
-        llm_config=config,
+        llm_config=judge_llm_config(config),
     )
 
     user_proxy = autogen.UserProxyAgent(
@@ -814,6 +838,7 @@ def score_submission(problem: dict, submission: dict, sibling_submissions: list,
     """
     # A missing key raises here, before any attempt.
     config = {**nvidia_llm_config(), "max_tokens": RANKING_MAX_TOKENS}
+    judge_thinking()  # a bad value raises here, before any attempt
     panel = ranking_panel()
     score_mode = ranking_score_mode()
     security_tagged = problem.get("securityTagged") is True

@@ -34,8 +34,8 @@ parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--samples", type=int, default=None, help="RANKING_JUDGE_SAMPLES for this run")
 parser.add_argument("--thinking", choices=["on", "off"], default="on",
                     help="off asks NIM to skip the reasoning trace (a measurement only; the service does not do this)")
-parser.add_argument("--judge-thinking", choices=["on", "off", "ab"], default="on",
-                    help="off skips the reasoning trace for the RankingJudge only; ab runs on, then off, in this process")
+parser.add_argument("--judge-thinking", choices=["on", "off", "ab"], default=None,
+                    help="RANKING_JUDGE_THINKING for this run (default: the service's); ab runs on, then off, in this process")
 parser.add_argument("--only", default=None,
                     help="comma-separated ids: score only these in repeat runs; every submission stays a sibling")
 parser.add_argument("--env-file", action="append", default=[])
@@ -73,19 +73,9 @@ if args.thinking == "off":
     _llm_config = agents.nvidia_llm_config
     agents.nvidia_llm_config = lambda: {**_llm_config(), "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 
-JUDGE_THINKING_OFF = [args.judge_thinking == "off"]
-if args.judge_thinking in ("off", "ab"):
-    _AssistantAgent = agents.autogen.AssistantAgent
-
-    class _JudgeWithoutThinking(_AssistantAgent):
-        def __init__(self, *agent_args, **agent_kwargs):
-            if (JUDGE_THINKING_OFF[0] and agent_kwargs.get("name") == "RankingJudge"
-                    and agent_kwargs.get("llm_config")):
-                agent_kwargs["llm_config"] = {**agent_kwargs["llm_config"],
-                                              "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
-            super().__init__(*agent_args, **agent_kwargs)
-
-    agents.autogen.AssistantAgent = _JudgeWithoutThinking
+# The judge's reasoning is the service's own setting (agents.judge_thinking).
+if args.judge_thinking in ("on", "off"):
+    os.environ["RANKING_JUDGE_THINKING"] = args.judge_thinking
 
 problem = json.loads(PROBLEM.read_text(encoding="utf-8"))
 reference = problem["referenceSolution"]
@@ -327,7 +317,7 @@ def live():
     transport._inner = recorder
     config = agents.nvidia_llm_config()
     print(json.dumps({"settings": {"runs": args.runs, "samples": agents.judge_sample_count(), "thinking": args.thinking,
-                                   "judgeThinking": args.judge_thinking, "only": args.only,
+                                   "judgeThinking": args.judge_thinking or agents.judge_thinking(), "only": args.only,
                                    "panel": agents.ranking_panel()["name"], "temperature": config["temperature"],
                                    "seed": config["seed"], "cacheSeed": config["cache_seed"]}}), flush=True)
 
@@ -344,10 +334,10 @@ def live():
         return throughput(payloads, recorder, transport)
     if args.diagnose:
         return diagnose(payloads, recorder, transport)
-    settings = ["on", "off"] if args.judge_thinking == "ab" else [args.judge_thinking]
+    settings = ["on", "off"] if args.judge_thinking == "ab" else [agents.judge_thinking()]
     summaries = {}
     for label in settings:
-        JUDGE_THINKING_OFF[0] = label == "off"
+        os.environ["RANKING_JUDGE_THINKING"] = label
         rows = repeat_runs(payloads, graded, recorder, transport, label)
         if rows is None:
             return

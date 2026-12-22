@@ -235,3 +235,28 @@ def test_a_deadline_refusal_reports_the_seconds_that_were_left(model):
     with pytest.raises(agents.ScoringDeadlineReached) as refused:
         agents.score_submission(PROBLEM, MESSY, [], deadline=time.monotonic() + 2)
     assert 0 < refused.value.remaining_seconds <= 2
+
+
+# ------------------------------------------------ the judge does not reason by default
+
+def test_the_judge_skips_its_reasoning_trace_and_the_evaluator_keeps_it(model, monkeypatch):
+    monkeypatch.delenv("RANKING_JUDGE_THINKING", raising=False)
+    scripted = model(["TECHNICAL_SCORE: 68", judge(70)])
+    agents.score_submission(PROBLEM, MESSY, [])
+    evaluator_call, judge_call = scripted.requests
+    assert "chat_template_kwargs" not in evaluator_call
+    assert judge_call["chat_template_kwargs"] == {"enable_thinking": False}
+    assert judge_call["max_tokens"] == agents.RANKING_MAX_TOKENS
+
+
+def test_judge_reasoning_can_be_turned_back_on(model, monkeypatch):
+    monkeypatch.setenv("RANKING_JUDGE_THINKING", "on")
+    scripted = model(["TECHNICAL_SCORE: 68", judge(70)])
+    agents.score_submission(PROBLEM, MESSY, [])
+    assert all("chat_template_kwargs" not in call for call in scripted.requests)
+
+
+def test_an_unknown_judge_thinking_value_is_a_configuration_error(monkeypatch):
+    monkeypatch.setenv("RANKING_JUDGE_THINKING", "maybe")
+    with pytest.raises(agents.ConfigurationError):
+        agents.judge_thinking()
