@@ -11,5 +11,8 @@
   "referenceQuery": "SELECT p.name AS name,\n       ROUND(100.0 * SUM(o.refunded) / COUNT(*), 1) AS refund_percent\nFROM orders o\nJOIN plans p ON p.code = o.plan_code\nGROUP BY p.name\nHAVING COUNT(*) >= 3\n   AND ROUND(100.0 * SUM(o.refunded) / COUNT(*), 1) > 20\nORDER BY refund_percent DESC, name ASC;\n",
   "resultComparisonMode": "ordered",
   "expectedRowCount": 2,
-  "sourceUrl": "https://syncin.vercel.app/problems/open/sql-refund-rate-by-plan"
+  "sourceUrl": "https://syncin.vercel.app/problems/open/sql-refund-rate-by-plan",
+  "library": {
+    "lazyQuery": "SELECT p.name AS name,\n       ROUND(100.0 * SUM(o.refunded) / COUNT(*), 1) AS refund_percent\nFROM orders o\nJOIN plans p ON p.code = o.plan_code\nGROUP BY p.name\nHAVING ROUND(100.0 * SUM(o.refunded) / COUNT(*), 1) > 20\nORDER BY refund_percent DESC, name ASC;\n"
+  }
 }

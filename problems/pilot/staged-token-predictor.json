@@ -265,5 +265,18 @@
   "sourceCompany": "TACET",
   "sourceUrl": "https://github.com/Luciefer-555/TACET/blob/feat/staged-problems/problems/pilot/staged-token-predictor.json",
   "sourceLicence": "TACET original authored exercise",
-  "sourceFetchedAt": "2026-12-11T00:00:00Z"
+  "sourceFetchedAt": "2026-12-11T00:00:00Z",
+  "library": {
+    "stages": [
+      {
+        "lazySolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z]+\", text.lower())\n\ndata = json.loads(sys.stdin.read())\nprint(json.dumps(tokenize(data[\"text\"])))\n"
+      },
+      {
+        "lazySolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z0-9]+\", text.lower())\n\n\ndef count_pairs(tokens):\n    counts = {}\n    for left, right in zip(tokens, tokens[1:]):\n        pair = (left, right)\n        counts[pair] = counts.get(pair, 0) + 1\n    return counts\n\ndata = json.loads(sys.stdin.read())\ncounts = count_pairs(tokenize(data[\"text\"]))\nprint(json.dumps([[left, right, count] for (left, right), count in counts.items()]))\n"
+      },
+      {
+        "lazySolution": "import json\nimport re\nimport sys\n\n\ndef tokenize(text):\n    return re.findall(r\"[a-z0-9]+\", text.lower())\n\n\ndef count_pairs(tokens):\n    counts = {}\n    for left, right in zip(tokens, tokens[1:]):\n        pair = (left, right)\n        counts[pair] = counts.get(pair, 0) + 1\n    return counts\n\n\ndef predict_next(counts, token):\n    choices = [(right, count) for (left, right), count in counts.items() if left == token]\n    if not choices:\n        return None\n    return max(choices, key=lambda item: item[1])[0]\n\ndata = json.loads(sys.stdin.read())\ncounts = count_pairs(tokenize(data[\"text\"]))\nprint(json.dumps(predict_next(counts, data[\"token\"])))\n"
+      }
+    ]
+  }
 }

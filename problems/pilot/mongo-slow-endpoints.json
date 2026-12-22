@@ -11,5 +11,8 @@
   "referenceQuery": "[\n  {\n    \"$group\": {\n      \"_id\": \"$endpoint\",\n      \"requests\": {\n        \"$sum\": 1\n      },\n      \"avg_ms\": {\n        \"$avg\": \"$ms\"\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"requests\": {\n        \"$gte\": 3\n      }\n    }\n  },\n  {\n    \"$project\": {\n      \"_id\": 1,\n      \"avg_ms\": {\n        \"$round\": [\n          \"$avg_ms\",\n          0\n        ]\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"avg_ms\": {\n        \"$gt\": 200\n      }\n    }\n  },\n  {\n    \"$sort\": {\n      \"avg_ms\": -1\n    }\n  }\n]",
   "resultComparisonMode": "ordered",
   "expectedRowCount": 2,
-  "sourceUrl": "https://syncin.vercel.app/problems/open/mongo-slow-endpoints"
+  "sourceUrl": "https://syncin.vercel.app/problems/open/mongo-slow-endpoints",
+  "library": {
+    "lazyQuery": "[\n  {\n    \"$group\": {\n      \"_id\": \"$endpoint\",\n      \"requests\": {\n        \"$sum\": 1\n      },\n      \"avg_ms\": {\n        \"$avg\": \"$ms\"\n      }\n    }\n  },\n  {\n    \"$project\": {\n      \"_id\": 1,\n      \"avg_ms\": {\n        \"$round\": [\n          \"$avg_ms\",\n          0\n        ]\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"avg_ms\": {\n        \"$gt\": 200\n      }\n    }\n  },\n  {\n    \"$sort\": {\n      \"avg_ms\": -1\n    }\n  }\n]"
+  }
 }

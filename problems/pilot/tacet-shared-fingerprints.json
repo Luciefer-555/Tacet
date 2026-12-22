@@ -43,5 +43,8 @@
   "sourceCompany": "TACET",
   "sourceUrl": "https://syncin.vercel.app/problems/open/tacet-shared-fingerprints",
   "sourceLicence": "CC BY 4.0, authored in-house for the TACET SVCE pilot",
-  "sourceFetchedAt": "2026-12-10T00:00:00Z"
+  "sourceFetchedAt": "2026-12-10T00:00:00Z",
+  "library": {
+    "lazySolution": "import sys\n\n\ndef fingerprints(lines, k):\n    normalised = []\n    for line in lines:\n        stripped = line.strip()\n        normalised.append(\" \".join(stripped.split()))\n    if k <= 0 or len(normalised) < k:\n        return set()\n    return {\"\\n\".join(normalised[i:i + k]) for i in range(len(normalised) - k + 1)}\n\n\ndef main():\n    data = sys.stdin.read().split(\"\\n\")\n    if data and data[-1] == \"\":\n        data.pop()\n    if len(data) < 2:\n        print(\"shared 0 of 0\")\n        return\n\n    k = int(data[0].strip())\n    n = int(data[1].strip())\n    first = data[2:2 + n]\n    rest = data[2 + n:]\n    if rest and rest[0].strip() == \"-\":\n        rest = rest[1:]\n\n    a = fingerprints(first, k)\n    b = fingerprints(rest, k)\n    total = min(len(a), len(b))\n    print(f\"shared {len(a & b)} of {total}\")\n\n\nmain()\n"
+  }
 }
