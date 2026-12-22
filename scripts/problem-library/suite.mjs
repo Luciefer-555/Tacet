@@ -20,7 +20,10 @@ import {
 } from './checks.mjs';
 
 /**
- * @param {Array<{ slug: string, layer: number, track: string, stages?: string[], needsCustomImage?: string }>} expected
+ * `fixedShapeInput` marks a problem whose input is a few numbers: its large
+ * case is large in its values and cannot reach 4 KiB.
+ *
+ * @param {Array<{ slug: string, layer: number, track: string, stages?: string[], needsCustomImage?: string, fixedShapeInput?: boolean }>} expected
  */
 export function defineLibrarySuite(expected) {
   for (const spec of expected) {
@@ -69,6 +72,7 @@ export function defineLibrarySuite(expected) {
         for (const index of unit.meta.largeCases) {
           const testCase = unit.testCases[index];
           assert.equal(testCase.hidden, true, `${unit.label}: large case ${index} must be hidden`);
+          if (spec.fixedShapeInput) continue;
           assert.ok(inputBytes(testCase) >= MIN_LARGE_INPUT_BYTES, `${unit.label}: large case ${index} is under 4 KiB`);
         }
       }

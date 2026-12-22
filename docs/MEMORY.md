@@ -210,3 +210,4 @@ still decides concessions, and the prompt renders the scenario from its
 stored template and slots so it preserves units. The manual evaluator uses
 streaming for measurement and is outside CI. The production turn still waits
 for the full reply.
+91. **The original pilot problems are hand-written, but their hardening cases are generated.** Add hidden cases in `scripts/pilot-original/cases.py`, then run `python scripts/pilot-original/build.py`; `--check` runs in the unit suite. The two Rust ones need rustc (`TACET_RUSTC`, `PATH` or `~/.cargo/bin`); without it their checks are skipped, so run them on a machine that has it after editing. Some cases have an empty input or output, which the seeder and the edit route accept and `Problem.create` rejects (`required: true`).
