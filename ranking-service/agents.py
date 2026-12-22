@@ -113,6 +113,11 @@ def nim_shared_client():
         return _NIM_CLIENT
 
 
+# The fixed sampling seed for every ranking call. Any constant does; changing it
+# changes scores, so treat it like the calibration set: fixed.
+RANKING_SEED = 20261222
+
+
 def nvidia_llm_config() -> dict:
     """The AutoGen config, built per call so the key is read when it is used and
     a service started without one fails with ConfigurationError. The client is
@@ -131,7 +136,13 @@ def nvidia_llm_config() -> dict:
                 "max_retries": 0,
             }
         ],
-        "temperature": 0.2,
+        # Deterministic sampling where the model allows it (D-58). At 0.2 with
+        # no seed, three live runs over the same six submissions gave three
+        # different orders. Greedy decoding with a fixed seed is the most a
+        # request can ask for; RANKING_JUDGE_SAMPLES covers what it cannot.
+        "temperature": 0,
+        "top_p": 1,
+        "seed": RANKING_SEED,
         # AutoGen caches replies on disk by default (cache_seed 41). A cached bad
         # reply would make every retry of an identical prompt return the same
         # bad reply, and a re-rank would return the old scores.

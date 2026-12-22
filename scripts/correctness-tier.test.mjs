@@ -112,7 +112,7 @@ test('the database sort key is tier first, so a page boundary cannot reorder the
   assert.equal(keys[0], 'stagesCompleted', 'completed stages come before deepest-stage correctness');
   assert.equal(keys[1], 'correctnessTier', 'the deepest stage tier comes before the panel score');
   assert.equal(RANKED_LIST_SORT.correctnessTier, -1);
-  assert.equal(RANKED_LIST_SORT.aiScore, -1);
+  assert.equal(RANKED_LIST_SORT.aiScoreBandRank, -1, 'the panel orders by band inside a tier (D-58)');
   assert.equal(RANKED_LIST_SORT.submittedAt, 1);
   assert.ok(!('correctnessScore' in RANKED_LIST_SORT), 'the raw rate must not sort within a tier');
 });

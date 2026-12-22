@@ -56,11 +56,14 @@ export function tierLabel(rank: number | null | undefined): string {
 }
 
 /**
- * Ranked-list order in the database: tier, then the panel, then the earliest
- * submission. The raw pass rate is deliberately absent - including it would
- * order within a tier and undo the point of having tiers.
+ * Ranked-list order in the database: tier, then the panel's band, then the
+ * earliest submission. The raw pass rate is deliberately absent - including it
+ * would order within a tier and undo the point of having tiers - and so is the
+ * raw panel score (D-58): three live runs over the same six submissions moved
+ * scores by up to 28 points, and the raw order moved with them. The band rank
+ * is derived in `correctnessTierStage`.
  */
-export const RANKED_LIST_SORT = { stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiScore: -1, submittedAt: 1 } as const;
+export const RANKED_LIST_SORT = { stagesCompleted: -1, correctnessTier: -1, deepestStageIndex: -1, aiScoreBandRank: -1, submittedAt: 1 } as const;
 
 interface RankableRow {
   stagesCompleted?: number;
@@ -86,12 +89,12 @@ export function finalRankingOrder<T extends RankableRow>(rows: T[]): T[] {
     const stageDifference = (right.deepestStageIndex ?? 0) - (left.deepestStageIndex ?? 0);
     if (stageDifference !== 0) return stageDifference;
 
-    const leftScored = typeof left.aiScore === 'number';
-    const rightScored = typeof right.aiScore === 'number';
-    if (leftScored !== rightScored) return leftScored ? -1 : 1;
-    if (leftScored && rightScored && right.aiScore !== left.aiScore) {
-      return (right.aiScore as number) - (left.aiScore as number);
-    }
+    // Bands, not raw scores (D-58): noise inside a band cannot reorder, and a
+    // tie inside a band goes to the earlier submission.
+    const leftBand = aiScoreBandRank(left.aiScore);
+    const rightBand = aiScoreBandRank(right.aiScore);
+    if ((leftBand === null) !== (rightBand === null)) return leftBand === null ? 1 : -1;
+    if (leftBand !== null && rightBand !== null && rightBand !== leftBand) return rightBand - leftBand;
 
     return time(left.submittedAt) - time(right.submittedAt);
   });
@@ -106,6 +109,21 @@ function time(value: Date | string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
 }
 
+/** Scores per band; the top band also holds 100. */
+const BAND_WIDTH = 10;
+const TOP_BAND_RANK = 9;
+
+/**
+ * The sortable rank of a panel score's band: 0 for 0-9 up to 9 for 90-100, or
+ * null when there is no score. The same bands as `aiScoreBand`, so the order a
+ * reader sees and the band they see always agree.
+ */
+export function aiScoreBandRank(score: number | null | undefined): number | null {
+  if (typeof score !== 'number' || !Number.isFinite(score)) return null;
+  const clamped = Math.min(100, Math.max(0, score));
+  return Math.min(TOP_BAND_RANK, Math.floor(clamped / BAND_WIDTH));
+}
+
 /**
  * A panel score as a band of ten, for everyone who is not the problem's owner.
  *
@@ -118,9 +136,10 @@ function time(value: Date | string | null | undefined): number {
 export function aiScoreBand(score: number | null | undefined): string | null {
   if (typeof score !== 'number' || !Number.isFinite(score)) return null;
   const clamped = Math.min(100, Math.max(0, score));
-  if (clamped >= 90) return '90-100';
-  const floor = Math.floor(clamped / 10) * 10;
-  return `${floor}-${floor + 9}`;
+  const rank = aiScoreBandRank(clamped) as number;
+  if (rank === TOP_BAND_RANK) return '90-100';
+  const floor = rank * BAND_WIDTH;
+  return `${floor}-${floor + BAND_WIDTH - 1}`;
 }
 
 /**
@@ -167,6 +186,15 @@ export function correctnessTierStage() {
     $addFields: {
       stagesCompleted: { $ifNull: ['$stagesCompleted', 0] },
       deepestStageIndex: { $ifNull: ['$deepestStageIndex', 0] },
+      // aiScoreBandRank in the pipeline; -1 for no score, so an unscored row
+      // waits behind every scored one in its tier, as in finalRankingOrder.
+      aiScoreBandRank: {
+        $cond: [
+          { $isNumber: '$aiScore' },
+          { $min: [TOP_BAND_RANK, { $floor: { $divide: [{ $min: [100, { $max: [0, '$aiScore'] }] }, BAND_WIDTH] } }] },
+          -1,
+        ],
+      },
       correctnessTier: {
         $ifNull: [
           '$correctnessTier',

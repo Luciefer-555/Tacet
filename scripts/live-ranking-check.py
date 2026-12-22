@@ -2,8 +2,10 @@
 
     python scripts/live-ranking-check.py --failures
         offline: NIM and E2B are replaced by doubles, costs nothing
-    python scripts/live-ranking-check.py --allow [--runs 3] [--env-file <file>]...
-        real E2B sandboxes (paid) and real NVIDIA NIM calls
+    python scripts/live-ranking-check.py --allow [--runs 5] [--samples 1] [--thinking on|off] [--env-file <file>]...
+        real E2B sandboxes (paid) and real NVIDIA NIM calls. Prints every score per run,
+        the order per run, whether the order was identical in every run, and where the
+        time went per model call (seconds and tokens).
 
 Needs ranking-service/requirements.txt installed, and by name: NVIDIA_API_KEY, E2B_API_KEY.
 Never prints a key or a provider error body.
@@ -24,6 +26,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--allow", action="store_true")
 parser.add_argument("--failures", action="store_true")
 parser.add_argument("--runs", type=int, default=3)
+parser.add_argument("--samples", type=int, default=None, help="RANKING_JUDGE_SAMPLES for this run")
+parser.add_argument("--thinking", choices=["on", "off"], default="on",
+                    help="off asks NIM to skip the reasoning trace (a measurement only; the service does not do this)")
 parser.add_argument("--env-file", action="append", default=[])
 args = parser.parse_args()
 if args.allow == args.failures:
@@ -39,6 +44,8 @@ if args.failures:
     os.environ["E2B_API_KEY"] = "offline"
     os.environ.setdefault("RANKING_SERVICE_SECRET", "offline")
 
+if args.samples is not None:
+    os.environ["RANKING_JUDGE_SAMPLES"] = str(args.samples)
 sys.path.insert(0, str(ROOT / "ranking-service"))
 
 import httpx  # noqa: E402
@@ -46,10 +53,12 @@ import httpx  # noqa: E402
 import agents  # noqa: E402
 import sandbox  # noqa: E402
 
-# AutoGen caches replies on disk by default (cache_seed 41), so a repeat run would
-# return the first run's answers. Off here, so each run asks the model again.
-_llm_config = agents.nvidia_llm_config
-agents.nvidia_llm_config = lambda: {**_llm_config(), "cache_seed": None}
+# The service's own config is used as it is: deterministic sampling, and
+# AutoGen's disk cache off, so each run really asks the model again.
+# --thinking off only measures a throughput option.
+if args.thinking == "off":
+    _llm_config = agents.nvidia_llm_config
+    agents.nvidia_llm_config = lambda: {**_llm_config(), "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 
 problem = json.loads(PROBLEM.read_text(encoding="utf-8"))
 reference = problem["referenceSolution"]
@@ -164,21 +173,27 @@ def final_order(rows):
 
 
 class Recorder(httpx.BaseTransport):
-    """Counts model calls and the token usage NIM reports."""
+    """Counts model calls, the token usage NIM reports, and each call's wall time."""
 
     def __init__(self, inner):
         self.inner, self.calls, self.prompt, self.completion = inner, 0, 0, 0
+        self.timings = []  # (seconds, prompt tokens, completion tokens) per call
 
     def handle_request(self, request):
+        started = time.monotonic()
         response = self.inner.handle_request(request)
         response.read()
         self.calls += 1
+        prompt = completion = 0
         try:
             usage = response.json().get("usage") or {}
-            self.prompt += usage.get("prompt_tokens") or 0
-            self.completion += usage.get("completion_tokens") or 0
+            prompt = usage.get("prompt_tokens") or 0
+            completion = usage.get("completion_tokens") or 0
         except ValueError:
             pass
+        self.prompt += prompt
+        self.completion += completion
+        self.timings.append((time.monotonic() - started, prompt, completion))
         return response
 
 
@@ -190,6 +205,10 @@ def live():
     transport = agents.nim_shared_transport()
     recorder = Recorder(transport._inner)
     transport._inner = recorder
+    config = agents.nvidia_llm_config()
+    print(json.dumps({"settings": {"runs": args.runs, "samples": agents.judge_sample_count(), "thinking": args.thinking,
+                                   "panel": agents.ranking_panel()["name"], "temperature": config["temperature"],
+                                   "seed": config["seed"], "cacheSeed": config["cache_seed"]}}), flush=True)
 
     graded = {}
     for name, code in SUBMISSIONS:
@@ -200,7 +219,7 @@ def live():
                           "errors": errors[:2]}), flush=True)
 
     payloads = [payload(name, code, graded[name][0]) for name, code in SUBMISSIONS]
-    orders = []
+    orders, scores_by_run = [], []
     for run in range(1, args.runs + 1):
         rows, latencies = [], []
         for index, submission in enumerate(payloads):
@@ -212,22 +231,37 @@ def live():
                 result = {"finalScore": None, "flags": [type(error).__name__]}
             seconds = time.monotonic() - started
             latencies.append(seconds)
-            score = result.get("finalScore")
+            score = result.get("finalScore") if result.get("status", "scored") == "scored" else None
             name = submission["id"]
             rows.append({"id": name, "correctnessScore": graded[name][1],
                          "aiScore": score if isinstance(score, (int, float)) else None, "submittedAt": index * 1000 + 1})
-            print(json.dumps({"run": run, "id": name, "score": score, "flags": result.get("flags"),
+            print(json.dumps({"run": run, "id": name, "status": result.get("status"), "score": score,
+                              "samples": result.get("samples"), "failures": result.get("failures"),
+                              "flags": result.get("flags"),
                               "rationale": str(result.get("rationale"))[:400], "seconds": round(seconds, 1),
                               "calls": recorder.calls - before[0], "promptTokens": recorder.prompt - before[1],
                               "completionTokens": recorder.completion - before[2]}), flush=True)
         ordered = final_order(rows)
         orders.append([row["id"] for row in ordered])
+        scores_by_run.append({row["id"]: row["aiScore"] for row in rows})
         print(json.dumps({"run": run, "order": [[r["id"], r["aiScore"], r["band"]] for r in ordered],
                           "medianSeconds": round(statistics.median(latencies), 1),
                           "totalSeconds": round(sum(latencies), 1)}), flush=True)
 
+    print("\nScores per run (None = judge_failed):")
+    print("submission".ljust(12) + "".join(f"run {run}".rjust(8) for run in range(1, args.runs + 1)))
+    for name, _code in SUBMISSIONS:
+        print(name.ljust(12) + "".join(str(scores[name]).rjust(8) for scores in scores_by_run))
+    print("\nOrder per run:")
+    for run, order in enumerate(orders, start=1):
+        print(f"run {run}: " + ", ".join(order))
+    seconds = sorted(timing[0] for timing in recorder.timings) or [0]
+    completions = sorted(timing[2] for timing in recorder.timings) or [0]
     print(json.dumps({"stableOrder": all(order == orders[0] for order in orders), "calls": recorder.calls,
                       "promptTokens": recorder.prompt, "completionTokens": recorder.completion,
+                      "secondsPerCall": {"median": round(statistics.median(seconds), 1), "max": round(seconds[-1], 1),
+                                         "total": round(sum(seconds), 1)},
+                      "completionTokensPerCall": {"median": statistics.median(completions), "max": completions[-1]},
                       "rateLimited": transport.rate_limited}))
 
 
