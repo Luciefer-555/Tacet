@@ -12,6 +12,7 @@ import { studentCanAccessProblem, enabledLanguagesFor } from '@/lib/challengeWor
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
+import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { loadStudentVariantProblem, variantOpenFailure } from '@/lib/variantInstanceStore';
 
@@ -170,6 +171,12 @@ export async function PATCH(
     const problem = await findOwnedChallenge(session, id);
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
+    }
+    // Any edit that changes what students solve runs the reference solution.
+    const { description, testCases, functionTestCases, seededVariants, stages } = parsed.data;
+    const executes = Boolean(testCases || functionTestCases || seededVariants?.enabled || stages || (description !== undefined && problem.seededVariants?.enabled));
+    if (executes && !await allowAuthoringAttempt(session.userId, req)) {
+      return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
     }
     const result = await applyChallengeEdit(problem, parsed.data);
     if (result.refused) {

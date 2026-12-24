@@ -143,7 +143,9 @@ async function startFakeServices() {
       const results = programs.map((program) => {
         const source = String(program.code ?? '');
         const stdin = String(program.stdin ?? '');
-        const stdout = source.includes('PASS_ALL') ? (FAKE_RUNNER_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
+        // REFERENCE_EDIT is the author's own solution to the edited tests below.
+        const stdout = source.includes('REFERENCE_EDIT') && stdin === 'new hidden input' ? 'new expected output'
+          : source.includes('PASS_ALL') ? (FAKE_RUNNER_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
           : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
         // VERDICT_* markers make the fake answer like the sandbox does for those outcomes.
         if (source.includes('VERDICT_COMPILE')) return { stdout: '', stderr: 'main: syntax error', exitCode: null, runtimeMs: null, timedOut: false, outputLimited: false, compileError: true };
@@ -467,7 +469,7 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, title = 'Share link coding challenge', enabledLanguages = ['python'], timeLimit, maxAttempts }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, title = 'Share link coding challenge', enabledLanguages = ['python'], timeLimit, maxAttempts, referenceSolution }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id, title, description: 'Input a value and output it.', difficulty: 'Easy',
@@ -478,6 +480,7 @@ async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager'
       { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
     ], variants: [], requiredSkills: [], collegeId, companyId,
     ...(shareCode ? { shareCode } : {}), ...(timeLimit ? { timeLimit } : {}), ...(maxAttempts ? { maxAttempts } : {}),
+    ...(referenceSolution ? { referenceSolution, referenceLanguage: enabledLanguages[0] } : {}),
     postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
   });
   return _id.toString();
@@ -2770,7 +2773,7 @@ async function run() {
 
     await probe('changing tests reports stale submissions; re-grade uses the new tests and marks ranking stale', async () => {
       const editor = await freshStudent('regrade', 27);
-      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'REGRADQ2' });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'REGRADQ2', referenceSolution: '# PASS_ALL REFERENCE_EDIT' });
       await unlockStudent(editor, problemId, 'REGRADQ2');
       assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: editor.cookie })).status, 201);
       const problemObjectId = new mongoose.Types.ObjectId(problemId);
@@ -2803,7 +2806,7 @@ async function run() {
 
     await probe('every grade is recorded in an append-only audit log, and a re-grade adds to it', async () => {
       const audited = await freshStudent('audit', 31);
-      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUDITQN2' });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUDITQN2', referenceSolution: '# PASS_ALL REFERENCE_EDIT' });
       await unlockStudent(audited, problemId, 'AUDITQN2');
       const problemObjectId = new mongoose.Types.ObjectId(problemId);
       const auditsFor = () => seedConnection.db.collection('gradingaudits')
@@ -2974,8 +2977,28 @@ async function run() {
       const reopened = await (await open(studentA)).json();
       assert.match(reopened.problem.description, /^Print \d+\.$/);
 
+      // A reference solution that no longer runs cannot publish variants.
+      const setReference = (referenceSolution) => seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(problemId) },
+        referenceSolution ? { $set: { referenceSolution } } : { $unset: { referenceSolution: '' } },
+      );
+      await setReference('# VERDICT_CRASH');
+      const crashing = await patch({ description: 'Show {{window}}.' });
+      assert.equal(crashing.status, 400, 'a crashing reference returned HTTP ' + crashing.status);
+      assert.equal((await crashing.json()).code, 'REFERENCE_FAILED');
+      await setReference(null);
+      assert.equal((await patch({ description: 'Show {{window}}.' })).status, 400, 'a variant with no reference solution cannot be published');
+
       const off = await patch({ seededVariants: { enabled: false, slots: [] } });
       assert.equal(off.status, 200, 'turning seeded variants off must always be allowed');
+      const unverified = await patch({ testCases: echoCases });
+      assert.equal(unverified.status, 400, 'tests with no reference solution cannot be published');
+      assert.equal((await unverified.json()).code, 'REFERENCE_REQUIRED');
+
+      // Test cases written by a model are never published.
+      const guessed = await jsonRequest('/api/problems/create-with-variants', { rawData: 'A company problem.', difficulty: 'Easy', variantCount: 1, problemFormat: 'coding' }, { cookie: verifiedHmCookie });
+      assert.equal(guessed.status, 400, 'model-written tests returned HTTP ' + guessed.status);
+      assert.equal((await guessed.json()).code, 'REFERENCE_REQUIRED');
     });
 
     await probe('similarity flagging lists pairs for the owner only, shows both programs, and rejects nothing', async () => {

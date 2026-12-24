@@ -12,7 +12,8 @@ import { RunnerError, runnerErrorBody } from '@/lib/runner/index';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
-import { REFERENCE_FAILED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { verifySeededVariants } from '@/lib/publishGate';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import {
   seededVariantsEditSchema,
@@ -117,10 +118,30 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     return { refused: true, status: hintRefusal.status, body: hintRefusal.body } as EditRefusal;
   }
 
+  // Tests are published only when a real solution has produced their answers. A
+  // challenge from before that rule has no stored solution, so its tests stay as they are.
+  if ((edit.testCases || edit.functionTestCases) && !problem.referenceSolution) {
+    return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED } } as EditRefusal;
+  }
+
   // On a seeded challenge the stored expected outputs are templates, so running
-  // the reference against them would always fail. Each student's variant is
-  // verified by execution when it is built instead.
-  if ((edit.testCases || edit.functionTestCases) && problem.referenceSolution && !skipsReferenceVerification(problem, edit)) {
+  // the reference against them would always fail. Sample variants are built by
+  // running it instead, and each student's own variant when they open it.
+  const seeded = skipsReferenceVerification(problem, edit);
+  if (seeded && !edit.stages && (edit.seededVariants || edit.testCases || edit.description !== undefined)) {
+    const variants = await verifySeededVariants({ ...problem, ...edit });
+    if (!variants.ok) {
+      if (variants.busy) {
+        return { refused: true, status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' } } as EditRefusal;
+      }
+      if ('runnerError' in variants) {
+        const { status, body } = runnerErrorBody(variants.runnerError);
+        return { refused: true, status, body } as EditRefusal;
+      }
+      return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_FAILED', error: variants.error } } as EditRefusal;
+    }
+  }
+  if ((edit.testCases || edit.functionTestCases) && !seeded) {
     const verification = await verifyReferenceSolution(
       { ...problem, ...(edit.testCases ? { testCases: edit.testCases } : {}), ...(edit.functionTestCases ? { functionTestCases: edit.functionTestCases } : {}) },
       problem.referenceSolution,
