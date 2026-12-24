@@ -19,15 +19,22 @@
 
 /**
  * `judge_failed`: the ranking service's AI judge gave no usable score after its
- * own bounded retries. It holds no score, waits for a person to retry it, and
- * blocks the release of results until then.
+ * own bounded retries. It holds no score, waits out a back-off for the sweep's
+ * next attempt, and blocks the release of results meanwhile (D-65).
+ *
+ * `ai_unavailable`: the judge failed on MAX_JUDGE_ATTEMPTS attempts. It holds
+ * no score and keeps its test tier; the sweep stops trying, a person can still
+ * retry it, and the owner may release results past it once they confirm the
+ * list (D-65).
  */
-export const RANKING_STATUSES = ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed'] as const;
+export const RANKING_STATUSES = ['unranked', 'queued', 'ranking', 'ranked', 'failed', 'judge_failed', 'ai_unavailable'] as const;
 export type RankingStatus = (typeof RANKING_STATUSES)[number];
 
 /** Seconds to wait before each retry. Grows, then stops growing. */
 export const RANKING_BACKOFF_SECONDS = [30, 120, 600, 1800] as const;
 export const MAX_RANKING_ATTEMPTS = 5;
+/** Judge failures, automatic attempts included, before a submission is AI review unavailable. */
+export const MAX_JUDGE_ATTEMPTS = 3;
 
 /** A status that means the reviewer and the student should be told to wait. */
 export function isRankingInProgress(status: string | undefined | null): boolean {
@@ -43,7 +50,8 @@ export function rankingProgressLabel(status: string | undefined | null): string 
   if (status === 'queued') return 'Ranking in progress — waiting in the queue.';
   if (status === 'ranking') return 'Ranking in progress.';
   if (status === 'failed') return 'Ranking could not be completed. A reviewer can try again.';
-  if (status === 'judge_failed') return 'The AI judge could not score this submission. A reviewer must retry ranking.';
+  if (status === 'judge_failed') return 'The AI judge could not score this submission yet. Ranking will try again shortly.';
+  if (status === 'ai_unavailable') return 'AI review unavailable for this submission. Its test result stands; a reviewer can retry the AI review.';
   // Student only: ranking is done and held as a draft until the owner releases it (D-53).
   if (status === 'awaiting_release') return 'Ranked. Results appear here once your mentor releases them.';
   return null;
@@ -73,6 +81,20 @@ export function rankingStatusAfterFailure(attempts: number, now: Date = new Date
   return { rankingStatus: 'queued', rankingAttempts: used, rankingRetryAt: nextRankingRetryAt(attempts, now) };
 }
 
+/**
+ * Where a submission goes after the judge failed on it (D-65): back for an
+ * automatic attempt after a back-off, until MAX_JUDGE_ATTEMPTS have failed,
+ * then AI review unavailable with nothing scheduled. No queue attempt is
+ * spent: the service answered, so this was not an outage.
+ */
+export function statusAfterJudgeFailure(judgeAttempts: number, now: Date = new Date()) {
+  const used = judgeAttempts + 1;
+  if (used >= MAX_JUDGE_ATTEMPTS) {
+    return { rankingStatus: 'ai_unavailable' as const, judgeAttempts: used, rankingRetryAt: null };
+  }
+  return { rankingStatus: 'judge_failed' as const, judgeAttempts: used, rankingRetryAt: nextRankingRetryAt(judgeAttempts, now) };
+}
+
 interface QueueRow {
   rankingStatus?: string | null;
   rankingRetryAt?: Date | string | null;
@@ -99,9 +121,10 @@ export function submissionsDueForRanking<T extends QueueRow>(
     const status = row.rankingStatus ?? 'unranked';
     if (status === 'unranked') return true;
     if (status === 'ranking' || status === 'ranked') return false;
-    // Given up on, or the judge failed: only a person pressing the button
-    // retries it, so an automatic drain cannot loop on it.
-    if (status === 'failed' || status === 'judge_failed') return manual;
+    // Given up on, or AI review unavailable: only a person pressing the button
+    // retries it, so an automatic drain cannot loop on it. A judge failure
+    // short of MAX_JUDGE_ATTEMPTS waits out its back-off like a queued one.
+    if (status === 'failed' || status === 'ai_unavailable') return manual;
     if (manual || !row.rankingRetryAt) return true;
     return new Date(row.rankingRetryAt).getTime() <= now.getTime();
   });
@@ -122,7 +145,7 @@ type BulkWrite = {
 export function rankingStatusWritesForJobStart(submissionIds: unknown[], _now: Date = new Date()): BulkWrite[] {
   return submissionIds.map((id) => ({
     updateOne: {
-      filter: { _id: id, rankingStatus: { $in: ['queued', 'unranked', 'failed', 'judge_failed', null] } },
+      filter: { _id: id, rankingStatus: { $in: ['queued', 'unranked', 'failed', 'judge_failed', 'ai_unavailable', null] } },
       update: { $set: { rankingStatus: 'ranking', rankingRetryAt: null } },
     },
   }));
@@ -145,7 +168,8 @@ export function rankingStatusWritesForJobEnd(
   attemptsById: Record<string, number> = {},
   judgeFailedIds: unknown[] = [],
   sentAtById: Record<string, Date> = {},
-  deferredIds: unknown[] = []
+  deferredIds: unknown[] = [],
+  judgeAttemptsById: Record<string, number> = {}
 ): BulkWrite[] {
   const ranked = new Set(rankedIds.map((id) => String(id)));
   const judgeFailed = new Set(judgeFailedIds.map((id) => String(id)));
@@ -167,11 +191,12 @@ export function rankingStatusWritesForJobEnd(
       };
     }
     if (judgeFailed.has(key)) {
-      // The service already retried; this needs a person, not a back-off.
+      // Guarded on 'ranking' as well: a poll repeated after a crash must not
+      // count the same failure twice.
       return {
         updateOne: {
-          filter: sentAttempt(id, key),
-          update: { $set: { rankingStatus: 'judge_failed', rankingRetryAt: null } },
+          filter: { ...sentAttempt(id, key), rankingStatus: 'ranking' },
+          update: { $set: statusAfterJudgeFailure(judgeAttemptsById[key] ?? 0, now) },
         },
       };
     }

@@ -95,8 +95,10 @@ export interface RankingCounts {
   failed: number;
   queued: number;
   ranking: number;
-  /** Submissions the AI judge could not score; each blocks the release until retried. */
+  /** Submissions the AI judge could not score yet; each blocks the release until its retry. */
   judgeFailed?: number;
+  /** AI review unavailable after MAX_JUDGE_ATTEMPTS: no score, released past once the owner confirms (D-65). */
+  aiUnavailable?: number;
 }
 
 export type RankingState = 'not_ranked' | 'running' | 'ranked' | 'failed';
@@ -110,7 +112,7 @@ export interface RankingProgress {
 export function rankingProgressOf(counts: RankingCounts): RankingProgress {
   return {
     ranked: counts.ranked,
-    total: counts.ranked + counts.queued + counts.ranking + counts.failed + (counts.judgeFailed ?? 0),
+    total: counts.ranked + counts.queued + counts.ranking + counts.failed + (counts.judgeFailed ?? 0) + (counts.aiUnavailable ?? 0),
   };
 }
 
@@ -137,7 +139,7 @@ export function rankingStateOf({ runningJob, latestJob, counts }: {
   if ((counts.judgeFailed ?? 0) > 0) {
     return {
       state: 'failed',
-      error: `The AI judge could not score ${counts.judgeFailed} submission(s). Retry ranking before you release results.`,
+      error: `The AI judge could not score ${counts.judgeFailed} submission(s) yet. Ranking tries them again automatically, or you can retry now, before you release results.`,
     };
   }
   if (counts.failed > 0) {

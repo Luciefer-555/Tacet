@@ -32,18 +32,27 @@ agents.score_submission) two more rules apply, on that thread only:
   the time left, and a call or retry that cannot start in time raises
   `DeadlineReached` (and marks the scope), so a ranking job cannot overrun.
 
+With `RANKING_REPEAT_GUARD=on` (D-66; off by default) every chat call is also
+**streamed under a repetition guard**. The reasoning model's loop repeats itself, so a
+reply that has said the same line REPEAT_GUARD_LINE_LIMIT times is closed there
+and handed back as a cut-off (`finish_reason: "length"`, empty content): the
+cut-off retry above then runs at once instead of after the token cap. A reply
+that finishes is assembled into the one completion the caller asked for, so
+nothing above this transport knows it was streamed.
+
 `sleep` and `monotonic` are injectable so a test can drive a hundred requests
 through a virtual clock in milliseconds.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager
-from typing import Callable, Deque, Iterator, Optional
+from typing import Callable, Deque, Iterable, Iterator, Optional
 
 import httpx
 
@@ -59,6 +68,78 @@ WINDOW_SECONDS = 60.0
 DEFAULT_TIMEOUT_SECONDS = 150.0
 # A call with less time than this left before the scope's deadline is not sent.
 MIN_CALL_SECONDS = 5.0
+# The repetition guard (D-66): this many copies of one line end the reply.
+REPEAT_GUARD_LINE_LIMIT = 3
+# Shorter lines ("}", "---", "return x") repeat in sound answers, so they are not counted.
+REPEAT_GUARD_MIN_LINE_CHARS = 24
+
+
+def repeat_guard_enabled() -> bool:
+    """Off unless RANKING_REPEAT_GUARD is "on" (or 1/true/yes): D-66 keeps it a
+    switch until it is shown not to leave more submissions needing a retry."""
+    return (os.environ.get("RANKING_REPEAT_GUARD") or "").strip().lower() in ("on", "1", "true", "yes")
+
+
+class RepetitionGuard:
+    """Counts the complete lines of a streamed reply. `feed` returns True once
+    one line, stripped, has been seen REPEAT_GUARD_LINE_LIMIT times.
+
+    Lines of `ignore` (the request's own text) never count: a model reading a
+    submission quotes its lines again and again without looping, and live that
+    was most of what the guard cut."""
+
+    def __init__(self, ignore: Iterable[str] = ()) -> None:
+        self._ignored = {line.strip() for text in ignore for line in text.split("\n") if line.strip()}
+        self._partial = ""
+        self._seen: Counter = Counter()
+        self.tripped_line: Optional[str] = None
+
+    def feed(self, text: str) -> bool:
+        if self.tripped_line is not None:
+            return True
+        *complete, self._partial = (self._partial + text).split("\n")
+        for raw in complete:
+            line = raw.strip()
+            if len(line) < REPEAT_GUARD_MIN_LINE_CHARS or line in self._ignored:
+                continue
+            self._seen[line] += 1
+            if self._seen[line] >= REPEAT_GUARD_LINE_LIMIT:
+                self.tripped_line = line
+                return True
+        return False
+
+
+def _streamable_chat(request: httpx.Request) -> Optional[dict]:
+    """The JSON body of a non-streamed chat completion request, else None."""
+    if request.method != "POST" or not request.url.path.endswith("/chat/completions"):
+        return None
+    try:
+        body = json.loads(request.content or b"")
+    except (ValueError, httpx.RequestNotRead):
+        return None
+    if not isinstance(body, dict) or body.get("stream"):
+        return None
+    return body
+
+
+def _request_texts(body: dict) -> list:
+    """Every text of the request's messages: plain strings and text parts."""
+    texts = []
+    for message in body.get("messages") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            texts.extend(part.get("text") for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
+    return texts
+
+
+def _cut_off_completion(model: Optional[str]) -> dict:
+    """What a tripped reply is handed back as: exactly what the token cap gives."""
+    return {
+        "id": "repeat-guard", "object": "chat.completion", "created": int(time.time()), "model": model or "",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": ""}, "finish_reason": "length"}],
+    }
 
 
 class DeadlineReached(Exception):
@@ -147,8 +228,10 @@ class RateLimitedTransport(httpx.BaseTransport):
         max_backoff_seconds: float = DEFAULT_MAX_BACKOFF_SECONDS,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        repeat_guard: Optional[bool] = None,
     ) -> None:
         self._inner = inner
+        self._repeat_guard = repeat_guard_enabled() if repeat_guard is None else repeat_guard
         self._per_minute = max(1, per_minute)
         self._max_retries = max(0, max_retries)
         self._base_backoff = max(0.0, base_backoff_seconds)
@@ -166,6 +249,7 @@ class RateLimitedTransport(httpx.BaseTransport):
         self._calls_made = 0
         self._rate_limited = 0
         self._server_errors = 0
+        self._repeat_trip_seconds: list = []
 
     # ── what happened, for the service log and for a measurement run ──────────
     @property
@@ -183,11 +267,22 @@ class RateLimitedTransport(httpx.BaseTransport):
         """How many of them came back 429."""
         return self._rate_limited
 
+    @property
+    def repeat_trips(self) -> int:
+        """Replies the repetition guard cut."""
+        return len(self._repeat_trip_seconds)
+
+    @property
+    def repeat_trip_seconds(self) -> list:
+        """For each cut reply, how long it had streamed when it was cut."""
+        return list(self._repeat_trip_seconds)
+
     def reset_counters(self) -> None:
         with self._counter_lock:
             self._calls_made = 0
             self._rate_limited = 0
             self._server_errors = 0
+            self._repeat_trip_seconds = []
 
     # ── pacing ────────────────────────────────────────────────────────────────
     def _wait_for_slot(self) -> None:
@@ -253,7 +348,7 @@ class RateLimitedTransport(httpx.BaseTransport):
                 self._wait_for_slot()
                 clamped = self._limit_to_deadline(request, scope)
                 try:
-                    response = self._inner.handle_request(request)
+                    response = self._exchange(request)
                 except httpx.TimeoutException:
                     if clamped:
                         # It ran out of the job's time, not the model's.
@@ -292,6 +387,86 @@ class RateLimitedTransport(httpx.BaseTransport):
             self._sleep(wait)
             attempt += 1
 
+    # ── the repetition guard ──────────────────────────────────────────────────
+    def _exchange(self, request: httpx.Request) -> httpx.Response:
+        """One request to the model: a chat call streamed under the guard, else as it came."""
+        body = _streamable_chat(request) if self._repeat_guard else None
+        if body is None:
+            return self._inner.handle_request(request)
+        streamed = httpx.Request(
+            request.method, request.url,
+            headers=[(k, v) for k, v in request.headers.raw if k.lower() != b"content-length"],
+            content=json.dumps({**body, "stream": True, "stream_options": {"include_usage": True}}).encode(),
+            extensions=request.extensions,
+        )
+        response = self._inner.handle_request(streamed)
+        # An error, or a server that ignored `stream` and answered whole: as it came.
+        if response.status_code != 200 or not response.headers.get("content-type", "").startswith("text/event-stream"):
+            return response
+        # An unstreamed call's read timeout bounded the whole reply, because
+        # nothing arrived until it was done. A stream sends bytes all along, so
+        # the same limit is kept here as a limit on the whole reply.
+        limit = (request.extensions.get("timeout") or {}).get("read")
+        started = self._monotonic()
+        guard = RepetitionGuard(ignore=_request_texts(body))
+        parts = {"content": [], "reasoning_content": [], "reasoning": []}
+        meta: dict = {}
+        finish = None
+        buffer = b""
+        try:
+            for chunk in response.iter_bytes():
+                if limit is not None and self._monotonic() - started > limit:
+                    raise httpx.ReadTimeout("The streamed reply outlasted the read timeout.", request=request)
+                buffer += chunk
+                *events, buffer = buffer.split(b"\n")
+                for event in events:
+                    event = event.strip()
+                    if not event.startswith(b"data:"):
+                        continue
+                    data = event[5:].strip()
+                    if data == b"[DONE]":
+                        continue
+                    try:
+                        piece = json.loads(data)
+                    except ValueError:
+                        continue
+                    for key in ("id", "created", "model"):
+                        meta.setdefault(key, piece.get(key))
+                    if piece.get("usage"):
+                        meta["usage"] = piece["usage"]
+                    for choice in piece.get("choices") or []:
+                        delta = choice.get("delta") or {}
+                        for key in parts:
+                            text = delta.get(key)
+                            if text:
+                                parts[key].append(text)
+                                if guard.feed(text):
+                                    return self._tripped(request, guard, started, meta.get("model") or body.get("model"))
+                        finish = choice.get("finish_reason") or finish
+        finally:
+            response.close()
+        message = {"role": "assistant", "content": "".join(parts["content"])}
+        # NIM names the trace reasoning_content; some servers name it reasoning.
+        reasoning = "".join(parts["reasoning_content"] + parts["reasoning"])
+        if reasoning:
+            message["reasoning_content"] = reasoning
+        completion = {
+            "id": meta.get("id") or "", "object": "chat.completion", "created": meta.get("created") or int(time.time()),
+            "model": meta.get("model") or body.get("model") or "",
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+        }
+        if meta.get("usage"):
+            completion["usage"] = meta["usage"]
+        return httpx.Response(200, json=completion, request=request)
+
+    def _tripped(self, request: httpx.Request, guard: RepetitionGuard, started: float, model: Optional[str]) -> httpx.Response:
+        seconds = self._monotonic() - started
+        with self._counter_lock:
+            self._repeat_trip_seconds.append(seconds)
+        print(f"[nim] repeat guard cut a reply after {seconds:.1f} s: a line came {REPEAT_GUARD_LINE_LIMIT} times "
+              f"({guard.tripped_line[:60]!r})", flush=True)
+        return httpx.Response(200, json=_cut_off_completion(model), request=request)
+
     def close(self) -> None:
         self._inner.close()
 
@@ -320,21 +495,49 @@ class FreshPoolOnError(httpx.BaseTransport):
                 self._current, self._closed = self._factory(), False
             return self._current
 
+    def _replace(self, pool: httpx.BaseTransport) -> None:
+        with self._lock:
+            if self._current is pool:
+                self._current = self._factory()
+                self.replaced += 1
+
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         pool = self._pool()
         try:
-            return pool.handle_request(request)
+            response = pool.handle_request(request)
         except httpx.TransportError:
-            with self._lock:
-                if self._current is pool:
-                    self._current = self._factory()
-                    self.replaced += 1
+            self._replace(pool)
             raise
+        if not response.headers.get("content-type", "").startswith("text/event-stream"):
+            return response
+        # A streamed reply (the repetition guard) can fail while it is read,
+        # after this call has returned; that failure replaces the pool too.
+        return httpx.Response(response.status_code, headers=response.headers, request=request,
+                              stream=_PoolWatchedStream(self, pool, response.stream))
 
     def close(self) -> None:
         with self._lock:
             self._current.close()
             self._closed = True
+
+
+class _PoolWatchedStream(httpx.SyncByteStream):
+    """A streamed reply's raw bytes, passed on; a transport error while reading them replaces the pool."""
+
+    def __init__(self, owner: "FreshPoolOnError", pool: httpx.BaseTransport, stream) -> None:
+        self._owner, self._pool, self._stream = owner, pool, stream
+
+    def __iter__(self):
+        try:
+            yield from self._stream
+        except httpx.TransportError:
+            self._owner._replace(self._pool)
+            raise
+
+    def close(self) -> None:
+        close = getattr(self._stream, "close", None)
+        if close:
+            close()
 
 
 class SharedHttpClient(httpx.Client):

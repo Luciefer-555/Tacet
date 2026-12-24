@@ -570,3 +570,44 @@ comparison to an explicitly approved manual run.
 - **Decision:** the evaluators keep their reasoning (the default stays on). With it off the scores are repeatable only because they are constant: four different solutions get the same 85, so inside a tier the AI score orders nothing, and a solution with a named bug is not marked down.
 - **Open:** with reasoning on, the needs-retry rate (20 to 25%) is above the 1-in-10 line this work set. The cause is the evaluator looping to the token cap. That is not settled here and needs its own decision.
 
+
+## D-65 — After three failed AI reviews a submission is "AI review unavailable" and no longer blocks the release
+
+- **Context:** a submission the AI judge could not score was `judge_failed`: no score, never retried automatically, and it blocked the release with a 409 until the owner pressed Retry and the judge answered. With the evaluator's reasoning on (D-64) about one scoring in five needs a retry, all of them on messy-a, messy-b and the injection, and a submission that keeps looping could hold a challenge's results back with no way out.
+- **Decision:**
+  - A judge failure is retried automatically. Each failed attempt adds one to `judgeAttempts` and waits out the queue's back-off (30 s, then 120 s) before the sweep takes it again. No queue attempt is spent, because the service answered: this is not an outage.
+  - The third failed attempt (`MAX_JUDGE_ATTEMPTS`) makes it `ai_unavailable`. It has no score and is never given a 0. It keeps its test tier and sorts after the scored submissions in that tier, because a null AI score has the lowest band rank. Students see the tier and no band, and the label says "AI review unavailable for this submission. Its test result stands". The sweep stops trying it.
+  - The owner can still retry it at any time with Retry AI review. A failed manual retry leaves it `ai_unavailable`. An improved resubmission clears `judgeAttempts`, so the new attempt gets its own three.
+  - The release goes ahead past `ai_unavailable` submissions once the owner has confirmed them. The first click answers 409 with `code: confirm_ai_unavailable` and their list: the tier, when it was submitted, and the name only where the owner list would show it. The owner confirms on a dialog that lists them, and the page sends the same ids back as `acknowledgedUnavailableIds`. A confirmation of any other list is asked again. The ApprovalAudit reason records how many were released unreviewed.
+  - The 409 stays for submissions still in progress: `judge_failed` waiting for its next automatic attempt, `failed` after an outage, and a running job. A challenge whose only unscored submissions are `ai_unavailable` can be released, even when nothing was scored.
+- **Options rejected:** scoring them 0 (a failed review is not a verdict on the code, and a 0 would read as one); dropping them from the list (their tests passed); retrying without a cap (each looping attempt costs a call at the token cap, and some submissions loop every time); a release that silently skips them (the owner must know which students have no AI review).
+
+## D-66 — A repetition guard for model replies, off by default
+
+- **Context:** the evaluator's reasoning loops on messy code until the token cap ends it (D-61, D-64). That call holds a concurrency slot for the whole time and then comes back empty, so the retry starts only after it.
+- **Decision:** the guard is built and kept behind a switch, **off by default** (`RANKING_REPEAT_GUARD=on` turns it on; any other value, or none, leaves it off). With it on, every chat call to NIM is streamed (`stream: true`, with usage) under a repetition guard in `nim_transport`. The guard counts the complete lines of the reply, both the content and the reasoning trace. When one line, stripped, has come `REPEAT_GUARD_LINE_LIMIT` (3) times, the stream is closed and the reply is handed back as a cut-off (`finish_reason: "length"`, empty content), so D-61's retry-once rule applies unchanged. Two rules keep it from cutting a sound reply: lines shorter than 24 characters do not count, and neither does any line that appears in the request's own messages. A finished reply is assembled into the one completion the caller asked for. The 150 s read timeout still bounds the whole reply, as it did when nothing arrived until the end. A transport error while the stream is read replaces the pool, as an error on send does. With it off, calls are sent unstreamed exactly as before D-66.
+- **Measured live, 2026-12-23, messy-a, 3 runs per arm, one process, 0 429s, 0 5xx:**
+  - Guard **off**: 3 of 6 evaluator calls looped to the cap, mean 85.9 s (max 92.0 s). Every looping call was followed by a retry, and all 3 scorings were scored, at 100.6 to 124.8 s each.
+  - Guard **on, first rule (no request-line exclusion)**: 4 cuts after 32.7, 8.0, 5.9 and 12.4 s, mean 15.2 s. 2 of 3 scorings ended `judge_failed`. Two of the cuts were on `for x in range(len(rows)):`, a line of the student's code that the evaluator quoted while reading it. Those were not loops.
+  - Guard **on, with request lines excluded**: 0 cuts, 0 cut-off replies, 3 of 3 scored, 14.5 to 35.2 s per scoring. messy-a did not loop in these three runs, so this arm shows no false cuts, but it measures no saving.
+  - **Seconds saved per looping call:** a loop that runs to the cap took 85.9 s on average. The two cuts on the model's own repeated sentences came after 32.7 and 12.4 s, mean 22.6 s. That saves about 63 s per looping call, plus the retry starts that much sooner. The sample is small: 3 looping calls off and 2 genuine cuts on.
+  - **30-submission timing check with the guard on** (5 of each of the six submissions, one job): 234.1 s in 1 chunk, against 610.5 s in 2 chunks without it (D-61's run). 64 calls, 0 429s. The guard cut 22 replies, after 8.8 to 79.5 s (mean 34.4 s); no reply reached the token cap. 9 of 30 ended `judge_failed` (4 messy-a, 4 messy-b, 1 injection), against 6 of 30 without it. Every cut line was the evaluator's own sentence about the code, repeated (for example "Potential bug: In mask loop they use ..."), none a line of the code itself.
+- **Six-run comparison, 2026-12-23/24** (30 submissions per run, one process, each run's `judge_failed` given D-65's two retry rounds; 0 429s, 0 5xx, nothing else on NIM). A first run 6 straddled a machine sleep and was discarded; run 6 below was re-run.
+
+  | Run | Guard | First job (s) | With retries (s) | Needs retry | Unavailable | Cuts |
+  |---|---|---|---|---|---|---|
+  | 1 | off | 392.2 | 612.4 | 6 | 0 | 0 |
+  | 2 | off | 779.0 | 1113.2 | 9 | 0 | 0 |
+  | 3 | off | 577.4 | 594.0 | 2 | 0 | 0 |
+  | 4 | on | 320.3 | 464.0 | 10 | 0 | 27 |
+  | 5 | on | 221.9 | 282.8 | 7 | 0 | 19 |
+  | 6 | on | 480.7 | 621.1 | 5 | 0 | 18 |
+  | mean off | | 582.9 | 773.2 | 5.7 | 0 | |
+  | mean on | | 341.0 | 456.0 | 7.3 | 0 | |
+
+  - **Run 6 replay:** each of its 18 cut calls was sent once more without the guard. 8 of 18 ended on their own (in 23.8 to 86.7 s); 10 would have failed anyway (3 reached the 8192-token cap, 7 ran past the 150 s read timeout). A replay is a fresh sample, not the same reply.
+  - **Not ranked:** 1 submission in run 2, 1 in run 3 and 7 in run 6 got no model reply at all (`ModelUnavailableError`, left for the queue's back-off). Six of run 6's seven were the job's first six concurrent calls; no 429 or 5xx was counted and the log keeps no error class, so the cause is **open**.
+- **Conclusion:** the guard stays **off** by default. It cut calls that would have finished (8 of 18 in the replay) and did not reduce needs-retry (7.3 against 5.7 per run). Its speed gain (1.7 times on these means) is not proven with three runs each, given how much the off runs vary (392 to 779 s).
+- **D-65 holds:** no run, on either setting, ended with an "AI review unavailable" submission after two retry rounds.
+- **Later experiments:** about 20% of submissions fail their first attempt (5.7 of 30 per run with the guard off, 6 of 30 in D-61's run), nearly all from the evaluator looping. Try a different evaluator model, or a reasoning budget for it, before turning the guard on.
+- **Options rejected:** a lower token cap (it also cuts long sound replies); counting a block of lines rather than one line (a loop repeats single lines too, and the line rule is simpler to check); keeping the first rule (it cut code being read and turned 0 of 3 needs-retry into 2 of 3).

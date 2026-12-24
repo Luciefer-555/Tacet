@@ -24,15 +24,26 @@ type RankJobRow = {
 };
 
 /** Just enough of a submission for the queue: its id and how many tries it has had. */
-type AttemptRow = { _id: Types.ObjectId; rankingAttempts?: number };
+type AttemptRow = { _id: Types.ObjectId; rankingAttempts?: number; judgeAttempts?: number };
 /** The queue's writes, as Submission.bulkWrite wants them. */
 type SubmissionBulkWrites = Parameters<typeof Submission.bulkWrite>[0];
 
-async function attemptsFor(ids: unknown[]): Promise<Record<string, number>> {
-  const rows = (await Submission.find({ _id: { $in: ids } })
-    .select('_id rankingAttempts')
+async function attemptRowsFor(ids: unknown[]): Promise<AttemptRow[]> {
+  return (await Submission.find({ _id: { $in: ids } })
+    .select('_id rankingAttempts judgeAttempts')
     .lean()) as unknown as AttemptRow[];
+}
+
+async function attemptsFor(ids: unknown[]): Promise<Record<string, number>> {
+  const rows = await attemptRowsFor(ids);
   return Object.fromEntries(rows.map((row) => [String(row._id), row.rankingAttempts ?? 0]));
+}
+
+/** How many judge failures each submission has had, for statusAfterJudgeFailure. */
+async function judgeAttemptsFor(ids: unknown[]): Promise<Record<string, number>> {
+  if (ids.length === 0) return {};
+  const rows = await attemptRowsFor(ids);
+  return Object.fromEntries(rows.map((row) => [String(row._id), row.judgeAttempts ?? 0]));
 }
 
 async function applyQueueWrites(writes: ReturnType<typeof rankingStatusWritesForJobStart>): Promise<void> {
@@ -211,7 +222,8 @@ export async function refreshRankJob(job: any) {
   const deferredIds = filterDeferredIds(body.deferred, sentIds);
 
   // Per-submission status: the ones that came back with a result are ranked,
-  // judge failures wait for the owner's retry, deferred ones are queued for the
+  // judge failures wait out a back-off for the next automatic attempt (or,
+  // after MAX_JUDGE_ATTEMPTS, are AI review unavailable), deferred ones are queued for the
   // next chunk, and anything else the service skipped goes round again with a
   // back-off rather than being lost.
   const heldIds = snapshot.map((entry) => entry.submissionId);
@@ -223,6 +235,7 @@ export async function refreshRankJob(job: any) {
     judgeFailures.map((failure) => failure.submissionId),
     Object.fromEntries(snapshot.map((entry) => [String(entry.submissionId), new Date(entry.submittedAt)])),
     deferredIds,
+    await judgeAttemptsFor(judgeFailures.map((failure) => failure.submissionId)),
   ));
 
   // Writes are guarded, so a repeated poll after a crash here re-applies nothing.

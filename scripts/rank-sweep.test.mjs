@@ -330,11 +330,12 @@ test('no "ready to review" email for results the owner already released', async 
   assert.ok((await db().collection('problems').findOne({ _id: problemId })).autoRank.doneAt, 'the sweep is finished with it');
 });
 
-test('a judge failure is kept as a visible state, never a 0, and blocks release until it is retried', async () => {
+test('a judge failure is kept as a visible state, never a 0, and blocks release while its retry is pending', async () => {
   const { problemId, owner } = await insertChallenge({ passing: 3 });
-  const mail = mailbox();
   service.mode = 'judgeFailsLast';
-  await sweepUntilQuiet(mail);
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  await refreshRankJob(await startRankJob(problem, owner.toString(), { manual: false }));
 
   const rows = await db().collection('submissions').find({ problemId }).toArray();
   const failed = rows.filter((row) => row.rankingStatus === 'judge_failed');
@@ -342,31 +343,111 @@ test('a judge failure is kept as a visible state, never a 0, and blocks release 
   assert.equal(failed[0].aiScore ?? null, null, 'no score was stored for it');
   assert.notEqual(failed[0].status, 'scored');
   assert.deepEqual(failed[0].aiFlags, ['judge_failed']);
+  assert.equal(failed[0].judgeAttempts, 1);
+  assert.ok(failed[0].rankingRetryAt > new Date(), 'the next automatic attempt waits out a back-off');
   assert.equal(rows.filter((row) => row.status === 'scored').length, 2, 'the others keep their scores');
-  assert.equal(service.posts, 1, 'the sweep does not loop on a judge failure');
 
   const overview = await sweep.rankingOverview(problemId);
   assert.equal(overview.counts.judgeFailed, 1);
   assert.equal(overview.ranking.state, 'failed');
   assert.match(overview.ranking.error, /judge/i);
-  assert.equal(mail.sent.length, 1);
-  assert.equal(mail.sent[0].kind, 'failed', 'the owner is told it needs a retry, not that it is ready');
 
   const session = { userId: owner.toString(), role: 'mentor' };
   const blocked = await sweep.releaseResults(problemId, session);
-  assert.deepEqual(blocked, { status: 'judge_failed', count: 1 });
+  assert.deepEqual(blocked, { status: 'judge_failed', count: 1 }, 'still in progress: the 409 stays');
   assert.equal((await db().collection('problems').findOne({ _id: problemId })).resultsReleasedAt ?? null, null);
 
   // The owner retries; this time the judge answers.
   service.mode = 'ok';
-  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
-  const problem = await db().collection('problems').findOne({ _id: problemId });
   const job = await startRankJob(problem, owner.toString());
   assert.equal(job.snapshot.length, 1, 'only the judge-failed submission is sent again');
   await refreshRankJob(job);
   assert.equal(await db().collection('submissions').countDocuments({ problemId, status: 'scored' }), 3);
   assert.equal((await sweep.rankingOverview(problemId)).ranking.state, 'ranked');
   assert.equal((await sweep.releaseResults(problemId, session)).status, 'released');
+});
+
+test('a submission the judge fails three times across sweeps is AI review unavailable, never a score', async () => {
+  const { problemId } = await insertChallenge({ passing: 3 });
+  const mail = mailbox();
+  service.mode = 'judgeFailsLast';
+  await sweepUntilQuiet(mail, { limit: 12 });
+
+  const rows = await db().collection('submissions').find({ problemId }).toArray();
+  const unavailable = rows.filter((row) => row.rankingStatus === 'ai_unavailable');
+  assert.equal(unavailable.length, 1);
+  assert.equal(unavailable[0].judgeAttempts, 3);
+  assert.equal(unavailable[0].aiScore ?? null, null, 'never a score, never 0');
+  assert.notEqual(unavailable[0].status, 'scored');
+  assert.equal(unavailable[0].correctnessScore, 1, 'its test result stands');
+  assert.equal(service.posts, 3, 'one first attempt and two automatic retries, then the sweep stops');
+  assert.equal(mail.sent.length, 1, 'the owner is told once');
+
+  const overview = await sweep.rankingOverview(problemId);
+  assert.equal(overview.counts.aiUnavailable, 1);
+  assert.equal(overview.counts.judgeFailed, 0);
+  assert.equal(overview.ranking.state, 'ranked', 'nothing is left in progress');
+
+  const { listProblemSubmissions } = await import('../lib/reviewSubmissions.ts');
+  const { submissions } = await listProblemSubmissions({ _id: problemId, problemFormat: 'coding' }, 1, 20, 'mentor');
+  assert.equal(String(submissions.at(-1)._id), String(unavailable[0]._id), 'it sorts after the scored ones in its tier');
+});
+
+test('release lists the AI-unavailable submissions and goes ahead once the owner confirms that list', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 3 });
+  service.mode = 'judgeFailsLast';
+  await sweepUntilQuiet(mailbox(), { limit: 12 });
+  const unavailable = await db().collection('submissions').findOne({ problemId, rankingStatus: 'ai_unavailable' });
+  const session = { userId: owner.toString(), role: 'mentor' };
+
+  const asked = await sweep.releaseResults(problemId, session);
+  assert.equal(asked.status, 'needs_confirmation');
+  assert.deepEqual(asked.unavailable.map((row) => String(row.submissionId)), [String(unavailable._id)]);
+  assert.equal((await db().collection('problems').findOne({ _id: problemId })).resultsReleasedAt ?? null, null);
+
+  const stale = await sweep.releaseResults(problemId, session, { acknowledgedUnavailableIds: [new mongoose.Types.ObjectId().toString()] });
+  assert.equal(stale.status, 'needs_confirmation', 'a confirmation of a different list is not a confirmation of this one');
+
+  const released = await sweep.releaseResults(problemId, session, { acknowledgedUnavailableIds: [String(unavailable._id)] });
+  assert.equal(released.status, 'released');
+  const [audit] = await ApprovalAudit.find({ subjectId: problemId }).lean();
+  assert.match(audit.reason, /1 submission.*AI review unavailable/);
+
+  // The owner can still retry it later; the result then updates in place.
+  service.mode = 'ok';
+  const { startRankJob, refreshRankJob } = await import('../lib/rankingJobs.ts');
+  const problem = await db().collection('problems').findOne({ _id: problemId });
+  const job = await startRankJob(problem, owner.toString());
+  assert.deepEqual(job.snapshot.map((entry) => String(entry.submissionId)), [String(unavailable._id)]);
+  await refreshRankJob(job);
+  const after = await db().collection('submissions').findOne({ _id: unavailable._id });
+  assert.equal(after.status, 'scored');
+  assert.equal(after.rankingStatus, 'ranked');
+});
+
+test('release with only AI-unavailable submissions works after the confirmation', async () => {
+  const { problemId, owner } = await insertChallenge({ passing: 1 });
+  service.mode = 'judgeFailsLast';
+  const mail = mailbox();
+  await sweepUntilQuiet(mail, { limit: 12 });
+  const session = { userId: owner.toString(), role: 'mentor' };
+  assert.equal(mail.sent.length, 1, 'the owner is told the results wait for them, though nothing was scored');
+  assert.equal(mail.sent[0].kind, 'ready');
+  const asked = await sweep.releaseResults(problemId, session);
+  assert.equal(asked.status, 'needs_confirmation');
+  const ids = asked.unavailable.map((row) => String(row.submissionId));
+  assert.equal((await sweep.releaseResults(problemId, session, { acknowledgedUnavailableIds: ids })).status, 'released');
+});
+
+test('a better attempt resets the judge attempts, so it gets its own three', async () => {
+  const { problemId } = await insertChallenge({ passing: 1 });
+  service.mode = 'judgeFailsLast';
+  await sweepUntilQuiet(mailbox(), { limit: 12 });
+  const row = await db().collection('submissions').findOne({ problemId });
+  assert.equal(row.rankingStatus, 'ai_unavailable');
+  const { STAGE_RESET_SCORING } = await import('../lib/stageStore.ts');
+  assert.equal(STAGE_RESET_SCORING.judgeAttempts, 0);
+  assert.equal(STAGE_RESET_SCORING.rankingStatus, 'unranked');
 });
 
 test('a stale failure on a submission that is no longer eligible does not block release', async () => {

@@ -117,7 +117,11 @@ type RankingResults = {
   deadlinePassed: boolean
   // "n of m ranked" while the ranking chunks run.
   progress?: { ranked: number; total: number }
+  counts?: { aiUnavailable?: number }
 }
+
+// One submission the owner confirms releasing without an AI review (D-65).
+type UnavailableRow = { submissionId: string; name?: string; correctnessTierLabel: string; submittedAt: string | null }
 
 type Variant = {
   variantId: string
@@ -2799,6 +2803,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [details, setDetails] = useState<Record<string, { status: "loading" | "error" | "ready"; submission?: Submission }>>({})
   const [results, setResults] = useState<RankingResults | null>(null)
   const [releasing, setReleasing] = useState(false)
+  const [confirmUnavailable, setConfirmUnavailable] = useState<UnavailableRow[] | null>(null)
   const [shortlisting, setShortlisting] = useState<string | null>(null)
   const pollRef = useRef<{ cancelled: boolean } | null>(null)
 
@@ -2915,13 +2920,25 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     }
   }
 
-  // One click: the server checks the role and ownership and records the release.
-  async function handleRelease() {
+  // The server checks the role and ownership and records the release. When
+  // some submissions have no AI review (D-65) it lists them first, and the
+  // owner confirms that exact list.
+  async function handleRelease(acknowledged?: UnavailableRow[]) {
     setRankStatus(null)
     setReleasing(true)
     try {
-      const res = await fetch(`/api/submissions/rank/${problemId}/release`, { method: "POST" })
+      const res = await fetch(`/api/submissions/rank/${problemId}/release`, {
+        method: "POST",
+        ...(acknowledged
+          ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acknowledgedUnavailableIds: acknowledged.map((row) => row.submissionId) }) }
+          : {}),
+      })
       const json = await res.json().catch(() => ({}))
+      if (res.status === 409 && json.code === "confirm_ai_unavailable" && Array.isArray(json.unavailable)) {
+        setConfirmUnavailable(json.unavailable)
+        return
+      }
+      setConfirmUnavailable(null)
       if (!res.ok) throw new Error(json.error ?? "Could not release the results.")
       setRankStatus({ kind: "success", message: json.alreadyReleased ? "These results were already released." : "Results released. Students can now see them." })
       await loadSubmissions()
@@ -3018,6 +3035,41 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
           </Button>
         </div>
       )}
+      {(results?.counts?.aiUnavailable ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 font-sans">
+          <span>
+            AI review unavailable for {results?.counts?.aiUnavailable} submission(s) after 3 attempts. Their test results stand and they sort
+            after the AI-reviewed submissions in their tier. You can release without it, or retry the AI review at any time.
+          </span>
+          <Button size="sm" disabled={ranking} onClick={handleRank} className="rounded-full bg-black text-white hover:bg-zinc-800 disabled:opacity-60 text-xs px-4">
+            {ranking ? "Retrying…" : "Retry AI review"}
+          </Button>
+        </div>
+      )}
+      <Dialog open={confirmUnavailable !== null} onOpenChange={(open) => { if (!open) setConfirmUnavailable(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Release without an AI review for these?</DialogTitle>
+            <DialogDescription>
+              The AI judge could not score these submissions after 3 attempts. Students see their test result and no AI band. You can still retry the AI review later.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-64 space-y-1 overflow-y-auto text-sm font-sans text-[#1A1A1A]">
+            {(confirmUnavailable ?? []).map((row) => (
+              <li key={row.submissionId} className="rounded-lg border border-[#E8E2D9] px-3 py-2">
+                {row.name ?? "Candidate"} · {row.correctnessTierLabel}
+                {row.submittedAt ? ` · submitted ${new Date(row.submittedAt).toLocaleString()}` : ""}
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmUnavailable(null)} className="rounded-full text-xs px-4">Cancel</Button>
+            <Button disabled={releasing} onClick={() => void handleRelease(confirmUnavailable ?? [])} className="rounded-full bg-black text-white hover:bg-zinc-800 disabled:opacity-60 text-xs px-4">
+              {releasing ? "Releasing…" : `Release with ${confirmUnavailable?.length ?? 0} unreviewed`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {results?.released && (
         <StatusBanner kind="success">
           Results released to students{results.releasedAt ? ` on ${new Date(results.releasedAt).toLocaleString()}` : ""}.
