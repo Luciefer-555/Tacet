@@ -70,3 +70,18 @@ test('new test cases cannot be published on a challenge with no reference soluti
   assert.equal(result.body.code, 'REFERENCE_REQUIRED');
   assert.equal(writes, 0);
 });
+
+test('new tests on a debugging challenge still need a hidden one', async (context) => {
+  let writes = 0;
+  context.mock.method(Problem, 'findOneAndUpdate', () => { writes += 1; throw new Error('must not write'); });
+  const result = await applyChallengeEdit(
+    {
+      _id: PROBLEM_ID, problemFormat: 'coding', templateKind: 'debugging', enabledLanguages: ['python'],
+      starterCode: { python: 'print(0)' }, referenceSolution: 'print(1)', referenceLanguage: 'python',
+    },
+    { testCases: [{ input: 'a', expectedOutput: 'b', hidden: false }] },
+  );
+  assert.equal(result.status, 400);
+  assert.equal(result.body.code, 'STARTING_CODE_REQUIRED');
+  assert.equal(writes, 0);
+});

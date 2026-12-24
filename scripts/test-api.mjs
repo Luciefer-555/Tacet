@@ -3269,6 +3269,10 @@ async function run() {
         assert.deepEqual(off.aiRound, { enabled: false }, 'the assistant is off unless the company asks for it');
         const on = await stored(await create({ templateKind, starterCode: { python: '# broken' }, ...aiOn }));
         assert.deepEqual(on.aiRound, { enabled: true });
+
+        // An edit has to leave something to fix: the stand-in runner prints "wrong" for the broken code.
+        const nothingToFix = await jsonRequest('/api/problems/' + on._id, { testCases: [{ input: 'wrong', expectedOutput: 'wrong', hidden: true }] }, { method: 'PATCH', cookie: verifiedHmCookie });
+        await refusal(nothingToFix, 'STARTING_CODE_PASSES', 'an edit the starting code passes');
       }
     });
 

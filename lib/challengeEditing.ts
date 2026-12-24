@@ -14,7 +14,7 @@ import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/su
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
 import { REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { verifySeededVariants } from '@/lib/publishGate';
-import { AI_ROUND_NOT_ALLOWED, aiAssistedAllowed, templateOf } from '@/lib/problemTemplates';
+import { AI_ROUND_NOT_ALLOWED, aiAssistedAllowed, startingCodeProblem, STARTING_CODE_PASSES, templateOf } from '@/lib/problemTemplates';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import {
   seededVariantsEditSchema,
@@ -127,6 +127,11 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED } } as EditRefusal;
   }
 
+  if (edit.testCases && template?.startsFromCode) {
+    const missing = startingCodeProblem(template, { enabledLanguages: problem.enabledLanguages ?? [], gradingMode: problem.gradingMode, starterCode: problem.starterCode, testCases: edit.testCases });
+    if (missing) return { refused: true, status: 400, body: { success: false, code: 'STARTING_CODE_REQUIRED', error: missing } } as EditRefusal;
+  }
+
   // On a seeded challenge the stored expected outputs are templates, so running
   // the reference against them would always fail. Sample variants are built by
   // running it instead, and each student's own variant when they open it.
@@ -159,6 +164,19 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     }
     if (!verification.allPassed) {
       return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results } } as EditRefusal;
+    }
+    // The new tests must still leave something to fix.
+    if (edit.testCases && template?.startsFromCode) {
+      const language = problem.enabledLanguages[0];
+      const starting = await verifyReferenceSolution({ ...problem, testCases: edit.testCases }, problem.starterCode[language], language);
+      if (starting.busy) {
+        return { refused: true, status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' } } as EditRefusal;
+      }
+      if ('runnerError' in starting) {
+        const { status, body } = runnerErrorBody(starting.runnerError);
+        return { refused: true, status, body } as EditRefusal;
+      }
+      if (starting.allPassed) return { refused: true, status: 400, body: { success: false, code: 'STARTING_CODE_PASSES', error: STARTING_CODE_PASSES } } as EditRefusal;
     }
   }
 
