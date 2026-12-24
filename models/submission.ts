@@ -111,14 +111,13 @@ const SubmissionSchema = new Schema(
       default: null,
     },
     /**
-     * Explain-your-code (spec 3), 0-100. A hint about which answers to read
-     * first, mirrored here so the ranked list and the CSV export need no second
-     * query per row. It never changes correctnessScore, status or the ranked
-     * ordering; see D-40.
+     * The explain-your-code number on rows written before D-67. Nothing writes
+     * or reads it now, and a resubmission clears it.
      */
     explainScore: {
       type: Number,
       default: null,
+      select: false,
     },
     /**
      * Where this submission is in the AI ranking queue. Grading is synchronous

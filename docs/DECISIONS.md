@@ -611,3 +611,13 @@ comparison to an explicitly approved manual run.
 - **D-65 holds:** no run, on either setting, ended with an "AI review unavailable" submission after two retry rounds.
 - **Later experiments:** about 20% of submissions fail their first attempt (5.7 of 30 per run with the guard off, 6 of 30 in D-61's run), nearly all from the evaluator looping. Try a different evaluator model, or a reasoning budget for it, before turning the guard on.
 - **Options rejected:** a lower token cap (it also cuts long sound replies); counting a block of lines rather than one line (a loop repeats single lines too, and the line rule is simpler to check); keeping the first rule (it cut code being read and turned 0 of 3 needs-retry into 2 of 3).
+
+## D-67 — The explain-your-code quiz is not a score until it is rebuilt
+
+A read-only audit found that the quiz asks false questions and grades by keyword matching: keyword salad scored 100 and a correct plain-words answer scored 0. Under `RANKING_SCORE_MODE=rubric` that number carried weight in `aiScore`, where skipping the quiz beat answering it badly.
+
+- **Not ranked, in any mode.** The "understanding" criterion is gone from the rubric and the app no longer sends `explainScore`. Its weight is not redistributed by hand: rubric scores are the remaining weights over their own total. This replaces the understanding part of D-51 and the amendment to D-40.
+- **Not shown.** No student view, owner view, CSV export or skill profile carries the number. The "Explaining code" axis is removed. Answers are still stored and the challenge owner still reads them.
+- **Tied to the code.** A round stores a hash of the code it was drawn from. Changed code opens a fresh round; an answered one is kept in `previous`. A resubmission clears the number mirrored onto the submission.
+- **AI-assisted round.** It cannot be turned on through `PATCH /api/problems/[id]` for any coding challenge, because nothing marks which challenges are algorithm problems. It can still be turned off.
+- **What this does not do.** No stored data is rewritten. An `aiScore` already computed under rubric mode still includes the old weight until that submission is ranked again, and a challenge that already had the AI-assisted round on keeps it.

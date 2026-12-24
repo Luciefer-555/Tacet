@@ -3,8 +3,8 @@
 /**
  * Explain-your-code answers, as the challenge owner reads them (spec 3).
  *
- * The question and the student's own words are the point; the score is only a
- * hint about which to read first, and the wording says so. Read-only.
+ * The question and the student's own words are the point. No score is shown
+ * (D-67). Read-only.
  */
 
 import { useState } from "react"
@@ -15,8 +15,8 @@ import { Button } from "@/components/ui/button"
 interface Row {
   studentId: string
   studentName: string
-  score: number | null
-  answers: Array<{ prompt: string; answer: string; score: number }>
+  codeChanged: boolean
+  answers: Array<{ prompt: string; answer: string }>
 }
 
 export function ExplainAnswersPanel({ problemId }: { problemId: string }) {
@@ -46,8 +46,7 @@ export function ExplainAnswersPanel({ problemId }: { problemId: string }) {
         <div className="min-w-0">
           <p className="text-sm font-medium text-[#1A1A1A] font-sans">Explain your code</p>
           <p className="text-[11px] text-[#78716C] font-sans">
-            Questions drawn from each student&apos;s own submitted program, answered once. Read the answers; the score
-            only suggests where to start.
+            Questions drawn from each student&apos;s own submitted program. Read the answers; they are not graded.
           </p>
         </div>
         <Button
@@ -74,7 +73,7 @@ export function ExplainAnswersPanel({ problemId }: { problemId: string }) {
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-xs text-[#1A1A1A] font-sans truncate">
                     {row.studentName}
-                    <span className="text-[#78716C]"> · {row.score ?? 0}/100</span>
+                    {row.codeChanged && <span className="text-[#78716C]"> · answered about earlier code</span>}
                   </p>
                   <button
                     type="button"

@@ -45,54 +45,39 @@ def test_only_rubric_turns_it_on(monkeypatch, value, expected):
 # ------------------------------------------------------------ the arithmetic
 
 def test_full_marks_everywhere_is_100_and_nothing_is_0():
-    assert agents.compute_rubric_score(ALL_FOUR, security_tagged=False, explain_score=100) == (100, [])
+    assert agents.compute_rubric_score(ALL_FOUR, security_tagged=False) == (100, [])
     zeros = {key: 0 for key in ALL_FOUR}
-    assert agents.compute_rubric_score(zeros, security_tagged=False, explain_score=0) == (0, [])
+    assert agents.compute_rubric_score(zeros, security_tagged=False) == (0, [])
 
 
 def test_the_weights_are_applied_in_code():
-    # correctness 30, readability 15, simplicity 15, error handling 15, tests 10,
-    # understanding 15. Only correctness at full marks: 30 of 100.
+    # correctness 30, readability 15, simplicity 15, error handling 15, tests 10:
+    # 85 in all. Only correctness at full marks: 30 of 85.
     judged = {**{key: 0 for key in ALL_FOUR}, "correctness": 4}
-    assert agents.compute_rubric_score(judged, security_tagged=False, explain_score=0) == (30, [])
-    # Understanding alone at full marks: 15 of 100.
-    zeros = {key: 0 for key in ALL_FOUR}
-    assert agents.compute_rubric_score(zeros, security_tagged=False, explain_score=100) == (15, [])
+    assert agents.compute_rubric_score(judged, security_tagged=False) == (round(100 * 30 / 85), [])
 
 
 def test_security_counts_only_on_a_security_tagged_problem():
-    untagged = agents.compute_rubric_score({**ALL_FOUR, "security": 0}, security_tagged=False, explain_score=100)
+    untagged = agents.compute_rubric_score({**ALL_FOUR, "security": 0}, security_tagged=False)
     assert untagged == (100, []), "security judged on an untagged problem must not count"
-    tagged = agents.compute_rubric_score({**ALL_FOUR, "security": 0}, security_tagged=True, explain_score=100)
-    # security weighs 15 of 115.
-    assert tagged == (round(100 * 100 / 115), [])
+    tagged = agents.compute_rubric_score({**ALL_FOUR, "security": 0}, security_tagged=True)
+    # security weighs 15 of 100.
+    assert tagged == (85, [])
 
 
 def test_a_tagged_problem_without_a_security_judgment_is_incomplete():
-    assert agents.compute_rubric_score(ALL_FOUR, security_tagged=True, explain_score=100) == (None, ["rubric_incomplete"])
-
-
-def test_no_explain_round_leaves_understanding_out_rather_than_zero():
-    judged = {**{key: 0 for key in ALL_FOUR}, "correctness": 4}
-    score, flags = agents.compute_rubric_score(judged, security_tagged=False, explain_score=None)
-    assert score == round(100 * 30 / 85), "understanding must be left out of the weights, not counted as 0"
-    assert flags == ["understanding_not_assessed"]
+    assert agents.compute_rubric_score(ALL_FOUR, security_tagged=True) == (None, ["rubric_incomplete"])
 
 
 @pytest.mark.parametrize("bad", [5, -1, 2.5, "3", True, None, float("nan")])
 def test_an_out_of_range_or_wrong_type_judgment_produces_no_score(bad):
     judged = {**ALL_FOUR, "readability": bad}
-    assert agents.compute_rubric_score(judged, security_tagged=False, explain_score=50) == (None, ["rubric_incomplete"])
+    assert agents.compute_rubric_score(judged, security_tagged=False) == (None, ["rubric_incomplete"])
 
 
 def test_a_missing_criterion_produces_no_score():
     judged = {key: value for key, value in ALL_FOUR.items() if key != "tests"}
-    assert agents.compute_rubric_score(judged, security_tagged=False, explain_score=50) == (None, ["rubric_incomplete"])
-
-
-@pytest.mark.parametrize("bad", [-1, 101, True, "80", float("inf")])
-def test_an_invalid_explain_score_is_not_assessed(bad):
-    assert agents.compute_rubric_score(ALL_FOUR, security_tagged=False, explain_score=bad) == (100, ["understanding_not_assessed"])
+    assert agents.compute_rubric_score(judged, security_tagged=False) == (None, ["rubric_incomplete"])
 
 
 # ---------------------------------------------------------------- the prompt
@@ -112,7 +97,7 @@ def test_rubric_mode_asks_for_judgments_and_no_final_score(is_coding):
     for key in ALL_FOUR:
         assert f'"{key}"' in message, key
     assert '"security"' not in message, "an untagged problem must not be judged on security"
-    assert '"understanding"' not in message, "understanding comes from the explain round, not this model"
+    assert '"understanding"' not in message, "the explain round is not a ranking criterion"
 
 
 def test_rubric_mode_asks_for_security_on_a_tagged_problem():
@@ -149,8 +134,8 @@ def test_rubric_mode_ignores_a_final_score_the_model_wrote(monkeypatch):
     monkeypatch.setenv("RANKING_SCORE_MODE", "rubric")
     _fake_model(monkeypatch, json.dumps({"finalScore": 99, "criteria": {**{k: 0 for k in ALL_FOUR}, "correctness": 4},
                                          "rationale": "Correct only.", "flags": []}))
-    result = agents.score_submission(PROBLEM, {**SUBMISSION, "explainScore": 0}, [])
-    assert result["finalScore"] == 30, result
+    result = agents.score_submission(PROBLEM, SUBMISSION, [])
+    assert result["finalScore"] == 35, result
     assert result["rationale"] == "Correct only."
 
 
@@ -172,12 +157,23 @@ def test_off_mode_still_uses_the_judges_final_score(monkeypatch):
 
 # ---------------------------------------------------------------- the service
 
-def test_the_service_accepts_the_tag_and_the_explain_score():
+@pytest.mark.parametrize("mode", ["off", "rubric"])
+def test_skipping_failing_and_acing_the_quiz_give_identical_rank_and_band(monkeypatch, mode):
+    # The rank and the band both come from finalScore, so one score means one of each.
+    monkeypatch.setenv("RANKING_SCORE_MODE", mode)
+    _fake_model(monkeypatch, json.dumps({"finalScore": 77, "criteria": ALL_FOUR, "rationale": "x", "flags": []}))
+    results = [
+        agents.score_submission(PROBLEM, {**SUBMISSION, **quiz}, [])
+        for quiz in ({}, {"explainScore": 0}, {"explainScore": 100})
+    ]
+    assert [(r["finalScore"], r["flags"]) for r in results] == [(77 if mode == "off" else 100, [])] * 3, results
+
+
+def test_the_service_accepts_the_tag_and_takes_no_explain_score():
     import main
 
     problem = main.Problem(**PROBLEM, securityTagged=True)
+    # An app not yet redeployed may still send one. It is dropped at the door.
     submission = main.Submission(id="s1", code="print(1)", explainScore=72)
     assert problem.securityTagged is True
-    assert submission.explainScore == 72
-    with pytest.raises(Exception):
-        main.Submission(id="s1", explainScore=101)
+    assert "explainScore" not in submission.model_dump()

@@ -4,8 +4,8 @@
  * Explain-your-code, as the student answering sees it (spec 3).
  *
  * The questions come from the program they submitted, so there is nothing to
- * show until they have submitted. One sitting: once answered, the answers and
- * the score are read-only, and the panel says so before they send.
+ * show until they have submitted. One sitting: once answered, the answers are
+ * read-only, and the panel says so before they send.
  */
 
 import { useEffect, useState } from "react"
@@ -20,7 +20,6 @@ interface Round {
   status: "unavailable" | "open" | "answered"
   questions: Question[]
   answers: Array<{ questionId: string; answer: string }>
-  score: number | null
 }
 
 export function ExplainYourCodePanel({ problemId }: { problemId: string }) {
@@ -70,8 +69,8 @@ export function ExplainYourCodePanel({ problemId }: { problemId: string }) {
       <h2 className="text-sm font-semibold">Explain your code</h2>
       <p className="mt-1 text-xs text-zinc-400">
         {answered
-          ? `Answered. Your explanation scored ${round.score ?? 0} out of 100, and your reviewer reads what you wrote.`
-          : "These questions are about the solution you submitted. You answer them once, so write them out properly; your reviewer reads your answers."}
+          ? "Answered. Your reviewer reads what you wrote."
+          : "These questions are about the solution you submitted. You answer them once for this version of your code, so write them out properly; your reviewer reads your answers."}
       </p>
 
       <div className="mt-3 space-y-3">

@@ -196,12 +196,14 @@ interface ScoredFields {
   aiFlags?: string[] | null;
   aiInjectionFlagged?: boolean | null;
   aiInjectionReason?: string | null;
+  /** The quiz number on rows written before D-67. Shown to nobody. */
+  explainScore?: number | null;
 }
 
 export function publicScoreView<T extends ScoredFields>(submission: T) {
   const {
     aiScore, aiRationale: _aiRationale, aiFlags: _aiFlags,
-    aiInjectionFlagged, aiInjectionReason: _aiInjectionReason, ...rest
+    aiInjectionFlagged, aiInjectionReason: _aiInjectionReason, explainScore: _explainScore, ...rest
   } = submission;
   const tier = typeof submission.correctnessTier === 'number'
     ? submission.correctnessTier

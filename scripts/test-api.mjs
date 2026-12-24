@@ -3154,7 +3154,7 @@ async function run() {
       const answered = await jsonRequest(url, { answers }, { cookie: explainStudent.cookie });
       const { round: answeredBody } = await readRoundResponse(answered, 'POST', 'submit answers', 200);
       assert.equal(answeredBody.status, 'answered');
-      assert.ok(answeredBody.score > 0, 'an answer that explains the code scores above zero');
+      assert.equal('score' in answeredBody, false, 'the quiz is not graded in front of the student');
 
       // Once only: a second sitting after seeing a score would be a retry.
       const again = await jsonRequest(url, { answers }, { cookie: explainStudent.cookie });
@@ -3166,7 +3166,7 @@ async function run() {
         problemId: new mongoose.Types.ObjectId(challengeId),
       });
       assert.equal(storedSubmission.correctnessScore, 1, 'the explain score must not touch correctness');
-      assert.equal(storedSubmission.explainScore, answeredBody.score, 'the score is mirrored for the ranked list');
+      assert.equal(storedSubmission.explainScore ?? null, null, 'no quiz score on the submission');
 
       // The owner reads the answers; nobody else does.
       const ownerUrl = '/api/problems/' + challengeId + '/explain';
@@ -3179,7 +3179,36 @@ async function run() {
       assert.equal(rows[0].answers.length, round.questions.length);
       assert.ok(rows[0].answers[0].prompt.length > 20, 'the reviewer sees the question that was asked');
       assert.ok(rows[0].answers[0].answer.includes('dictionary'), 'and the student own words');
-      assert.doesNotMatch(JSON.stringify(rows), /expectedTerms/);
+      assert.doesNotMatch(JSON.stringify(rows), /expectedTerms|score/);
+      assert.equal(rows[0].codeChanged, false);
+
+      // Different code, fresh quiz. The answered round is kept, not deleted.
+      await seedConnection.db.collection('submissions').updateOne(
+        { _id: storedSubmission._id },
+        { $set: { code: storedSubmission.code + String.fromCharCode(10) + 'for extra in range(1):' + String.fromCharCode(10) + '    total = 0' } },
+      );
+      const stale = await (await fetch(apiOrigin + ownerUrl, { headers: { Cookie: mentorCookie } })).json();
+      assert.equal(stale.rows[0].codeChanged, true, 'the owner is told the answers are about earlier code');
+      const lateAnswer = await jsonRequest(url, { answers }, { cookie: explainStudent.cookie });
+      assert.equal((await readRoundResponse(lateAnswer, 'POST', 'answer about replaced code', 409)).code, 'CODE_CHANGED');
+      const fresh = (await (await fetch(apiOrigin + url, { headers: { Cookie: explainStudent.cookie } })).json()).round;
+      assert.equal(fresh.status, 'open');
+      assert.deepEqual(fresh.answers, []);
+      const storedRound = await seedConnection.db.collection('explainsessions').findOne({
+        problemId: new mongoose.Types.ObjectId(challengeId),
+      });
+      assert.equal(storedRound.previous.length, 1);
+      assert.ok(storedRound.previous[0].answers.some((entry) => entry.answer.includes('dictionary')));
+      const ownerAfterReset = (await (await fetch(apiOrigin + ownerUrl, { headers: { Cookie: mentorCookie } })).json()).rows;
+      assert.equal(ownerAfterReset.length, 1, 'the owner keeps the earlier answers while the new quiz is open');
+      assert.equal(ownerAfterReset[0].codeChanged, true);
+      assert.ok(ownerAfterReset[0].answers.some((entry) => entry.answer.includes('dictionary')));
+      assert.doesNotMatch(JSON.stringify(ownerAfterReset), /expectedTerms|score/);
+
+      // The AI-assisted round cannot be switched on through the owner's edit.
+      const enable = await jsonRequest('/api/problems/' + challengeId, { aiRound: { enabled: true } }, { method: 'PATCH', cookie: mentorCookie });
+      assert.equal(enable.status, 400, 'enabling the AI round returned HTTP ' + enable.status);
+      assert.equal((await enable.json()).code, 'AI_ROUND_NOT_ALLOWED');
     });
 
     await probe('the AI-assisted round logs every prompt, and stage 3 refuses the assistant at the route', async () => {
@@ -3599,8 +3628,8 @@ async function run() {
       assert.match(response.headers.get('content-disposition') ?? '', /attachment; filename=".+\.csv"/);
       const csv = await response.text();
       const [header, row] = csv.trim().split(/\r?\n/);
-      assert.equal(header, 'Rank,Name,USN or email,Pass %,Attempts used,AI score,Explain score,Flags,Last submitted');
-      const expectedRow = ['1', '"\'=HYPERLINK(""http://evil.example"")"', exporter.email, '50', '2', '77', '', 'similar-to-another', lastAt.toISOString()].join(',');
+      assert.equal(header, 'Rank,Name,USN or email,Pass %,Attempts used,AI score,Flags,Last submitted');
+      const expectedRow = ['1', '"\'=HYPERLINK(""http://evil.example"")"', exporter.email, '50', '2', '77', 'similar-to-another', lastAt.toISOString()].join(',');
       assert.equal(row, expectedRow);
       for (const secret of ['SECRET_CODE_TEXT', 'HIDDEN_INPUT_TEXT', 'HIDDEN_EXPECTED_TEXT']) assert.ok(!csv.includes(secret), secret + ' must not be exported');
       assert.equal((await fetch(url, { headers: { Cookie: otherMentorCookie } })).status, 404);

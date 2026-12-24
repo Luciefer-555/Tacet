@@ -177,13 +177,3 @@ export function publicRankJob(job: {
 export function rankingProblemSecurityTagged(skillTags: unknown): boolean {
   return Array.isArray(skillTags) && skillTags.includes('security');
 }
-
-/**
- * The explain-your-code score to send for ranking, or null when the student has
- * none. Under RANKING_SCORE_MODE=rubric the service counts it as the
- * understanding criterion, and leaves the criterion out on null rather than
- * scoring it zero. With the mode off it is not used (D-40).
- */
-export function rankingExplainScore(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
-}
