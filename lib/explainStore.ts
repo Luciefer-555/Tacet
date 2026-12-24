@@ -5,7 +5,12 @@
  * student can only ever open, read or answer their own round. The owner-facing
  * read is reached only after lib/scope `ownedProblemFilter` has established
  * ownership in the route.
+ *
+ * A round belongs to the code it was drawn from, by hash. The quiz's own score
+ * is stored on the round and leaves it in no response (D-67).
  */
+
+import { createHash } from 'node:crypto';
 
 import { Types } from 'mongoose';
 
@@ -29,13 +34,12 @@ import {
 const DUPLICATE_KEY = 11000;
 
 /** Only what the questions are drawn from. No test results, no scores. */
-const SUBMISSION_FIELDS = 'code language correctnessScore deepestStageIndex +stageProgress';
+const SUBMISSION_FIELDS = 'code language submittedAt deepestStageIndex +stageProgress';
 
 export interface StudentExplainRound {
   status: 'unavailable' | 'open' | 'answered';
   questions: Array<{ id: string; prompt: string; line: number }>;
   answers: Array<{ questionId: string; answer: string }>;
-  score: number | null;
 }
 
 /**
@@ -76,7 +80,7 @@ export async function problemForStudent(
   return allowed ? problem : null;
 }
 
-const UNAVAILABLE: StudentExplainRound = { status: 'unavailable', questions: [], answers: [], score: null };
+const UNAVAILABLE: StudentExplainRound = { status: 'unavailable', questions: [], answers: [] };
 
 function toObjectId(value: unknown): Types.ObjectId | string {
   const text = String(value);
@@ -89,26 +93,63 @@ async function loadSession(problemId: unknown, studentId: string) {
     .lean() as Promise<
     | {
         _id: unknown;
+        codeHash?: string | null;
+        submissionId?: unknown;
         questions?: ExplainQuestion[];
         answers?: Array<{ questionId: string; answer: string; score: number }>;
         score?: number | null;
         answeredAt?: Date | null;
+        createdAt?: Date;
       }
     | null
   >;
 }
 
+interface RoundSubmission {
+  _id: unknown;
+  code?: string;
+  language?: string;
+  submittedAt?: Date | string | null;
+  deepestStageIndex?: number;
+  stageProgress?: Parameters<typeof stageExplainReady>[1];
+}
+
+async function loadSubmission(problemId: unknown, studentId: string) {
+  return (await Submission.findOne({ problemId: toObjectId(problemId), studentId: toObjectId(studentId) })
+    .select(SUBMISSION_FIELDS)
+    .lean()) as unknown as RoundSubmission | null;
+}
+
+export function explainCodeHash(code: string): string {
+  return createHash('sha256').update(code).digest('hex');
+}
+
+/**
+ * Whether a stored round is about the code the submission holds now. A round from
+ * before hashes counts only if nothing was submitted after it opened and its
+ * questions are the ones this code produces: a regrade can put older code back
+ * without moving `submittedAt` past the round.
+ */
+function roundIsCurrent(
+  round: { codeHash?: string | null; createdAt?: Date; questions?: ExplainQuestion[] },
+  submission: { code?: string; language?: string; submittedAt?: Date | string | null },
+): boolean {
+  if (!submission.code) return false;
+  if (round.codeHash) return round.codeHash === explainCodeHash(submission.code);
+  if (new Date(submission.submittedAt ?? 0) > new Date(round.createdAt ?? 0)) return false;
+  const prompts = (questions: ExplainQuestion[]) => JSON.stringify(questions.map((question) => question.prompt));
+  return prompts(buildQuestions(submission.code, String(submission.language ?? ''))) === prompts(round.questions ?? []);
+}
+
 function asRound(session: {
   questions?: ExplainQuestion[];
   answers?: Array<{ questionId: string; answer: string }>;
-  score?: number | null;
   answeredAt?: Date | null;
 }): StudentExplainRound {
   return {
     status: session.answeredAt ? 'answered' : 'open',
     questions: studentSafeQuestions(session.questions ?? []),
     answers: (session.answers ?? []).map((entry) => ({ questionId: entry.questionId, answer: entry.answer })),
-    score: typeof session.score === 'number' ? session.score : null,
   };
 }
 
@@ -117,20 +158,16 @@ function asRound(session: {
  * code on first ask. Returns `unavailable` when there is nothing to ask about:
  * no submission of theirs yet, or a program too small to carry a question.
  *
- * The questions are fixed once started. They are drawn from the code that was
- * submitted when the round opened, so resubmitting afterwards does not hand the
- * student a fresh set of questions to pick from.
+ * The questions are fixed for as long as the submitted code is. Once that code
+ * changes the round is replaced, and anything the student had answered is moved
+ * to `previous` rather than deleted.
  */
 export async function openStudentRound(problemId: unknown, studentId: string): Promise<StudentExplainRound> {
-  const existing = await loadSession(problemId, studentId);
-  if (existing) return asRound(existing);
-
-  const submission = (await Submission.findOne({
-    problemId: toObjectId(problemId),
-    studentId: toObjectId(studentId),
-  })
-    .select(SUBMISSION_FIELDS)
-    .lean()) as { _id: unknown; code?: string; language?: string; deepestStageIndex?: number; stageProgress?: Parameters<typeof stageExplainReady>[1] } | null;
+  const [existing, submission] = await Promise.all([
+    loadSession(problemId, studentId),
+    loadSubmission(problemId, studentId),
+  ]);
+  if (existing && submission && roundIsCurrent(existing, submission)) return asRound(existing);
   if (!submission?.code) return UNAVAILABLE;
   if (submission.stageProgress?.length) {
     const problem = await Problem.findById(problemId).select('+stages').lean() as unknown as StageProblem | null;
@@ -140,14 +177,43 @@ export async function openStudentRound(problemId: unknown, studentId: string): P
   const questions = buildQuestions(submission.code, String(submission.language ?? ''));
   if (questions.length === 0) return UNAVAILABLE;
 
+  const fresh = {
+    codeHash: explainCodeHash(submission.code),
+    submissionId: submission._id,
+    stageIndex: submission.deepestStageIndex ?? 0,
+    questions,
+  };
+  const opened: StudentExplainRound = { status: 'open', questions: studentSafeQuestions(questions), answers: [] };
+
+  if (existing) {
+    const written = await ExplainSession.updateOne(
+      { _id: existing._id, codeHash: existing.codeHash ?? null },
+      {
+        $set: { ...fresh, answers: [], score: null, answeredAt: null },
+        ...(existing.answeredAt
+          ? {
+              $push: {
+                previous: {
+                  codeHash: existing.codeHash ?? null,
+                  submissionId: existing.submissionId,
+                  questions: existing.questions,
+                  answers: existing.answers,
+                  score: existing.score,
+                  answeredAt: existing.answeredAt,
+                },
+              },
+            }
+          : {}),
+      },
+    );
+    if (written.modifiedCount === 1) return opened;
+    // Another request replaced it first; the stored one is the one in force.
+    const winner = await loadSession(problemId, studentId);
+    return winner ? asRound(winner) : UNAVAILABLE;
+  }
+
   try {
-    await ExplainSession.create({
-      problemId: toObjectId(problemId),
-      studentId: toObjectId(studentId),
-      submissionId: submission._id,
-      stageIndex: submission.deepestStageIndex ?? 0,
-      questions,
-    });
+    await ExplainSession.create({ problemId: toObjectId(problemId), studentId: toObjectId(studentId), ...fresh });
   } catch (error) {
     if ((error as { code?: number })?.code !== DUPLICATE_KEY) throw error;
     // Two requests opened the round at once; the stored one is the one in force.
@@ -156,12 +222,12 @@ export async function openStudentRound(problemId: unknown, studentId: string): P
     throw error;
   }
 
-  return { status: 'open', questions: studentSafeQuestions(questions), answers: [], score: null };
+  return opened;
 }
 
 export type SubmitOutcome =
   | { ok: true; round: StudentExplainRound }
-  | { ok: false; reason: 'unavailable' | 'already_answered' };
+  | { ok: false; reason: 'unavailable' | 'already_answered' | 'code_changed' };
 
 /**
  * Store this student's answers and score them, once. A second submission is
@@ -173,8 +239,12 @@ export async function submitStudentAnswers(
   studentId: string,
   answers: ExplainAnswer[]
 ): Promise<SubmitOutcome> {
-  const session = await loadSession(problemId, studentId);
+  const [session, submission] = await Promise.all([
+    loadSession(problemId, studentId),
+    loadSubmission(problemId, studentId),
+  ]);
   if (!session) return { ok: false, reason: 'unavailable' };
+  if (!submission || !roundIsCurrent(session, submission)) return { ok: false, reason: 'code_changed' };
   if (session.answeredAt) return { ok: false, reason: 'already_answered' };
 
   const questions = session.questions ?? [];
@@ -193,17 +263,10 @@ export async function submitStudentAnswers(
 
   // Guarded on answeredAt, so two requests cannot both score the round.
   const written = await ExplainSession.updateOne(
-    { _id: session._id, answeredAt: null },
+    { _id: session._id, answeredAt: null, codeHash: session.codeHash ?? null },
     { $set: { answers: stored, score: result.score, answeredAt: new Date() } },
   );
   if (written.modifiedCount !== 1) return { ok: false, reason: 'already_answered' };
-
-  // Mirrored onto the submission so the ranked list and the CSV export can show
-  // it without a second query per row. Never used to change a correctness score.
-  await Submission.updateOne(
-    { problemId: toObjectId(problemId), studentId: toObjectId(studentId) },
-    { $set: { explainScore: result.score } },
-  );
 
   return {
     ok: true,
@@ -211,7 +274,6 @@ export async function submitStudentAnswers(
       status: 'answered',
       questions: studentSafeQuestions(questions),
       answers: stored.map((entry) => ({ questionId: entry.questionId, answer: entry.answer })),
-      score: result.score,
     },
   };
 }
@@ -219,26 +281,32 @@ export async function submitStudentAnswers(
 export interface OwnerExplainRow {
   studentId: string;
   studentName: string;
-  score: number | null;
-  answers: Array<{ prompt: string; answer: string; score: number }>;
+  /** The student has submitted different code since they answered. */
+  codeChanged: boolean;
+  answers: Array<{ prompt: string; answer: string }>;
 }
 
 /**
  * Every answered round on this challenge, for its owner to read. The reviewer
- * sees the question and the student's own words — that is the point of the
- * feature; the automatic score is only a hint about which to read first.
+ * sees the question and the student's own words. No score: see D-67. A student
+ * whose new quiz is still unanswered is listed with their last answered one.
  */
 export async function loadOwnerExplainRows(problem: { _id: unknown }): Promise<OwnerExplainRow[]> {
-  const sessions = (await ExplainSession.find({ problemId: problem._id, answeredAt: { $ne: null } })
-    .select('+questions')
-    .sort({ score: -1 })
-    .limit(500)
-    .lean()) as unknown as Array<{
-    studentId: unknown;
+  type Answered = {
+    codeHash?: string | null;
+    createdAt?: Date;
+    answeredAt?: Date | null;
     questions?: ExplainQuestion[];
-    answers?: Array<{ questionId: string; answer: string; score: number }>;
-    score?: number | null;
-  }>;
+    answers?: Array<{ questionId: string; answer: string }>;
+  };
+  const sessions = (await ExplainSession.find({
+    problemId: problem._id,
+    $or: [{ answeredAt: { $ne: null } }, { 'previous.0': { $exists: true } }],
+  })
+    .select('+questions +previous')
+    .sort({ _id: -1 })
+    .limit(500)
+    .lean()) as unknown as Array<Answered & { studentId: unknown; previous?: Answered[] }>;
   if (sessions.length === 0) return [];
 
   const studentIds = sessions.map((session) => String(session.studentId)).filter((id) => Types.ObjectId.isValid(id));
@@ -246,17 +314,22 @@ export async function loadOwnerExplainRows(problem: { _id: unknown }): Promise<O
     .select('username')
     .lean()) as unknown as Array<{ _id: unknown; username?: string }>;
   const names = new Map(students.map((student) => [String(student._id), student.username ?? 'Unknown student']));
+  const submissions = (await Submission.find({ problemId: problem._id, studentId: { $in: studentIds } })
+    .select('studentId code language submittedAt')
+    .lean()) as unknown as Array<{ studentId: unknown; code?: string; language?: string; submittedAt?: Date }>;
+  const current = new Map(submissions.map((submission) => [String(submission.studentId), submission]));
 
   return sessions.map((session) => {
-    const prompts = new Map((session.questions ?? []).map((question) => [question.id, question.prompt]));
+    const open = !session.answeredAt;
+    const round: Answered = open ? session.previous?.at(-1) ?? {} : session;
+    const prompts = new Map((round.questions ?? []).map((question) => [question.id, question.prompt]));
     return {
       studentId: String(session.studentId),
       studentName: names.get(String(session.studentId)) ?? 'Unknown student',
-      score: typeof session.score === 'number' ? session.score : null,
-      answers: (session.answers ?? []).map((entry) => ({
+      codeChanged: open || !roundIsCurrent(round, current.get(String(session.studentId)) ?? {}),
+      answers: (round.answers ?? []).map((entry) => ({
         prompt: prompts.get(entry.questionId) ?? entry.questionId,
         answer: entry.answer,
-        score: entry.score,
       })),
     };
   });

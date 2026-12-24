@@ -42,8 +42,8 @@ const solve = (over = {}) => ({
   ...over,
 });
 
-test('the axes are the six problem skills plus the two cross-cutting ones', () => {
-  assert.deepEqual(SKILL_AXES, ['ai', 'security', 'sql', 'mongodb', 'rust', 'python', 'explain', 'ai_round']);
+test('the axes are the six problem skills plus the one cross-cutting one', () => {
+  assert.deepEqual(SKILL_AXES, ['ai', 'security', 'sql', 'mongodb', 'rust', 'python', 'ai_round']);
   for (const axis of SKILL_AXES) assert.ok(AXIS_LABELS[axis], `${axis} needs a label`);
   assert.equal(MIN_SOLVES_PER_AXIS, 3);
 });
@@ -137,7 +137,7 @@ test('three solves is a score, and every axis opens to the work behind it', () =
   }
 });
 
-test('explain-your-code and the AI round are their own axes, from their own scores', () => {
+test('the AI round is its own axis, from its own rounds', () => {
   const profile = buildSkillProfile({
     solves: [
       solve({ problemId: 'p1', axes: ['python'], explainScore: 80, aiRoundPromptCount: 4, aiRoundStage: 3 }),
@@ -146,27 +146,9 @@ test('explain-your-code and the AI round are their own axes, from their own scor
     ],
   });
 
-  const explain = profile.axes.find((axis) => axis.axis === 'explain');
-  assert.equal(explain.enoughData, true);
-  assert.equal(explain.solveCount, 3);
-  assert.equal(explain.score, 70, 'the mean of the three explain scores');
-
   const aiRound = profile.axes.find((axis) => axis.axis === 'ai_round');
   assert.equal(aiRound.enoughData, true);
   assert.equal(aiRound.solveCount, 3, 'a round counts once the student entered it');
-
-  // A solve with no explain answer does not drag the explain axis down; it is
-  // simply not evidence for it.
-  const partial = buildSkillProfile({
-    solves: [
-      solve({ problemId: 'p1', explainScore: 90 }),
-      solve({ problemId: 'p2', explainScore: null }),
-      solve({ problemId: 'p3' }),
-    ],
-  });
-  const partialExplain = partial.axes.find((axis) => axis.axis === 'explain');
-  assert.equal(partialExplain.solveCount, 1);
-  assert.equal(partialExplain.score, null, 'one answer is not an axis');
 });
 
 test('a similarity flag changes no number on the profile', () => {

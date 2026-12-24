@@ -419,9 +419,8 @@ def ranking_score_mode() -> str:
 
 # The rubric, in the order the judge is asked. Weights are relative: they are
 # renormalised over the criteria that apply, so leaving one out never counts it
-# as zero. "security" applies only to a problem tagged security. "understanding"
-# is not judged by this model: it is the explain-your-code score the app already
-# computed, and is left out when the student has none.
+# as zero. "security" applies only to a problem tagged security. The
+# explain-your-code quiz is deliberately not a criterion (D-67).
 RUBRIC = {
     "correctness": (30, "Correct behaviour, including edge cases: empty input, boundaries, large values."),
     "readability": (15, "Names, structure and layout a reviewer can follow."),
@@ -429,14 +428,13 @@ RUBRIC = {
     "error_handling": (15, "Invalid or unexpected input is handled rather than crashing or silently misbehaving."),
     "tests": (10, "The submission includes its own tests or checks of its behaviour."),
     "security": (15, "Untrusted input is validated; no injection, unsafe deserialisation or secret exposure."),
-    "understanding": (15, "Explain-your-code score."),
 }
 RUBRIC_MAX = 4  # 0 none, 1 weak, 2 adequate, 3 good, 4 excellent
 
 
 def judged_criteria(security_tagged: bool) -> list:
     """The criteria the model must judge for this problem."""
-    return [key for key in RUBRIC if key != "understanding" and (key != "security" or security_tagged)]
+    return [key for key in RUBRIC if key != "security" or security_tagged]
 
 
 def _valid_judgment(value) -> bool:
@@ -444,11 +442,7 @@ def _valid_judgment(value) -> bool:
     return type(value) is int and 0 <= value <= RUBRIC_MAX
 
 
-def _valid_explain_score(value) -> bool:
-    return type(value) in (int, float) and value == value and 0 <= value <= 100
-
-
-def compute_rubric_score(judgments, security_tagged: bool, explain_score) -> tuple:
+def compute_rubric_score(judgments, security_tagged: bool) -> tuple:
     """The weighted 0-100 score from per-criterion judgments, or None.
 
     Any criterion the model should have judged that is missing, out of range or
@@ -463,13 +457,8 @@ def compute_rubric_score(judgments, security_tagged: bool, explain_score) -> tup
         if not _valid_judgment(value):
             return None, ["rubric_incomplete"]
         parts.append((RUBRIC[key][0], value / RUBRIC_MAX))
-    flags = []
-    if _valid_explain_score(explain_score):
-        parts.append((RUBRIC["understanding"][0], explain_score / 100))
-    else:
-        flags.append("understanding_not_assessed")
     total_weight = sum(weight for weight, _ in parts)
-    return round(100 * sum(weight * share for weight, share in parts) / total_weight), flags
+    return round(100 * sum(weight * share for weight, share in parts) / total_weight), []
 
 
 def judge_output_spec(score_mode: str, security_tagged: bool, rationale_hint: str, flag_examples: str) -> str:
@@ -816,9 +805,7 @@ def _judge_once(problem: dict, submission: dict, sibling_submissions: list, *, c
     if score_mode == "rubric":
         # Rubric mode: any score the model wrote is discarded. The score is
         # computed here, from its per-criterion judgments, or there is none.
-        score, rubric_flags = compute_rubric_score(
-            parsed.get("criteria"), security_tagged, submission.get("explainScore"),
-        )
+        score, rubric_flags = compute_rubric_score(parsed.get("criteria"), security_tagged)
         if score is None:
             return None, "rubric_incomplete"
         return {"finalScore": score, "rationale": rationale, "flags": [*model_flags, *rubric_flags],

@@ -12,7 +12,7 @@ import { EXPLAIN_ANSWER_MAX_CHARS, EXPLAIN_MAX_QUESTIONS } from '@/lib/explainYo
  * Explain-your-code, for the student whose code it is (spec 3).
  *
  * GET  → their questions, drawn from their own submitted program.
- * POST → their answers, scored once.
+ * POST → their answers, taken once per version of their code. No score is returned.
  *
  * Access is re-checked on every request rather than inferred from having
  * submitted: a share unlock can be revoked (AGENTS rule 3). A challenge this
@@ -88,13 +88,15 @@ export async function POST(req: Request, context: { params: Promise<{ problemId:
       return NextResponse.json(
         outcome.reason === 'already_answered'
           ? { success: false, code: 'ALREADY_ANSWERED', error: 'You have already answered these questions.' }
+          : outcome.reason === 'code_changed'
+          ? { success: false, code: 'CODE_CHANGED', error: 'Your code has changed since these questions were asked. Reload the page for new ones.' }
           : { success: false, code: 'NO_QUESTIONS', error: 'There are no questions to answer for this challenge yet.' },
         { status: 409 },
       );
     }
     return NextResponse.json({ success: true, round: outcome.round });
   } catch (error) {
-    console.error('Error scoring an explain round:', error);
+    console.error('Error saving an explain round:', error);
     return NextResponse.json({ success: false, error: 'Failed to save your answers.' }, { status: 500 });
   }
 }

@@ -225,6 +225,7 @@ export async function regradeStaleSubmissions(
           $set: {
             attempts,
             code: best.code,
+            explainScore: null,
             language: best.language,
             testResults: best.testResults,
             correctnessScore: best.passRate,

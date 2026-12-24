@@ -8,8 +8,8 @@ import { findOwnedProblem } from '@/lib/reviewSubmissions';
 /**
  * Explain-your-code answers on one challenge, for its owner (spec 3).
  *
- * The reviewer reads the question and the student's own words; the automatic
- * score is only a hint about which to read first. Owner-only through
+ * The reviewer reads the question and the student's own words. No score is sent
+ * (D-67). Owner-only through
  * lib/scope ownedProblemFilter, with the generic 404 for everyone else. This
  * route never writes.
  */

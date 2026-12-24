@@ -82,7 +82,7 @@ export async function loadSkillProfile(viewer: AccessUser, studentId: string): P
   if (!student || student.role !== 'student') return { allowed: false, status: 404 };
 
   const submissions = (await Submission.find({ studentId: student._id })
-    .select('_id problemId correctnessScore explainScore submittedAt')
+    .select('_id problemId correctnessScore submittedAt')
     .sort({ submittedAt: 1 })
     .limit(MAX_SOLVES)
     .lean()) as unknown as SubmissionRow[];
@@ -153,7 +153,6 @@ export async function loadSkillProfile(viewer: AccessUser, studentId: string): P
       correctnessScore: typeof row.correctnessScore === 'number' ? row.correctnessScore : null,
       cohort: cohortByProblem.get(key) ?? [],
       axes: problem ? axesForProblem(problem) : [],
-      explainScore: typeof row.explainScore === 'number' ? row.explainScore : null,
       aiRoundStage: aiRound?.stage ?? null,
       aiRoundPromptCount: aiRound?.promptCount ?? null,
       hintsTaken: isOwner ? hintsByProblem.get(key) ?? 0 : 0,

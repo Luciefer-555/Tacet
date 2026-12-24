@@ -96,7 +96,7 @@ export async function saveStageAttempt(problem: StageProblem, studentId: string,
     const revision = stored.stageRevision ?? 0;
     const updated = await Submission.findOneAndUpdate({
       _id: stored._id, ...(stored.stageRevision === undefined ? { stageRevision: { $exists: false } } : { stageRevision: revision }),
-    }, { $set: { ...fields, ...scoring, stageRevision: revision + 1 } }, { new: true }).lean();
+    }, { $set: { ...fields, ...scoring, explainScore: null, stageRevision: revision + 1 } }, { new: true }).lean();
     if (updated) return { submission: updated, attemptNo, stagePassed, improved };
   }
   throw new Error('Submission changed concurrently. Please retry.');

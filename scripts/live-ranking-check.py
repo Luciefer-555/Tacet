@@ -177,7 +177,7 @@ def grade(code):
 
 def payload(name, code, tests):
     return {"id": name, "content": code, "code": code, "language": "python", "testResults": tests,
-            "stageIndex": None, "explainScore": None}
+            "stageIndex": None}
 
 
 def problem_payload():

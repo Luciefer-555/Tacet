@@ -90,6 +90,8 @@ export function buildAttemptPushUpdate(match: Record<string, unknown>, attempt: 
           [{ $mergeObjects: [{ $literal: attempt }, { attemptNo: { $add: [usedCount, 1] } }] }],
         ],
       },
+      // A quiz number never outlives a resubmission (D-67).
+      explainScore: null,
       code: pick(attempt.code, 'code'),
       language: pick(attempt.language, 'language'),
       testResults: pick(attempt.testResults, 'testResults'),

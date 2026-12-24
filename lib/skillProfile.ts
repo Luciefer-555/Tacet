@@ -26,7 +26,7 @@
  */
 
 /** Problem skills, then the two cross-cutting axes. Order is the radar's order. */
-export const SKILL_AXES = ['ai', 'security', 'sql', 'mongodb', 'rust', 'python', 'explain', 'ai_round'] as const;
+export const SKILL_AXES = ['ai', 'security', 'sql', 'mongodb', 'rust', 'python', 'ai_round'] as const;
 export type SkillAxis = (typeof SKILL_AXES)[number];
 
 export const AXIS_LABELS: Record<SkillAxis, string> = {
@@ -36,7 +36,6 @@ export const AXIS_LABELS: Record<SkillAxis, string> = {
   mongodb: 'MongoDB',
   rust: 'Rust',
   python: 'Python',
-  explain: 'Explaining code',
   ai_round: 'Working with an assistant',
 };
 
@@ -201,13 +200,6 @@ export function buildSkillProfile({
       if (!bucket || !TAGGABLE_AXES.includes(axis)) continue;
       bucket.scores.push(score);
       bucket.evidence.push(evidenceRow(solve, score));
-    }
-
-    // Explaining code: its own score, and only where the student wrote one.
-    if (typeof solve.explainScore === 'number' && Number.isFinite(solve.explainScore)) {
-      const bucket = byAxis.get('explain')!;
-      bucket.scores.push(Math.round(solve.explainScore));
-      bucket.evidence.push(evidenceRow(solve, Math.round(solve.explainScore)));
     }
 
     // The AI-assisted round: evidence once the student actually entered it.

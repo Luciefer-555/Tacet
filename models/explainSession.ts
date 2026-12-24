@@ -1,9 +1,9 @@
 /**
  * One student's explain-your-code round for one challenge (spec 3).
  *
- * The questions come from that student's own submitted program, so the session
- * is tied to the submission it was drawn from: if they submit again, the
- * questions would be about code they have replaced.
+ * The questions come from that student's own submitted program, so the round is
+ * tied to a hash of that code. When the code changes, the round is replaced and
+ * the answered one is kept in `previous`.
  *
  * `questions.expectedTerms` is grading material — the terms an answer is
  * checked against — so the questions array is `select: false` and the student
@@ -31,8 +31,24 @@ const ExplainAnswerSchema = new Schema(
   { _id: false },
 );
 
+/** A round about code the student has since replaced. Kept, never scored again. */
+const PreviousRoundSchema = new Schema(
+  {
+    codeHash: { type: String, default: null },
+    submissionId: { type: Schema.Types.ObjectId, ref: 'Submission' },
+    questions: { type: [ExplainQuestionSchema], default: [] },
+    answers: { type: [ExplainAnswerSchema], default: [] },
+    score: { type: Number, default: null },
+    answeredAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
+
 const ExplainSessionSchema = new Schema(
   {
+    codeHash: { type: String, default: null },
+    // Holds grading terms, like `questions`.
+    previous: { type: [PreviousRoundSchema], default: [], select: false },
     stageIndex: { type: Number, default: 0 },
     problemId: { type: Schema.Types.ObjectId, ref: 'Problem', required: true, index: true },
     studentId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },

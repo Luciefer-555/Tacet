@@ -226,7 +226,7 @@ export async function exportRankedRows(
 ): Promise<RankedExportRow[]> {
   const rows = await rankedPage(
     { problemId: problem._id },
-    'studentId correctnessScore correctnessTier aiScore explainScore aiFlags status submittedAt shortlistedAt attempts.createdAt stagesCompleted deepestStageIndex stageTiers',
+    'studentId correctnessScore correctnessTier aiScore aiFlags status submittedAt shortlistedAt attempts.createdAt stagesCompleted deepestStageIndex stageTiers',
     0,
     MAX_EXPORT_ROWS,
     blindStudentFields(viewerRole) === '_id' ? '_id' : 'username email',
@@ -249,7 +249,6 @@ export async function exportRankedRows(
       passPercent: typeof row.correctnessScore === 'number' ? Math.round(row.correctnessScore * 100) : null,
       attemptsUsed: attemptsUsed(row),
       aiScore: typeof row.aiScore === 'number' ? row.aiScore : null,
-      explainScore: typeof row.explainScore === 'number' ? row.explainScore : null,
       flags: Array.isArray(row.aiFlags) ? row.aiFlags : [],
       lastSubmittedAt: times.length ? new Date(Math.max(...times)) : null,
     }, { viewerRole, shortlisted: isShortlisted(row) });
