@@ -51,7 +51,7 @@ flowchart TD
   V -- no --> R[Resend verification, 2 min cooldown]
   V -- yes --> C{Company onboarded?}
   C -- no --> O[Company form: name, logo, website, description]
-  C -- yes --> F[Add Problem: pick format first]
+  C -- yes --> F[Add Problem: title, then template]
   F --> OE[Open-ended]
   F --> CD[Coding]
   F --> SQ[SQL]

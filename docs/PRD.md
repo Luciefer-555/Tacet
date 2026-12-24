@@ -60,7 +60,7 @@ Status: **Built** = implemented and verified at least once end to end. **Partial
 | Correctness gate before AI ranking | Built | Failed submissions stored with per-test results, never scored by AI |
 | File-upload submissions (PDF/PPTX/DOCX/image) | Built | Sand Flea extraction (text → OCR → vision model) |
 | Problem variants from a hiring-manager brief | Built | Shellfish; one rubric, several framings; SHA-256 based assignment |
-| Structured "Add Problem" form (format first, then fields) | Built | Shared by hiring managers and mentors |
+| Three-step "Add Problem" form (title and template, who and when, review) | Built | Shared by hiring managers and mentors |
 | Problem list endpoint scoped to own company/mentor challenges | Built | Merges `Problem` and `DbProblem`; open student visibility retains verified-email checks |
 
 | Mentor share-code challenges | Built | Restricted to the creator; students unlock through the challenge link/code |
