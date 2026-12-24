@@ -1,4 +1,4 @@
-export const RATE_LIMITER_NAMES = ['challenge', 'login', 'recovery', 'token', 'submission', 'run', 'authoring', 'assistant', 'pacman'] as const;
+export const RATE_LIMITER_NAMES = ['challenge', 'login', 'recovery', 'token', 'submission', 'run', 'authoring', 'assistant', 'integrity', 'pacman'] as const;
 export type RateLimiterName = (typeof RATE_LIMITER_NAMES)[number];
 
 // `recovery` groups registration, verification-resend, and credential-recovery limits.
@@ -11,6 +11,8 @@ export type RateLimiterName = (typeof RATE_LIMITER_NAMES)[number];
 // `pacman` covers the debate round's own model calls. It is service-wide, not
 // per student: its job is to stop this feature from eating the account's
 // requests-a-minute budget and starving the ranking panel.
+// `integrity` covers the paste and focus signals the editor sends. It only bounds
+// writes: the editor ignores the answer, so reaching it never affects a student.
 // `assistant` covers a student's questions to the AI assistant in the
 // AI-assisted round. Each one is a paid call to an outside service, so it has a
 // ceiling of its own, separate from the per-round cap on how many questions a

@@ -20,6 +20,7 @@ import '@/models/dbSubmission';
 import '@/models/problemUnlock';
 import '@/models/hintRound';
 import '@/models/aiRound';
+import '@/models/integrityLog';
 import '@/models/explainSession';
 import '@/models/testSession';
 import '@/models/variantInstance';

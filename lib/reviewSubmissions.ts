@@ -13,6 +13,7 @@ import { companyJudgeView } from '@/lib/pacman/judgeViews';
 import { storedJudge } from '@/lib/pacmanJudgeStore';
 import { companyTranscriptView } from '@/lib/pacman/transcript';
 import { transcriptForStudent } from '@/lib/pacmanTranscriptStore';
+import { integrityByStudent } from '@/lib/integrityStore';
 
 /**
  * One page of submissions in ranked order: correctness tier, then the panel's
@@ -152,9 +153,9 @@ export async function getProblemSubmission(problem: { _id: unknown }, submission
   // company view: a candidate who opened with their own name and college put
   // that into the text themselves, and no blind rule on the row around it
   // would take it out.
-  const [judged, transcript] = studentId
-    ? await Promise.all([storedJudge(studentId), transcriptForStudent(studentId)])
-    : [null, null];
+  const [judged, transcript, signals] = studentId
+    ? await Promise.all([storedJudge(studentId), transcriptForStudent(studentId), integrityByStudent(problem._id, [studentId])])
+    : [null, null, null];
   const pacmanJudge = judged
     ? companyJudgeView(judged, { viewerRole, rank: null })
     : null;
@@ -162,7 +163,8 @@ export async function getProblemSubmission(problem: { _id: unknown }, submission
     ? companyTranscriptView(transcript, { viewerRole, rank: null })
     : null;
 
-  return { ...blinded, pacmanJudge, pacmanTranscript };
+  // Counts and times only, and only here: the ranked list and the export never carry them.
+  return { ...blinded, pacmanJudge, pacmanTranscript, integrity: signals?.get(studentId) ?? null };
 }
 
 /**

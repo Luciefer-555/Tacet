@@ -11,6 +11,7 @@ import { rust } from "@codemirror/lang-rust"
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels"
 import { ExplainYourCodePanel } from "@/components/explain-your-code-panel"
 import { AiRoundPanel } from "@/components/ai-round-panel"
+import { FocusLossWarning, useIntegrityLog } from "@/components/integrity-log"
 import { InjectionAttackPanel } from "@/components/injection-attack-panel"
 import { HintBulb } from "@/components/hint-bulb"
 import { rankingProgressLabel } from "@/lib/rankingQueue"
@@ -249,10 +250,13 @@ export default function ChallengePage() {
       default: return []
     }
   }, [language])
+  // Only while this student has the code editor open for an attempt.
+  const integrity = useIntegrityLog(problem && !preview && !problem.closed && !problem.locked && !problem.dbType && problem.problemFormat !== "open_ended" ? problem._id : null)
   const editorExtensions = useMemo(() => [
     ...extensions,
+    integrity.extension,
     EditorView.contentAttributes.of({ "aria-label": "Challenge code editor" }),
-  ], [extensions])
+  ], [extensions, integrity.extension])
   if (loading) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200" aria-live="polite">Loading challenge…</main>
   if (!problem) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200"><h1 className="text-3xl font-bold">Challenge unavailable</h1><p className="mt-3">{message || CHALLENGE_UNAVAILABLE_MESSAGE}</p></main>
   if (problem.dbType) return <DbChallengeView problem={problem as unknown as DbChallenge} preview={Boolean(preview)} />
@@ -304,6 +308,7 @@ export default function ChallengePage() {
     {problem.timeLimit && !preview ? <div className="shrink-0 px-5 pt-3">
       <TimedTestController problemId={problem._id} timeLimitMinutes={problem.timeLimit} onAutoSubmit={autoSubmit} currentCode={source} language={language} stageIndex={problem.stageIndex ?? 0} />
     </div> : null}
+    <FocusLossWarning show={integrity.warning} onDismiss={integrity.dismiss} />
     {isDesktopLayout ? <PanelGroup direction="horizontal" className="min-h-0 flex-1">
       <Panel defaultSize={35} minSize={22} className="overflow-auto border-r border-zinc-800 p-5">
         <div className="mb-4 flex gap-2"><button type="button" onClick={() => setTab("problem")} className={`rounded px-3 py-2 text-sm ${tab === "problem" ? "bg-zinc-800" : "text-zinc-400"}`}>Problem</button>{!preview && <button type="button" onClick={() => { setTab("submissions"); void loadSubmissions() }} className={`rounded px-3 py-2 text-sm ${tab === "submissions" ? "bg-zinc-800" : "text-zinc-400"}`}>My Submissions</button>}</div>

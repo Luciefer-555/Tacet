@@ -3367,6 +3367,59 @@ async function run() {
       assert.ok(rows[0].studentName.length > 0, 'and who asked');
     });
 
+    await probe('integrity events are counted for the owner and change nothing about the submission', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'NTGRTY22' });
+      const student = await freshStudent('integrity', 94);
+      const stranger = await freshStudent('integrity-other', 95);
+      assert.equal((await fetch(apiOrigin + '/api/challenges/NTGRTY22', { headers: { Cookie: student.cookie } })).status, 200);
+      const url = '/api/integrity/' + problemId;
+      const send = (body, cookie = student.cookie) => jsonRequest(url, body, { cookie });
+      const submit = () => jsonRequest('/api/submissions/create', { problemId, code: 'print("PASS_ALL")', language: 'python' }, { cookie: student.cookie });
+      const submissions = seedConnection.db.collection('submissions');
+      const logs = seedConnection.db.collection('integritylogs');
+      const id = new mongoose.Types.ObjectId(problemId);
+
+      assert.equal((await submit()).status, 201);
+      const before = await submissions.findOne({ problemId: id });
+      const listUrl = apiOrigin + '/api/submissions/for-problem/' + problemId;
+      const list = async () => (await (await fetch(listUrl, { headers: { Cookie: mentorCookie } })).json()).submissions;
+      const listBefore = await list();
+      const detail = async () => (await (await fetch(listUrl + '/' + before._id, { headers: { Cookie: mentorCookie } })).json()).submission;
+      assert.equal((await detail()).integrity, null, 'nothing recorded is not an accusation');
+
+      // Two first events at once must not lose one.
+      const first = await Promise.all([send({ type: 'paste' }), send({ type: 'large_paste' })]);
+      assert.deepEqual(first.map((response) => response.status), [200, 200]);
+      assert.equal((await send({ type: 'focus_loss' })).status, 200);
+
+      assert.equal((await send({ type: 'paste', text: 'STOLEN CODE' })).status, 400, 'pasted text is refused, not stored');
+      assert.equal((await send({ type: 'copy' })).status, 400);
+      assert.equal((await send({ type: 'paste' }, stranger.cookie)).status, 404, 'a student without access logs nothing');
+      assert.equal((await send({ type: 'paste' }, mentorCookie)).status, 403);
+
+      const stored = await logs.find({ problemId: id }).toArray();
+      assert.equal(stored.length, 1);
+      assert.deepEqual([stored[0].pasteCount, stored[0].largePasteCount, stored[0].focusLossCount], [2, 1, 1]);
+      assert.equal(stored[0].events.length, 3);
+      for (const event of stored[0].events) assert.deepEqual(Object.keys(event).sort(), ['at', 'type']);
+      assert.doesNotMatch(JSON.stringify(stored), /STOLEN/);
+
+      assert.deepEqual(await submissions.findOne({ problemId: id }), before, 'score, status and rank are untouched');
+      assert.deepEqual(await list(), listBefore, 'the ranked list is the same');
+      const { integrity } = await detail();
+      assert.deepEqual([integrity.pasteCount, integrity.largePasteCount, integrity.focusLossCount], [2, 1, 1]);
+      assert.equal((await submit()).status, 201, 'the student can still submit');
+
+      // Reading a closed challenge is not an attempt, and is not refused either.
+      await seedConnection.db.collection('problems').updateOne({ _id: id }, { $set: { closesAt: new Date(Date.now() - 86400000) } });
+      assert.equal((await send({ type: 'paste' })).status, 200);
+      assert.equal((await logs.findOne({ problemId: id })).pasteCount, 2);
+
+      const dbProblemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      assert.equal((await jsonRequest('/api/integrity/' + dbProblemId, { type: 'focus_loss' }, { cookie: student.cookie })).status, 200);
+      assert.equal((await logs.findOne({ problemId: new mongoose.Types.ObjectId(dbProblemId) })).focusLossCount, 1, 'a query challenge is logged too');
+    });
+
     await probe('a prompt-injection challenge judges attacks in our own code and hardens with our own corpus', async () => {
       // Spec 5. The target is a pure function holding a fake marker: no model,
       // no network, nothing real to reach.

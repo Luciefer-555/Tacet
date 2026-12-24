@@ -6,6 +6,8 @@ import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage 
 import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
 import { AiRoundPanel } from "@/components/ai-round-panel"
+import { FocusLossWarning, IntegrityNote, useIntegrityLog } from "@/components/integrity-log"
+import type { IntegritySummary } from "@/lib/integritySignals"
 import { isRankingInProgress } from "@/lib/rankingQueue"
 import { rankedProgressText } from "@/lib/resultRelease"
 import { SkillProfileRadar } from "@/components/skill-profile-radar"
@@ -297,6 +299,7 @@ function StudentView() {
   }, [problemId])
 
   const isCodingProblem = problemMeta?.problemFormat === "coding"
+  const integrity = useIntegrityLog(isCodingProblem ? problemId.trim() : null)
   const stageDrafts = useRef(new Map<string, string>())
 
   async function loadStage(index: number, changeEditor: boolean) {
@@ -677,13 +680,14 @@ function StudentView() {
                 <CodeMirror
                   value={codeContent}
                   onChange={setCodeContent}
-                  extensions={[problemMeta?.language === "python" ? python() : java()]}
+                  extensions={[problemMeta?.language === "python" ? python() : java(), integrity.extension]}
                   theme="dark"
                   height="300px"
                   placeholder={BOILERPLATES[problemMeta?.language || "python"] || "// Write your code here…"}
                   className="text-sm"
                 />
               </div>
+              <FocusLossWarning show={integrity.warning} onDismiss={integrity.dismiss} />
               {problemMeta?.aiAssistant && <AiRoundPanel key={problemId.trim()} problemId={problemId.trim()} code={codeContent} language={problemMeta.language ?? ""} />}
 
               {/* Sample test cases (non-hidden only) */}
@@ -3272,6 +3276,7 @@ interface DbSubmissionItem {
   error?: string | null
   status: string
   submittedAt: string
+  integrity?: IntegritySummary | null
 }
 
 function DbSubmissionsPanel({ problemId }: { problemId: string }) {
@@ -3393,6 +3398,8 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
                     </pre>
                   </div>
                 )}
+
+                <IntegrityNote integrity={sub.integrity} />
 
                 <div className="text-[11px] text-[#78716C] font-mono">
                   Submitted at: {new Date(sub.submittedAt).toLocaleString()}

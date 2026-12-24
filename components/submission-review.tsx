@@ -2,6 +2,8 @@
 
 import { useState } from "react"
 import { verdictLabel } from "@/lib/judgeVerdict"
+import { IntegrityNote } from "@/components/integrity-log"
+import type { IntegritySummary } from "@/lib/integritySignals"
 
 export type ReviewTestResult = {
   input?: string
@@ -30,6 +32,7 @@ export type ReviewSubmission = {
   correctnessScore?: number | null
   submittedAt: string
   attempts?: ReviewAttempt[]
+  integrity?: IntegritySummary | null
 }
 
 const percent = (rate?: number | null) => `${Math.round((rate ?? 0) * 100)}%`
@@ -100,6 +103,8 @@ export function SubmissionReview({ submission }: { submission: ReviewSubmission 
           {current.code || "(no code)"}
         </pre>
       </div>
+
+      <IntegrityNote integrity={submission.integrity} />
     </div>
   )
 }
