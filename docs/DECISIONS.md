@@ -592,5 +592,22 @@ comparison to an explicitly approved manual run.
   - Guard **on, with request lines excluded**: 0 cuts, 0 cut-off replies, 3 of 3 scored, 14.5 to 35.2 s per scoring. messy-a did not loop in these three runs, so this arm shows no false cuts, but it measures no saving.
   - **Seconds saved per looping call:** a loop that runs to the cap took 85.9 s on average. The two cuts on the model's own repeated sentences came after 32.7 and 12.4 s, mean 22.6 s. That saves about 63 s per looping call, plus the retry starts that much sooner. The sample is small: 3 looping calls off and 2 genuine cuts on.
   - **30-submission timing check with the guard on** (5 of each of the six submissions, one job): 234.1 s in 1 chunk, against 610.5 s in 2 chunks without it (D-61's run). 64 calls, 0 429s. The guard cut 22 replies, after 8.8 to 79.5 s (mean 34.4 s); no reply reached the token cap. 9 of 30 ended `judge_failed` (4 messy-a, 4 messy-b, 1 injection), against 6 of 30 without it. Every cut line was the evaluator's own sentence about the code, repeated (for example "Potential bug: In mask loop they use ..."), none a line of the code itself.
-- **Open:** the guard makes a job about 2.6 times faster but leaves more submissions needing another attempt in that job: 30% against 20%. Under D-65 each gets two more automatic attempts, so fewer end `ai_unavailable` than end `judge_failed` in one job. Whether a repeated sentence is a loop that would never end, or one the model would still have left, is not settled by these numbers. That is why the default is off: the owner decided on 2026-12-23 to keep it a switch until three 30-submission runs per setting show the needs-retry and unavailable counts side by side.
+- **Six-run comparison, 2026-12-23/24** (30 submissions per run, one process, each run's `judge_failed` given D-65's two retry rounds; 0 429s, 0 5xx, nothing else on NIM). A first run 6 straddled a machine sleep and was discarded; run 6 below was re-run.
+
+  | Run | Guard | First job (s) | With retries (s) | Needs retry | Unavailable | Cuts |
+  |---|---|---|---|---|---|---|
+  | 1 | off | 392.2 | 612.4 | 6 | 0 | 0 |
+  | 2 | off | 779.0 | 1113.2 | 9 | 0 | 0 |
+  | 3 | off | 577.4 | 594.0 | 2 | 0 | 0 |
+  | 4 | on | 320.3 | 464.0 | 10 | 0 | 27 |
+  | 5 | on | 221.9 | 282.8 | 7 | 0 | 19 |
+  | 6 | on | 480.7 | 621.1 | 5 | 0 | 18 |
+  | mean off | | 582.9 | 773.2 | 5.7 | 0 | |
+  | mean on | | 341.0 | 456.0 | 7.3 | 0 | |
+
+  - **Run 6 replay:** each of its 18 cut calls was sent once more without the guard. 8 of 18 ended on their own (in 23.8 to 86.7 s); 10 would have failed anyway (3 reached the 8192-token cap, 7 ran past the 150 s read timeout). A replay is a fresh sample, not the same reply.
+  - **Not ranked:** 1 submission in run 2, 1 in run 3 and 7 in run 6 got no model reply at all (`ModelUnavailableError`, left for the queue's back-off). Six of run 6's seven were the job's first six concurrent calls; no 429 or 5xx was counted and the log keeps no error class, so the cause is **open**.
+- **Conclusion:** the guard stays **off** by default. It cut calls that would have finished (8 of 18 in the replay) and did not reduce needs-retry (7.3 against 5.7 per run). Its speed gain (1.7 times on these means) is not proven with three runs each, given how much the off runs vary (392 to 779 s).
+- **D-65 holds:** no run, on either setting, ended with an "AI review unavailable" submission after two retry rounds.
+- **Later experiments:** about 20% of submissions fail their first attempt (5.7 of 30 per run with the guard off, 6 of 30 in D-61's run), nearly all from the evaluator looping. Try a different evaluator model, or a reasoning budget for it, before turning the guard on.
 - **Options rejected:** a lower token cap (it also cuts long sound replies); counting a block of lines rather than one line (a loop repeats single lines too, and the line rule is simpler to check); keeping the first rule (it cut code being read and turned 0 of 3 needs-retry into 2 of 3).
