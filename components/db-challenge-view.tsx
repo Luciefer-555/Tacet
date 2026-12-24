@@ -93,7 +93,7 @@ export function DbChallengeView({ problem, preview }: { problem: DbChallenge; pr
         <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#44403C]">{problem.description}</p>
       </section>
       {preview
-        ? <pre className="overflow-auto rounded-xl border border-[#E8E2D9] bg-white p-3 text-xs">{problem.schemaDefinition}</pre>
+        ? <DbProblemEditor preview dbType={problem.dbType} schemaDefinition={problem.schemaDefinition} problemId={problem._id} value={query} onChange={setQuery} />
         : <>
           <DbProblemEditor dbType={problem.dbType} schemaDefinition={problem.schemaDefinition} problemId={problem._id} value={query} onChange={setQuery} disabled={problem.closed} />
           <div className="flex flex-wrap items-center gap-3">

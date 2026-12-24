@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
 import { request, type APIRequestContext, type APIResponse, type Locator, type Page } from '@playwright/test';
@@ -5,7 +6,6 @@ import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { expect, shot, test, writeFindings } from './support/fixtures';
 import { resetAndSeedE2eDatabase } from './support/seed';
-import { CHALLENGE_LANGUAGE_LABELS } from '@/lib/challengeLanguages';
 
 const testMongoUriEnv = 'E2E_TEST_MONGODB_URI';
 let testConnection: Connection | undefined;
@@ -42,38 +42,28 @@ async function action(page: Page, name: string, run: () => Promise<unknown>): Pr
   await shot(page, 'mentor', name);
 }
 
-async function expectVisibleWithContainerText(locator: Locator, container: Locator, description: string): Promise<void> {
-  try {
-    await expect(locator).toBeVisible();
-  } catch (error) {
-    const visibleText = await container.innerText().catch(() => '<container text unavailable>');
-    console.error(`[mentor selector] ${description} not found. Container text:\n${visibleText}`);
-    throw error;
-  }
+/** Fills one test row of the posting form. */
+async function fillTest(form: Locator, number: number, input: string, expectedOutput: string): Promise<void> {
+  const row = form.getByRole('group', { name: `Test ${number}`, exact: true });
+  await row.getByLabel('Input').fill(input);
+  await row.getByLabel('Expected output').fill(expectedOutput);
 }
 
-async function selectRadixOption(page: Page, form: Locator, label: string, optionText: string, stepName: string): Promise<void> {
-  const field = form.getByText(label, { exact: true }).locator('..');
-  const trigger = field.locator('button[data-slot="select-trigger"]');
-  await expectVisibleWithContainerText(trigger, field, `${label} select trigger`);
-  await expect(trigger).toBeEnabled();
-  await expect(field.locator('select[aria-hidden="true"] option').filter({ hasText: optionText })).toHaveCount(1);
-  await trigger.focus();
-  await trigger.press('Enter');
-  const listbox = page.getByRole('listbox');
-  await expectVisibleWithContainerText(listbox, page.locator('body'), `${label} select listbox`);
-  const option = listbox.getByRole('option', { name: optionText, exact: true });
-  await expectVisibleWithContainerText(option, listbox, `${label} option ${optionText}`);
-  await action(page, `${stepName}-selected`, () => option.click());
+/** Goes from step 1 to the review step, with the defaults of step 2. */
+async function goToReview(form: Locator): Promise<void> {
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(form.getByRole('heading', { name: 'Step 2: Who and when', exact: true })).toBeVisible();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(form.getByRole('heading', { name: 'Step 3: Review', exact: true })).toBeVisible();
 }
 
 // Publishing a coding challenge needs a verified reference solution. The e2e code
 // runner prints 3 for every program, so every expected output in these tests is 3.
 async function verifyReferenceSolution(form: Locator): Promise<void> {
-  const verifier = form.getByRole('region', { name: 'Verify tests' });
-  await verifier.getByLabel('Reference solution').fill('a, b = map(int, input().split())\nprint(a + b)');
-  await verifier.getByRole('button', { name: 'Verify tests', exact: true }).click();
-  await expect(verifier.getByRole('status')).toHaveText('All test cases pass. Ready to publish.');
+  const verifier = form.getByRole('region', { name: 'Your solution' });
+  await verifier.getByLabel('Solution code').fill('a, b = map(int, input().split())\nprint(a + b)');
+  await verifier.getByRole('button', { name: 'Check my solution', exact: true }).click();
+  await expect(verifier.getByRole('status')).toHaveText('It passes every test.');
 }
 
 async function finishDashboardSplash(page: Page): Promise<void> {
@@ -101,7 +91,7 @@ async function keepGoing<T>(page: Page, name: string, run: () => Promise<T>): Pr
   }
 }
 
-async function loginThroughForm(page: Page, profileId: string): Promise<void> {
+async function loginThroughForm(page: Page, profileId: string, role = 'mentor'): Promise<void> {
   await page.goto('/login');
   await shot(page, 'mentor', 'login-page-arrival');
   await action(page, 'login-profile-id-filled', () => page.locator('#profileId').fill(profileId));
@@ -125,7 +115,7 @@ async function loginThroughForm(page: Page, profileId: string): Promise<void> {
     }),
   ]);
   expect(meResponse.status()).toBe(200);
-  expect(meBody.user.role).toBe('mentor');
+  expect(meBody.user.role).toBe(role);
   await finishDashboardSplash(page);
   await shot(page, 'mentor', 'dashboard-arrival');
 }
@@ -287,13 +277,21 @@ test.describe('mentor journeys', () => {
       await action(page, 'coding-challenge-form-opened', () => page.getByRole('button', { name: /Add Challenge/ }).click());
 
       const form = page.locator('form').last();
-      await action(page, 'coding-format-selected', () => form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ }).click());
       const codingTitle = `E2E Mentor Coding ${randomUUID().slice(0, 6)}`;
-      await action(page, 'coding-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(codingTitle));
-      await action(page, 'coding-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read five integers and print their sum.'));
-      await selectRadixOption(page, form, 'Target Language', CHALLENGE_LANGUAGE_LABELS.python, 'coding-language-picker');
-      await form.locator('textarea[placeholder="e.g. 6"]').first().fill('3');
+      await action(page, 'coding-title-filled', () => form.getByLabel('Title', { exact: true }).fill(codingTitle));
+      await action(page, 'coding-description-filled', () => form.getByLabel('Description', { exact: true }).fill('Read five integers and print their sum.'));
+      await fillTest(form, 1, '1 1 1 0 0', '3');
+
+      // A new solution or a changed test has to be checked before going on.
+      await form.getByRole('button', { name: 'Next', exact: true }).click();
+      await expect(form.getByRole('alert')).toContainText('Check your own solution');
       await verifyReferenceSolution(form);
+      await goToReview(form);
+      await expect(form.getByRole('list', { name: 'Summary' })).toContainText('Students write Python, we run your 1 test, AI ranks the results.');
+      const studentPreview = form.getByRole('region', { name: 'Student preview' });
+      await expect(studentPreview.getByRole('heading', { name: codingTitle, exact: true })).toBeVisible();
+      await expect(studentPreview.getByRole('button', { name: 'Submit', exact: true })).toBeDisabled();
+      await shot(page, 'mentor', 'posting-form-review');
 
       const responsePromise = page.waitForResponse((response) =>
         response.url().endsWith('/api/problems/create') && response.request().method() === 'POST',
@@ -421,10 +419,10 @@ test.describe('mentor journeys', () => {
     await keepGoing(page, 'mentor previews and posts a database challenge', async () => {
       await action(page, 'database-challenge-form-reopened', () => page.getByRole('button', { name: '+ Add Challenge', exact: true }).click());
       const form = page.locator('form').last();
-      await action(page, 'sql-format-selected', () => form.getByRole('button', { name: /SQL Query.*Relational schema & SQL grading/ }).click());
       const databaseTitle = `E2E Mentor SQL ${randomUUID().slice(0, 6)}`;
-      await action(page, 'database-title-filled', () => form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(databaseTitle));
-      await action(page, 'database-description-filled', () => form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Return the engineering users from the sample class dataset.'));
+      await action(page, 'database-title-filled', () => form.getByLabel('Title', { exact: true }).fill(databaseTitle));
+      await expect(form.getByRole('radio', { name: /^SQL query/ }), 'the title suggests the template').toBeChecked();
+      await action(page, 'database-description-filled', () => form.getByLabel('Description', { exact: true }).fill('Return the engineering users from the sample class dataset.'));
       await action(page, 'database-csv-preview-loaded', () => page.locator('input[type="file"]').setInputFiles({
         name: 'users.csv',
         mimeType: 'text/csv',
@@ -433,6 +431,9 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('Alice', { exact: true })).toBeVisible();
       await expect(form.getByPlaceholder(/CREATE TABLE users/)).toBeVisible();
       await shot(page, 'mentor', 'database-schema-and-row-preview');
+      await form.getByLabel('The query that gives the right answer').fill("SELECT id, name FROM users WHERE role = 'engineer'");
+      await goToReview(form);
+      await expect(form.getByRole('region', { name: 'Student preview' }), 'the answer query is not shown to students').not.toContainText('SELECT id, name');
 
       const responsePromise = page.waitForResponse((response) =>
         response.url().endsWith('/api/db-problems/create') && response.request().method() === 'POST',
@@ -483,20 +484,17 @@ test.describe('mentor journeys', () => {
     await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
     await page.getByRole('button', { name: /Add Challenge/ }).click();
     const form = page.locator('form').last();
-    await form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ }).click();
     const title = 'E2E Pilot Flow ' + randomUUID().slice(0, 6);
-    await form.locator('input[placeholder="e.g. Distributed Consensus Engine"]').fill(title);
-    await form.locator('textarea[placeholder="Explain the problem requirements, constraints, and expected outcome..."]').fill('Read two integers and print their sum.');
-    await selectRadixOption(page, form, 'Target Language', CHALLENGE_LANGUAGE_LABELS.python, 'pilot-language-picker');
+    await form.getByLabel('Title', { exact: true }).fill(title);
+    await form.getByLabel('Description', { exact: true }).fill('Read two integers and print their sum.');
     // The e2e code runner prints 3 for every program, so both cases expect 3.
-    await form.locator('textarea[placeholder^="e.g. 5"]').first().fill('1 2');
-    await form.locator('textarea[placeholder="e.g. 6"]').first().fill('3');
-    await form.getByRole('button', { name: 'Add Case', exact: true }).click();
-    await form.locator('textarea[placeholder^="e.g. 5"]').nth(1).fill('2 1');
-    await form.locator('textarea[placeholder="e.g. 6"]').nth(1).fill('3');
-    await form.getByText('Case 2', { exact: true }).locator('xpath=../..').getByRole('checkbox').click();
-    await expect(form.getByRole('button', { name: 'Publish Challenge', exact: true })).toBeDisabled();
+    await fillTest(form, 1, '1 2', '3');
+    await fillTest(form, 2, '2 1', '3');
+    await expect(form.getByRole('group', { name: 'Test 2', exact: true }).getByRole('checkbox'), 'the second test starts hidden').toBeChecked();
     await verifyReferenceSolution(form);
+    await goToReview(form);
+    await expect(form.getByRole('region', { name: 'Student preview' })).toContainText('1 2');
+    await expect(form.getByRole('region', { name: 'Student preview' }), 'a hidden test is not in the preview').not.toContainText('2 1');
     const created = page.waitForResponse((response) => response.url().endsWith('/api/problems/create') && response.request().method() === 'POST');
     await form.getByRole('button', { name: 'Publish Challenge', exact: true }).click();
     const createdResponse = await created;
@@ -559,7 +557,57 @@ test.describe('mentor journeys', () => {
     await expect(results.getByText('Sample', { exact: true })).toBeVisible();
     await expect(results.getByText('Hidden', { exact: true })).toBeVisible();
     await expect(results.getByText('Passed', { exact: true })).toHaveCount(2);
+    await expect(page.getByRole('region', { name: 'Integrity note' })).toContainText('It does not change the rank or the score');
     await shot(page, 'mentor', 'pilot-ranked-list-with-breakdown');
+  });
+
+  test('a company posts to everyone or to the colleges it chooses', async ({ page }) => {
+    assert.ok(testConnection);
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
+    await page.getByRole('button', { name: /Add Problem/ }).click();
+    const form = page.locator('form').last();
+    const publish = async (route: string) => {
+      const created = page.waitForResponse((response) => response.url().endsWith(route) && response.request().method() === 'POST');
+      await form.getByRole('button', { name: 'Publish Problem', exact: true }).click();
+      expect((await created).status()).toBe(201);
+      await expect(page.getByText('Problem Created & Published!', { exact: true })).toBeVisible();
+    };
+
+    // MongoDB, open to all: a query challenge has no link, so every college is named.
+    const mongoTitle = 'E2E Company MongoDB ' + randomUUID().slice(0, 6);
+    await form.getByLabel('Title', { exact: true }).fill(mongoTitle);
+    await expect(form.getByRole('radio', { name: /^MongoDB query/ })).toBeChecked();
+    await form.getByLabel('Description', { exact: true }).fill('Find the engineers.');
+    await form.getByLabel('The data students query').fill('[{"_id": 1, "role": "engineer"}, {"_id": 2, "role": "manager"}]');
+    await form.getByLabel('The query that gives the right answer').fill('{"role": "engineer"}');
+    await goToReview(form);
+    await expect(form.getByRole('list', { name: 'Summary' })).toContainText('Students of every college on TACET can take part.');
+    await publish('/api/db-problems/create');
+    const mongoProblem = await testConnection.collection('dbproblems').findOne({ title: mongoTitle });
+    assert.ok(mongoProblem);
+    expect(mongoProblem.collegeIds.length).toBeGreaterThan(0);
+    await page.getByRole('button', { name: '+ Post Another Problem', exact: true }).click();
+
+    // Coding, for one college.
+    const codingTitle = 'E2E Company Coding ' + randomUUID().slice(0, 6);
+    await form.getByLabel('Title', { exact: true }).fill(codingTitle);
+    await form.getByLabel('Description', { exact: true }).fill('Print the sum.');
+    await fillTest(form, 1, '1 2', '3');
+    await verifyReferenceSolution(form);
+    await form.getByRole('button', { name: 'Next', exact: true }).click();
+    await form.getByLabel('Only the colleges I choose').check();
+    await form.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(form.getByRole('alert')).toContainText('Choose at least one college');
+    await form.getByRole('group', { name: 'Colleges' }).getByRole('checkbox').first().check();
+    await shot(page, 'mentor', 'posting-form-who-and-when');
+    await form.getByRole('button', { name: 'Next', exact: true }).click();
+    await publish('/api/problems/create');
+    const codingProblem = await testConnection.collection('problems').findOne({ title: codingTitle });
+    assert.ok(codingProblem);
+    expect(codingProblem.collegeIds).toHaveLength(1);
+    expect(codingProblem.templateKind).toBe('algorithm');
+    expect(codingProblem.aiRound).toEqual({ enabled: false });
   });
 
   test('PILOT_MODE leaves mentors only create, share, and the ranked list', async ({ page }) => {
@@ -585,12 +633,24 @@ test.describe('mentor journeys', () => {
     await page.getByRole('button', { name: /Add Challenge/ }).click();
     await expect(page.locator('body')).not.toContainText(/assignment/i);
     const form = page.locator('form').last();
-    await expect(form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ })).toBeVisible();
-    for (const hidden of [/Open-Ended/, /SQL Query/, /MongoDB/]) {
-      await expect(form.getByRole('button', { name: hidden })).toHaveCount(0);
+    await expect(form.getByRole('radio')).toHaveCount(3);
+    for (const offered of [/^Coding problem/, /^Fix the bug/, /^Code review/]) {
+      await expect(form.getByRole('radio', { name: offered })).toHaveCount(1);
     }
+    await expect(form).not.toContainText(/Project task|Data science|DevOps/);
+
+    // The AI assistant is offered only where the template allows it, and starts off.
+    const assistant = form.getByLabel('Let students use an AI assistant');
+    await expect(assistant).toHaveCount(0);
+    await form.getByText('Fix the bug', { exact: true }).click();
+    await expect(assistant).not.toBeChecked();
+    await expect(form.getByLabel('Code students start from')).toBeVisible();
+    await assistant.check();
+    await form.getByText('Code review', { exact: true }).click();
+    await expect(assistant, 'another template starts with it off again').not.toBeChecked();
+    await form.getByText('Coding problem', { exact: true }).click();
+    await expect(assistant).toHaveCount(0);
     await expect(form.getByText('Assign to Class (Optional)', { exact: true })).toHaveCount(0);
-    await expect(form.getByLabel('Attempts per student')).toBeVisible();
     await shot(page, 'mentor', 'pilot-mode-create-form');
 
     await page.getByRole('button', { name: 'Hide Form', exact: true }).click();
