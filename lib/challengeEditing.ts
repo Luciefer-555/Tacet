@@ -82,6 +82,9 @@ type EditRefusal = { refused: true; status: number; body: Record<string, unknown
  * reference solution, when the challenge has one. Returns a refusal otherwise.
  */
 export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
+  // Algorithm problems must stay AI-off, and nothing on a challenge says which
+  // ones those are. Until something does, no coding challenge can switch it on.
+  if (edit.aiRound?.enabled) return { refused: true, status: 400, body: { success: false, code: 'AI_ROUND_NOT_ALLOWED', error: 'The AI-assisted round cannot be turned on for coding challenges yet.' } } as EditRefusal;
   if ((problem.stages?.length || edit.stages) && edit.promptInjection?.enabled) return { refused: true, status: 400, body: { success: false, error: 'Prompt-injection challenges use their own tests and cannot have ordered coding stages.' } } as EditRefusal;
   if ((problem.stages?.length || edit.stages) && (edit.stages || edit.testCases || edit.functionTestCases || edit.seededVariants)) {
     if (!edit.stages) return { refused: true, status: 400, body: { success: false, error: 'Edit the ordered stages together.' } } as EditRefusal;
