@@ -11,5 +11,8 @@
   "referenceQuery": "SELECT u.email AS email\nFROM users u\nWHERE NOT EXISTS (\n  SELECT 1 FROM events e\n  WHERE e.user_id = u.id\n    AND julianday(e.happened_on) - julianday(u.signed_up_on) BETWEEN 0 AND 7\n)\nORDER BY u.email;\n",
   "resultComparisonMode": "ordered",
   "expectedRowCount": 2,
-  "sourceUrl": "https://syncin.vercel.app/problems/open/sql-stalled-signups"
+  "sourceUrl": "https://syncin.vercel.app/problems/open/sql-stalled-signups",
+  "library": {
+    "lazyQuery": "SELECT u.email AS email\nFROM users u\nWHERE NOT EXISTS (\n  SELECT 1 FROM events e\n  WHERE e.user_id = u.id\n    AND julianday(e.happened_on) - julianday(u.signed_up_on) <= 7\n)\nORDER BY u.email;\n"
+  }
 }

@@ -11,5 +11,8 @@
   "referenceQuery": "[\n  {\n    \"$project\": {\n      \"email\": {\n        \"$toLower\": {\n          \"$trim\": {\n            \"input\": \"$email\"\n          }\n        }\n      }\n    }\n  },\n  {\n    \"$group\": {\n      \"_id\": \"$email\",\n      \"count\": {\n        \"$sum\": 1\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"count\": {\n        \"$gt\": 1\n      }\n    }\n  },\n  {\n    \"$sort\": {\n      \"_id\": 1\n    }\n  }\n]",
   "resultComparisonMode": "ordered",
   "expectedRowCount": 2,
-  "sourceUrl": "https://syncin.vercel.app/problems/open/mongo-duplicate-contacts"
+  "sourceUrl": "https://syncin.vercel.app/problems/open/mongo-duplicate-contacts",
+  "library": {
+    "lazyQuery": "[\n  {\n    \"$project\": {\n      \"email\": {\n        \"$toLower\": \"$email\"\n      }\n    }\n  },\n  {\n    \"$group\": {\n      \"_id\": \"$email\",\n      \"count\": {\n        \"$sum\": 1\n      }\n    }\n  },\n  {\n    \"$match\": {\n      \"count\": {\n        \"$gt\": 1\n      }\n    }\n  },\n  {\n    \"$sort\": {\n      \"_id\": 1\n    }\n  }\n]"
+  }
 }

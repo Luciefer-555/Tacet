@@ -87,16 +87,56 @@ These never reach E2B: `app/api/db-submissions` grades them elsewhere, so each w
 - "Starter" is an empty query; these files have no starter.
 - These eight checks were run by hand and are not part of the script. The script checks only the reference queries.
 
-## What was not covered
+## Follow-up: the missing lazy solutions
 
-No lazy wrong solution exists for these, so nothing here shows that their cases reject a plausible wrong answer:
+The first run had no lazy wrong solution for `staged-token-predictor`, the three `tacet-*` problems or the four database problems. Each now has one, under `library` in its problem file (the seeder drops that block). Statements, starters, reference solutions and test cases are unchanged. The tables above are the first run.
 
-| Problem | Recommendation |
-|---|---|
-| staged-token-predictor (3 stages) | Add `library.stages[].lazySolution` for each stage. |
-| tacet-hint-leak-check | Add `library.lazySolution`. |
-| tacet-shared-fingerprints | Add `library.lazySolution`. |
-| tacet-stable-ranks | Add `library.lazySolution`. |
-| mongo-duplicate-contacts, mongo-slow-endpoints, sql-refund-rate-by-plan, sql-stalled-signups | Add a plausible wrong query and check it is rejected. Each has one fixture set, so a query that returns the expected rows by hard-coding them might pass. That is unverified. |
+### Coding problems on E2B
 
-Adding these means editing problem files, which needs approval first.
+Results before the hardening below. 18 runs, no runner errors, no difference from the local run, about $0.009.
+
+| Problem | Wrong answer | Cases passed | Rejected by Submit | Rejected by a hidden case |
+|---|---|---|---|---|
+| staged-token-predictor stage 1 | token pattern forgets digits | 7/8 | yes | yes |
+| staged-token-predictor stage 2 | rows not sorted | 5/8 | yes | yes |
+| staged-token-predictor stage 3 | ignores the tie rule | 7/8 | yes, by one visible case | **no** |
+| tacet-hint-leak-check | substring match, not whole word | 7/8 | yes | yes |
+| tacet-shared-fingerprints | keeps blank lines | 6/6 | **no** | **no** |
+| tacet-stable-ranks | compares total scores, not every run | 4/7 | yes | yes |
+
+### Hardening gaps, fixed
+
+The two "no" rows were real. Extra wrong answers, run locally, found that lowercasing lines also passed every case. Four hidden cases now close this. Each rule is in the problem statement, and each expected output is what the reference solution printed. No existing case, reference solution or starter changed. The count asserted in `staged-reference.test.mjs` went from 24 to 25.
+
+| Problem | Input | Expected | Statement rule |
+|---|---|---|---|
+| staged-token-predictor stage 3 | `{"text": "go z go a", "token": "go"}` | `"a"` | "Break ties by lexicographically smallest next token." |
+| tacet-shared-fingerprints | `"2\n3\na\n\nb\n-\na\nb\n"` | `shared 1 of 1` | "drop blank lines" |
+| tacet-shared-fingerprints | `"1\n1\nX = 1\n-\nx = 1\n"` | `shared 0 of 1` | "Case is kept." |
+| tacet-shared-fingerprints | `"1\n1\nx   =\t1\n-\nx = 1\n"` | `shared 1 of 1` | "collapse every run of whitespace inside a line to one space" |
+
+E2B rerun of the two changed problems: 12 runs, no runner errors, no difference from the local run, about $0.006.
+
+| Problem | Reference | Starter | Lazy solution |
+|---|---|---|---|
+| staged-token-predictor stage 1 | pass 8/8 | fails 0/8 | rejected 7/8 |
+| staged-token-predictor stage 2 | pass 8/8 | fails 0/8 | rejected 5/8 |
+| staged-token-predictor stage 3 | pass 9/9 | fails 0/9 | rejected 7/9 |
+| tacet-shared-fingerprints | pass 9/9 | fails 0/9 | rejected 8/9 |
+
+### Database problems, real grading paths
+
+No Docker. `gradeSqlQuery` called `ranking-service` over HTTP on loopback, started from another worktree's virtualenv with placeholder secrets. `gradeMongoQuery` ran against a temporary `mongodb-memory-server`.
+
+| Problem | Reference | Empty query | Wrong query |
+|---|---|---|---|
+| mongo-duplicate-contacts | passed | rejected | rejected (no trim) |
+| mongo-slow-endpoints | passed | rejected | rejected (no three-request minimum) |
+| sql-refund-rate-by-plan | passed | rejected | rejected (no three-order minimum) |
+| sql-stalled-signups | passed | rejected | rejected (counts events before signup) |
+
+Each database problem has one visible fixture set and no hidden one. A query that hard-codes the expected rows might pass. That is unverified.
+
+## Python 3.8
+
+All 192 Python sources in the 41 files (references, starters and lazy solutions) parse with `ast.parse(feature_version=(3, 8))`. A scan for later syntax and standard-library calls (builtin generics, `removeprefix`, `math.lcm`, `zoneinfo` and the like) found nothing. This is a static check; no Python 3.8 interpreter ran them.

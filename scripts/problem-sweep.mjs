@@ -16,7 +16,7 @@
  * case numbers and verdicts only, never inputs or expected outputs.
  */
 
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -62,6 +62,33 @@ export function createBudget({ capUsd, usdPerSecond, reserveSeconds }) {
     spentUsd: () => seconds * usdPerSecond,
     seconds: () => seconds,
   };
+}
+
+/**
+ * The results file, rewritten after every row, so a tripped cost cap or a crash
+ * keeps what was already paid for. `complete` turns true only at the end. The
+ * write goes through a temporary file: a crash mid-write leaves the old one.
+ */
+export function createResultFile(path, totals) {
+  const units = [];
+  const database = [];
+  let complete = false;
+  const save = () => {
+    writeFileSync(`${path}.tmp`, JSON.stringify({ complete, ...totals(), units, database }, null, 1));
+    renameSync(`${path}.tmp`, path);
+  };
+  save();
+  return {
+    unit: (row) => { units.push(row); save(); },
+    database: (row) => { database.push(row); save(); },
+    finish: () => { complete = true; save(); },
+  };
+}
+
+/** Grade the jobs, at most `parallel` at once, saving each row as it arrives. */
+export async function gradeAll(jobs, gradeOne, file, parallel) {
+  const { mapWithConcurrency } = await import('../lib/concurrency.ts');
+  await mapWithConcurrency(jobs, parallel, async (job) => file.unit(await gradeOne(job)));
 }
 
 /** One entry per gradable unit: the problem, or each of its stages. */
@@ -134,7 +161,6 @@ async function main(argv) {
 
   const { gradeCodeAgainstProblem } = await import('../lib/submissionGrading.ts');
   const { runTests } = await import('../lib/runner/index.ts');
-  const { mapWithConcurrency } = await import('../lib/concurrency.ts');
   const { verifyDbSeedReference } = await import('./seed-open-problems/verifyDbReference.mjs');
 
   const dir = resolve('problems', 'pilot');
@@ -147,8 +173,10 @@ async function main(argv) {
   const budget = createBudget({ capUsd: COST_CAP_USD, usdPerSecond: USD_PER_SECOND, reserveSeconds: WORST_SANDBOX_SECONDS });
   const jobs = problems.flatMap(({ slug, raw }) => gradableJobs(slug, raw).flatMap((unit) => ROLES.map((role) => ({ ...unit, role }))));
 
+  const out = resolve(option('--out', 'problem-sweep.json'));
+  const file = createResultFile(out, () => ({ problems: problems.length, sandboxSeconds: budget.seconds(), estimatedUsd: budget.spentUsd() }));
   let done = 0;
-  const units = await mapWithConcurrency(jobs, PARALLEL, async (job) => {
+  const gradeOne = async (job) => {
     const { slug, stage, role, language } = job;
     const code = job.sources[role];
     const row = { slug, stage, role, language };
@@ -178,19 +206,18 @@ async function main(argv) {
     }
     console.log(`${++done}/${jobs.length} ${slug}${stage ? ` s${stage}` : ''} ${role} ${row.runnerError ?? (row.ok ? 'ok' : 'NOT OK')} ${row.seconds.toFixed(1)}s $${budget.spentUsd().toFixed(4)}`);
     return row;
-  });
+  };
+  await gradeAll(jobs, gradeOne, file, PARALLEL);
 
-  const database = [];
   for (const { slug, raw } of problems.filter((problem) => problem.raw.problemFormat === 'database')) {
     const at = Date.now();
     const outcome = await verifyDbSeedReference(raw, { env: {} });
-    database.push({ slug, language: raw.dbType, verified: outcome.verified, reason: outcome.reason, seconds: (Date.now() - at) / 1000 });
+    file.database({ slug, language: raw.dbType, verified: outcome.verified, reason: outcome.reason, seconds: (Date.now() - at) / 1000 });
     console.log(`${slug} ${raw.dbType} reference ${outcome.verified ? 'ok' : 'NOT OK'}`);
   }
 
-  const result = { problems: problems.length, sandboxSeconds: budget.seconds(), estimatedUsd: budget.spentUsd(), units, database };
-  writeFileSync(resolve(option('--out', 'problem-sweep.json')), JSON.stringify(result, null, 1));
-  console.log(`sandbox seconds ${result.sandboxSeconds.toFixed(0)}, estimated $${result.estimatedUsd.toFixed(4)}`);
+  file.finish();
+  console.log(`sandbox seconds ${budget.seconds().toFixed(0)}, estimated $${budget.spentUsd().toFixed(4)}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -28,10 +28,10 @@ test('verified seeder executes every stage, and a later broken reference fails t
     assert.equal(result.actualOutput, undefined);
   }
 });
-test('the authored tokenizer, pair counter and predictor execute all 24 cases', async () => {
+test('the authored tokenizer, pair counter and predictor execute all 25 cases', async () => {
   const sample = OpenProblemInputSchema.parse(JSON.parse(readFileSync('problems/pilot/staged-token-predictor.json', 'utf8')));
   assert.equal(sample.stages.length, 3);
   const verification = await verifySeedReference(sample);
-  assert.equal(verification.results.length, 24);
+  assert.equal(verification.results.length, 25);
   assert.equal(verification.verified, true, JSON.stringify(verification.results.filter(result => !result.passed).map(({ index, stageIndex }) => ({ index, stageIndex }))));
 });
