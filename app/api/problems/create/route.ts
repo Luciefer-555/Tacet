@@ -17,6 +17,7 @@ import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import { verifyStageDefinitions } from '@/lib/stageAuthoring';
 import { pilotCreationRefusal } from '@/lib/pilotMode';
+import { resolveCreateTemplate, startingCodeProblem, STARTING_CODE_PASSES } from '@/lib/problemTemplates';
 
 export const runtime = 'nodejs';
 
@@ -80,6 +81,8 @@ export async function POST(req: Request) {
 
   // Coding-problem validation
   const problemFormat = body.problemFormat ?? 'open_ended';
+  const chosen = resolveCreateTemplate(body, problemFormat === 'coding' ? 'coding' : 'open_ended');
+  if (!chosen.ok) return NextResponse.json(chosen.body, { status: 400 });
   let verifiedStages;
   if (body.stages !== undefined) {
     if (!await allowAuthoringAttempt(session.userId, req)) return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
@@ -136,6 +139,11 @@ export async function POST(req: Request) {
       );
     }
 
+    const startingCodeError = startingCodeProblem(chosen.template, { enabledLanguages, gradingMode: body.gradingMode, starterCode: body.starterCode, testCases: body.testCases, stages: body.stages });
+    if (startingCodeError) {
+      return NextResponse.json({ success: false, code: 'STARTING_CODE_REQUIRED', error: startingCodeError }, { status: 400 });
+    }
+
     // Publish only tests a reference solution passes. Re-run here; never trust a client "verified" flag.
     const referenceResult = referenceFieldsSchema.safeParse(body);
     const referenceLanguageOk = referenceResult.success && (isFunctionGrading
@@ -161,6 +169,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results }, { status: 400 });
     }
     verifiedReference = referenceResult.data;
+
+    // "Fix this" is only a task if the code students start from is broken: run
+    // it the same way and require at least one test to fail.
+    if (chosen.template?.startsFromCode) {
+      const starting = await verifyReferenceSolution({ gradingMode: body.gradingMode, testCases: body.testCases }, body.starterCode[enabledLanguages[0]], enabledLanguages[0]);
+      if (starting.busy) return executionBusyResponse();
+      if ('runnerError' in starting) return runnerErrorResponse(starting.runnerError);
+      if (starting.allPassed) {
+        return NextResponse.json({ success: false, code: 'STARTING_CODE_PASSES', error: STARTING_CODE_PASSES }, { status: 400 });
+      }
+    }
   }
 
   // Optional schedule: Run/Submit only between opensAt and closesAt.
@@ -214,6 +233,8 @@ export async function POST(req: Request) {
       hintsEnabled: false,
       requiredSkills: sanitized.requiredSkills ?? [],
       problemFormat,
+      templateKind: chosen.template?.kind,
+      aiRound: chosen.aiRound,
       gradingMode: sanitized.gradingMode ?? 'stdin_stdout',
       functionName: sanitized.functionName,
       parameters: sanitized.parameters,
@@ -227,7 +248,7 @@ export async function POST(req: Request) {
       collegeIds: session.role === 'hiring_manager' ? body.collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
       timeLimit: timeLimitResult.data,
-      maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? DEFAULT_MAX_ATTEMPTS) : undefined,
+      maxAttempts: problemFormat === 'coding' ? (maxAttemptsResult.data ?? chosen.template?.defaultAttempts ?? DEFAULT_MAX_ATTEMPTS) : undefined,
       referenceSolution: verifiedReference?.referenceSolution,
       referenceLanguage: verifiedReference?.referenceLanguage,
       opensAt: scheduleResult.data.opensAt ? new Date(scheduleResult.data.opensAt) : undefined,

@@ -15,6 +15,8 @@
  * reference solution are never part of it (AGENTS rule 4).
  */
 
+import { aiAssistedAllowed } from './problemTemplates';
+
 export const AI_ROUND_STAGES = [1, 2, 3] as const;
 export type AiRoundStage = (typeof AI_ROUND_STAGES)[number];
 
@@ -53,9 +55,15 @@ export function stageLabel(stage: number): string {
   return STAGE_LABELS[stage as AiRoundStage] ?? '';
 }
 
-/** The AI-assisted round exists on a challenge only when its owner turned it on. */
-export function aiRoundActive(problem: { aiRound?: { enabled?: boolean } | null } | null | undefined): boolean {
-  return problem?.aiRound?.enabled === true;
+/**
+ * The AI-assisted round exists on a challenge only when its owner turned it on
+ * and its template offers it. The template is checked here too, not only when
+ * the flag is saved, so a flag from before templates existed opens nothing.
+ */
+export function aiRoundActive(
+  problem: { aiRound?: { enabled?: boolean } | null; templateKind?: string | null; problemFormat?: string | null; dbType?: string | null } | null | undefined,
+): boolean {
+  return problem?.aiRound?.enabled === true && aiAssistedAllowed(problem);
 }
 
 export function isAiRoundStage(value: unknown): value is AiRoundStage {

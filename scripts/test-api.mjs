@@ -469,7 +469,7 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, title = 'Share link coding challenge', enabledLanguages = ['python'], timeLimit, maxAttempts, referenceSolution }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, title = 'Share link coding challenge', enabledLanguages = ['python'], timeLimit, maxAttempts, referenceSolution, templateKind }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id, title, description: 'Input a value and output it.', difficulty: 'Easy',
@@ -480,6 +480,7 @@ async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager'
       { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
     ], variants: [], requiredSkills: [], collegeId, companyId,
     ...(shareCode ? { shareCode } : {}), ...(timeLimit ? { timeLimit } : {}), ...(maxAttempts ? { maxAttempts } : {}),
+    ...(templateKind ? { templateKind } : {}),
     ...(referenceSolution ? { referenceSolution, referenceLanguage: enabledLanguages[0] } : {}),
     postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
   });
@@ -3234,10 +3235,47 @@ async function run() {
       assert.equal((await enable.json()).code, 'AI_ROUND_NOT_ALLOWED');
     });
 
+    await probe('a template decides what may be posted and whether it can have the AI assistant', async () => {
+      const create = (extra, route = '/api/problems/create', cookie = verifiedHmCookie) => jsonRequest(route, route.includes('db-') ? extra : codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python', ...extra }), { cookie });
+      const refusal = async (response, code, label) => {
+        assert.equal(response.status, 400, label + ' returned HTTP ' + response.status);
+        assert.equal((await response.json()).code, code, label);
+      };
+      const stored = async (response) => {
+        assert.equal(response.status, 201, 'create returned HTTP ' + response.status);
+        return seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId((await response.json()).problem._id) });
+      };
+
+      const aiOn = { aiRound: { enabled: true } };
+      await refusal(await create({ templateKind: 'algorithm', ...aiOn }), 'AI_ROUND_NOT_ALLOWED', 'algorithm');
+      await refusal(await create(aiOn), 'AI_ROUND_NOT_ALLOWED', 'no template');
+      const sql = { title: 'SQL', description: 'Select.', dbType: 'sql', schemaDefinition: sqlExecutionFixture.schema, referenceQuery: sqlExecutionFixture.query };
+      await refusal(await create({ ...sql, ...aiOn }, '/api/db-problems/create'), 'AI_ROUND_NOT_ALLOWED', 'sql');
+      await refusal(await create({ title: 'Mongo', description: 'Find.', dbType: 'mongodb', schemaDefinition: '[{"a":1}]', referenceQuery: '{"a":1}', templateKind: 'mongo', ...aiOn }, '/api/db-problems/create'), 'AI_ROUND_NOT_ALLOWED', 'mongo');
+      for (const templateKind of ['project_task', 'data_science', 'devops']) {
+        await refusal(await create({ templateKind }), 'TEMPLATE_UNAVAILABLE', templateKind);
+      }
+
+      const plain = await stored(await create({}));
+      assert.equal(plain.templateKind, 'algorithm');
+      assert.deepEqual(plain.aiRound, { enabled: false });
+
+      // Code to fix: it must exist, and it must be broken.
+      await refusal(await create({ templateKind: 'debugging' }), 'STARTING_CODE_REQUIRED', 'no starting code');
+      await refusal(await create({ templateKind: 'debugging', starterCode: { python: '# PASS_ALL' } }), 'STARTING_CODE_PASSES', 'working starting code');
+      for (const templateKind of ['debugging', 'code_review']) {
+        const off = await stored(await create({ templateKind, starterCode: { python: '# broken' } }));
+        assert.equal(off.templateKind, templateKind);
+        assert.deepEqual(off.aiRound, { enabled: false }, 'the assistant is off unless the company asks for it');
+        const on = await stored(await create({ templateKind, starterCode: { python: '# broken' }, ...aiOn }));
+        assert.deepEqual(on.aiRound, { enabled: true });
+      }
+    });
+
     await probe('the AI-assisted round logs every prompt, and stage 3 refuses the assistant at the route', async () => {
       // Spec 4. Three stages; the assistant exists only in stage 2, and that is
       // decided from the stored stage, not from the UI or the request.
-      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ARNDTW72' });
+      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ARNDTW72', templateKind: 'debugging' });
       await seedConnection.db.collection('problems').updateOne(
         { _id: new mongoose.Types.ObjectId(challengeId) },
         { $set: { referenceSolution: 'print("THE REFERENCE SOLUTION")', referenceLanguage: 'python' } },

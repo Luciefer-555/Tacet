@@ -55,7 +55,14 @@ test('a challenge has no AI round unless its owner turned one on', () => {
   assert.equal(aiRoundActive(null), false);
   assert.equal(aiRoundActive({}), false, 'an existing challenge gains no assistant');
   assert.equal(aiRoundActive({ aiRound: { enabled: false } }), false);
-  assert.equal(aiRoundActive({ aiRound: { enabled: true } }), true);
+  assert.equal(aiRoundActive({ templateKind: 'debugging', aiRound: { enabled: true } }), true);
+  assert.equal(aiRoundActive({ templateKind: 'code_review', aiRound: { enabled: true } }), true);
+});
+
+test('a flag left on a challenge whose template has no assistant opens nothing', () => {
+  for (const challenge of [{ problemFormat: 'coding' }, { templateKind: 'algorithm' }, { dbType: 'sql' }, { dbType: 'mongodb' }, { templateKind: 'project_task' }]) {
+    assert.equal(aiRoundActive({ ...challenge, aiRound: { enabled: true } }), false, JSON.stringify(challenge));
+  }
 });
 
 test('stages only ever move forward, one at a time', () => {

@@ -14,6 +14,7 @@ import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/su
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
 import { REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { verifySeededVariants } from '@/lib/publishGate';
+import { AI_ROUND_NOT_ALLOWED, aiAssistedAllowed, templateOf } from '@/lib/problemTemplates';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import {
   seededVariantsEditSchema,
@@ -83,9 +84,11 @@ type EditRefusal = { refused: true; status: number; body: Record<string, unknown
  * reference solution, when the challenge has one. Returns a refusal otherwise.
  */
 export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
-  // Algorithm problems must stay AI-off, and nothing on a challenge says which
-  // ones those are. Until something does, no coding challenge can switch it on.
-  if (edit.aiRound?.enabled) return { refused: true, status: 400, body: { success: false, code: 'AI_ROUND_NOT_ALLOWED', error: 'The AI-assisted round cannot be turned on for coding challenges yet.' } } as EditRefusal;
+  // Only a template that offers the AI assistant may have it on (lib/problemTemplates.ts).
+  if (edit.aiRound?.enabled && !aiAssistedAllowed(problem)) return { refused: true, status: 400, body: AI_ROUND_NOT_ALLOWED } as EditRefusal;
+  const template = templateOf(problem);
+  if (edit.seededVariants?.enabled && !template?.seededVariants) return { refused: true, status: 400, body: { success: false, error: 'This kind of challenge gives every student the same numbers.' } } as EditRefusal;
+  if (edit.stages && template?.startsFromCode) return { refused: true, status: 400, body: { success: false, error: 'This kind of challenge cannot have stages.' } } as EditRefusal;
   if ((problem.stages?.length || edit.stages) && edit.promptInjection?.enabled) return { refused: true, status: 400, body: { success: false, error: 'Prompt-injection challenges use their own tests and cannot have ordered coding stages.' } } as EditRefusal;
   if ((problem.stages?.length || edit.stages) && (edit.stages || edit.testCases || edit.functionTestCases || edit.seededVariants)) {
     if (!edit.stages) return { refused: true, status: 400, body: { success: false, error: 'Edit the ordered stages together.' } } as EditRefusal;

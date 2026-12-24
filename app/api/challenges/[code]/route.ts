@@ -5,6 +5,7 @@ import Problem from '@/models/problem';
 import ProblemUnlock from '@/models/problemUnlock';
 import TestSession from '@/models/testSession';
 import { scheduleState } from '@/lib/challengeSchedule';
+import { aiRoundActive } from '@/lib/aiRound';
 import { allowChallengeLookup, challengeUnavailableResponse, enabledLanguagesFor } from '@/lib/challengeWorkspace';
 import { canOpenShareCode, challengeViewerMode } from '@/lib/challengeAccessDecision';
 import { Types } from 'mongoose';
@@ -123,6 +124,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     sourceLicence: problem.sourceLicence ?? null,
     hintsEnabled: Boolean(problem.hintsEnabled),
     maxAttempts: maxAttemptsFor(problem),
+    aiAssistant: aiRoundActive(problem),
     timeLimit,
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
