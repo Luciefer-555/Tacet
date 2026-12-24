@@ -10,6 +10,7 @@ import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { rankingServiceHeaders } from '@/lib/rankingService';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { pilotCreationRefusal } from '@/lib/pilotMode';
+import { REFERENCE_REQUIRED } from '@/lib/referenceVerification';
 
 export const runtime = 'nodejs';
 
@@ -106,6 +107,13 @@ export async function POST(req: Request) {
   }
   const body = parsed.data;
 
+  // This route's test cases and solution would come from a model. An expected
+  // answer is only ever what a real solution printed in the sandbox, so coding
+  // challenges are published through /api/problems/create, which runs one.
+  if (body.problemFormat === 'coding') {
+    return NextResponse.json({ success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED }, { status: 400 });
+  }
+
   let collegeIds: string[] | undefined;
   if (session.role === 'hiring_manager') {
     const collegeTargeting = await validateCollegeIds(body.collegeIds);
@@ -124,10 +132,6 @@ export async function POST(req: Request) {
     rubric: string;
     datasetSummary: string;
     variants: { variantId: string; title: string; description: string; generationFailed?: boolean }[];
-    problemFormat?: 'open_ended' | 'coding';
-    language?: string;
-    testCases?: { input: string; expectedOutput: string; hidden: boolean }[];
-    referenceSolution?: string;
   };
 
   try {
@@ -137,8 +141,7 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         rawData: body.rawData,
         variantCount,
-        problemFormat: body.problemFormat ?? 'open_ended',
-        language: body.language ?? 'python',
+        problemFormat: 'open_ended',
       }),
     });
     if (!pyRes.ok) {
@@ -166,8 +169,6 @@ export async function POST(req: Request) {
 
   await connectToDatabase();
 
-  const isCoding = body.problemFormat === 'coding';
-
   // Use sanitized input from validation (forces visibility='restricted', strips open-problem fields)
     const sanitized = validation.sanitizedInput!;
     const problem = await Problem.create({
@@ -184,10 +185,8 @@ export async function POST(req: Request) {
       collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
       problemType: session.role === 'mentor' ? 'mentor_challenge' : 'company',
-      problemFormat: isCoding ? 'coding' : 'open_ended',
-      language: isCoding ? (body.language ?? 'python') : undefined,
-      testCases: isCoding ? (aiResult.testCases ?? []) : [],
-      referenceSolution: isCoding ? aiResult.referenceSolution : undefined,
+      problemFormat: 'open_ended',
+      testCases: [],
       postedBy: session.userId,
       postedByRole: session.role,
       requiredSkills,
@@ -224,7 +223,6 @@ export async function POST(req: Request) {
         requiredSkillsExtracted: aiResult.requiredSkills,
         variants: aiResult.variants,
         problemFormat: problem.problemFormat,
-        testCases: isCoding ? aiResult.testCases : undefined,
       },
     },
     { status: 201 }

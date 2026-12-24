@@ -224,6 +224,49 @@ test.describe('student journeys', () => {
     await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
   });
 
+  test('leaving the page and pasting are noted and block nothing; the assistant shows only when it is on', async ({ page }) => {
+    assert.ok(testConnection);
+    const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
+    const integrityCall = () => page.waitForResponse((response) => response.url().endsWith(`/api/integrity/${e2eIds.mentorProblem}`));
+    const assistant = page.getByRole('region', { name: 'AI assistant' });
+    try {
+      await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+      await loginThroughForm(page, e2eProfiles.studentB, false);
+      const codeEditor = page.locator('.cm-content[contenteditable="true"]').first();
+      await expect(codeEditor).toBeVisible();
+      await expect(assistant).toHaveCount(0);
+
+      const left = integrityCall();
+      await page.evaluate(() => { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('blur')); });
+      expect((await left).status()).toBe(200);
+      const warning = page.getByRole('status').filter({ hasText: 'You left this page.' });
+      await expect(warning).toBeVisible();
+      await warning.getByRole('button', { name: 'OK', exact: true }).click();
+      await expect(warning).toHaveCount(0);
+
+      const pasted = `# ${'pasted '.repeat(40)}`;
+      const paste = integrityCall();
+      await codeEditor.evaluate((element, text) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', text);
+        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+      }, pasted);
+      expect((await paste).request().postDataJSON(), 'only the kind of event leaves the browser').toEqual({ type: 'large_paste' });
+      await expect(codeEditor, 'the paste goes through').toContainText('pasted pasted');
+
+      const submitted = page.waitForResponse((response) => response.url().endsWith('/api/submissions/create') && response.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Submit', exact: true }).first().click();
+      expect((await submitted).status()).toBe(201);
+
+      await testConnection.collection('problems').updateOne(problemFilter, { $set: { templateKind: 'debugging', aiRound: { enabled: true } } });
+      await page.reload();
+      await expect(assistant).toBeVisible();
+      await shot(page, 'student', 'assistant-beside-the-editor');
+    } finally {
+      await testConnection.collection('problems').updateOne(problemFilter, { $unset: { templateKind: 1, aiRound: 1 } });
+    }
+  });
+
   test('mobile language picker sends the selected language to Run', async ({ page }) => {
     assert.ok(testConnection);
     const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };

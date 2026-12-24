@@ -5,6 +5,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import DbSubmission from '@/models/dbSubmission';
 import DbProblem from '@/models/dbProblem';
 import '@/models/user';
+import { integrityByStudent } from '@/lib/integrityStore';
 import { requireAuth, AuthError } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -47,6 +48,10 @@ export async function GET(
       .sort({ submittedAt: -1 })
       .lean();
 
+    const integrity = await integrityByStudent(
+      problem._id,
+      (rawSubmissions as Array<{ studentId?: { _id?: unknown } }>).map((row) => String(row.studentId?._id ?? '')),
+    );
     const submissions = rawSubmissions.map((s: any) => ({
       _id: s._id,
       id: s._id.toString(),
@@ -58,6 +63,7 @@ export async function GET(
       error: s.error ?? null,
       status: s.status,
       submittedAt: s.submittedAt,
+      integrity: integrity.get(String(s.studentId?._id ?? '')) ?? null,
     }));
 
     return NextResponse.json({ success: true, submissions });

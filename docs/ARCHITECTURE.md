@@ -115,10 +115,12 @@ Collection names below are Mongoose defaults and `UNVERIFIED`. Field lists are w
 |---|---|
 | **User** | `profileId`, `username`, `role`, `passwordHash` (never returned), `collegeId` (string, e.g. `CAMPUS_DEFAULT`), `collegeName`, `companyId`, `emailVerified`, `loggedOutAt`, profile fields (full name, college, branch, year, skills[], avatarUrl), reset/recovery fields (never returned). **Known smell:** for hiring managers `collegeName` historically held the company name |
 | **Company** | `name`, `logoUrl`, `website`, `description`. Onboarding required before a hiring manager can post |
-| **Problem** | `problemType: 'company' \| 'mentor_challenge'`, `postedByRole: hiring_manager \| mentor`, `format` (open-ended / coding), `gradingMode: 'stdin_stdout' \| 'function_signature'` (default `stdin_stdout`), test cases (hidden ones filtered for students), `referenceSolution` (`select:false`), variants + rubric/dataset, `collegeId`/`companyId` scope, and optional `collegeIds[]` targeting for company problems. Missing/empty `collegeIds` means all colleges. Validated by `$jsonSchema` |
+| **Problem** | `problemType: 'company' \| 'mentor_challenge'`, `postedByRole: hiring_manager \| mentor`, `format` (open-ended / coding), `gradingMode: 'stdin_stdout' \| 'function_signature'` (default `stdin_stdout`), test cases (hidden ones filtered for students), `templateKind` (`lib/problemTemplates.ts`; missing means algorithm), `aiRound.enabled`, `referenceSolution` (`select:false`), variants + rubric/dataset, `collegeId`/`companyId` scope, and optional `collegeIds[]` targeting for company problems. With no `collegeIds`, any student with the share link can open a coding challenge (MEMORY 104). Validated by `$jsonSchema` |
 | **Submission** | Unique index `{problemId, studentId}`. `content` (optional), `fileUrl`, `fileType`, `extractedContent`, per-test-case results, `aiScore` + rationale (absent on gate-failed submissions), sandbox telemetry (time/memory) |
 | **DbProblem** | `dbType: 'sql' \| 'mongodb'`, seed data, `expectedResult` and `referenceQuery` (both `select:false`), `collegeId` is a **String**, and optional `collegeIds[]` targeting for company problems |
 | **DbSubmission** | Unique index `{problemId, studentId}`. Deterministic grading result |
+| **AiRound** | Unique index `{problemId, studentId}`. `stage`, `prompts[]` with `outcome: answered \| failed \| stage_changed` |
+| **IntegrityLog** | Unique index `{problemId, studentId}`. Paste, large-paste and focus-loss counts and times, never pasted text. Not read by grading or ranking |
 | **CodingTest / TestSession** | Server-side start time, `draftCode`, deadline, `autoPromoted` / `autoPromotionReason` |
 
 ### 5.2 Neo4j
@@ -142,7 +144,7 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/db-submissions/mine` | yes | DbProblem, DbSubmission |
 | GET | `/api/healthcheck` | no | — |
 | GET | `/api/problems/[id]` | yes | Problem |
-| POST | `/api/problems/create-with-variants` | yes | Company, Problem |
+| POST | `/api/problems/create-with-variants` | yes | Company, Problem (written challenges only; coding is refused) |
 | POST | `/api/problems/create` | yes | Company, Problem |
 | PATCH | `/api/problems/[id]` | yes | Problem, Submission (owner edits a coding challenge; test changes bump testsVersion) |
 | POST | `/api/problems/[id]/regrade` | yes | Problem, Submission (owner re-grades stale submissions for ~15 s per call; returns remaining) |
@@ -153,6 +155,7 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/stats/hiring-manager` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/mentor` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/student` | yes | DbProblem, DbSubmission, Problem, Submission, User |
+| POST | `/api/integrity/[problemId]` | student | Problem, DbProblem, IntegrityLog (one paste or focus-loss event; 60 a minute) |
 | POST | `/api/submissions/create` | yes | Problem, Submission, TestSession |
 | GET | `/api/submissions/for-problem/[problemId]?page=&pageSize=` | yes | Problem, Submission, User (owner only; ranked page of row fields, pageSize ≤ 100) |
 | GET | `/api/submissions/for-problem/[problemId]/[submissionId]` | yes | Problem, Submission, User (owner only; code, per-test results, attempts) |

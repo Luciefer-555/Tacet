@@ -66,23 +66,14 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
 
   await page.getByRole('button', { name: /\+ Add Challenge/ }).click();
   const form = page.locator('form').last();
-  await expect(form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ })).toBeVisible();
-  await form.getByRole('button', { name: /Coding.*Sandbox execution & test cases/ }).click();
-  await expect(form.getByText('Step 3: Coding Execution & Grading Mode')).toBeVisible();
-  const languageField = form.getByText('Target Language', { exact: true }).locator('..');
-  const languageTrigger = languageField.locator('button[data-slot="select-trigger"]');
-  await languageTrigger.focus();
-  await languageTrigger.press('Enter');
-  await page.getByRole('option', { name: CHALLENGE_LANGUAGE_LABELS.python, exact: true }).click();
-  const pythonLabel = form.locator('label').filter({ hasText: /^PYTHON$/ }).locator('input[type="checkbox"]');
-  await pythonLabel.check();
-  await form.getByLabel('python starter code').fill('import sys\n\n# Write a solution here');
-  await form.getByRole('button', { name: 'Add Case', exact: true }).click();
-  await form.getByText('Hidden', { exact: true }).nth(1).click();
+  await expect(form.getByRole('heading', { name: 'Step 1: The problem', exact: true })).toBeVisible();
+  await form.getByText('Advanced', { exact: true }).click();
+  await form.getByLabel('Language', { exact: true }).selectOption({ label: CHALLENGE_LANGUAGE_LABELS.python });
+  await form.getByLabel('Starting code (optional)').fill('import sys\n\n# Write a solution here');
 
-  await form.getByText('Enabled languages for this challenge').scrollIntoViewIfNeeded();
+  await form.getByLabel('Starting code (optional)').scrollIntoViewIfNeeded();
   await capture(page, 'mentor-problem-form-languages-starter');
-  await form.getByText(/Stdin \/ Stdout Test Cases/).scrollIntoViewIfNeeded();
+  await form.getByRole('group', { name: 'Test 1', exact: true }).scrollIntoViewIfNeeded();
   await capture(page, 'mentor-problem-form-visible-hidden-tests');
 
   // The fixture is reset for this spec, so these share actions never touch a real problem.

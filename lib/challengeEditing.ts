@@ -12,7 +12,9 @@ import { RunnerError, runnerErrorBody } from '@/lib/runner/index';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
 import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
-import { REFERENCE_FAILED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { verifySeededVariants } from '@/lib/publishGate';
+import { AI_ROUND_NOT_ALLOWED, aiAssistedAllowed, startingCodeProblem, STARTING_CODE_PASSES, templateOf } from '@/lib/problemTemplates';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import {
   seededVariantsEditSchema,
@@ -82,9 +84,11 @@ type EditRefusal = { refused: true; status: number; body: Record<string, unknown
  * reference solution, when the challenge has one. Returns a refusal otherwise.
  */
 export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
-  // Algorithm problems must stay AI-off, and nothing on a challenge says which
-  // ones those are. Until something does, no coding challenge can switch it on.
-  if (edit.aiRound?.enabled) return { refused: true, status: 400, body: { success: false, code: 'AI_ROUND_NOT_ALLOWED', error: 'The AI-assisted round cannot be turned on for coding challenges yet.' } } as EditRefusal;
+  // Only a template that offers the AI assistant may have it on (lib/problemTemplates.ts).
+  if (edit.aiRound?.enabled && !aiAssistedAllowed(problem)) return { refused: true, status: 400, body: AI_ROUND_NOT_ALLOWED } as EditRefusal;
+  const template = templateOf(problem);
+  if (edit.seededVariants?.enabled && !template?.seededVariants) return { refused: true, status: 400, body: { success: false, error: 'This kind of challenge gives every student the same numbers.' } } as EditRefusal;
+  if (edit.stages && template?.startsFromCode) return { refused: true, status: 400, body: { success: false, error: 'This kind of challenge cannot have stages.' } } as EditRefusal;
   if ((problem.stages?.length || edit.stages) && edit.promptInjection?.enabled) return { refused: true, status: 400, body: { success: false, error: 'Prompt-injection challenges use their own tests and cannot have ordered coding stages.' } } as EditRefusal;
   if ((problem.stages?.length || edit.stages) && (edit.stages || edit.testCases || edit.functionTestCases || edit.seededVariants)) {
     if (!edit.stages) return { refused: true, status: 400, body: { success: false, error: 'Edit the ordered stages together.' } } as EditRefusal;
@@ -117,10 +121,35 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     return { refused: true, status: hintRefusal.status, body: hintRefusal.body } as EditRefusal;
   }
 
+  // Tests are published only when a real solution has produced their answers. A
+  // challenge from before that rule has no stored solution, so its tests stay as they are.
+  if ((edit.testCases || edit.functionTestCases) && !problem.referenceSolution) {
+    return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_REQUIRED', error: REFERENCE_REQUIRED } } as EditRefusal;
+  }
+
+  if (edit.testCases && template?.startsFromCode) {
+    const missing = startingCodeProblem(template, { enabledLanguages: problem.enabledLanguages ?? [], gradingMode: problem.gradingMode, starterCode: problem.starterCode, testCases: edit.testCases });
+    if (missing) return { refused: true, status: 400, body: { success: false, code: 'STARTING_CODE_REQUIRED', error: missing } } as EditRefusal;
+  }
+
   // On a seeded challenge the stored expected outputs are templates, so running
-  // the reference against them would always fail. Each student's variant is
-  // verified by execution when it is built instead.
-  if ((edit.testCases || edit.functionTestCases) && problem.referenceSolution && !skipsReferenceVerification(problem, edit)) {
+  // the reference against them would always fail. Sample variants are built by
+  // running it instead, and each student's own variant when they open it.
+  const seeded = skipsReferenceVerification(problem, edit);
+  if (seeded && !edit.stages && (edit.seededVariants || edit.testCases || edit.description !== undefined)) {
+    const variants = await verifySeededVariants({ ...problem, ...edit });
+    if (!variants.ok) {
+      if (variants.busy) {
+        return { refused: true, status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' } } as EditRefusal;
+      }
+      if ('runnerError' in variants) {
+        const { status, body } = runnerErrorBody(variants.runnerError);
+        return { refused: true, status, body } as EditRefusal;
+      }
+      return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_FAILED', error: variants.error } } as EditRefusal;
+    }
+  }
+  if ((edit.testCases || edit.functionTestCases) && !seeded) {
     const verification = await verifyReferenceSolution(
       { ...problem, ...(edit.testCases ? { testCases: edit.testCases } : {}), ...(edit.functionTestCases ? { functionTestCases: edit.functionTestCases } : {}) },
       problem.referenceSolution,
@@ -135,6 +164,19 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     }
     if (!verification.allPassed) {
       return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results } } as EditRefusal;
+    }
+    // The new tests must still leave something to fix.
+    if (edit.testCases && template?.startsFromCode) {
+      const language = problem.enabledLanguages[0];
+      const starting = await verifyReferenceSolution({ ...problem, testCases: edit.testCases }, problem.starterCode[language], language);
+      if (starting.busy) {
+        return { refused: true, status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' } } as EditRefusal;
+      }
+      if ('runnerError' in starting) {
+        const { status, body } = runnerErrorBody(starting.runnerError);
+        return { refused: true, status, body } as EditRefusal;
+      }
+      if (starting.allPassed) return { refused: true, status: 400, body: { success: false, code: 'STARTING_CODE_PASSES', error: STARTING_CODE_PASSES } } as EditRefusal;
     }
   }
 

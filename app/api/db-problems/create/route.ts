@@ -10,6 +10,7 @@ import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateSeedDefinition } from '@/lib/datasetValidation';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import { pilotCreationRefusal } from '@/lib/pilotMode';
+import { resolveCreateTemplate } from '@/lib/problemTemplates';
 
 export const runtime = 'nodejs';
 
@@ -83,6 +84,9 @@ export async function POST(req: Request) {
   if (!dbType || !['sql', 'mongodb'].includes(dbType)) {
     return NextResponse.json({ success: false, error: 'dbType must be "sql" or "mongodb".' }, { status: 400 });
   }
+
+  const chosen = resolveCreateTemplate(body, dbType);
+  if (!chosen.ok) return NextResponse.json(chosen.body, { status: 400 });
 
   if (!schemaDefinition?.trim()) {
     return NextResponse.json({ success: false, error: 'schemaDefinition is required.' }, { status: 400 });

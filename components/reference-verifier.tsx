@@ -41,25 +41,25 @@ export function ReferenceVerifier({
   error: string
 }) {
   return (
-    <section aria-label="Verify tests" className="space-y-3 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4 text-xs text-[#1A1A1A]">
+    <section aria-label="Your solution" className="space-y-3 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-4 text-xs text-[#1A1A1A]">
       <div>
-        <p className="text-sm font-medium">Verify tests before publishing</p>
-        <p className="text-[11px] text-[#78716C]">Paste a solution you know is correct. It runs against every test case, including hidden ones, and is never shown to students.</p>
+        <p className="text-sm font-medium">Your own solution</p>
+        <p className="text-[11px] text-[#78716C]">Paste a solution you know is correct. We run it on every test, hidden ones too, and you can go on once it passes them all. Students never see it.</p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="reference-language">Language</label>
+      {languages.length > 1 && <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="reference-language">Written in</label>
         <select id="reference-language" value={referenceLanguage} onChange={(e) => onChange(referenceSolution, e.target.value)} className="rounded border border-[#E8E2D9] bg-white px-2 py-1">
           {languages.map((language) => <option key={language} value={language}>{language.toUpperCase()}</option>)}
         </select>
-      </div>
-      <label className="block">Reference solution
+      </div>}
+      <label className="block">Solution code
         <textarea value={referenceSolution} onChange={(e) => onChange(e.target.value, referenceLanguage)} className="mt-1 min-h-28 w-full rounded border border-[#E8E2D9] bg-white p-2 font-mono" />
       </label>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" size="sm" disabled={verifying || !referenceSolution.trim()} onClick={onVerify} className="text-xs">
-          {verifying ? "Verifying…" : "Verify tests"}
+          {verifying ? "Checking…" : "Check my solution"}
         </Button>
-        {verified && <span role="status" className="text-emerald-700">All test cases pass. Ready to publish.</span>}
+        {verified && <span role="status" className="text-emerald-700">It passes every test.</span>}
       </div>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {results && (

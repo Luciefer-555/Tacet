@@ -17,6 +17,7 @@ import {
   assistantRefusal,
   ASSISTANT_MAX_OUTPUT_TOKENS,
   buildAssistantMessages,
+  type AiExchangeOutcome,
   type AiRoundStage,
   type AssistantRefusal,
 } from './aiRound';
@@ -24,9 +25,17 @@ import { askNim, AssistantUnavailableError } from './nimClient';
 
 const DUPLICATE_KEY = 11000;
 
+export interface AiExchange {
+  stage: number;
+  prompt: string;
+  response: string;
+  outcome?: AiExchangeOutcome;
+  createdAt: Date | string;
+}
+
 export interface StudentAiRound {
   stage: number;
-  prompts: Array<{ stage: number; prompt: string; response: string; createdAt: Date | string }>;
+  prompts: AiExchange[];
 }
 
 function toObjectId(value: unknown): Types.ObjectId | string {
@@ -38,11 +47,20 @@ function filterFor(problemId: unknown, studentId: string) {
   return { problemId: toObjectId(problemId), studentId: toObjectId(studentId) };
 }
 
+/**
+ * The round as this student may see it. An answer that arrived after they left
+ * the stage is in the log for the owner, never here: reading it back would give
+ * a stage 3 student the help stage 3 is without.
+ */
 async function readRound(problemId: unknown, studentId: string): Promise<StudentAiRound | null> {
   const row = (await AiRound.findOne(filterFor(problemId, studentId))
     .select('stage prompts')
     .lean()) as unknown as StudentAiRound | null;
-  return row ?? null;
+  if (!row) return null;
+  return {
+    ...row,
+    prompts: (row.prompts ?? []).map((entry) => (entry.outcome === 'stage_changed' ? { ...entry, response: '' } : entry)),
+  };
 }
 
 /**
@@ -109,8 +127,8 @@ interface ProblemForAssistant {
  * The stage is re-read from the database on every request, so stage 3 is
  * enforced here whatever the client believes. The prompt is built from an
  * explicit list of fields (lib/aiRound.ts), so hidden cases and the reference
- * solution are never part of it. A failed call is not logged: nothing is stored
- * unless the model actually answered.
+ * solution are never part of it. Every question that reached the assistant is
+ * logged, including one it failed to answer and one it answered too late.
  */
 export async function askAssistant(
   problem: ProblemForAssistant,
@@ -124,6 +142,11 @@ export async function askAssistant(
 
   const messages = buildAssistantMessages({ problem, code, language, prompt });
 
+  const logExchange = (outcome: AiExchangeOutcome, response: string, guard: { stage?: number } = {}) => AiRound.updateOne(
+    { ...filterFor(problem._id, studentId), ...guard },
+    { $push: { prompts: { stage: round.stage, prompt: String(prompt), response, outcome, createdAt: new Date() } } },
+  );
+
   let response: string;
   try {
     // Named rather than left to the default, so the figure this call depends on
@@ -131,20 +154,18 @@ export async function askAssistant(
     // see the comment on the constant.
     response = await ask(messages, { maxTokens: ASSISTANT_MAX_OUTPUT_TOKENS });
   } catch (error) {
+    await logExchange('failed', '');
     if (error instanceof AssistantUnavailableError) {
       return { ok: false, refusal: { code: error.code, error: error.message } };
     }
     throw error;
   }
 
-  const entry = { stage: round.stage, prompt: String(prompt), response, createdAt: new Date() };
   // Guarded on the stage again: if the student advanced to stage 3 while the
-  // model was answering, the exchange belongs to neither stage and is dropped.
-  const written = await AiRound.updateOne(
-    { ...filterFor(problem._id, studentId), stage: round.stage },
-    { $push: { prompts: entry } },
-  );
+  // model was answering, the answer is logged for the owner and withheld from them.
+  const written = await logExchange('answered', response, { stage: round.stage });
   if (written.modifiedCount !== 1) {
+    await logExchange('stage_changed', response);
     return {
       ok: false,
       refusal: { code: 'ASSISTANT_NOT_IN_THIS_STAGE', error: 'The stage changed while the assistant was answering.' },
@@ -159,7 +180,7 @@ export interface OwnerAiRoundRow {
   studentName: string;
   stage: number;
   promptCount: number;
-  prompts: Array<{ stage: number; prompt: string; response: string; createdAt: Date | string }>;
+  prompts: AiExchange[];
 }
 
 /**
@@ -175,7 +196,7 @@ export async function loadOwnerAiRounds(problem: { _id: unknown }): Promise<Owne
     .lean()) as unknown as Array<{
     studentId: unknown;
     stage?: number;
-    prompts?: Array<{ stage: number; prompt: string; response: string; createdAt: Date | string }>;
+    prompts?: AiExchange[];
   }>;
   if (rounds.length === 0) return [];
 

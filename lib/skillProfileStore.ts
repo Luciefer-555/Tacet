@@ -5,6 +5,7 @@ import Problem from '@/models/problem';
 import User from '@/models/user';
 import HintRound from '@/models/hintRound';
 import AiRound from '@/models/aiRound';
+import { countedPrompts } from '@/lib/aiRound';
 import { canViewSkillProfile, type AccessUser } from '@/lib/access';
 import {
   buildSkillProfile,
@@ -138,7 +139,7 @@ export async function loadSkillProfile(viewer: AccessUser, studentId: string): P
   const aiRoundByProblem = new Map(
     aiRounds.map((round) => [
       String(round.problemId),
-      { stage: round.stage ?? null, promptCount: Array.isArray(round.prompts) ? round.prompts.length : 0 },
+      { stage: round.stage ?? null, promptCount: countedPrompts(round.prompts) },
     ]),
   );
 

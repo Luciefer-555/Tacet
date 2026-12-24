@@ -59,6 +59,8 @@ export interface StudentAccessibleProblem {
   language?: string | null;
   testCases?: Array<{ input?: string; expectedOutput?: string; hidden?: boolean }>;
   aiRound?: { enabled?: boolean } | null;
+  templateKind?: string | null;
+  problemFormat?: string | null;
   promptInjection?: { enabled?: boolean } | null;
   hints?: { enabled?: boolean; tiers?: Array<{ tier: number; text: string }> } | null;
   timeLimit?: number | null;

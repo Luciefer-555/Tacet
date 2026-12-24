@@ -136,7 +136,7 @@ Format: **Decision · Context · Options · Why · Consequences.** Rationale I i
 - **Consequences:** Anonymous requests fail before database access; unauthorized submission requests return 404; logos use short private caching and submissions use `private, no-store`.
 
 ## D-26 Company-to-college problem targeting
-- **Decision:** Company problems may store `collegeIds: string[]` selected from real student/mentor college IDs. Empty or missing `collegeIds` preserves backward compatibility and means visible to all colleges. Mentor assignments continue using their existing `collegeId` plus approved class membership scope.
+- **Decision:** Company problems may store `collegeIds: string[]` selected from real student/mentor college IDs. Empty or missing `collegeIds` preserves backward compatibility and means visible to all colleges. (No longer true: see MEMORY 104.) Mentor assignments continue using their existing `collegeId` plus approved class membership scope.
 - **Why:** Hiring managers need explicit multi-college targeting without inventing a separate Colleges collection or hiding legacy company problems.
 - **Consequences:** Student list and direct-detail routes apply the same targeting rule; responses remain a student-safe projection with no answer keys or hidden grading data.
 - **Superseded for mentor challenges by D-29.** Company targeting remains unchanged.
@@ -621,3 +621,33 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **Tied to the code.** A round stores a hash of the code it was drawn from. Changed code opens a fresh round; an answered one is kept in `previous`. A resubmission clears the number mirrored onto the submission.
 - **AI-assisted round.** It cannot be turned on through `PATCH /api/problems/[id]` for any coding challenge, because nothing marks which challenges are algorithm problems. It can still be turned off.
 - **What this does not do.** No stored data is rewritten. An `aiScore` already computed under rubric mode still includes the old weight until that submission is ranked again, and a challenge that already had the AI-assisted round on keeps it.
+
+## D-68 — A template decides what a challenge may contain, and an AI never supplies an expected answer
+
+- **Context:** one flat form offered every option for every challenge, and D-67 had to refuse the AI-assisted round everywhere because nothing said which challenges were algorithm problems. One route could still save test answers written by a model.
+- **Templates.** `lib/problemTemplates.ts` lists eight kinds, and the form and the routes read the same list. Enabled: algorithm (Python, Java, C, C++, Rust), SQL, MongoDB, debugging and code review. Registered but disabled, never shown, refused by the API:
+  - project_task: the sandbox runs one source file per submission, and a project needs several.
+  - data_science: a program gets text input only, and the sandbox image has no data libraries to rely on.
+  - devops: grading needs containers, services and a network.
+- **A challenge with no recorded kind** is an algorithm, SQL or MongoDB challenge. Those never have the AI assistant, so an old challenge never gains one. A written challenge has no template.
+- **Debugging and code review** use one language, input and output tests, at least one hidden test, and the company's own starting code. The server runs that code and refuses the challenge if it passes every test. Code review is graded the same way: the student hands back a corrected version, because a written review cannot be graded by running it.
+- **Expected answers.** Every published test is one a real reference solution passed in the sandbox. `/api/problems/create-with-variants` refuses coding challenges, because its answers came from a model. A challenge with no stored solution refuses new tests. Turning on or editing seeded variants builds three sample variants by running the solution (`lib/publishGate.ts`). It does not build every possible variant; each student's own one is still built by running the solution when they open it, and refused if that fails.
+- **AI-assisted round.** This replaces D-67's rule that it is refused for every coding challenge. Debugging and code review may have it, it is off by default, and the API refuses it for the rest. `aiRoundActive` checks the template as well as the flag, so an old flag opens nothing. The three stages are unchanged: the assistant answers in stage 2 only.
+- **The exchange log** now keeps questions the assistant failed to answer and answers that came after the student left the stage. The owner sees both. The student is not shown a late answer. A failed question does not use up one of the 12, and one round stores at most 48.
+- **Integrity signals.** Pastes, large pastes (`LARGE_PASTE_CHARS`, 200) and leaving the page are counted with the server's time and never the text. Nothing is blocked. They live in their own collection, so grading and ranking never load them, and a test fails if that code starts to. The company sees a note on one submission, not a column in the ranked list or the export.
+- **The posting form** has three steps. "Open to all" sends no colleges for a coding challenge, which any student can then open with its link. SQL and MongoDB challenges have no company link, so it sends every college known at that moment; a college that joins later is not added. Written challenges are no longer offered in the form, but their route still works.
+- **The TACET company** comes from `npm run company:tacet`, in the same shape as `admin:create`: a person signs up as a company and verifies the email, then an operator names that account in `TACET_COMPANY_EMAIL`. No password or key is involved, and nothing is written without `--apply`.
+
+**Not done yet:**
+
+- Quiz rebuild (provable answer keys, free-text explanation, five MCQs): next branch.
+- Company accounts: company-email-domain signup with a verification link, plus admin approval for the pilot: separate branch.
+- Company profile (logo, banner, short description) and the company dashboard with explain-quality ratings (excellent, good, mid and so on): separate branch, after the quiz rebuild.
+- Logo and overall visual polish: after this PR merges.
+- Gnani voice fix, full HTTP smoke test, deployment.
+- Pilot terms line: student code goes to E2B, a third party.
+- Templates for MCQ and written answers, and the disabled ones above: project_task, data_science and devops.
+- A switch for the AI assistant in the panel that edits a published challenge. The API accepts it; the panel does not show it.
+- A share link for company SQL and MongoDB challenges.
+- A check of the live database for challenges with no reference solution, or with the AI-assisted round already on. It could not be reached while this was built.
+- The assistant, the new templates and the paste and focus signals against the real sandbox and model. The tests use local stand-ins.

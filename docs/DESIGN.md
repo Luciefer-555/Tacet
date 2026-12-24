@@ -74,7 +74,7 @@ Motion in use (landing only): dither WebGL background, `DecryptedText` scramble 
 | Features / CTA | `components/features-3.tsx` (`#why-tacet`), `components/call-to-action.tsx` | |
 | Lanyard + card | `components/lanyard-with-controls.tsx`, `components/card-template.tsx` | |
 | Role-aware problem page | `components/pages/problem-statements.tsx` | Student, hiring manager and mentor share it |
-| Add Problem form | inside `problem-statements.tsx` | Format selector first, then conditional fields |
+| Add Problem form | `components/posting/post-problem-form.tsx` | Three steps: the problem (title, then template), who and when, review. A helper line under every field |
 | Stats dashboard | `components/pages/wrapped-dashboard.tsx` | Single warm theme; canvas export |
 | Profile | `components/pages/profile.tsx` | Tag input for skills |
 | DbProblem editor | `components/db-problem-editor.tsx` | Student-only SQL/Mongo workspace: schema browser at left, CodeMirror query editor, Run preview, tabular output and literal inline errors; Submit stays in the parent graded form |

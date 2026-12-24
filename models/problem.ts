@@ -1,6 +1,7 @@
 import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 import { TAGGABLE_AXES } from '@/lib/skillProfile';
 import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
+import { TEMPLATE_KINDS, type TemplateKind } from '@/lib/problemTemplates';
 import { stagesSchema, type ProblemStage } from '@/lib/problemStages';
 
 export interface RequiredSkill {
@@ -50,6 +51,8 @@ export interface ProblemDocument extends Document {
   };
   problemType: 'company' | 'mentor_challenge';
   problemFormat: 'open_ended' | 'coding';
+  /** Which template it was posted from. Absent on older challenges: see templateOf. */
+  templateKind?: TemplateKind;
   gradingMode?: 'stdin_stdout' | 'function_signature';
   functionName?: string;
   parameters?: { name: string; type: string }[];
@@ -155,6 +158,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
       enum: ['open_ended', 'coding'],
       default: 'open_ended',
     },
+    // Set once, when the challenge is posted (lib/problemTemplates.ts).
+    templateKind: { type: String, enum: [...TEMPLATE_KINDS], default: undefined },
     gradingMode: {
       type: String,
       enum: ['stdin_stdout', 'function_signature'],

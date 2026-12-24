@@ -201,6 +201,15 @@ export async function allowAssistantAttempt(userId: string, request: Request): P
   return userAllowed && ipAllowed;
 }
 
+/** Integrity events one student may record per minute: far above real use, and a bound on writes. */
+const INTEGRITY_EVENTS_PER_MINUTE = 60;
+
+/** Per user only: a whole class behind one college IP must not share a budget. */
+export async function allowIntegrityEvent(userId: string): Promise<boolean> {
+  if (shouldBypassRateLimits('integrity')) return true;
+  return consume(`integrity:user:${digest(userId)}`, INTEGRITY_EVENTS_PER_MINUTE, 60 * 1000, 60 * 1000);
+}
+
 /**
  * The debate round's share of the account's NIM budget.
  *

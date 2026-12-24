@@ -143,7 +143,9 @@ async function startFakeServices() {
       const results = programs.map((program) => {
         const source = String(program.code ?? '');
         const stdin = String(program.stdin ?? '');
-        const stdout = source.includes('PASS_ALL') ? (FAKE_RUNNER_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
+        // REFERENCE_EDIT is the author's own solution to the edited tests below.
+        const stdout = source.includes('REFERENCE_EDIT') && stdin === 'new hidden input' ? 'new expected output'
+          : source.includes('PASS_ALL') ? (FAKE_RUNNER_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
           : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
         // VERDICT_* markers make the fake answer like the sandbox does for those outcomes.
         if (source.includes('VERDICT_COMPILE')) return { stdout: '', stderr: 'main: syntax error', exitCode: null, runtimeMs: null, timedOut: false, outputLimited: false, compileError: true };
@@ -467,7 +469,7 @@ async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manag
   return _id.toString();
 }
 
-async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, title = 'Share link coding challenge', enabledLanguages = ['python'], timeLimit, maxAttempts }) {
+async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager', collegeId, companyId, shareCode, title = 'Share link coding challenge', enabledLanguages = ['python'], timeLimit, maxAttempts, referenceSolution, templateKind }) {
   const _id = new mongoose.Types.ObjectId();
   await seedConnection.db.collection('problems').insertOne({
     _id, title, description: 'Input a value and output it.', difficulty: 'Easy',
@@ -478,6 +480,8 @@ async function insertCodingChallenge({ postedBy, postedByRole = 'hiring_manager'
       { input: 'hidden input', expectedOutput: 'hidden output', hidden: true },
     ], variants: [], requiredSkills: [], collegeId, companyId,
     ...(shareCode ? { shareCode } : {}), ...(timeLimit ? { timeLimit } : {}), ...(maxAttempts ? { maxAttempts } : {}),
+    ...(templateKind ? { templateKind } : {}),
+    ...(referenceSolution ? { referenceSolution, referenceLanguage: enabledLanguages[0] } : {}),
     postedBy: new mongoose.Types.ObjectId(postedBy), postedByRole, createdAt: new Date(),
   });
   return _id.toString();
@@ -2770,7 +2774,7 @@ async function run() {
 
     await probe('changing tests reports stale submissions; re-grade uses the new tests and marks ranking stale', async () => {
       const editor = await freshStudent('regrade', 27);
-      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'REGRADQ2' });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'REGRADQ2', referenceSolution: '# PASS_ALL REFERENCE_EDIT' });
       await unlockStudent(editor, problemId, 'REGRADQ2');
       assert.equal((await jsonRequest('/api/submissions/create', { problemId, code: '# PASS_ALL', language: 'python' }, { cookie: editor.cookie })).status, 201);
       const problemObjectId = new mongoose.Types.ObjectId(problemId);
@@ -2803,7 +2807,7 @@ async function run() {
 
     await probe('every grade is recorded in an append-only audit log, and a re-grade adds to it', async () => {
       const audited = await freshStudent('audit', 31);
-      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUDITQN2' });
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'AUDITQN2', referenceSolution: '# PASS_ALL REFERENCE_EDIT' });
       await unlockStudent(audited, problemId, 'AUDITQN2');
       const problemObjectId = new mongoose.Types.ObjectId(problemId);
       const auditsFor = () => seedConnection.db.collection('gradingaudits')
@@ -2974,8 +2978,28 @@ async function run() {
       const reopened = await (await open(studentA)).json();
       assert.match(reopened.problem.description, /^Print \d+\.$/);
 
+      // A reference solution that no longer runs cannot publish variants.
+      const setReference = (referenceSolution) => seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(problemId) },
+        referenceSolution ? { $set: { referenceSolution } } : { $unset: { referenceSolution: '' } },
+      );
+      await setReference('# VERDICT_CRASH');
+      const crashing = await patch({ description: 'Show {{window}}.' });
+      assert.equal(crashing.status, 400, 'a crashing reference returned HTTP ' + crashing.status);
+      assert.equal((await crashing.json()).code, 'REFERENCE_FAILED');
+      await setReference(null);
+      assert.equal((await patch({ description: 'Show {{window}}.' })).status, 400, 'a variant with no reference solution cannot be published');
+
       const off = await patch({ seededVariants: { enabled: false, slots: [] } });
       assert.equal(off.status, 200, 'turning seeded variants off must always be allowed');
+      const unverified = await patch({ testCases: echoCases });
+      assert.equal(unverified.status, 400, 'tests with no reference solution cannot be published');
+      assert.equal((await unverified.json()).code, 'REFERENCE_REQUIRED');
+
+      // Test cases written by a model are never published.
+      const guessed = await jsonRequest('/api/problems/create-with-variants', { rawData: 'A company problem.', difficulty: 'Easy', variantCount: 1, problemFormat: 'coding' }, { cookie: verifiedHmCookie });
+      assert.equal(guessed.status, 400, 'model-written tests returned HTTP ' + guessed.status);
+      assert.equal((await guessed.json()).code, 'REFERENCE_REQUIRED');
     });
 
     await probe('similarity flagging lists pairs for the owner only, shows both programs, and rejects nothing', async () => {
@@ -3211,10 +3235,51 @@ async function run() {
       assert.equal((await enable.json()).code, 'AI_ROUND_NOT_ALLOWED');
     });
 
+    await probe('a template decides what may be posted and whether it can have the AI assistant', async () => {
+      const create = (extra, route = '/api/problems/create', cookie = verifiedHmCookie) => jsonRequest(route, route.includes('db-') ? extra : codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python', ...extra }), { cookie });
+      const refusal = async (response, code, label) => {
+        assert.equal(response.status, 400, label + ' returned HTTP ' + response.status);
+        assert.equal((await response.json()).code, code, label);
+      };
+      const stored = async (response) => {
+        assert.equal(response.status, 201, 'create returned HTTP ' + response.status);
+        return seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId((await response.json()).problem._id) });
+      };
+
+      const aiOn = { aiRound: { enabled: true } };
+      await refusal(await create({ templateKind: 'algorithm', ...aiOn }), 'AI_ROUND_NOT_ALLOWED', 'algorithm');
+      await refusal(await create(aiOn), 'AI_ROUND_NOT_ALLOWED', 'no template');
+      const sql = { title: 'SQL', description: 'Select.', dbType: 'sql', schemaDefinition: sqlExecutionFixture.schema, referenceQuery: sqlExecutionFixture.query };
+      await refusal(await create({ ...sql, ...aiOn }, '/api/db-problems/create'), 'AI_ROUND_NOT_ALLOWED', 'sql');
+      await refusal(await create({ title: 'Mongo', description: 'Find.', dbType: 'mongodb', schemaDefinition: '[{"a":1}]', referenceQuery: '{"a":1}', templateKind: 'mongo', ...aiOn }, '/api/db-problems/create'), 'AI_ROUND_NOT_ALLOWED', 'mongo');
+      for (const templateKind of ['project_task', 'data_science', 'devops']) {
+        await refusal(await create({ templateKind }), 'TEMPLATE_UNAVAILABLE', templateKind);
+      }
+
+      const plain = await stored(await create({}));
+      assert.equal(plain.templateKind, 'algorithm');
+      assert.deepEqual(plain.aiRound, { enabled: false });
+
+      // Code to fix: it must exist, and it must be broken.
+      await refusal(await create({ templateKind: 'debugging' }), 'STARTING_CODE_REQUIRED', 'no starting code');
+      await refusal(await create({ templateKind: 'debugging', starterCode: { python: '# PASS_ALL' } }), 'STARTING_CODE_PASSES', 'working starting code');
+      for (const templateKind of ['debugging', 'code_review']) {
+        const off = await stored(await create({ templateKind, starterCode: { python: '# broken' } }));
+        assert.equal(off.templateKind, templateKind);
+        assert.deepEqual(off.aiRound, { enabled: false }, 'the assistant is off unless the company asks for it');
+        const on = await stored(await create({ templateKind, starterCode: { python: '# broken' }, ...aiOn }));
+        assert.deepEqual(on.aiRound, { enabled: true });
+
+        // An edit has to leave something to fix: the stand-in runner prints "wrong" for the broken code.
+        const nothingToFix = await jsonRequest('/api/problems/' + on._id, { testCases: [{ input: 'wrong', expectedOutput: 'wrong', hidden: true }] }, { method: 'PATCH', cookie: verifiedHmCookie });
+        await refusal(nothingToFix, 'STARTING_CODE_PASSES', 'an edit the starting code passes');
+      }
+    });
+
     await probe('the AI-assisted round logs every prompt, and stage 3 refuses the assistant at the route', async () => {
       // Spec 4. Three stages; the assistant exists only in stage 2, and that is
       // decided from the stored stage, not from the UI or the request.
-      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ARNDTW72' });
+      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ARNDTW72', templateKind: 'debugging' });
       await seedConnection.db.collection('problems').updateOne(
         { _id: new mongoose.Types.ObjectId(challengeId) },
         { $set: { referenceSolution: 'print("THE REFERENCE SOLUTION")', referenceLanguage: 'python' } },
@@ -3229,6 +3294,8 @@ async function run() {
       const ask = (prompt, cookie = aiStudent.cookie) => jsonRequest(askUrl, { prompt, code: 'while True:' + ' + String.fromCharCode(10) + ' + '    pass', language: 'python' }, { cookie });
 
       // No round at all until the owner turns one on.
+      const aiAssistantFlag = async () => (await (await fetch(apiOrigin + '/api/challenges/ARNDTW72', { headers: { Cookie: aiStudent.cookie } })).json()).problem.aiAssistant;
+      assert.equal(await aiAssistantFlag(), false, 'the editor is told there is no assistant');
       assert.equal((await fetch(apiOrigin + roundUrl, { headers: { Cookie: aiStudent.cookie } })).status, 404, 'a challenge without an AI round has none');
       assert.equal((await ask('anything')).status, 404);
       await seedConnection.db.collection('problems').updateOne(
@@ -3236,6 +3303,7 @@ async function run() {
         { $set: { aiRound: { enabled: true } } },
       );
 
+      assert.equal(await aiAssistantFlag(), true, 'the editor is told to show the assistant');
       const opened = await fetch(apiOrigin + roundUrl, { headers: { Cookie: aiStudent.cookie } });
       assert.equal(opened.status, 200, 'opening the round returned HTTP ' + opened.status);
       assert.equal((await opened.json()).round.stage, 1, 'a round starts in the stage without an assistant');
@@ -3295,11 +3363,65 @@ async function run() {
       assert.equal(rows.length, 1);
       assert.equal(rows[0].stage, 3, 'the log shows the stage the student reached');
       assert.equal(rows[0].prompts.length, 1, 'one logged exchange, the one that was answered');
+      assert.equal(rows[0].prompts[0].outcome, 'answered');
       assert.equal(rows[0].prompts[0].stage, 2, 'logged against the stage it was asked in');
       assert.match(rows[0].prompts[0].prompt, /Why does my loop never end/);
       assert.ok(rows[0].prompts[0].response.length > 0);
       assert.ok(rows[0].prompts[0].createdAt, 'with a timestamp');
       assert.ok(rows[0].studentName.length > 0, 'and who asked');
+    });
+
+    await probe('integrity events are counted for the owner and change nothing about the submission', async () => {
+      const problemId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'NTGRTY22' });
+      const student = await freshStudent('integrity', 94);
+      const stranger = await freshStudent('integrity-other', 95);
+      assert.equal((await fetch(apiOrigin + '/api/challenges/NTGRTY22', { headers: { Cookie: student.cookie } })).status, 200);
+      const url = '/api/integrity/' + problemId;
+      const send = (body, cookie = student.cookie) => jsonRequest(url, body, { cookie });
+      const submit = () => jsonRequest('/api/submissions/create', { problemId, code: 'print("PASS_ALL")', language: 'python' }, { cookie: student.cookie });
+      const submissions = seedConnection.db.collection('submissions');
+      const logs = seedConnection.db.collection('integritylogs');
+      const id = new mongoose.Types.ObjectId(problemId);
+
+      assert.equal((await submit()).status, 201);
+      const before = await submissions.findOne({ problemId: id });
+      const listUrl = apiOrigin + '/api/submissions/for-problem/' + problemId;
+      const list = async () => (await (await fetch(listUrl, { headers: { Cookie: mentorCookie } })).json()).submissions;
+      const listBefore = await list();
+      const detail = async () => (await (await fetch(listUrl + '/' + before._id, { headers: { Cookie: mentorCookie } })).json()).submission;
+      assert.equal((await detail()).integrity, null, 'nothing recorded is not an accusation');
+
+      // Two first events at once must not lose one.
+      const first = await Promise.all([send({ type: 'paste' }), send({ type: 'large_paste' })]);
+      assert.deepEqual(first.map((response) => response.status), [200, 200]);
+      assert.equal((await send({ type: 'focus_loss' })).status, 200);
+
+      assert.equal((await send({ type: 'paste', text: 'STOLEN CODE' })).status, 400, 'pasted text is refused, not stored');
+      assert.equal((await send({ type: 'copy' })).status, 400);
+      assert.equal((await send({ type: 'paste' }, stranger.cookie)).status, 404, 'a student without access logs nothing');
+      assert.equal((await send({ type: 'paste' }, mentorCookie)).status, 403);
+
+      const stored = await logs.find({ problemId: id }).toArray();
+      assert.equal(stored.length, 1);
+      assert.deepEqual([stored[0].pasteCount, stored[0].largePasteCount, stored[0].focusLossCount], [2, 1, 1]);
+      assert.equal(stored[0].events.length, 3);
+      for (const event of stored[0].events) assert.deepEqual(Object.keys(event).sort(), ['at', 'type']);
+      assert.doesNotMatch(JSON.stringify(stored), /STOLEN/);
+
+      assert.deepEqual(await submissions.findOne({ problemId: id }), before, 'score, status and rank are untouched');
+      assert.deepEqual(await list(), listBefore, 'the ranked list is the same');
+      const { integrity } = await detail();
+      assert.deepEqual([integrity.pasteCount, integrity.largePasteCount, integrity.focusLossCount], [2, 1, 1]);
+      assert.equal((await submit()).status, 201, 'the student can still submit');
+
+      // Reading a closed challenge is not an attempt, and is not refused either.
+      await seedConnection.db.collection('problems').updateOne({ _id: id }, { $set: { closesAt: new Date(Date.now() - 86400000) } });
+      assert.equal((await send({ type: 'paste' })).status, 200);
+      assert.equal((await logs.findOne({ problemId: id })).pasteCount, 2);
+
+      const dbProblemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      assert.equal((await jsonRequest('/api/integrity/' + dbProblemId, { type: 'focus_loss' }, { cookie: student.cookie })).status, 200);
+      assert.equal((await logs.findOne({ problemId: new mongoose.Types.ObjectId(dbProblemId) })).focusLossCount, 1, 'a query challenge is logged too');
     });
 
     await probe('a prompt-injection challenge judges attacks in our own code and hardens with our own corpus', async () => {
