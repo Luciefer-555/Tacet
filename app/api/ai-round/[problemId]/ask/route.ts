@@ -14,8 +14,8 @@ import { problemForStudent } from '@/lib/explainStore';
  * from the stage stored for this student — not from anything the client sends,
  * and not from the UI. In stage 1 or stage 3 this route refuses.
  *
- * Every accepted exchange is logged for the challenge owner. A failed call logs
- * nothing: the student is told the assistant is unavailable.
+ * Every question that reaches the assistant is logged for the challenge owner,
+ * including one it failed to answer.
  */
 const askSchema = z.object({
   prompt: z.string().trim().min(1).max(ASSISTANT_PROMPT_MAX_CHARS),

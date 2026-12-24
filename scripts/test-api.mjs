@@ -3290,6 +3290,8 @@ async function run() {
       const ask = (prompt, cookie = aiStudent.cookie) => jsonRequest(askUrl, { prompt, code: 'while True:' + ' + String.fromCharCode(10) + ' + '    pass', language: 'python' }, { cookie });
 
       // No round at all until the owner turns one on.
+      const aiAssistantFlag = async () => (await (await fetch(apiOrigin + '/api/challenges/ARNDTW72', { headers: { Cookie: aiStudent.cookie } })).json()).problem.aiAssistant;
+      assert.equal(await aiAssistantFlag(), false, 'the editor is told there is no assistant');
       assert.equal((await fetch(apiOrigin + roundUrl, { headers: { Cookie: aiStudent.cookie } })).status, 404, 'a challenge without an AI round has none');
       assert.equal((await ask('anything')).status, 404);
       await seedConnection.db.collection('problems').updateOne(
@@ -3297,6 +3299,7 @@ async function run() {
         { $set: { aiRound: { enabled: true } } },
       );
 
+      assert.equal(await aiAssistantFlag(), true, 'the editor is told to show the assistant');
       const opened = await fetch(apiOrigin + roundUrl, { headers: { Cookie: aiStudent.cookie } });
       assert.equal(opened.status, 200, 'opening the round returned HTTP ' + opened.status);
       assert.equal((await opened.json()).round.stage, 1, 'a round starts in the stage without an assistant');
@@ -3356,6 +3359,7 @@ async function run() {
       assert.equal(rows.length, 1);
       assert.equal(rows[0].stage, 3, 'the log shows the stage the student reached');
       assert.equal(rows[0].prompts.length, 1, 'one logged exchange, the one that was answered');
+      assert.equal(rows[0].prompts[0].outcome, 'answered');
       assert.equal(rows[0].prompts[0].stage, 2, 'logged against the stage it was asked in');
       assert.match(rows[0].prompts[0].prompt, /Why does my loop never end/);
       assert.ok(rows[0].prompts[0].response.length > 0);

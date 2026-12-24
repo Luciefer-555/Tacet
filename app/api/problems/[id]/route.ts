@@ -13,6 +13,7 @@ import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
+import { aiRoundActive } from '@/lib/aiRound';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { loadStudentVariantProblem, variantOpenFailure } from '@/lib/variantInstanceStore';
 
@@ -112,6 +113,7 @@ export async function GET(
         enabledLanguages: p.problemFormat === 'coding' ? enabledLanguagesFor(p) : undefined,
         starterCode: p.problemFormat === 'coding' ? forStudent.starterCode ?? {} : undefined,
         gradingMode: p.gradingMode,
+        aiAssistant: aiRoundActive(p),
         functionName: p.functionName,
         parameters: p.parameters,
         returnType: p.returnType,

@@ -15,11 +15,16 @@
 
 import mongoose, { Schema } from 'mongoose';
 
+import { AI_EXCHANGE_OUTCOMES } from '@/lib/aiRound';
+
 const AiPromptSchema = new Schema(
   {
     stage: { type: Number, required: true, min: 1, max: 3 },
     prompt: { type: String, required: true },
-    response: { type: String, required: true },
+    // Empty when the assistant never answered.
+    response: { type: String, default: '' },
+    // Absent on exchanges logged before outcomes existed: those were all answered.
+    outcome: { type: String, enum: [...AI_EXCHANGE_OUTCOMES], default: 'answered' },
     createdAt: { type: Date, default: Date.now },
   },
   { _id: false },

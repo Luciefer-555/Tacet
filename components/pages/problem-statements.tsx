@@ -5,6 +5,7 @@ import { useAuth } from "@/app/providers"
 import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage } from "@/lib/challengeLanguages"
 import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
+import { AiRoundPanel } from "@/components/ai-round-panel"
 import { isRankingInProgress } from "@/lib/rankingQueue"
 import { rankedProgressText } from "@/lib/resultRelease"
 import { SkillProfileRadar } from "@/components/skill-profile-radar"
@@ -245,6 +246,7 @@ function StudentView() {
     resultComparisonMode?: string
     testCases?: Array<{ input: string; expectedOutput: string }>
     timeLimit?: number
+    aiAssistant?: boolean
   } | null>(null)
   const [loadingMeta, setLoadingMeta] = useState(false)
 
@@ -682,6 +684,7 @@ function StudentView() {
                   className="text-sm"
                 />
               </div>
+              {problemMeta?.aiAssistant && <AiRoundPanel key={problemId.trim()} problemId={problemId.trim()} code={codeContent} language={problemMeta.language ?? ""} />}
 
               {/* Sample test cases (non-hidden only) */}
               {problemMeta?.gradingMode === "function_signature" && problemMeta.functionTestCases && problemMeta.functionTestCases.length > 0 ? (

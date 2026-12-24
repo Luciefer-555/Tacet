@@ -41,6 +41,21 @@ export const ASSISTANT_CODE_MAX_CHARS = 8000;
 export const ASSISTANT_MAX_OUTPUT_TOKENS = 512;
 /** Most prompts one student may send in one round, whatever the rate limit allows. */
 export const ASSISTANT_MAX_PROMPTS_PER_ROUND = 12;
+/** Most exchanges one round stores, failed ones included, so an outage cannot grow a round without end. */
+export const ASSISTANT_MAX_LOGGED_PER_ROUND = 48;
+
+/**
+ * How a logged exchange ended. `failed`: the assistant did not answer.
+ * `stage_changed`: it answered after the student had left the stage they asked
+ * in, so the student was never shown the answer.
+ */
+export const AI_EXCHANGE_OUTCOMES = ['answered', 'failed', 'stage_changed'] as const;
+export type AiExchangeOutcome = (typeof AI_EXCHANGE_OUTCOMES)[number];
+
+/** Questions that count towards the round's limit: one the assistant failed to answer does not. */
+export function countedPrompts(prompts: ReadonlyArray<unknown> | null | undefined): number {
+  return (prompts ?? []).filter((entry) => (entry as { outcome?: string } | null)?.outcome !== 'failed').length;
+}
 /** Most visible cases shown to the model: enough to see the shape of the input. */
 const MAX_VISIBLE_CASES = 2;
 const MAX_CASE_CHARS = 200;
@@ -116,11 +131,14 @@ export function assistantRefusal(round: AiRoundState | null | undefined): Assist
           : 'Stage 1 is on your own. The assistant becomes available in stage 2.',
     };
   }
-  if ((round.prompts ?? []).length >= ASSISTANT_MAX_PROMPTS_PER_ROUND) {
+  if (countedPrompts(round.prompts) >= ASSISTANT_MAX_PROMPTS_PER_ROUND) {
     return {
       code: 'ASSISTANT_LIMIT_REACHED',
       error: `This round allows ${ASSISTANT_MAX_PROMPTS_PER_ROUND} questions to the assistant, and you have used them all.`,
     };
+  }
+  if ((round.prompts ?? []).length >= ASSISTANT_MAX_LOGGED_PER_ROUND) {
+    return { code: 'ASSISTANT_LIMIT_REACHED', error: 'The assistant is closed for the rest of this challenge.' };
   }
   return null;
 }

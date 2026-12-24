@@ -5,7 +5,8 @@
  *
  * Three stages, forward only. The assistant appears in stage 2 and is gone in
  * stage 3 — but this panel is not what enforces that: the route refuses an ask
- * outside stage 2, so hiding the box is a courtesy, not the rule. Moving to
+ * outside stage 2, so hiding the box is a courtesy, not the rule. It is mounted
+ * beside the editor, and only when the challenge has the assistant on. Moving to
  * stage 3 is irreversible and the button says so before it is pressed.
  *
  * The assistant's replies are model output. They are rendered as plain text in
@@ -18,6 +19,7 @@ interface Prompt {
   stage: number
   prompt: string
   response: string
+  outcome?: string
   createdAt: string
 }
 
@@ -79,7 +81,7 @@ export function AiRoundPanel({ problemId, code, language }: { problemId: string;
   const canAsk = round.stage === 2
 
   return (
-    <section className="mt-4 rounded-lg border border-zinc-800 p-3">
+    <section aria-label="AI assistant" className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-zinc-100">
       <h2 className="text-sm font-semibold">{STAGE_LABELS[round.stage] ?? "AI-assisted round"}</h2>
       <p className="mt-1 text-xs text-zinc-400">{STAGE_HELP[round.stage] ?? ""}</p>
 
@@ -114,7 +116,7 @@ export function AiRoundPanel({ problemId, code, language }: { problemId: string;
           {round.prompts.map((entry, index) => (
             <li key={`${entry.createdAt}-${index}`} className="rounded border border-zinc-800 p-2">
               <p className="text-xs text-zinc-300">You: {entry.prompt}</p>
-              <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">Assistant: {entry.response}</p>
+              <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">{entry.response ? `Assistant: ${entry.response}` : "The assistant did not answer this one."}</p>
             </li>
           ))}
         </ol>

@@ -20,7 +20,7 @@ interface Row {
   studentName: string
   stage: number
   promptCount: number
-  prompts: Array<{ stage: number; prompt: string; response: string; createdAt: string }>
+  prompts: Array<{ stage: number; prompt: string; response: string; outcome?: string; createdAt: string }>
 }
 
 export function AiPromptLogPanel({ problemId }: { problemId: string }) {
@@ -56,8 +56,8 @@ export function AiPromptLogPanel({ problemId }: { problemId: string }) {
         </Button>
       </div>
       <p className="mt-1 text-xs text-zinc-400">
-        Every question a student asked the assistant, and every answer, with the stage it happened in. Stage 3 is
-        without the assistant.
+        Every question a student asked the assistant, and every answer, with the stage it happened in. Questions the
+        assistant failed to answer are listed too. Stage 3 is without the assistant.
       </p>
 
       {error && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}
@@ -91,7 +91,14 @@ export function AiPromptLogPanel({ problemId }: { problemId: string }) {
                         Stage {entry.stage} · {new Date(entry.createdAt).toLocaleString()}
                       </p>
                       <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-200">Asked: {entry.prompt}</p>
-                      <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">Answered: {entry.response}</p>
+                      {entry.outcome === "failed" ? (
+                        <p className="mt-1 text-xs text-amber-300">The assistant did not answer.</p>
+                      ) : (
+                        <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">Answered: {entry.response}</p>
+                      )}
+                      {entry.outcome === "stage_changed" && (
+                        <p className="mt-1 text-xs text-amber-300">The student had already moved on and was not shown this answer.</p>
+                      )}
                     </li>
                   ))}
                   {row.prompts.length === 0 && <li className="text-xs text-zinc-400">No questions were asked.</li>}
