@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { changedInputs, wrongOutputs } from '../lib/quiz/changes.ts';
+import { gatherEvidence, quizCases } from '../lib/quiz/evidence.ts';
+import { chooseQuestions, mentions, studentQuestions, MAX_QUIZ_QUESTIONS } from '../lib/quiz/questions.ts';
+import { runLocalPython } from './fixtures/local-python.mjs';
+
+const COUNT_DISTINCT = [
+  'def solve(rows):',
+  '    seen = {}',
+  '    total = 0',
+  '    skipped = 0',
+  '    for row in sorted(rows):',
+  '        if row in seen:',
+  '            skipped += 1',
+  '            continue',
+  '        seen[row] = 1',
+  '        total += 1',
+  '    return total',
+  '',
+  'values = input().split()',
+  'print(solve(values))',
+].join('\n');
+
+const problem = (input = '4 7 4 9\n', extra = {}) => ({
+  testCases: [{ input, expectedOutput: 'x', hidden: false }, { input: '4 7 4 10\n', expectedOutput: 'secret', hidden: true }],
+  ...extra,
+});
+
+async function evidenceFor(code, { language = 'python', on = problem(), run = runLocalPython } = {}) {
+  return gatherEvidence({ language, code, cases: quizCases(on, code), run });
+}
+
+const ask = (evidence, explanation, claims = []) => chooseQuestions({ evidence, explanation, claims, seed: 'seed' });
+
+// ------------------------------------------------------- changing real answers
+
+test('a wrong output always differs from the real one', () => {
+  for (const real of ['7', '3.50', 'True', 'b a\nc d', 'YES', 'aa', '1 1', 'x\nx', '0']) {
+    const wrong = wrongOutputs(real);
+    assert.ok(wrong.length >= 1, real);
+    assert.equal(new Set(wrong.map((text) => text.trimEnd())).size, wrong.length, real);
+    assert.equal(wrong.some((text) => text.trimEnd() === real), false, real);
+  }
+  assert.deepEqual(wrongOutputs(''), [], 'printing nothing cannot be changed into a fair wrong answer');
+});
+
+test('a changed input is never one of the hidden test inputs', () => {
+  assert.ok(changedInputs('4 7 4 9\n', []).includes('4 7 4 10\n'));
+  assert.equal(changedInputs('4 7 4 9\n', ['4 7 4 10']).some((input) => input.trim() === '4 7 4 10'), false);
+  const cases = quizCases(problem(), COUNT_DISTINCT);
+  assert.ok(cases.length >= 2);
+  assert.doesNotMatch(JSON.stringify(cases.map((entry) => entry.shown)), /4 7 4 10/);
+  assert.doesNotMatch(JSON.stringify(cases), /secret/);
+});
+
+// ------------------------------------------------------- proven keys
+
+test('every answer key is what the code really did', async () => {
+  const evidence = await evidenceFor(COUNT_DISTINCT);
+  const { questions } = ask(evidence, 'My solution stores each row in seen and adds one to total when it is new.');
+  assert.equal(questions.length, MAX_QUIZ_QUESTIONS);
+  const answer = (question) => question.options.find((option) => option.id === question.key).text;
+
+  for (const question of questions) {
+    assert.ok(question.proof.length > 10, 'each question says how its answer was proven');
+    assert.equal(question.options.filter((option) => option.text === answer(question)).length, 1);
+    assert.ok(question.options.length >= 3);
+    if (question.kind === 'output') {
+      // Run the program again, here, on the input the question shows.
+      const [again] = await runLocalPython({ language: 'python', programs: [{ code: COUNT_DISTINCT, stdin: question.input }] });
+      assert.equal(answer(question), again.stdout.trimEnd());
+    }
+  }
+  const everything = evidence.candidates;
+  const find = (kind, subject) => everything.find((entry) => entry.kind === kind && entry.subject === subject);
+  assert.equal(find('value', 'seen').answer, "{'4': 1, '7': 1, '9': 1}");
+  assert.equal(find('returned', 'solve').answer, '3');
+  assert.equal(find('loop', 'line 5').answer, '4');
+  assert.equal(find('branch', 'line 6').answer, '1');
+});
+
+test('an answer that changes from run to run is dropped, not asked', async () => {
+  const evidence = await evidenceFor('import random\npick = random.random()\nn = 5\nn += 1\nprint(n)\n');
+  assert.equal(evidence.candidates.some((entry) => entry.subject === 'pick'), false);
+  assert.ok(evidence.dropped.some((entry) => entry.about.includes('pick') && /two runs/.test(entry.reason)), JSON.stringify(evidence.dropped));
+  assert.ok(evidence.candidates.some((entry) => entry.subject === 'n'), 'what is stable is still asked');
+});
+
+test('an output that changes from run to run drops every question from that run', async () => {
+  const evidence = await evidenceFor('import random\nn = 1\nn += 1\nprint(random.random(), n)\n');
+  assert.deepEqual(evidence.candidates, []);
+  assert.ok(evidence.dropped.length > 0);
+  assert.deepEqual(ask(evidence, 'It prints a random number.').questions, []);
+});
+
+test('code that fails leaves nothing to ask, and says why', async () => {
+  const evidence = await evidenceFor('print(1 / 0)\n');
+  assert.deepEqual(evidence.candidates, []);
+  assert.ok(evidence.dropped.every((entry) => entry.reason.length > 5));
+});
+
+test('a program too large to follow is still asked about its output only', async () => {
+  const evidence = await evidenceFor(`${COUNT_DISTINCT}\n${'# padding\n'.repeat(5500)}`);
+  assert.ok(evidence.candidates.length > 0);
+  assert.ok(evidence.candidates.every((entry) => entry.kind === 'output'));
+});
+
+test('another language is asked only what its real output proves', async () => {
+  const run = async ({ programs }) => programs.map(({ stdin }) => ({
+    stdout: `${stdin.trim().split(/\s+/).reduce((sum, value) => sum + Number(value), 0)}\n`,
+    stderr: '', exitCode: 0, runtimeMs: 1, timedOut: false, outputLimited: false, compileError: false,
+  }));
+  const evidence = await evidenceFor('fn main() { /* sums */ }', { language: 'rust', run });
+  const { questions } = ask(evidence, 'It adds the numbers.');
+  assert.ok(questions.length >= 1 && questions.length < MAX_QUIZ_QUESTIONS, 'fewer than five when fewer can be proven');
+  assert.ok(questions.every((question) => question.kind === 'output' && question.about === 'whole_program'));
+});
+
+test('a method challenge is asked what the method returns for new arguments', async () => {
+  const on = {
+    gradingMode: 'function_signature', functionName: 'add', returnType: 'int',
+    parameters: [{ name: 'a', type: 'int' }, { name: 'b', type: 'int' }],
+    functionTestCases: [{ inputs: { a: 2, b: 3 }, expectedOutput: 5, hidden: false }, { inputs: { a: 2, b: 4 }, expectedOutput: 6, hidden: true }],
+  };
+  const cases = quizCases(on, 'class Solution { public int add(int a, int b) { return a + b; } }');
+  assert.ok(cases.length >= 2);
+  assert.ok(cases[0].program.code.includes('class Main'));
+  assert.ok(cases.every((entry) => entry.shown.startsWith('add(')));
+  assert.equal(cases.some((entry) => entry.shown === 'add(a = 2, b = 4)'), false, 'the hidden case is not shown');
+});
+
+// ------------------------------------------------------- the audit's false questions
+
+test('the false questions from the audit are gone', async () => {
+  const code = [
+    '"""Solve it.',
+    'for each row: if row in seen, recurse by calling solve(solve(rows))',
+    '"""',
+    'label = "while x: solve(rows) // sorted(rows)"',
+    'link = "http://example.com/a"  # for i in range(9): pass',
+    'def solve(n):',
+    '    half = n // 2',
+    '    return half',
+    '',
+    'print(solve(int(input())))',
+  ].join('\n');
+  const evidence = await evidenceFor(code, { on: { testCases: [{ input: '9\n', expectedOutput: '4', hidden: false }] } });
+  const asked = JSON.stringify(evidence.candidates);
+  assert.equal(evidence.candidates.some((entry) => ['loop', 'branch'].includes(entry.kind)), false, asked);
+  assert.equal(evidence.candidates.some((entry) => entry.names.some((name) => ['x', 'row', 'rows', 'i', 'label', 'link'].includes(name))), false, asked);
+  const { questions } = ask(evidence, 'It halves the number.');
+  assert.equal(questions.some((question) => question.kind === 'callers'), false, 'nobody is asked whether plain code is recursive');
+  assert.equal(evidence.candidates.find((entry) => entry.kind === 'returned').answer, '4');
+});
+
+// ------------------------------------------------------- two on, three off
+
+test('two questions are about what was explained and three about what was not', async () => {
+  const evidence = await evidenceFor(COUNT_DISTINCT);
+  const explanation = 'I keep every row in seen, and total counts the new ones.';
+  const { questions } = ask(evidence, explanation);
+  assert.deepEqual(questions.map((question) => question.about), ['explained', 'explained', 'not_explained', 'not_explained', 'not_explained']);
+  for (const question of questions.filter((entry) => entry.about === 'explained')) {
+    assert.ok(question.names.some((name) => mentions(explanation, name)), question.prompt);
+  }
+  for (const question of questions.filter((entry) => entry.about === 'not_explained')) {
+    assert.equal(question.names.some((name) => mentions(explanation, name)), false, question.prompt);
+  }
+  assert.equal(new Set(questions.map((question) => question.id)).size, 5);
+});
+
+test('a name is mentioned as a word, or as its parts, and a lone letter only when marked', () => {
+  assert.equal(mentions('I use seen to skip repeats', 'seen'), true);
+  assert.equal(mentions('I have not foreseen it', 'seen'), false);
+  assert.equal(mentions('It counts the rows it has read', 'row_counts'), true);
+  assert.equal(mentions('A list is made and I add to it', 'a'), false);
+  assert.equal(mentions('The variable `a` holds the first number', 'a'), true);
+});
+
+// ------------------------------------------------------- consistency
+
+test('a statement is asked about again from another angle, and each choice knows whether it agrees', async () => {
+  const evidence = await evidenceFor(COUNT_DISTINCT);
+  const { questions } = ask(evidence, 'seen is a list of the rows and total goes down each time.', [
+    { quote: 'seen is a list of the rows', kind: 'type', name: 'seen', value: 'list' },
+    { quote: 'total goes down each time', kind: 'direction', name: 'total', value: 'decreases' },
+  ]);
+  const [first, second] = questions;
+  assert.equal(first.claim.quote, 'seen is a list of the rows');
+  assert.equal(first.claim.agrees.includes(first.key), false, 'the real answer is a dictionary');
+  assert.ok(first.claim.agrees.length >= 1, 'and a list is on offer');
+  assert.equal(second.kind, 'sequence');
+  assert.ok(second.claim.agrees.length >= 1 && !second.claim.agrees.includes(second.key));
+});
+
+test('a claim about recursion is asked as where the calls come from', async () => {
+  const evidence = await evidenceFor('def solve(n):\n    return n * 2\n\nprint(solve(int(input())))\n', { on: { testCases: [{ input: '4\n', expectedOutput: '8', hidden: false }] } });
+  const { questions } = ask(evidence, 'solve calls itself until it is done', [{ quote: 'solve calls itself until it is done', kind: 'recursion', name: 'solve', value: true }]);
+  const question = questions.find((entry) => entry.kind === 'callers');
+  assert.match(question.options.find((option) => option.id === question.key).text, /^Only from outside/);
+  assert.equal(question.claim.agrees.includes(question.key), false);
+});
+
+// ------------------------------------------------------- what the browser gets
+
+test('the browser gets no key, no proof and no hint of what agrees', async () => {
+  const evidence = await evidenceFor(COUNT_DISTINCT);
+  const { questions } = ask(evidence, 'seen is a list', [{ quote: 'seen is a list', kind: 'type', name: 'seen', value: 'list' }]);
+  for (const question of studentQuestions(questions)) {
+    assert.deepEqual(Object.keys(question).sort(), ['id', 'input', 'line', 'options', 'prompt']);
+    for (const option of question.options) assert.deepEqual(Object.keys(option).sort(), ['id', 'text']);
+  }
+});
+
+test('the right choice is not always in the same place, and the order is fixed for one student', async () => {
+  const evidence = await evidenceFor(COUNT_DISTINCT);
+  const keys = new Set();
+  for (const seed of ['one', 'two', 'three', 'four', 'five', 'six']) {
+    const { questions } = chooseQuestions({ evidence, explanation: '', claims: [], seed });
+    questions.forEach((question) => keys.add(question.key));
+    assert.deepEqual(chooseQuestions({ evidence, explanation: '', claims: [], seed }).questions, questions);
+  }
+  assert.ok(keys.size >= 3, [...keys].join());
+});
