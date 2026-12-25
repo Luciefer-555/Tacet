@@ -13,11 +13,12 @@ import threading
 import time
 import uuid
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from nim_transport import rate_limit_settings
 from agents import ConfigurationError, ModelUnavailableError, ScoringDeadlineReached, score_submission, generate_variants, generate_and_verify_test_cases, read_explanation
-from sand_flea import extract_document
+from sand_flea import UnreadableDocumentError, extract_document
 
 def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
     expected = os.environ.get("RANKING_SERVICE_SECRET")
@@ -341,7 +342,11 @@ async def extract_document_endpoint(file: UploadFile = File(...), file_type: str
     file_bytes = await file.read(MAX_DOCUMENT_SIZE_BYTES + 1)
     if len(file_bytes) > MAX_DOCUMENT_SIZE_BYTES:
         raise HTTPException(status_code=413, detail="Document exceeds the 15 MB limit.")
-    extracted_text = extract_document(file_bytes, file_type)
+    try:
+        # In a thread: reading a scan can wait on the vision model, and nobody else's request should.
+        extracted_text = await run_in_threadpool(extract_document, file_bytes, file_type)
+    except UnreadableDocumentError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
     return {"extractedText": extracted_text}
 
 

@@ -22,6 +22,8 @@ const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'submissions');
 const ALLOWED_FILE_TYPES: string[] = [...ALLOWED_UPLOAD_EXTENSIONS];
 const MAX_FILE_SIZE_BYTES = MAX_UPLOAD_SIZE_BYTES;
 const MAX_MULTIPART_SIZE_BYTES = MAX_FILE_SIZE_BYTES + 64 * 1024;
+/** Longest a student waits for their file to be read; a long scan asks the vision model page by page. */
+const EXTRACTION_TIMEOUT_MS = 120_000;
 
 const textOnlySchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
@@ -49,6 +51,47 @@ const codingSchema = z.object({
   language: z.enum(CHALLENGE_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
 });
 const MAX_SUBMISSION_BODY_BYTES = 512 * 1024;
+const extractionSchema = z.object({ extractedText: z.string().trim().min(1) });
+
+interface UploadedAnswer {
+  buffer: Buffer;
+  extension: string;
+  name: string;
+}
+
+/** The text of an uploaded answer, or the response that refuses it. Neither refusal records anything. */
+async function readUploadedAnswer({ buffer, extension, name }: UploadedAnswer): Promise<string | Response> {
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(buffer)]), name);
+  form.append('file_type', extension);
+  try {
+    // Sand Flea extracts the content from the file
+    const response = await fetch(`${RANKING_SERVICE_URL}/extract-document`, {
+      method: 'POST',
+      headers: rankingServiceHeaders(),
+      body: form,
+      signal: AbortSignal.timeout(EXTRACTION_TIMEOUT_MS),
+    });
+    if (response.status === 422) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'TOO_LITTLE_TEXT',
+          error: 'This file has too little readable text to review. Upload a file with selectable text, or type your answer instead. Nothing was submitted, so you can still submit.',
+        },
+        { status: 422 }
+      );
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return extractionSchema.parse(await response.json()).extractedText;
+  } catch (error) {
+    console.error('[upload] the document reader gave no answer:', error instanceof z.ZodError ? 'unexpected reply' : error instanceof Error ? error.message : 'unknown error');
+    return NextResponse.json(
+      { success: false, code: 'EXTRACTION_UNAVAILABLE', error: 'Your file could not be read right now. Nothing was submitted; try again in a minute, or type your answer instead.' },
+      { status: 503, headers: { 'Retry-After': '30' } }
+    );
+  }
+}
 
 function getVariantIdForStudent(studentId: string, problemId: string, variants: any[]): string | null {
   const validVariants = (variants || []).filter((v) => !v.generationFailed);
@@ -79,6 +122,7 @@ export async function POST(req: Request) {
   let fileUrl: string | null = null;
   let fileType: string | null = null;
   let extractedContent: string | null = null;
+  let upload: UploadedAnswer | null = null;
   let codeFromPayload: string | null = null;
   let languageFromPayload: string | null = null;
   let stageIndex = 0;
@@ -125,35 +169,8 @@ export async function POST(req: Request) {
       if (!hasValidUploadSignature(buffer, ext)) {
         return NextResponse.json({ success: false, error: 'File contents do not match the file extension.' }, { status: 400 });
       }
-
-      await fs.mkdir(UPLOAD_DIR, { recursive: true });
-      // Random, because a company reads this address before it may know who the student is.
-      const savedFilename = `${crypto.randomUUID()}.${ext}`;
-      const savedPath = path.join(UPLOAD_DIR, savedFilename);
-      await fs.writeFile(savedPath, buffer);
-      fileUrl = `/uploads/submissions/${savedFilename}`;
-
-      // Call Sand Flea to extract content from the file
-      const extractFormData = new FormData();
-      extractFormData.append('file', new Blob([buffer]), file.name);
-      extractFormData.append('file_type', ext);
-
-      const extractResponse = await fetch(`${RANKING_SERVICE_URL}/extract-document`, {
-        method: 'POST',
-        headers: rankingServiceHeaders(),
-        body: extractFormData,
-      });
-
-      if (!extractResponse.ok) {
-        return NextResponse.json(
-          { success: false, error: 'Document extraction service failed.' },
-          { status: 502 }
-        );
-      }
-
-      const extractResult = await extractResponse.json();
-      extractedContent = extractResult.extractedText;
-      content = extractedContent ?? ''; // Seashell scores extractedContent as the effective "content"
+      // Read and stored further down, once this student may submit to this problem.
+      upload = { buffer, extension: ext, name: file.name };
     } else {
       // ── JSON path: try coding schema first, fall back to text-only ────
       let payload: any;
@@ -287,7 +304,7 @@ export async function POST(req: Request) {
 
     // ── Coding submission path ────────────────────────────────────────
     if (isCoding) {
-      if (fileUrl) {
+      if (upload) {
         return NextResponse.json(
           { success: false, error: 'Coding problems require code submission, not file uploads.' },
           { status: 400 }
@@ -393,11 +410,28 @@ export async function POST(req: Request) {
       }, { status: 201 });
     }
 
-    // ── Open-ended submission path (unchanged) ─────────────────────────
+    // ── Open-ended submission path ─────────────────────────────────────
     const problemVariantId = getVariantIdForStudent(session.userId, problemId, (problem as any).variants);
+
+    let savedPath: string | null = null;
+    if (upload) {
+      const text = await readUploadedAnswer(upload);
+      if (text instanceof Response) return text;
+      extractedContent = text;
+      content = text; // Seashell scores extractedContent as the effective "content"
+
+      // Random, because a company reads this address before it may know who the student is.
+      const savedFilename = `${crypto.randomUUID()}.${upload.extension}`;
+      savedPath = path.join(UPLOAD_DIR, savedFilename);
+      fileUrl = `/uploads/submissions/${savedFilename}`;
+    }
 
     let submission;
     try {
+      if (upload && savedPath) {
+        await fs.mkdir(UPLOAD_DIR, { recursive: true });
+        await fs.writeFile(savedPath, upload.buffer);
+      }
       submission = await Submission.create({
         problemId,
         studentId: session.userId,
@@ -408,6 +442,10 @@ export async function POST(req: Request) {
         problemVariantId,
       });
     } catch (err: any) {
+      // Without a submission nobody can open the file, so it is not kept.
+      if (savedPath) {
+        await fs.rm(savedPath, { force: true }).catch(() => console.error('[upload] a file without a submission could not be deleted.'));
+      }
       if (err?.code === 11000) {
         return NextResponse.json(
           { success: false, error: 'You have already submitted to this problem.' },

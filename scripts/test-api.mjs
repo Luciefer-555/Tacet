@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer as createTcpServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,6 +76,14 @@ async function startFakeServices() {
   const handleRequest = async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    if (request.method === 'POST' && request.url === '/extract-document') {
+      // The upload arrives as a form, not JSON; a marker in the file picks the outcome.
+      const upload = Buffer.concat(chunks).toString('latin1');
+      const status = upload.includes('EXTRACT_DOWN') ? 500 : upload.includes('TOO_LITTLE_TEXT') ? 422 : 200;
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(status === 200 ? { extractedText: 'The text the service read from the file.' } : { detail: 'internal detail' }));
+      return;
+    }
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
     if (request.method === 'POST' && request.url === '/emails') {
       sentEmails.push(body);
@@ -4670,6 +4678,51 @@ async function run() {
       const second = await jsonRequest('/api/submissions/create', { problemId, content: 'duplicate test submission' }, { cookie: student.cookie });
       assert.equal(first.status, 201, `first submission returned HTTP ${first.status}`);
       assert.equal(second.status, 409, `duplicate returned HTTP ${second.status}`);
+    });
+
+    await probe('a file with too little readable text is refused with a reason, and a refused upload leaves no file', async () => {
+      const uploader = await freshStudent('upload', 96);
+      const directory = path.join(root, 'uploads', 'submissions');
+      const kept = async () => (await readdir(directory).catch(() => [])).sort();
+      const before = await kept();
+      const targeted = async () => {
+        const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+        await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { collegeIds: ['COLLEGE_TEST'] } });
+        return problemId;
+      };
+      const problemId = await targeted();
+      const upload = async (marker, target = problemId) => {
+        const data = new FormData();
+        data.set('problemId', target);
+        data.set('file', new Blob(['%PDF-1.4 ' + marker], { type: 'application/pdf' }), 'answer.pdf');
+        const response = await fetch(`${apiOrigin}/api/submissions/create`, {
+          method: 'POST', headers: { Cookie: uploader.cookie }, body: data, signal: AbortSignal.timeout(60_000),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+      const submissions = () => seedConnection.db.collection('submissions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) });
+      try {
+        for (const [marker, status, reason] of [['TOO_LITTLE_TEXT', 422, /too little readable text/i], ['EXTRACT_DOWN', 503, /could not be read right now/i]]) {
+          const refused = await upload(marker);
+          assert.equal(refused.status, status, `${marker} returned HTTP ${refused.status}`);
+          assert.match(refused.body.error, reason);
+          assert.doesNotMatch(refused.body.error, /internal detail/);
+          assert.equal(await submissions(), 0, marker + ' recorded a submission');
+          assert.deepEqual(await kept(), before, marker + ' left the file behind');
+        }
+        assert.equal((await upload('READABLE', objectId)).status, 404);
+        assert.deepEqual(await kept(), before, 'an upload to an unknown challenge left the file behind');
+
+        // The refusals used up nothing: the same student can still submit once.
+        const accepted = await upload('READABLE');
+        assert.equal(accepted.status, 201, `the retry returned HTTP ${accepted.status}`);
+        assert.equal(accepted.body.submission.extractedContent, 'The text the service read from the file.');
+        const stored = accepted.body.submission.fileUrl.split('/').pop();
+        assert.equal((await upload('READABLE')).status, 409);
+        assert.deepEqual((await kept()).filter((name) => !before.includes(name)), [stored], 'only the accepted file is kept');
+      } finally {
+        for (const name of await kept()) if (!before.includes(name)) await unlink(path.join(directory, name));
+      }
     });
 
     await probe('oversized Next.js upload returns 413', async () => {

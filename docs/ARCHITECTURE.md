@@ -36,7 +36,7 @@ flowchart LR
   end
 
   E2B[[E2B sandboxes<br/>lib/runner, E2B_API_KEY, no internet]]
-  NIM[[NVIDIA NIM<br/>nemotron + llama vision]]
+  NIM[[NVIDIA NIM<br/>nemotron]]
 
   UI --> ROUTES
   APP --> ROUTES
@@ -61,7 +61,7 @@ flowchart LR
 | Primary DB | MongoDB Atlas (Mongoose models) | DB name `seeby` (legacy, do not rename) |
 | Graph DB | Neo4j Desktop | Synced from Mongo (e.g. `syncSubmission()`, `lib/graphSync.ts`) |
 | AI service | Python FastAPI, AutoGen | `ranking-service/` |
-| LLM | NVIDIA NIM `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (Seashell, Shellfish), `meta/llama-3.2-11b-vision-instruct` (Sand Flea vision fallback) | Earlier local Ollama fallback tested and dropped |
+| LLM | NVIDIA NIM `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (Seashell, Shellfish, and the Sand Flea vision fallback, which `NIM_VISION_MODEL` can change) | Earlier local Ollama fallback tested and dropped |
 | Code sandbox | E2B (`e2b` SDK, template `tacet-runner`) | `lib/runner` (Python: `ranking-service/sandbox.py`): one sandbox per submission, internet access off, 5 s per test enforced inside the sandbox, output capped, hard lifetime backstop (D-56) |
 | OCR | Tesseract | Fallback before the vision model |
 | Editor | CodeMirror | Student coding UI |
