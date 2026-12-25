@@ -6,6 +6,7 @@ import DbSubmission from '@/models/dbSubmission';
 import DbProblem from '@/models/dbProblem';
 import '@/models/user';
 import { integrityByStudent } from '@/lib/integrityStore';
+import { blindCandidateLabel, blindStudentFields } from '@/lib/blindReview';
 import { requireAuth, AuthError } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -43,8 +44,11 @@ export async function GET(
       return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
     }
 
+    // Database challenges have no shortlist, so a company never reads who wrote a query.
+    const studentFields = blindStudentFields(session.role);
+    const blind = studentFields === '_id';
     const rawSubmissions = await DbSubmission.find({ problemId: problem._id })
-      .populate('studentId', 'username collegeName')
+      .populate('studentId', studentFields)
       .sort({ submittedAt: -1 })
       .lean();
 
@@ -55,7 +59,7 @@ export async function GET(
     const submissions = rawSubmissions.map((s: any) => ({
       _id: s._id,
       id: s._id.toString(),
-      studentName: s.studentId?.username ?? 'Anonymous',
+      studentName: blind ? blindCandidateLabel(null) : s.studentId?.username ?? 'Anonymous',
       studentCollege: s.studentId?.collegeName ?? '',
       query: s.query,
       actualResult: s.actualResult,

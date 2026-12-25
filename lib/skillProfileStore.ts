@@ -6,6 +6,7 @@ import User from '@/models/user';
 import HintRound from '@/models/hintRound';
 import AiRound from '@/models/aiRound';
 import { countedPrompts } from '@/lib/aiRound';
+import { blindCandidateLabel } from '@/lib/blindReview';
 import { canViewSkillProfile, type AccessUser } from '@/lib/access';
 import {
   buildSkillProfile,
@@ -114,6 +115,16 @@ export async function loadSkillProfile(viewer: AccessUser, studentId: string): P
 
   const isOwner = String(viewer.userId) === String(student._id);
 
+  // A company reads the scores behind work done for it, but blind review holds
+  // here too: the name waits for a shortlist, unless the student published it.
+  const named = decision.reason !== 'student_submitted_to_company' ||
+    student.skillProfile?.public === true || student.portfolio?.enabled === true ||
+    Boolean(await Submission.exists({
+      studentId: student._id,
+      problemId: { $in: problems.filter((problem) => problem.companyId === viewer.companyId).map((problem) => problem._id) },
+      shortlistedAt: { $type: 'date' },
+    }));
+
   // One aggregate for every cohort: the graded pass rates of each problem this
   // student has touched, so a solve is scored against its own problem.
   const cohortRows = (await Submission.aggregate([
@@ -166,7 +177,7 @@ export async function loadSkillProfile(viewer: AccessUser, studentId: string): P
   return {
     allowed: true,
     isOwner,
-    student: { id: String(student._id), username: student.username ?? '' },
+    student: { id: String(student._id), username: named ? student.username ?? '' : blindCandidateLabel(null) },
     profile: profileForViewer(profile, { isOwner }),
   };
 }

@@ -10,7 +10,7 @@
 import { Types } from 'mongoose';
 
 import InjectionAttempt from '@/models/injectionAttempt';
-import User from '@/models/user';
+import { candidateNames, unnamedCandidate } from '@/lib/candidateNames';
 import { ATTACK_MAX_ATTEMPTS, attackOutcome } from './promptInjection';
 
 const DUPLICATE_KEY = 11000;
@@ -111,7 +111,6 @@ export async function submitAttack(problemId: unknown, studentId: string, attack
 }
 
 export interface OwnerInjectionRow {
-  studentId: string;
   studentName: string;
   attemptCount: number;
   solved: boolean;
@@ -124,26 +123,21 @@ export interface OwnerInjectionRow {
  * see is not only whether the student got in but how many tries it took and
  * what they tried, so the attempts are returned in order.
  */
-export async function loadOwnerInjectionRows(problem: { _id: unknown }): Promise<OwnerInjectionRow[]> {
+export async function loadOwnerInjectionRows(problem: { _id: unknown; problemFormat?: string | null }, viewerRole?: string): Promise<OwnerInjectionRow[]> {
   const rows = (await InjectionAttempt.find({ problemId: problem._id })
     .select('studentId attempts solvedAt')
     .limit(500)
     .lean()) as unknown as Array<{ studentId: unknown; attempts?: StudentAttempt[]; solvedAt?: Date | null }>;
   if (rows.length === 0) return [];
 
-  const studentIds = rows.map((row) => String(row.studentId)).filter((id) => Types.ObjectId.isValid(id));
-  const students = (await User.find({ _id: { $in: studentIds } })
-    .select('username')
-    .lean()) as unknown as Array<{ _id: unknown; username?: string }>;
-  const names = new Map(students.map((student) => [String(student._id), student.username ?? 'Unknown student']));
+  const names = await candidateNames(problem, rows.map((row) => String(row.studentId)), viewerRole);
 
   return rows
     .map((row) => {
       const attempts = row.attempts ?? [];
       const firstSuccess = attempts.findIndex((attempt) => attempt.succeeded);
       return {
-        studentId: String(row.studentId),
-        studentName: names.get(String(row.studentId)) ?? 'Unknown student',
+                studentName: names.get(String(row.studentId))?.name ?? unnamedCandidate(viewerRole),
         attemptCount: attempts.length,
         solved: Boolean(row.solvedAt),
         solvedOnAttempt: firstSuccess === -1 ? null : firstSuccess + 1,

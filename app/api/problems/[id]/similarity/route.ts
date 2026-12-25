@@ -13,6 +13,9 @@ import { loadSideBySide, loadSimilarityReport } from '@/lib/similarityStore';
  * GET ?counts=1            → per submission, how many flagged pairs it is in.
  * GET ?pair=<idA>,<idB>    → those two programs, to read.
  *
+ * A company reads a label for each candidate until it shortlists them
+ * (lib/candidateNames), exactly as in its ranked list.
+ *
  * The counts are what the reviewer's ranked list shows as an indicator. They
  * are a count and never a verdict, they are owner-only like the rest of this
  * route, and nothing in the ranking reads them.
@@ -40,12 +43,12 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
 
     const pair = new URL(req.url).searchParams.get('pair');
     if (pair !== null) {
-      const sideBySide = await loadSideBySide(problem, pair.split(',').map((part) => part.trim()));
+      const sideBySide = await loadSideBySide(problem, pair.split(',').map((part) => part.trim()), session.role);
       if (!sideBySide) return notFound;
       return NextResponse.json({ success: true, ...sideBySide });
     }
 
-    const report = await loadSimilarityReport(problem);
+    const report = await loadSimilarityReport(problem, session.role);
     if (new URL(req.url).searchParams.get('counts') !== null) {
       return NextResponse.json({
         success: true,

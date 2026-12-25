@@ -11,7 +11,7 @@ import { Types } from 'mongoose';
 
 import AiRound from '@/models/aiRound';
 import Submission from '@/models/submission';
-import User from '@/models/user';
+import { candidateNames, unnamedCandidate } from '@/lib/candidateNames';
 import {
   advanceStage,
   assistantRefusal,
@@ -176,7 +176,6 @@ export async function askAssistant(
 }
 
 export interface OwnerAiRoundRow {
-  studentId: string;
   studentName: string;
   stage: number;
   promptCount: number;
@@ -189,7 +188,7 @@ export interface OwnerAiRoundRow {
  * Every string in it is student- or model-controlled, so the panel that renders
  * it renders text, never markup.
  */
-export async function loadOwnerAiRounds(problem: { _id: unknown }): Promise<OwnerAiRoundRow[]> {
+export async function loadOwnerAiRounds(problem: { _id: unknown; problemFormat?: string | null }, viewerRole?: string): Promise<OwnerAiRoundRow[]> {
   const rounds = (await AiRound.find({ problemId: problem._id })
     .select('studentId stage prompts')
     .limit(500)
@@ -200,16 +199,11 @@ export async function loadOwnerAiRounds(problem: { _id: unknown }): Promise<Owne
   }>;
   if (rounds.length === 0) return [];
 
-  const studentIds = rounds.map((entry) => String(entry.studentId)).filter((id) => Types.ObjectId.isValid(id));
-  const students = (await User.find({ _id: { $in: studentIds } })
-    .select('username')
-    .lean()) as unknown as Array<{ _id: unknown; username?: string }>;
-  const names = new Map(students.map((student) => [String(student._id), student.username ?? 'Unknown student']));
+  const names = await candidateNames(problem, rounds.map((entry) => String(entry.studentId)), viewerRole);
 
   return rounds
     .map((entry) => ({
-      studentId: String(entry.studentId),
-      studentName: names.get(String(entry.studentId)) ?? 'Unknown student',
+            studentName: names.get(String(entry.studentId))?.name ?? unnamedCandidate(viewerRole),
       stage: entry.stage ?? 1,
       promptCount: (entry.prompts ?? []).length,
       prompts: entry.prompts ?? [],

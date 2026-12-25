@@ -17,32 +17,21 @@ export const MAX_COMPARED_SUBMISSIONS = 300;
 
 export interface SimilarityFinding {
   similarityPercent: number;
-  students: Array<{ id: string; name: string; college: string | null }>;
+  students: Array<{ name: string; college: string | null }>;
   submissionIds: [string, string];
 }
 
-interface StudentRecord {
-  _id: unknown;
-  username?: string | null;
-  collegeName?: string | null;
-}
-
-export function namedFindings(pairs: SimilarityPair[], students: StudentRecord[]): SimilarityFinding[] {
-  const byId = new Map<string, StudentRecord>();
-  for (const student of students ?? []) byId.set(String(student._id), student);
-
+/** `names` holds what this viewer may call each student (lib/candidateNames). No student id is passed on. */
+export function namedFindings(
+  pairs: SimilarityPair[],
+  names: ReadonlyMap<string, { name: string; college: string | null }>,
+  unnamed = 'Unknown student',
+): SimilarityFinding[] {
   return (pairs ?? []).map((pair) => ({
     similarityPercent: Math.round(pair.score * 100),
     // A name the lookup did not return must not remove the finding: the pair is
     // what a mentor needs to see, and a deleted account is still a pair.
-    students: pair.studentIds.map((id) => {
-      const student = byId.get(String(id));
-      return {
-        id: String(id),
-        name: student?.username ?? 'Unknown student',
-        college: student?.collegeName ?? null,
-      };
-    }),
+    students: pair.studentIds.map((id) => names.get(String(id)) ?? { name: unnamed, college: null }),
     submissionIds: pair.submissionIds,
   }));
 }

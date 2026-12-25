@@ -16,7 +16,6 @@ import { Bot } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 interface Row {
-  studentId: string
   studentName: string
   stage: number
   promptCount: number
@@ -27,7 +26,7 @@ export function AiPromptLogPanel({ problemId }: { problemId: string }) {
   const [rows, setRows] = useState<Row[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [openStudent, setOpenStudent] = useState<string | null>(null)
+  const [openStudent, setOpenStudent] = useState<number | null>(null)
 
   async function load() {
     setLoading(true)
@@ -66,8 +65,8 @@ export function AiPromptLogPanel({ problemId }: { problemId: string }) {
 
       {rows && rows.length > 0 && (
         <ul className="mt-3 space-y-2">
-          {rows.map((row) => (
-            <li key={row.studentId} className="rounded border border-zinc-800 p-2">
+          {rows.map((row, rowIndex) => (
+            <li key={rowIndex} className="rounded border border-zinc-800 p-2">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-xs text-zinc-200">
                   {row.studentName} · reached stage {row.stage} · {row.promptCount}{" "}
@@ -77,13 +76,13 @@ export function AiPromptLogPanel({ problemId }: { problemId: string }) {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() => setOpenStudent((current) => (current === row.studentId ? null : row.studentId))}
+                  onClick={() => setOpenStudent((current) => (current === rowIndex ? null : rowIndex))}
                 >
-                  {openStudent === row.studentId ? "Hide" : "Read"}
+                  {openStudent === rowIndex ? "Hide" : "Read"}
                 </Button>
               </div>
 
-              {openStudent === row.studentId && (
+              {openStudent === rowIndex && (
                 <ol className="mt-2 space-y-2">
                   {row.prompts.map((entry, index) => (
                     <li key={`${entry.createdAt}-${index}`} className="rounded bg-zinc-900 p-2">

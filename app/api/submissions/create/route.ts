@@ -127,7 +127,8 @@ export async function POST(req: Request) {
       }
 
       await fs.mkdir(UPLOAD_DIR, { recursive: true });
-      const savedFilename = `${session.userId}_${Date.now()}.${ext}`;
+      // Random, because a company reads this address before it may know who the student is.
+      const savedFilename = `${crypto.randomUUID()}.${ext}`;
       const savedPath = path.join(UPLOAD_DIR, savedFilename);
       await fs.writeFile(savedPath, buffer);
       fileUrl = `/uploads/submissions/${savedFilename}`;

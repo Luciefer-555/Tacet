@@ -10,7 +10,7 @@
 import { Types } from 'mongoose';
 
 import Submission from '@/models/submission';
-import User from '@/models/user';
+import { candidateNames, unnamedCandidate } from '@/lib/candidateNames';
 import { comparePairs, similarityOf, SIMILARITY_FLAG_THRESHOLD, type SimilarityCandidate } from './codeSimilarity';
 import { MAX_COMPARED_SUBMISSIONS, namedFindings, type SimilarityFinding } from './similarityFindings';
 
@@ -28,7 +28,7 @@ export interface SimilarityReport {
  * Every pair of students on this challenge whose work is similar enough to be
  * worth reading side by side, highest first.
  */
-export async function loadSimilarityReport(problem: { _id: unknown }): Promise<SimilarityReport> {
+export async function loadSimilarityReport(problem: { _id: unknown; problemFormat?: string | null }, viewerRole?: string): Promise<SimilarityReport> {
   const rows = (await Submission.find({ problemId: problem._id, code: { $nin: [null, ''] } })
     .select(CANDIDATE_FIELDS)
     .limit(MAX_COMPARED_SUBMISSIONS + 1)
@@ -45,18 +45,10 @@ export async function loadSimilarityReport(problem: { _id: unknown }): Promise<S
   }));
 
   const pairs = comparePairs(candidates);
-  const studentIds = [...new Set(pairs.flatMap((pair) => pair.studentIds))]
-    .filter((id) => Types.ObjectId.isValid(id));
-  const students = studentIds.length
-    ? ((await User.find({ _id: { $in: studentIds } }).select('username collegeName').lean()) as unknown as Array<{
-        _id: unknown;
-        username?: string;
-        collegeName?: string;
-      }>)
-    : [];
+  const names = await candidateNames(problem, pairs.flatMap((pair) => pair.studentIds), viewerRole);
 
   return {
-    findings: namedFindings(pairs, students),
+    findings: namedFindings(pairs, names, unnamedCandidate(viewerRole)),
     comparedSubmissions: considered.length,
     threshold: SIMILARITY_FLAG_THRESHOLD,
     truncated,
@@ -74,18 +66,19 @@ export interface SideBySide {
  * challenge cannot be read through this route.
  */
 export async function loadSideBySide(
-  problem: { _id: unknown },
-  submissionIds: string[]
+  problem: { _id: unknown; problemFormat?: string | null },
+  submissionIds: string[],
+  viewerRole?: string,
 ): Promise<SideBySide | null> {
   const ids = [...new Set(submissionIds.map(String))];
   if (ids.length !== 2 || ids.some((id) => !Types.ObjectId.isValid(id))) return null;
 
   const rows = (await Submission.find({ _id: { $in: ids }, problemId: problem._id })
     .select(CANDIDATE_FIELDS)
-    .populate('studentId', 'username')
-    .lean()) as unknown as Array<{ _id: unknown; studentId?: { _id?: unknown; username?: string }; code?: string; language?: string }>;
+    .lean()) as unknown as Array<{ _id: unknown; studentId: unknown; code?: string; language?: string }>;
   if (rows.length !== 2) return null;
 
+  const names = await candidateNames(problem, rows.map((row) => String(row.studentId)), viewerRole);
   const [left, right] = rows;
   const sameLanguage = String(left.language ?? '') === String(right.language ?? '');
 
@@ -97,7 +90,7 @@ export async function loadSideBySide(
       : 0,
     submissions: rows.map((row) => ({
       id: String(row._id),
-      studentName: row.studentId?.username ?? 'Unknown student',
+      studentName: names.get(String(row.studentId))?.name ?? unnamedCandidate(viewerRole),
       language: String(row.language ?? ''),
       code: row.code ?? '',
     })),

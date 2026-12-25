@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 
 interface Finding {
   similarityPercent: number
-  students: Array<{ id: string; name: string; college: string | null }>
+  students: Array<{ name: string; college: string | null }>
   submissionIds: [string, string]
 }
 

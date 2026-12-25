@@ -2207,6 +2207,21 @@ async function run() {
         assert.ok(text.includes('Candidate'), `${path} does not label the candidate`);
       }
 
+      // The other places a company could have read a name: a query on a database
+      // challenge, and the skill profile behind the work.
+      const dbProblemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeId: 'COLLEGE_TEST' });
+      await seedConnection.db.collection('dbsubmissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(dbProblemId), studentId: blindStudentId, query: 'SELECT 1',
+        actualResult: [], passed: true, status: 'passed_gate', submittedAt: new Date(),
+      });
+      for (const path of [`/api/db-submissions/for-problem/${dbProblemId}`, `/api/skill-profile/${blindStudentId}`]) {
+        const response = await fetch(`${apiOrigin}${path}`, { headers: { Cookie: hmOne.cookie } });
+        assert.equal(response.status, 200, path);
+        const text = await response.text();
+        for (const needle of [blindName, blindEmail, blindCollege]) assert.ok(!text.includes(needle), `${path} leaked ${needle}`);
+        assert.ok(text.includes('Candidate'), path);
+      }
+
       // The work really is still there: the list carries the tier and the code
       // is on the detail view, or blinding would have cost the company the screen.
       const listBefore = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmOne.cookie } })).json();
