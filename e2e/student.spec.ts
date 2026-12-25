@@ -224,6 +224,70 @@ test.describe('student journeys', () => {
     await expect(page.getByRole('heading', { name: 'E2E Add Two Numbers', exact: true })).toBeVisible();
   });
 
+  test('the quiz opens after ranking, asks what the code did, and is shown to the mentor as a note', async ({ page, browser }) => {
+    assert.ok(testConnection);
+    const problemId = new mongoose.Types.ObjectId(e2eIds.mentorProblem);
+    const student = await testConnection.collection('users').findOne({ profileId: e2eProfiles.studentB });
+    const submissions = testConnection.collection('submissions');
+    const filter = { problemId, studentId: student!._id };
+    const code = 'a, b = map(int, input().split())\nprint(a + b)';
+    await submissions.updateOne(filter, { $set: { code, language: 'python', correctnessScore: 1, status: 'submitted', rankingStatus: 'queued', submittedAt: new Date() } }, { upsert: true });
+
+    await page.goto(`/challenge/${e2eIds.mentorProblemShareCode}`);
+    await loginThroughForm(page, e2eProfiles.studentB, false);
+    const openPanel = async () => {
+      await page.getByRole('button', { name: /submissions/i }).or(page.getByRole('tab', { name: /submissions/i })).first().click();
+      return page.getByRole('region', { name: 'Explain your code' });
+    };
+    let panel = await openPanel();
+    await expect(panel).toContainText('This opens after your submission has been graded and ranked.');
+
+    await submissions.updateOne(filter, { $set: { status: 'scored', rankingStatus: 'ranked', aiScore: 72 } });
+    await page.reload();
+    panel = await openPanel();
+    await expect(panel).toContainText('Optional. Skipping it does not count against you.');
+    const explanation = 'The program reads two numbers, a and b, from one line and prints their sum.';
+    await panel.getByRole('textbox', { name: 'Your explanation' }).fill(explanation);
+    await shot(page, 'student', 'quiz-explanation');
+    const explained = page.waitForResponse((response) => response.url().includes('/api/explain/') && response.request().method() === 'POST');
+    await panel.getByRole('button', { name: 'Send and get my questions', exact: true }).click();
+    const reply = await (await explained).text();
+    expect(reply).not.toMatch(/"(key|proof|rating|claim)"/);
+
+    const first = panel.locator('fieldset').first();
+    await expect(first).toContainText('What does your program give for this input?');
+    await first.getByRole('radio', { name: '3', exact: true }).check();
+    await shot(page, 'student', 'quiz-questions');
+    await panel.getByRole('button', { name: /^Send my answers/ }).click();
+    await expect(panel.getByRole('status')).toContainText('Sent.');
+    const after = await submissions.findOne(filter);
+    expect([after!.aiScore, after!.correctnessScore, after!.status]).toEqual([72, 1, 'scored']);
+    await page.goto('/problem-statements');
+    await page.locator('#problemId').fill(e2eIds.mentorProblem);
+    await expect(page.getByRole('region', { name: 'Explain your code' }), 'the other place a student submits from').toContainText('Sent.');
+
+    const mentorContext = await browser.newContext();
+    try {
+      const mentor = await mentorContext.newPage();
+      await mentor.goto(new URL('/login', appOrigin).toString());
+      await loginThroughForm(mentor, e2eProfiles.mentor, false);
+      const detail = await mentor.request.get(new URL(`/api/submissions/for-problem/${e2eIds.mentorProblem}/${after!._id}`, appOrigin).toString());
+      const { quiz } = (await detail.json()).submission;
+      expect(quiz.explanation).toBe(explanation);
+      expect(quiz.questions[0].correct).toBe(true);
+      await mentor.goto(new URL('/problem-statements', appOrigin).toString());
+      await mentor.getByRole('button', { name: /Inspect Submissions/ }).first().click();
+      await mentor.getByRole('button', { name: 'Details', exact: true }).first().click();
+      const note = mentor.getByRole('region', { name: 'Explanation note' });
+      await expect(note).toContainText(explanation);
+      await expect(note).toContainText('It does not change the rank, the band or the score.');
+      await note.scrollIntoViewIfNeeded();
+      await shot(mentor, 'student', 'quiz-note-for-mentor');
+    } finally {
+      await mentorContext.close();
+    }
+  });
+
   test('leaving the page and pasting are noted and block nothing; the assistant shows only when it is on', async ({ page }) => {
     assert.ok(testConnection);
     const problemFilter = { _id: new mongoose.Types.ObjectId(e2eIds.mentorProblem) };
