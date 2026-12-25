@@ -656,8 +656,8 @@ function StudentView() {
             <StageStepper steps={problemMeta.stageSteps} current={problemMeta.stageIndex ?? 0} busy={submitting || running || loadingMeta} onSelect={index => void selectStage(index)} />
             <p className="whitespace-pre-wrap text-sm">{problemMeta.description}</p>
             <HintBulb key={`${problemId}:${problemMeta.stageIndex ?? 0}`} problemId={problemId.trim()} stageIndex={problemMeta.stageIndex ?? 0} />
-            <ExplainYourCodePanel key={`${problemId}:${mySubmissions[0]?.submittedAt ?? ""}`} problemId={problemId.trim()} />
           </>}
+          {problemMeta && isCodingProblem && <ExplainYourCodePanel key={`${problemId}:${mySubmissions[0]?.submittedAt ?? ""}`} problemId={problemId.trim()} />}
           {problemMeta?.problemFormat === "db_query" ? (
             <div className="space-y-4">
               <DbProblemEditor dbType={problemMeta.dbType === "mongodb" ? "mongodb" : "sql"} schemaDefinition={problemMeta.schemaDefinition || ""} problemId={problemId.trim()} value={codeContent} onChange={setCodeContent} />

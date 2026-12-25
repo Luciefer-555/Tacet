@@ -33,7 +33,7 @@ export function QuizNote({ note }: { note?: Note | null }) {
         </div>
       )}
 
-      {note.written.length === 0 && (
+      {note.written.length === 0 && !note.waiting && (
         <div>
           <p className="font-medium">Explanation: {note.rating.level ?? "not rated"}</p>
           <ul className="mt-1 list-disc pl-4">{note.rating.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>

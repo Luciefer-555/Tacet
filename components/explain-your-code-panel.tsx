@@ -82,7 +82,7 @@ export function ExplainYourCodePanel({ problemId }: { problemId: string }) {
         <details className="mt-3" open={quiz.state !== "done"}>
           <summary className="cursor-pointer text-xs text-zinc-300">The code you submitted</summary>
           <div className="challenge-editor mt-1 max-h-72 overflow-auto rounded border border-zinc-800">
-            <CodeMirror value={quiz.code} extensions={codeExtensions} theme="dark" readOnly basicSetup={{ lineNumbers: true, foldGutter: false }} aria-label="The code you submitted" />
+            <CodeMirror value={quiz.code} extensions={codeExtensions} theme="dark" readOnly editable={false} basicSetup={{ lineNumbers: true, foldGutter: false }} aria-label="The code you submitted" />
           </div>
         </details>
       )}
