@@ -112,7 +112,7 @@ Each row was checked against the code on `main` (route, library and UI component
 | Feature | Why it matters |
 |---|---|
 | **College/HOD dashboard** | Colleges have no view of participation. Needed before colleges become a paying segment, not before the pilot. The admin pilot-metrics endpoint exists with no UI |
-| **Company shortlist UI** | The shortlist API exists (`POST .../shortlist`, blind-review reveal in `lib/blindReview.ts`), but no component calls it. The loop still ends at "ranked" in the UI. The ranked CSV export is the only way to take the top-N out |
+| **Inviting a shortlisted candidate** | A company shortlists from the ranked list of every kind of challenge, and sees the name, email and college. It writes to them itself: there is no invitation or second round |
 | **Ranking transparency for students** | Students never receive `aiRationale` (asserted by an API probe in `scripts/test-api.mjs`) |
 | **Public student proof pages** | Portfolio is a private download. No public route was found |
 | **More languages** (JS, TS, Go, Kotlin, C#) | Judge0 supports them; needs IDs, templates, allowlist changes. Python, Java, C, C++ and Rust are done |
