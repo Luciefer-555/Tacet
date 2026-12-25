@@ -874,6 +874,59 @@ flag and is not on the demo path. If the real ElevenLabs components are wanted
 later, the audit above is what it costs, and `three.js` would still have to be a
 dynamic import on this route alone.
 
+### The registry components, evaluated one at a time, 2026-12-15
+
+The display-only components were then evaluated individually against the
+registry's own manifests, read from the public repository (`ui.elevenlabs.io`
+itself answers a bot challenge, which was not bypassed). What each declares:
+
+| Component | npm packages it needs | Already here? | Source size | Verdict |
+|---|---|---|---|---|
+| `bar-visualizer` | none | — | 15 KB | **taken** |
+| `shimmering-text` | `motion` ^13.3.0, MIT, 2.5 MB | **yes** | 3 KB | **taken** |
+| `message` | `class-variance-authority` ^0.7.1, Apache-2.0, 29 KB; shadcn `avatar` | **yes, both** | 2 KB | **taken** |
+| `live-waveform` | none | — | 18 KB | rejected |
+| `voice-button` | none (needs `live-waveform`, shadcn `button`) | — | 7 KB | rejected |
+| `orb` | `three` ^0.167.1, `@react-three/fiber` ^9.7.0, `@react-three/drei` ^10.7.8, `@types/three` — all MIT | **yes, all four** | 16 KB | rejected |
+| `response` | `streamdown` 2.8.3, Apache-2.0, 151 KB, **16 transitive packages** | no | 1 KB | rejected |
+| `waveform` | none | — | 49 KB | rejected |
+| `transcript-viewer` | none (needs `scrub-bar`, shadcn `button`) | — | 11 KB | rejected |
+
+**Packages installed: none. Bundle impact: 0 bytes of new dependency.** The
+three taken are vendored source - the registry is a copy-in registry, not a
+package - each with its MIT header pointing at `THIRD_PARTY_NOTICES.md`, none
+modified.
+
+The rejections are not about weight, and two of them are worth stating plainly.
+
+`live-waveform` and `voice-button`, which depends on it, **call
+`navigator.mediaDevices.getUserMedia` themselves**. This application permits
+exactly one module to open a microphone, `lib/pacman/mic.ts`, which takes the
+server's consent record as a required argument, and a unit test asserts there is
+no second call site anywhere in `app`, `lib` or `components`. Taking these would
+have created an ungated path to a microphone, which is the one thing the consent
+design exists to prevent. The level meter they would have replaced is now
+`bar-visualizer`, which receives a `MediaStream` instead of opening one - that
+difference is the entire reason it could be used.
+
+The **Orb** was not rejected for weight: `three`, `@react-three/fiber` and
+`@react-three/drei` are all already in this project, so it would have added
+nothing, and a dynamic import on this route with a static fallback was
+achievable. It was rejected because it **fetches a texture at runtime from
+`storage.googleapis.com/eleven-public-cdn`**. That is a request to a third-party
+CDN from a candidate's browser in the middle of an assessment, carrying their IP
+and the timing of their session, and it makes the visual a hard runtime
+dependency on a host outside this deployment. Self-hosting the texture would
+answer it, which is a decision worth making deliberately rather than inheriting.
+A test now asserts that no vendored component reaches an external host, and that
+test was checked against the Orb itself: it fails with `_orb_probe reaches an
+external host`.
+
+`response` needs the whole `streamdown` markdown pipeline for text that has no
+markdown in it. `waveform` and `transcript-viewer` are built for scrubbing
+stored audio against a transcript, and audio is not stored - by design, and by
+what the consent screen promises a candidate.
+
 ### What the UI is
 
 - The consent screen gates everything. `getUserMedia` appears in exactly one
