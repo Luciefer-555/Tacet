@@ -3002,6 +3002,32 @@ async function run() {
       language: 'python', enabledLanguages: ['python'], testCases: echoCases, ...extra,
     });
 
+    await probe('a challenge with a missing or unusable field is refused before anything runs, with no database text', async () => {
+      const staged = { stages: [{ title: 'One', description: 'First', testCases: echoCases, referenceSolution: '# PASS_ALL' }, { title: 'Two', description: 'Second', testCases: echoCases, referenceSolution: '# PASS_ALL' }] };
+      for (const [change, reason] of [
+        [{ title: undefined }, /title/i], [{ title: '   ' }, /title/i], [{ title: 7 }, /title/i], [{ title: 'x'.repeat(201) }, /title/i],
+        [{ title: undefined, ...staged }, /title/i],
+        [{ description: undefined }, /description/i], [{ description: '' }, /description/i],
+        [{ difficulty: 'Brutal' }, /difficulty/i], [{ difficulty: 5 }, /difficulty/i],
+        [{ status: 'archived' }, /status/i], [{ gradingMode: 'guess' }, /grading/i],
+        [{ requiredSkills: [{ name: 'SQL', weight: 'lots' }] }, /skill/i], [{ archetype: { a: 1 } }, /archetype/i],
+        [{ timeLimit: 0 }, /timeLimit/], [{ maxAttempts: 99 }, /maxAttempts/], [{ opensAt: 'soon' }, /opensAt/],
+      ]) {
+        const name = JSON.stringify(change).slice(0, 60);
+        const before = runnerRequests.length;
+        const response = await jsonRequest('/api/problems/create', codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python', ...change }), { cookie: mentorCookie });
+        const body = await response.json();
+        assert.equal(runnerRequests.length, before, `${name} ran in the sandbox first`);
+        assert.equal(response.status, 400, `${name} returned HTTP ${response.status}`);
+        assert.match(body.error, reason, name);
+        assert.doesNotMatch(body.error, /validation failed|Path `|Cast to|not a function/, name);
+      }
+      // Pilot mode is on here and refuses these as "not coding"; without it they are a 400 (scripts/problem-fields.test.mjs).
+      for (const body of ['null', '[]', '7']) {
+        assert.equal((await jsonRequest('/api/problems/create', body, { cookie: mentorCookie })).status, 403, `a body of ${body}`);
+      }
+    });
+
     await probe('verify-tests runs the reference solution against every case and reports per-case results', async () => {
       const verify = (body, cookie = mentorCookie) => jsonRequest('/api/problems/verify-tests', body, { cookie });
       const passing = await verify({ gradingMode: 'stdin_stdout', testCases: echoCases, referenceSolution: '# PASS_ALL', referenceLanguage: 'python' });
