@@ -28,6 +28,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 /uploads/
+# The local demo's database, logs and mail (npm run demo:local).
+/.tacet-demo/
 /e2e-artifacts/
 /screenshots/
 /playwright-report/

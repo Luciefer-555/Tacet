@@ -22,6 +22,7 @@
     "admin:create": "node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/create-admin.mjs",
     "results:release-existing": "node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/release-existing-ranked.mjs",
     "seed:dev": "node scripts/seed-dev-accounts.mjs",
+    "demo:local": "node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/demo/local.mjs",
     "seed:open": "node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/seed-open-problems/index.mjs"
   },
   "dependencies": {
