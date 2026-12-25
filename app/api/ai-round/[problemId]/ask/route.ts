@@ -46,15 +46,6 @@ export async function POST(req: Request, context: { params: Promise<{ problemId:
   try {
     await connectToDatabase();
 
-    // Every question is a paid call to an outside service, so it has a ceiling
-    // of its own on top of the per-round cap.
-    if (!await allowAssistantAttempt(session.userId, req)) {
-      return NextResponse.json(
-        { success: false, code: 'ASSISTANT_RATE_LIMITED', error: 'Too many questions in a row. Wait a few seconds.' },
-        { status: 429, headers: { 'Retry-After': '10' } },
-      );
-    }
-
     const problem = await problemForStudent(problemId, session);
     if (!problem || !aiRoundActive(problem)) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
 
@@ -63,12 +54,18 @@ export async function POST(req: Request, context: { params: Promise<{ problemId:
     const code = parsed.data.code ?? stored?.code ?? '';
     const language = parsed.data.language ?? stored?.language ?? '';
 
-    const outcome = await askAssistant(problem, session.userId, parsed.data.prompt, { code, language });
+    // Every question put to the model is a paid call to an outside service, so it
+    // has a ceiling of its own on top of the per-round cap. One the round refuses
+    // never gets that far, and so does not count.
+    const outcome = await askAssistant(problem, session.userId, parsed.data.prompt, {
+      code, language, admit: () => allowAssistantAttempt(session.userId, req),
+    });
     if (!outcome.ok) {
-      const status = outcome.refusal.code === 'ASSISTANT_UNAVAILABLE' ? 503 : 409;
+      const { code: reason, error, retryAfterSeconds } = outcome.refusal;
+      const status = retryAfterSeconds !== undefined ? 429 : reason === 'ASSISTANT_UNAVAILABLE' ? 503 : 409;
       return NextResponse.json(
-        { success: false, code: outcome.refusal.code, error: outcome.refusal.error },
-        { status },
+        { success: false, code: reason, error },
+        { status, headers: retryAfterSeconds === undefined ? undefined : { 'Retry-After': String(retryAfterSeconds) } },
       );
     }
 

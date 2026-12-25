@@ -111,7 +111,17 @@ export interface AiRoundState {
   prompts: Array<unknown>;
 }
 
-export type AssistantRefusal = { code: string; error: string };
+export type AssistantRefusal = { code: string; error: string; retryAfterSeconds?: number };
+
+/** What a rate-limited student is told: the limit that was reached and the real wait. */
+export function assistantRateRefusal(limit: { retryAfterSeconds: number; max: number; windowSeconds: number; shared?: boolean }): AssistantRefusal {
+  const { retryAfterSeconds: wait, max, windowSeconds, shared } = limit;
+  const seconds = (count: number) => (count === 1 ? '1 second' : `${count} seconds`);
+  const rule = shared
+    ? `Your network has reached its limit of ${max} questions every ${seconds(windowSeconds)}.`
+    : `You can ask ${max} questions every ${seconds(windowSeconds)}.`;
+  return { code: 'ASSISTANT_RATE_LIMITED', error: `${rule} Try again in ${seconds(wait)}.`, retryAfterSeconds: wait };
+}
 
 /**
  * Why this student may not use the assistant right now, or null when they may.

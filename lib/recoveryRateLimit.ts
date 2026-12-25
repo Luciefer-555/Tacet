@@ -191,14 +191,52 @@ export function assistantRateLimitConfig(env: Record<string, string | undefined>
   };
 }
 
-export async function allowAssistantAttempt(userId: string, request: Request): Promise<boolean> {
-  if (shouldBypassRateLimits('assistant')) return true;
+/**
+ * Count one against a fixed window: no lockout, and a refused call is not
+ * counted, so the window ends when it said it would however often the caller
+ * asks. Returns 0 when counted, else the milliseconds left in the window.
+ */
+async function takeFromWindow(key: string, limit: number, windowMs: number, now: Date): Promise<number> {
+  const resetWindow = { $lte: [{ $ifNull: ['$windowStartedAt', new Date(0)] }, new Date(now.getTime() - windowMs)] };
+  // The record as it was before this call, which is what decides it.
+  const before = await RecoveryRateLimit.findOneAndUpdate(
+    { _id: key },
+    [{
+      $set: {
+        windowStartedAt: { $cond: [resetWindow, now, '$windowStartedAt'] },
+        attempts: { $cond: [resetWindow, 1, { $min: [{ $add: [{ $ifNull: ['$attempts', 0] }, 1] }, limit] }] },
+        blockedUntil: null,
+        expiresAt: new Date(now.getTime() + windowMs + 60 * 60 * 1000),
+      },
+    }],
+    { new: false, upsert: true }
+  ).select('windowStartedAt attempts').lean();
+
+  const left = before?.windowStartedAt ? before.windowStartedAt.getTime() + windowMs - now.getTime() : 0;
+  return before && left > 0 && before.attempts >= limit ? left : 0;
+}
+
+export type AssistantAllowance =
+  | { allowed: true }
+  /** `shared` when it is the address's limit that was reached, not the student's own. */
+  | { allowed: false; retryAfterSeconds: number; max: number; windowSeconds: number; shared?: true };
+
+export async function allowAssistantAttempt(userId: string, request: Request, now: Date = new Date()): Promise<AssistantAllowance> {
+  if (shouldBypassRateLimits('assistant')) return { allowed: true };
   const { windowMs, userMax, ipMax } = assistantRateLimitConfig(process.env);
-  const [userAllowed, ipAllowed] = await Promise.all([
-    consume(`assistant:user:${digest(userId)}`, userMax, windowMs, windowMs),
-    consume(`assistant:ip:${digest(clientIp(request))}`, ipMax, windowMs, windowMs),
-  ]);
-  return userAllowed && ipAllowed;
+  const refused = (leftMs: number, max: number) => ({
+    allowed: false as const, retryAfterSeconds: Math.ceil(leftMs / 1000), max, windowSeconds: Math.ceil(windowMs / 1000),
+  });
+
+  const userKey = `assistant:user:${digest(userId)}`;
+  const userWait = await takeFromWindow(userKey, userMax, windowMs, now);
+  if (userWait) return refused(userWait, userMax);
+
+  const ipWait = await takeFromWindow(`assistant:ip:${digest(clientIp(request))}`, ipMax, windowMs, now);
+  if (!ipWait) return { allowed: true };
+  // The question will not be asked, so it is given back to the student.
+  await RecoveryRateLimit.updateOne({ _id: userKey, attempts: { $gt: 0 } }, { $inc: { attempts: -1 } });
+  return { ...refused(ipWait, ipMax), shared: true };
 }
 
 /** Integrity events one student may record per minute: far above real use, and a bound on writes. */

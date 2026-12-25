@@ -589,7 +589,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeServices = await startFakeServices();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token', 'signup']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token', 'signup', 'assistant']);
     env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
     const startedAt = performance.now();
     if (apiMode === 'prod') {
@@ -3628,6 +3628,36 @@ async function run() {
       assert.ok(rows[0].prompts[0].response.length > 0);
       assert.ok(rows[0].prompts[0].createdAt, 'with a timestamp');
       assert.ok(rows[0].studentName.length > 0, 'and who asked');
+    });
+
+    await probe('only questions the assistant is asked count towards its rate limit, and the wait told is the real one', async () => {
+      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ASKRTE22', templateKind: 'debugging' });
+      await seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(challengeId) },
+        { $set: { aiRound: { enabled: true } } },
+      );
+      const student = await freshStudent('ai-rate', 86);
+      assert.equal((await fetch(apiOrigin + '/api/challenges/ASKRTE22', { headers: { Cookie: student.cookie } })).status, 200);
+      const ask = () => jsonRequest(`/api/ai-round/${challengeId}/ask`, { prompt: 'Why?', code: 'pass', language: 'python' }, { cookie: student.cookie });
+
+      for (let n = 0; n < 6; n++) assert.equal((await ask()).status, 409, 'stage 1 refuses, however often it is asked');
+      assert.equal((await jsonRequest(`/api/ai-round/${challengeId}/stage`, { stage: 2 }, { cookie: student.cookie })).status, 200);
+      for (let n = 0; n < 4; n++) assert.equal((await ask()).status, 200, `question ${n + 1} of four`);
+
+      const nimBefore = nimRequests.length;
+      const waits = [];
+      for (let n = 0; n < 2; n++) {
+        const refused = await ask();
+        assert.equal(refused.status, 429, 'the fifth returned HTTP ' + refused.status);
+        const body = await refused.json();
+        assert.equal(body.code, 'ASSISTANT_RATE_LIMITED');
+        const wait = Number(refused.headers.get('retry-after'));
+        assert.ok(wait >= 1 && wait <= 60, 'Retry-After was ' + refused.headers.get('retry-after'));
+        assert.equal(body.error, `You can ask 4 questions every 60 seconds. Try again in ${wait} second${wait === 1 ? '' : 's'}.`);
+        waits.push(wait);
+      }
+      assert.ok(waits[1] <= waits[0], 'asking again does not lengthen the wait');
+      assert.equal(nimRequests.length, nimBefore, 'a refused question sends nothing to the model');
     });
 
     await probe('integrity events are counted for the owner and change nothing about the submission', async () => {
