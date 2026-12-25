@@ -115,7 +115,23 @@ const AFTER_VERIFYING: Record<string, string> = {
 };
 const ACCOUNT_LABEL: Record<string, string> = { hiring_manager: 'company account', mentor: 'mentor account' };
 
+/**
+ * Whether a verification link may be printed for the person running the app.
+ * Only on a machine that says it is for development or tests and has no email
+ * sender, because nobody could sign up there otherwise.
+ * An unset or unknown mode counts as production.
+ */
+export function mayPrintVerification(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') && !env.RESEND_API_KEY;
+}
+
 export async function sendVerificationEmail(email: string, verificationLink: string, role = 'student', profileId?: string): Promise<void> {
+  // The bundler fixes the first check when the app is built, so a production
+  // build does not contain this branch, whatever its environment says later.
+  if (process.env.NODE_ENV !== 'production' && mayPrintVerification()) {
+    console.info(`No email sender is configured, so this verification was printed instead of sent.\n  Link: ${verificationLink}\n  Profile ID: ${profileId ?? 'unchanged'}`);
+    return;
+  }
   // The Profile ID travels only in this email, so a person who signs up with
   // an address that is not theirs never learns it.
   await sendEmail({

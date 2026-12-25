@@ -4950,6 +4950,18 @@ async function run() {
       }
     });
 
+    if (apiMode === 'prod') await probe('a production build contains no code that prints a verification link', async () => {
+      const built = path.join(root, '.next-api', 'server');
+      const files = (await readdir(built, { recursive: true })).filter((file) => file.endsWith('.js'));
+      let withSignupEmail = 0;
+      for (const file of files) {
+        const code = await readFile(path.join(built, file), 'utf8');
+        if (code.includes('Open this link to confirm')) withSignupEmail++;
+        assert.ok(!code.includes('this verification was printed'), file);
+      }
+      assert.ok(withSignupEmail > 0, 'the scan did not reach the signup email');
+    });
+
     await probe('recovery code locks after six failed attempts', async () => {
       await seedConnection.db.collection('users').updateOne(
         { email: hmOne.email },
