@@ -170,7 +170,8 @@ function capped(text: string): { text: string; over: boolean } {
 /** A command that exits non-zero throws CommandExitError; its result is still the answer. */
 async function runCommand(sandbox: SandboxHandle, cmd: string, timeoutMs: number, requestTimeoutMs: number) {
   try {
-    return await sandbox.commands.run(cmd, { timeoutMs, requestTimeoutMs });
+    // The SDK has its own deadline for the command; ours stands behind it.
+    return await within(timeoutMs + requestTimeoutMs, sandbox.commands.run(cmd, { timeoutMs, requestTimeoutMs }));
   } catch (error) {
     const exit = error as { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
     if (typeof exit?.exitCode === 'number') {

@@ -557,6 +557,21 @@ for (const [what, hang] of [
   });
 }
 
+test('a command that never answers ends as an outage, whatever the SDK does, and the sandbox is killed', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = fakeSandboxFactory({ onCreate: (sandbox) => { sandbox.commands.run = never; } });
+  let ended = null;
+  runnerWith(fake).runTests(oneProgram).then(() => { ended = 'finished'; }, (error) => { ended = error; });
+  // Ten minutes of pretend time, far past every limit.
+  for (let turn = 0; turn < 10 && !ended; turn++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    context.mock.timers.tick(60_000);
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(ended && isUnavailable(ended), String(ended));
+  assert.equal(fake.created[0].killed, true);
+});
+
 test('a kill that never answers does not hold back a finished result', async () => {
   const fake = fakeSandboxFactory({ onCreate: (sandbox) => { sandbox.kill = never; } });
   const [result] = await runnerWith(fake, { requestTimeoutMs: HANG_MS }).runTests(oneProgram);
