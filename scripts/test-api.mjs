@@ -4443,7 +4443,9 @@ async function run() {
     });
 
     await probe('a company saves its own profile, and only a real PNG or JPEG becomes a picture', async () => {
-      const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('png-body')]);
+      const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+      const PLACE = 'GPS 12.9N 79.7E';
+      const NOT_A_PICTURE = Buffer.concat([PNG.subarray(0, 8), Buffer.from('png-body')]);
       const SVG = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
       const save = (cookie, fields) => {
         const data = new FormData();
@@ -4460,6 +4462,7 @@ async function run() {
         [[SVG, 'image/svg+xml', 'logo.svg'], 400, 'an SVG'],
         [[SVG, 'image/png', 'logo.png'], 400, 'an SVG named as a PNG'],
         [[PNG, 'image/jpeg', 'logo.jpg'], 400, 'a PNG named as a JPEG'],
+        [[NOT_A_PICTURE, 'image/png', 'logo.png'], 400, 'only the first bytes of a PNG'],
         [[Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]), 'image/png', 'logo.png'], 413, 'too large'],
         [[Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)]), 'image/png', 'logo.png'], 413, 'far too large'],
       ]) {
@@ -4470,7 +4473,7 @@ async function run() {
       assert.equal(await seedConnection.db.collection('companyimages').countDocuments({}), 0, 'a refused picture is not stored');
 
       // A company id in the form is ignored: the session decides whose profile this is.
-      const saved = await save(hmOne.cookie, { companyId: hmTwo.me.companyId, logo: [PNG, 'image/png', 'logo.png'] });
+      const saved = await save(hmOne.cookie, { companyId: hmTwo.me.companyId, logo: [Buffer.concat([PNG, Buffer.from(PLACE)]), 'image/png', 'logo.png'] });
       assert.equal(saved.status, 200);
       const company = await profile(hmOne.cookie);
       assert.deepEqual((await saved.json()).company, company);
@@ -4482,7 +4485,7 @@ async function run() {
       // Any signed-in person may load it, nobody else, and it can only be a picture.
       const image = await fetch(apiOrigin + company.logoUrl, { headers: { Cookie: student.cookie } });
       assert.equal(image.status, 200);
-      assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG);
+      assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG, 'the picture is served without what was hidden in the file');
       assert.equal(image.headers.get('content-type'), 'image/png');
       assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
       assert.match(image.headers.get('content-security-policy') ?? '', /sandbox/);
