@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { SandboxGate } from './gate';
 import {
   isRunnerLanguage,
@@ -14,16 +16,21 @@ import {
 /** The slice of the E2B sandbox this runner uses. The fake in scripts/runner.test.mjs implements the same. */
 export interface SandboxHandle {
   files: {
-    write(path: string, data: string): Promise<unknown>;
-    read(path: string): Promise<string>;
+    write(path: string, data: string, opts: RequestLimit): Promise<unknown>;
+    read(path: string, opts: RequestLimit): Promise<string>;
   };
   commands: {
-    run(cmd: string, opts: { timeoutMs: number }): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+    run(cmd: string, opts: RequestLimit & { timeoutMs: number }): Promise<{ exitCode: number; stdout: string; stderr: string }>;
   };
-  kill(): Promise<unknown>;
+  kill(opts: RequestLimit): Promise<unknown>;
 }
 
-export interface SandboxCreateOptions {
+/** How long one request to E2B may go unanswered. */
+export interface RequestLimit {
+  requestTimeoutMs: number;
+}
+
+export interface SandboxCreateOptions extends RequestLimit {
   template: string;
   timeoutMs: number;
   /** Always false. Typed as the literal so nothing can pass true. */
@@ -33,11 +40,17 @@ export interface SandboxCreateOptions {
 
 export type CreateSandbox = (options: SandboxCreateOptions) => Promise<SandboxHandle>;
 
+/** Kill whatever carries this metadata: a sandbox E2B made but never told us about. */
+export type FindAndKill = (metadata: Record<string, string>) => Promise<void>;
+
 export interface E2bRunnerOptions {
   apiKey: string;
   template: string;
   gate: SandboxGate;
   createSandbox?: CreateSandbox;
+  findAndKill?: FindAndKill;
+  /** RUNNER_LIMITS.requestTimeoutMs; tests shorten it. */
+  requestTimeoutMs?: number;
   /** Creation attempts, the first included, when E2B is rate-limiting or briefly down. */
   maxCreateAttempts?: number;
   retryBaseMs?: number;
@@ -51,10 +64,37 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 
 /** The real E2B SDK, loaded only when a sandbox is actually created. */
 function e2bSandboxFactory(apiKey: string): CreateSandbox {
-  return async ({ template, timeoutMs, allowInternetAccess, metadata }) => {
+  return async ({ template, timeoutMs, allowInternetAccess, metadata, requestTimeoutMs }) => {
     const { Sandbox } = await import('e2b');
-    return Sandbox.create(template, { apiKey, timeoutMs, allowInternetAccess, metadata }) as unknown as SandboxHandle;
+    return Sandbox.create(template, { apiKey, timeoutMs, allowInternetAccess, metadata, requestTimeoutMs }) as unknown as SandboxHandle;
   };
+}
+
+function e2bFindAndKill(apiKey: string, requestTimeoutMs: number): FindAndKill {
+  return async (metadata) => {
+    const { Sandbox } = await import('e2b');
+    const listed = Sandbox.list({ apiKey, requestTimeoutMs, query: { metadata } });
+    for (const sandbox of await listed.nextItems()) await Sandbox.kill(sandbox.sandboxId, { apiKey, requestTimeoutMs });
+  };
+}
+
+/**
+ * `work`, or a TimeoutError once `ms` have passed. The SDK is given the same
+ * limit; this holds even where it does not apply it. `late` receives a value
+ * that arrives after we gave up, so that it can be cleaned away.
+ */
+function within<T>(ms: number, work: Promise<T>, late?: (value: T) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let gaveUp = false;
+    const timer = setTimeout(() => {
+      gaveUp = true;
+      reject(Object.assign(new Error('E2B did not answer in time.'), { name: 'TimeoutError' }));
+    }, ms);
+    work.then(
+      (value) => { clearTimeout(timer); if (gaveUp) late?.(value); else resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
 }
 
 /**
@@ -128,9 +168,9 @@ function capped(text: string): { text: string; over: boolean } {
 }
 
 /** A command that exits non-zero throws CommandExitError; its result is still the answer. */
-async function runCommand(sandbox: SandboxHandle, cmd: string, timeoutMs: number) {
+async function runCommand(sandbox: SandboxHandle, cmd: string, timeoutMs: number, requestTimeoutMs: number) {
   try {
-    return await sandbox.commands.run(cmd, { timeoutMs });
+    return await sandbox.commands.run(cmd, { timeoutMs, requestTimeoutMs });
   } catch (error) {
     const exit = error as { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
     if (typeof exit?.exitCode === 'number') {
@@ -145,9 +185,9 @@ async function runCommand(sandbox: SandboxHandle, cmd: string, timeoutMs: number
  * delete its own output). Any other failure to read is a lost sandbox and is
  * thrown: an empty string would be graded as the student's wrong answer.
  */
-async function readOutput(sandbox: SandboxHandle, path: string): Promise<string> {
+async function readOutput(sandbox: SandboxHandle, path: string, requestTimeoutMs: number): Promise<string> {
   try {
-    return String(await sandbox.files.read(path));
+    return String(await within(requestTimeoutMs, sandbox.files.read(path, { requestTimeoutMs })));
   } catch (error) {
     if ((error as { name?: unknown })?.name === 'FileNotFoundError') return '';
     throw error;
@@ -159,28 +199,46 @@ export function createE2bRunner({
   template,
   gate,
   createSandbox = e2bSandboxFactory(apiKey),
+  requestTimeoutMs = RUNNER_LIMITS.requestTimeoutMs,
+  findAndKill = e2bFindAndKill(apiKey, requestTimeoutMs),
   maxCreateAttempts = 5,
   retryBaseMs = 1_000,
+  now = Date.now,
   sleep = defaultSleep,
   random = Math.random,
 }: E2bRunnerOptions): Runner {
+  /** Always attempted, never waited on for longer than one request: the sandbox's own timeout is the backstop. */
+  async function kill(sandbox: SandboxHandle): Promise<void> {
+    await within(requestTimeoutMs, sandbox.kill({ requestTimeoutMs }))
+      .catch((error) => logFailure('kill', classify(error), error));
+  }
+
+  const write = (sandbox: SandboxHandle, path: string, data: string) =>
+    within(requestTimeoutMs, sandbox.files.write(path, data, { requestTimeoutMs }));
+
   async function createWithRetry(caseCount: number): Promise<SandboxHandle> {
-    const options: SandboxCreateOptions = {
-      template,
-      timeoutMs: sandboxTimeoutMs(caseCount),
-      allowInternetAccess: false,
-      metadata: { app: 'tacet', purpose: 'grading' },
-    };
+    const deadline = now() + RUNNER_LIMITS.createBudgetMs;
     for (let attempt = 1; ; attempt++) {
+      // Each try is marked, so that one we give up on can still be found and killed.
+      const metadata = { app: 'tacet', purpose: 'grading', run: randomUUID() };
       try {
-        return await createSandbox(options);
+        return await within(
+          requestTimeoutMs,
+          createSandbox({ template, timeoutMs: sandboxTimeoutMs(caseCount), allowInternetAccess: false, metadata, requestTimeoutMs }),
+          (sandbox) => { void kill(sandbox); },
+        );
       } catch (error) {
         const kind = classify(error);
         logFailure('sandbox creation', kind, error);
+        // E2B may have made the sandbox and only the answer got lost. Not waited on.
+        if ((error as { name?: unknown })?.name === 'TimeoutError') {
+          void findAndKill(metadata).catch((failed) => logFailure('cleanup', classify(failed), failed));
+        }
         const retryable = kind === 'rate_limited' || kind === 'unavailable';
-        if (!retryable || attempt >= maxCreateAttempts) throw new RunnerError(kind);
         // Exponential backoff with a little jitter, so a burst does not retry in lockstep.
-        await sleep(retryBaseMs * 2 ** (attempt - 1) + Math.floor(random() * 250));
+        const delay = retryBaseMs * 2 ** (attempt - 1) + Math.floor(random() * 250);
+        if (!retryable || attempt >= maxCreateAttempts || now() + delay + requestTimeoutMs > deadline) throw new RunnerError(kind);
+        await sleep(delay);
       }
     }
   }
@@ -208,16 +266,16 @@ export function createE2bRunner({
       return gate.run(async () => {
         const sandbox = await createWithRetry(programs.length);
         try {
-          await sandbox.files.write(`${ROOT}/case.sh`, caseScript(commands.run, limitMs));
-          if (commands.compile) await sandbox.files.write(`${ROOT}/compile.sh`, compileScript(commands.compile));
-          for (const [code, dir] of dirByCode) await sandbox.files.write(`${ROOT}/${dir}/${commands.file}`, code);
+          await write(sandbox, `${ROOT}/case.sh`, caseScript(commands.run, limitMs));
+          if (commands.compile) await write(sandbox, `${ROOT}/compile.sh`, compileScript(commands.compile));
+          for (const [code, dir] of dirByCode) await write(sandbox, `${ROOT}/${dir}/${commands.file}`, code);
 
           const compileFailures = new Map<string, RunResult>();
           if (commands.compile) {
             for (const dir of dirByCode.values()) {
-              const compiled = await runCommand(sandbox, `bash ${ROOT}/compile.sh ${dir}`, RUNNER_LIMITS.compileTimeLimitMs + RUNNER_LIMITS.commandSlackMs);
+              const compiled = await runCommand(sandbox, `bash ${ROOT}/compile.sh ${dir}`, RUNNER_LIMITS.compileTimeLimitMs + RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
               if (compiled.exitCode === 0) continue;
-              const log = capped(await readOutput(sandbox, `${ROOT}/${dir}/compile.log`));
+              const log = capped(await readOutput(sandbox, `${ROOT}/${dir}/compile.log`, requestTimeoutMs));
               const timedOut = compiled.exitCode === 137;
               compileFailures.set(dir, {
                 stdout: '',
@@ -235,15 +293,15 @@ export function createE2bRunner({
           for (const [index, program] of programs.entries()) {
             const failed = compileFailures.get(dirs[index]);
             if (failed) { results.push(failed); continue; }
-            await sandbox.files.write(`${ROOT}/cases/${index}.in`, program.stdin ?? '');
+            await write(sandbox, `${ROOT}/cases/${index}.in`, program.stdin ?? '');
             let meta: { exitCode: number; stdout: string };
             try {
-              meta = await runCommand(sandbox, `bash ${ROOT}/case.sh ${dirs[index]} ${index}`, limitMs + RUNNER_LIMITS.commandSlackMs);
+              meta = await runCommand(sandbox, `bash ${ROOT}/case.sh ${dirs[index]} ${index}`, limitMs + RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
             } catch (error) {
               // The SDK's own deadline passed, so the in-sandbox limit did not fire. That is the
               // program's doing only if the sandbox still answers; a dead one throws here instead.
               if ((error as { name?: unknown })?.name === 'TimeoutError') {
-                await runCommand(sandbox, 'true', RUNNER_LIMITS.commandSlackMs);
+                await runCommand(sandbox, 'true', RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
                 results.push({ stdout: '', stderr: '', exitCode: null, runtimeMs: null, timedOut: true, outputLimited: false, compileError: false });
                 continue;
               }
@@ -255,8 +313,8 @@ export function createE2bRunner({
             if (!codeText && meta.exitCode === 0) throw new Error('The outcome of a test case was lost.');
             const exitCode = !codeText ? meta.exitCode : Number.isInteger(Number(codeText)) ? Number(codeText) : null;
             const runtimeMs = Number.isFinite(Number(msText)) ? Number(msText) : null;
-            const out = capped(await readOutput(sandbox, `${ROOT}/cases/${index}.out`));
-            const err = capped(await readOutput(sandbox, `${ROOT}/cases/${index}.err`));
+            const out = capped(await readOutput(sandbox, `${ROOT}/cases/${index}.out`, requestTimeoutMs));
+            const err = capped(await readOutput(sandbox, `${ROOT}/cases/${index}.err`, requestTimeoutMs));
             // timeout(1) reports a SIGKILL as 137; it is a time-out only when the limit was actually reached.
             const timedOut = Boolean(codeText) && exitCode === 137 && (runtimeMs === null || runtimeMs >= limitMs - 50);
             // 153 is SIGXFSZ: the program hit the output file-size limit.
@@ -271,7 +329,7 @@ export function createE2bRunner({
           throw new RunnerError(kind === 'rate_limited' ? 'rate_limited' : kind === 'unauthorized' ? 'unauthorized' : 'unavailable');
         } finally {
           // Always, even after a failure: a sandbox left alive bills until its timeout.
-          await sandbox.kill().catch(() => {});
+          await kill(sandbox);
         }
       });
     },
