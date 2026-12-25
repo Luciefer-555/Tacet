@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 
@@ -10,6 +11,15 @@ import { companyApprovalOf } from '@/lib/companyApproval';
 import { allowLoginAttempt, clearLoginFailures, recordLoginFailure } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
+
+/**
+ * The one answer when somebody cannot be signed in. A different one for an
+ * unknown Profile ID would let anybody find out which IDs exist.
+ */
+const BAD_CREDENTIALS = { success: false, error: 'That Profile ID and password do not match. Check both and try again, or reset your password.' };
+
+/** Compared when there is no stored password, so an unknown ID takes as long as a wrong password. */
+const NO_ACCOUNT_HASH = bcrypt.hash(randomUUID(), 12);
 
 const loginSchema = z.object({
   email: z.string().email('A valid email is required').optional(),
@@ -49,28 +59,10 @@ export async function POST(request: Request) {
     if (collegeId) query.collegeId = collegeId;
 
     const user = await User.findOne(query);
-    if (!user) {
+    const isValidPassword = await bcrypt.compare(password, user?.passwordHash || await NO_ACCOUNT_HASH);
+    if (!user?.passwordHash || !isValidPassword) {
       await recordLoginFailure(loginKey, request);
-      return NextResponse.json(
-        { success: false, error: 'We could not find a matching profile for those credentials.' },
-        { status: 404 },
-      );
-    }
-
-    if (!user.passwordHash) {
-      return NextResponse.json(
-        { success: false, error: 'Password authentication is not enabled for this account yet. Please reset your password.' },
-        { status: 400 },
-      );
-    }
-
-    const isValidPassword = await bcrypt.compare(password, user.passwordHash);
-    if (!isValidPassword) {
-      await recordLoginFailure(loginKey, request);
-      return NextResponse.json(
-        { success: false, error: 'Incorrect password. Please try again or reset your password.' },
-        { status: 401 },
-      );
+      return NextResponse.json(BAD_CREDENTIALS, { status: 401 });
     }
 
     // --- inside the success branch, after password verification passes ---

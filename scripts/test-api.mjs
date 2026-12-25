@@ -4217,6 +4217,22 @@ async function run() {
       assert.match((await personal.json()).error, /college email/);
     });
 
+    await probe('login gives one answer for an unknown Profile ID, a wrong password and an account without a password', async () => {
+      const noPassword = `tacet@NOPASS${runId.slice(0, 8)}`;
+      await seedConnection.db.collection('users').insertOne({
+        username: 'No password', profileId: noPassword, email: `no-password-${runId}@student.example.edu`, phone: randomPhone(66),
+        role: 'student', skills: [], collegeId: 'COLLEGE_TEST', collegeName: 'Test College', emailVerified: true, joinedAt: new Date(),
+      });
+      const answers = [];
+      for (const profileId of [student.profileId, 'tacet@NOBODY', noPassword]) {
+        const response = await jsonRequest('/api/user/login', { profileId, password: 'not-the-password' });
+        assert.equal(response.headers.get('set-cookie'), null);
+        answers.push(`${response.status} ${await response.text()}`);
+      }
+      assert.equal(new Set(answers).size, 1, 'the answers differ: ' + answers.map((answer) => answer.slice(0, 3)).join(', '));
+      assert.match(answers[0], /^401 /);
+    });
+
     await probe('a verification link is hashed at rest, works once, expires, and every bad one gets the same answer', async () => {
       const email = `link-${runId}@acme.test`;
       const verify = async (token, ip) => {
