@@ -13,7 +13,7 @@ import { testRunnerUrl } from '../lib/runner/testRunner.ts';
  * ECHO prints stdin, LOOP never ends, FLOOD prints more than the output cap,
  * CRASH exits 1, COMPILE_FAIL fails to compile.
  */
-function fakeSandboxFactory({ createFailures = [], onCreate } = {}) {
+function fakeSandboxFactory({ createFailures = [], onCreate, onRead, onRun } = {}) {
   const created = [];
   const failures = [...createFailures];
   async function createSandbox(options) {
@@ -25,6 +25,7 @@ function fakeSandboxFactory({ createFailures = [], onCreate } = {}) {
       files: {
         write: async (path, data) => { files.set(path, String(data)); },
         read: async (path) => {
+          onRead?.(path);
           if (!files.has(path)) throw Object.assign(new Error('missing ' + path), { name: 'FileNotFoundError' });
           return files.get(path);
         },
@@ -32,6 +33,8 @@ function fakeSandboxFactory({ createFailures = [], onCreate } = {}) {
       commands: {
         run: async (cmd, opts) => {
           commands.push({ cmd, opts });
+          const answer = onRun?.(cmd);
+          if (answer) return answer;
           const dirMatch = cmd.match(/(?:compile|case)\.sh (p\d+)/);
           if (!dirMatch) throw new Error('unexpected command ' + cmd);
           const dir = `/tmp/tacet/${dirMatch[1]}`;
@@ -178,6 +181,49 @@ test('E2B being down is a runner error, not a crash, and nothing is left running
   );
 });
 
+// ------------------------------------------------ a sandbox lost part-way
+// Losing the sandbox must never look like an empty output, because an empty
+// output is graded as the student's wrong answer.
+
+const sdkError = (name) => Object.assign(new Error('sandbox trouble'), { name });
+const runEcho = (hooks) => runnerWith(fakeSandboxFactory(hooks)).runTests({ language: 'python', programs: [{ code: 'ECHO', stdin: 'a' }] });
+const isUnavailable = (error) => error instanceof RunnerError && error.kind === 'unavailable';
+
+for (const file of ['.out', '.err']) {
+  test(`an output that cannot be read back (${file}) is an outage, not an empty answer`, async () => {
+    await assert.rejects(runEcho({ onRead: (path) => { if (path.endsWith(file)) throw sdkError('SandboxError'); } }), isUnavailable);
+  });
+}
+
+test('a program that deleted its own output file is graded on nothing', async () => {
+  const [result] = await runEcho({ onRead: (path) => { if (path.endsWith('.out')) throw sdkError('FileNotFoundError'); } });
+  assert.equal(result.stdout, '');
+  assert.equal(result.exitCode, 0);
+});
+
+test('a compile log that cannot be read back is an outage, not a compile error', async () => {
+  const fake = fakeSandboxFactory({ onRead: (path) => { if (path.endsWith('compile.log')) throw sdkError('SandboxError'); } });
+  await assert.rejects(runnerWith(fake).runTests({ language: 'c', programs: [{ code: 'COMPILE_FAIL', stdin: 'a' }] }), isUnavailable);
+});
+
+test('a case that outlasts its command is timed out only when the sandbox still answers', async () => {
+  const late = (cmd) => { if (cmd.includes('case.sh')) throw sdkError('TimeoutError'); };
+  const [result] = await runEcho({ onRun: (cmd) => { late(cmd); return { exitCode: 0, stdout: '', stderr: '' }; } });
+  assert.equal(result.timedOut, true);
+  assert.equal(runVerdict(result, true), 'time_limit_exceeded');
+
+  await assert.rejects(runEcho({ onRun: (cmd) => { late(cmd); throw sdkError('TimeoutError'); } }), isUnavailable);
+});
+
+test('a case whose outcome never came back is an outage, not a clean run', async () => {
+  await assert.rejects(runEcho({ onRun: (cmd) => cmd.includes('case.sh') && { exitCode: 0, stdout: '', stderr: '' } }), isUnavailable);
+});
+
+test('a program that kills the script measuring it crashed: it is not a clean run or an outage', async () => {
+  const [result] = await runEcho({ onRun: (cmd) => { if (cmd.includes('case.sh')) throw Object.assign(sdkError('CommandExitError'), { exitCode: 137, stdout: '', stderr: '' }); } });
+  assert.equal(result.exitCode, 137);
+  assert.equal(runVerdict(result, true), 'runtime_error');
+});
 test('an unauthorised key is reported as such and never retried', async () => {
   const denied = Object.assign(new Error('401: Invalid API key test-only-e2b-key'), { name: 'AuthenticationError' });
   let attempts = 0;
