@@ -749,4 +749,5 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **Added by this work:** the ranking service image with Tesseract has not been built (D-72).
 - **Added by this work:** `npm run answers:rename` has only run against test data. Where old uploads exist, somebody runs it on the server that holds them.
 - **Added by this work:** a published SQL or MongoDB challenge cannot be edited, so its closing date cannot be moved.
+- **Added by this work:** the coding submission list goes back to its first page after a shortlist, as the database list did.
 - **Added by this work:** company pictures stored before D-72 keep their metadata until they are uploaded again.
