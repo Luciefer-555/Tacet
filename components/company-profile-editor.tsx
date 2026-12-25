@@ -70,7 +70,7 @@ export default function CompanyProfileEditor({ company, onSaved }: { company: Co
             <Label htmlFor={`company-${kind}`}>{kind === "logo" ? "Logo" : "Banner (optional)"}</Label>
             <div className="flex items-center gap-4">
               {kind === "logo" && <CompanyLogo url={current} size={48} className="text-[#1A1A1A]" />}
-              <Input id={`company-${kind}`} name={kind} type="file" accept="image/png,image/jpeg" className={`${FIELD} text-xs`} />
+              <Input id={`company-${kind}`} name={kind} type="file" accept="image/png,image/jpeg" className={`${FIELD} text-xs file:text-[#1A1A1A]`} />
             </div>
             <p className="text-xs text-[#78716C]">
               PNG or JPEG, up to 1 MB.{" "}
