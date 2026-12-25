@@ -32,7 +32,7 @@ const PROBLEM = {
     { input: 'z z z\n', expectedOutput: 'HIDDEN-EXPECTED', hidden: true },
   ],
 };
-const EXPLANATION = 'seen is a list of the rows I have met, and total goes up by one for each new row.';
+const EXPLANATION = 'seen is a list of the rows I have met. total goes up.';
 const RANKED = { _id: 'sub1', code: CODE, language: 'python', status: 'scored', rankingStatus: 'ranked', correctnessScore: 1, submittedAt: new Date('2026-12-01') };
 
 const query = (value) => {

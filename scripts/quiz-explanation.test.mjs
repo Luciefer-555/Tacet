@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkClaims, consistencyFlags, explanationInjection, findClaims, groundedClaims, rateExplanation, EXPLANATION_RATINGS } from '../lib/quiz/explanation.ts';
+import { checkClaims, checkExplanation, consistencyFlags, explanationInjection, findClaims, groundedClaims, rateExplanation, EXPLANATION_RATINGS } from '../lib/quiz/explanation.ts';
 import { gatherEvidence, quizCases } from '../lib/quiz/evidence.ts';
 import { chooseQuestions } from '../lib/quiz/questions.ts';
 import { runLocalPython } from './fixtures/local-python.mjs';
@@ -29,7 +29,10 @@ const { facts } = evidence;
 const GOOD = 'solve goes through the sorted rows. seen is a dictionary that remembers each row. When a row is new, total goes up by one. It loops over rows once and at the end solve returns a number.';
 const SALAD = 'loop loop dictionary list set seen total rows solve sorted recursion hash map complexity O(n) efficient algorithm optimal iterate return variable function';
 
-const rate = (explanation, { claims = findClaims(explanation, facts), read = 'read' } = {}) => rateExplanation({ explanation, checks: checkClaims(claims, facts), facts, read });
+const rate = (explanation, { claims = findClaims(explanation, facts), read = 'read' } = {}) => rateExplanation({ explanation, checks: checkExplanation(explanation, claims, facts), facts, read });
+/** Statements with nothing in them beyond what a run can settle. */
+const PLAIN = 'seen is a dictionary. total goes up. It loops over rows. solve returns a number.';
+const results = (explanation, claims = findClaims(explanation, facts)) => checkExplanation(explanation, claims, facts).map((check) => check.result);
 
 // ---------------------------------------------------------------- claims are checked by code
 
@@ -96,7 +99,7 @@ test('a claim the quote does not state is not checked in the student\'s name', (
 // ---------------------------------------------------------------- the rating
 
 test('a correct explanation rates well, with reasons that name the checked statements', () => {
-  const rating = rate(GOOD);
+  const rating = rate(PLAIN);
   assert.ok(['excellent', 'good'].includes(rating.level), JSON.stringify(rating));
   assert.ok(rating.reasons.some((reason) => /checked/.test(reason)));
 });
@@ -123,6 +126,55 @@ test('no explanation is none, and none is not a failure', () => {
   assert.equal(rating.level, 'none');
   assert.match(rating.reasons[0], /not counted against/i);
   assert.deepEqual([...EXPLANATION_RATINGS], ['excellent', 'good', 'fair', 'weak', 'none']);
+});
+
+// ---------------------------------------------------------------- a sentence is true only when all of it was checked
+
+const REPORTED = 'I sort that list so the output is always in the same order, and if the list is empty I print none.';
+const sortedClaim = (quote) => [{ quote, kind: 'sorting', name: null, value: true }];
+
+test('one checked detail does not make the whole sentence true', () => {
+  // The sentence from the verification report: only the sorting was ever checked.
+  for (const quote of [REPORTED, 'I sort that list']) {
+    assert.deepEqual(results(REPORTED, sortedClaim(quote)), ['partly'], quote);
+  }
+  const [check] = checkExplanation(REPORTED, sortedClaim(REPORTED), facts);
+  assert.match(check.how, /sorted a list/);
+  assert.match(check.how, /only part/i);
+});
+
+test('a partly checked statement does not raise the rating', () => {
+  const alone = rate(REPORTED, { claims: sortedClaim(REPORTED) });
+  assert.equal(alone.level, null, JSON.stringify(alone));
+  assert.match(alone.reasons.join(' '), /1 statement was only partly checked/);
+  assert.match(alone.reasons.join(' '), /read it yourself/i);
+  const without = rate(PLAIN);
+  const padded = rate(`${PLAIN} ${REPORTED}`, { claims: [...findClaims(PLAIN, facts), ...sortedClaim(REPORTED)] });
+  assert.equal(padded.level, without.level);
+  assert.match(padded.reasons.join(' '), /4 true, 0 false/);
+});
+
+test('a sentence that says only what was checked is still true', () => {
+  assert.deepEqual(results('Then it sorts the list.', sortedClaim('it sorts the list')), ['true']);
+  assert.deepEqual(results(PLAIN), ['true', 'true', 'true', 'true']);
+  assert.deepEqual(results('solve does not call itself.'), ['true']);
+  assert.deepEqual(results('seen is a dictionary and total goes up.'), ['true', 'true']);
+});
+
+test('extra detail around a checked phrase leaves the sentence partly checked', () => {
+  assert.deepEqual(results('total goes up by one.'), ['partly']);
+  assert.deepEqual(results('When a row is new, total goes up.'), ['partly']);
+  assert.deepEqual(results('seen is a dictionary; it remembers each row.'), ['partly']);
+  assert.deepEqual(results('seen is a dictionary that remembers each row.'), ['partly']);
+});
+
+test('a true statement beside a false one in the same sentence is not shown as true, and the false one still counts', () => {
+  assert.deepEqual(results('seen is a list and total goes up.').sort(), ['false', 'partly']);
+});
+
+test('a quote the reader cut across two sentences is never called true', () => {
+  const text = 'It sorts the list. Then it prints none.';
+  assert.deepEqual(results(text, sortedClaim('sorts the list. Then it')), ['partly']);
 });
 
 // ---------------------------------------------------------------- injection

@@ -6,7 +6,7 @@
 
 import type { QuizNote as Note } from "@/lib/explainStore"
 
-const RESULT = { true: "True", false: "False", not_checked: "Could not be checked" } as const
+const RESULT = { true: "True", false: "False", partly: "Partly checked", not_checked: "Could not be checked" } as const
 
 export function QuizNote({ note }: { note?: Note | null }) {
   if (!note) return null

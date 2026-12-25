@@ -21,7 +21,8 @@ const MAX_CLAIMS = 20;
 
 export interface ClaimCheck {
   quote: string;
-  result: 'true' | 'false' | 'not_checked';
+  /** `partly`: something in the sentence held, and the rest of it was not checked. */
+  result: 'true' | 'false' | 'partly' | 'not_checked';
   how: string;
 }
 
@@ -172,6 +173,61 @@ export function checkClaims(claims: Claim[], facts: ProbeFacts[]): ClaimCheck[] 
   });
 }
 
+// ---------------------------------------------------------------- whole sentences
+
+/** Words that add nothing a run would have to show. */
+const FILLER = new Set('a an the it its i we this that these those then and also so first next finally now here there my our your code program script function method variable is are be will do does'.split(' '));
+
+/** The words each check really settles, besides the name it is about. */
+const SETTLES: Record<Claim['kind'], string> = {
+  type: 'holds hold stays becomes returns return gives give back python',
+  direction: 'goes go counts count moves',
+  recursion: 'calls call itself recursive recursion recurses',
+  called: 'calls call called',
+  sorting: 'sort sorts sorted sorting list',
+  loops_over: 'loop loops looping goes go going iterate iterates walk walks over through each every all',
+  nested_loops: 'nested loop loops inside double two has another one for while',
+  other: '',
+};
+const WAYS: Record<string, string> = { increases: 'up increases increase grows grow', decreases: 'down decreases decrease shrinks shrink' };
+
+const wordsOf = (text: string) => text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}_]+(?:'\p{L}+)?/gu) ?? [];
+
+/** A semicolon or a wrapped line does not end a sentence, so half of one cannot pass alone. */
+const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)])\s)/)
+  .map((sentence) => sentence.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '')).filter((sentence) => sentence.trim());
+
+function settledWords({ kind, name, value }: Claim): string[] {
+  const words = SETTLES[kind].split(' ');
+  if (name !== null) words.push(...wordsOf(name), ...wordsOf(name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ')));
+  if (kind === 'type') words.push(...Object.keys(KINDS).filter((word) => KINDS[word] === value));
+  if (kind === 'direction') words.push(...(WAYS[String(value)] ?? '').split(' '));
+  if (value === false) words.push('not', 'never', 'no', "doesn't", "isn't");
+  return words;
+}
+
+/**
+ * Each statement settled by the run, then held to its whole sentence: one is
+ * shown as true only when every word of the sentence it sits in was settled by a
+ * true check. Anything more, or a false statement beside it, and it is only
+ * partly checked. This errs towards "partly": it never guesses what the rest means.
+ */
+export function checkExplanation(explanation: string, claims: Claim[], facts: ProbeFacts[]): ClaimCheck[] {
+  const checks = checkClaims(claims, facts);
+  const sentences = sentencesOf(explanation);
+  const holding = checks.map((check) => sentences.filter((sentence) => spaced(sentence).includes(spaced(check.quote))));
+  const whole = (sentence: string): boolean => {
+    const here = checks.map((_, index) => index).filter((index) => holding[index].includes(sentence));
+    if (here.some((index) => checks[index].result === 'false')) return false;
+    const settled = new Set(here.filter((index) => checks[index].result === 'true').flatMap((index) => settledWords(claims[index])));
+    return wordsOf(sentence).every((word) => FILLER.has(word) || settled.has(word));
+  };
+  return checks.map((check, index): ClaimCheck => {
+    if (check.result !== 'true' || (holding[index].length > 0 && holding[index].every(whole))) return check;
+    return { ...check, result: 'partly', how: `${check.how} Only part of this sentence was checked.` };
+  });
+}
+
 // ---------------------------------------------------------------- the advisory rating
 
 /** The functions and variables of the program, which an end-to-end explanation should mention. */
@@ -193,21 +249,25 @@ export function rateExplanation({ explanation, checks, facts, read }: {
 
   const right = checks.filter((entry) => entry.result === 'true').length;
   const wrong = checks.filter((entry) => entry.result === 'false').length;
-  const open = checks.length - right - wrong;
+  // Neither right nor wrong, so it can lift nothing.
+  const partly = checks.filter((entry) => entry.result === 'partly').length;
+  const open = checks.length - right - wrong - partly;
   const { mentioned, parts } = coverage(explanation, facts);
   const share = parts === 0 ? 0 : mentioned / parts;
 
   const reasons = [`${count(right + wrong, 'statement was', 'statements were')} checked against the code: ${right} true, ${wrong} false.`];
+  if (partly > 0) reasons.push(`${count(partly, 'statement was', 'statements were')} only partly checked, so ${partly === 1 ? 'it does' : 'they do'} not count towards the rating.`);
   if (open > 0) reasons.push(`${count(open, 'statement', 'statements')} could not be checked by running the code.`);
   if (parts > 0) reasons.push(`It names ${mentioned} of the ${parts} functions and variables in the code.`);
   if (read === 'unavailable') reasons.push('The AI reader was not available, so only statements in simple forms were found.');
   if (read === 'withheld') reasons.push('The text was not given to the AI reader because it looks like it addresses the grader.');
 
   if (right + wrong === 0) {
-    if (read === 'read' && open === 0 && facts.length > 0) {
+    if (read === 'read' && open === 0 && partly === 0 && facts.length > 0) {
       return { level: 'weak', reasons: ['It makes no statement about what the code does.', ...reasons] };
     }
-    return { level: null, reasons: ['Not rated: nothing in it could be checked. Please read it yourself.', ...reasons] };
+    const why = partly > 0 ? 'no statement in it was checked in full' : 'nothing in it could be checked';
+    return { level: null, reasons: [`Not rated: ${why}. Please read it yourself.`, ...reasons] };
   }
   const level: ExplanationRating = right >= 4 && wrong === 0 && share >= 0.5 ? 'excellent'
     : right >= 2 && right >= wrong * 4 && share >= 0.25 ? 'good'

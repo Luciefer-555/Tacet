@@ -23,7 +23,7 @@ import { studentCanAccessProblem } from './challengeWorkspace';
 import { acquireRunnerSlot } from './executionSlots';
 import { gatherEvidence, quizCases, type Dropped } from './quiz/evidence';
 import {
-  checkClaims, consistencyFlags, explanationInjection, findClaims, groundedClaims, rateExplanation,
+  checkExplanation, consistencyFlags, explanationInjection, findClaims, groundedClaims, rateExplanation,
   type ClaimCheck, type ConsistencyFlag, type Rating,
 } from './quiz/explanation';
 import { chooseQuestions, studentQuestions, type Claim, type QuizQuestion, type StudentQuestion } from './quiz/questions';
@@ -269,7 +269,7 @@ export async function explainSolution({ problem, student, codeHash, explanation,
     tripped.length > 0 ? withheld : read({ code, language, explanation }),
   ]);
   const claims = distinctClaims([...groundedClaims(reading.claims, explanation), ...findClaims(explanation, evidence.facts)]);
-  const checks = checkClaims(claims, evidence.facts);
+  const checks = checkExplanation(explanation, claims, evidence.facts);
   const { questions, dropped } = chooseQuestions({ evidence, explanation, claims, seed: `${student.userId}:${codeHash}` });
 
   const now = new Date();
