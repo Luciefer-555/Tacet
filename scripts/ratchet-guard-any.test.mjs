@@ -19,7 +19,6 @@ const BASELINE = {
   'app/api/db-problems/[problemId]/seed/route.ts': 1,
   'app/api/db-problems/create/route.ts': 3,
   'app/api/db-submissions/create/route.ts': 5,
-  'app/api/db-submissions/for-problem/[problemId]/route.ts': 2,
   'app/api/problems/[id]/export/route.ts': 1,
   'app/api/problems/[id]/route.ts': 3,
   'app/api/problems/create-with-variants/route.ts': 1,

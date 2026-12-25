@@ -19,7 +19,6 @@ const GRANDFATHERED = [
   'db-problems/[problemId]/mongo-preview/route.ts',
   'db-problems/[problemId]/seed/route.ts',
   'db-submissions/create/route.ts',
-  'db-submissions/for-problem/[problemId]/route.ts',
   'db-submissions/mine/route.ts',
   'problems/[id]/route.ts',
   'problems/open/route.ts',

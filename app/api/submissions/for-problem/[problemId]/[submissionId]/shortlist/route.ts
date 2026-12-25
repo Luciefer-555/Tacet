@@ -5,10 +5,7 @@ import { z } from 'zod';
 import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { findOwnedDbProblem } from '@/lib/dbReviewSubmissions';
-import { findOwnedProblem, setSubmissionShortlisted } from '@/lib/reviewSubmissions';
-import DbSubmission from '@/models/dbSubmission';
-import Submission from '@/models/submission';
+import { shortlistOwnedSubmission } from '@/lib/dbReviewSubmissions';
 
 export const runtime = 'nodejs';
 
@@ -55,17 +52,7 @@ export async function PATCH(
   }
 
   await connectToDatabase();
-  const coding = await findOwnedProblem(session, problemId);
-  const problem = coding ?? await findOwnedDbProblem(session, problemId);
-  if (!problem) return notFound();
-
-  const submission = await setSubmissionShortlisted(
-    problem as { _id: unknown },
-    submissionId,
-    session.userId,
-    parsed.data.shortlisted,
-    coding ? Submission : DbSubmission,
-  );
+  const submission = await shortlistOwnedSubmission(session, problemId, submissionId, parsed.data.shortlisted);
   if (!submission) return notFound();
 
   return NextResponse.json({ success: true, submission });

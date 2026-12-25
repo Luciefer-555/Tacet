@@ -57,7 +57,7 @@ test('nothing that grades, ranks, releases or accepts a submission reads integri
   const allowed = new Set([
     'lib/integritySignals.ts', 'lib/integrityStore.ts', 'lib/reviewSubmissions.ts', 'lib/dataRetention.ts', 'lib/dataRetentionStore.ts',
     'lib/rateLimitMode.ts', 'lib/recoveryRateLimit.ts',
-    'app/api/integrity/[problemId]/route.ts', 'app/api/db-submissions/for-problem/[problemId]/route.ts', 'models/integrityLog.ts',
+    'app/api/integrity/[problemId]/route.ts', 'lib/dbReviewSubmissions.ts', 'models/integrityLog.ts',
   ]);
   const files = ['lib', 'app/api', 'models', 'ranking-service'].flatMap((dir) =>
     readdirSync(path.join(ROOT, dir), { recursive: true, withFileTypes: true })
@@ -74,6 +74,8 @@ test('the ranked list and the CSV export carry no integrity signal', () => {
   const csv = source.slice(source.indexOf('export async function exportRankedRows'));
   assert.doesNotMatch(list, /integrity/i);
   assert.doesNotMatch(csv, /integrity/i);
+  const database = read('lib/dbReviewSubmissions.ts');
+  assert.doesNotMatch(database.slice(database.indexOf('export async function exportDbRows')), /integrity/i);
 });
 
 test('the editor never blocks a paste and never waits for the log', () => {
