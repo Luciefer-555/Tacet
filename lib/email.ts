@@ -1,5 +1,7 @@
 import { Resend } from 'resend';
 
+import { insecureEmailSender } from './env-runtime.mjs';
+
 interface SendEmailParams {
   to: string;
   subject: string;
@@ -47,6 +49,11 @@ export async function sendEmail({ to, subject, body }: SendEmailParams): Promise
   const env = process.env;
   if (env.NODE_ENV === 'production' && !env.RESEND_API_KEY) {
     console.error('Email delivery is unavailable: RESEND_API_KEY is not configured.');
+    throw new Error('Email delivery is not configured.');
+  }
+
+  if (insecureEmailSender(env)) {
+    console.error('Email delivery is unavailable: RESEND_BASE_URL must use HTTPS in production.');
     throw new Error('Email delivery is not configured.');
   }
 

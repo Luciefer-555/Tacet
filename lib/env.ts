@@ -1,4 +1,4 @@
-import { getRequiredEnv as getRequiredEnvRuntime, validateJwtSecret as validateJwtSecretRuntime } from './env-runtime.mjs';
+import { getRequiredEnv as getRequiredEnvRuntime, insecureEmailSender, validateJwtSecret as validateJwtSecretRuntime } from './env-runtime.mjs';
 
 export type RuntimeEnv = NodeJS.ProcessEnv;
 export interface TacetRuntimeEnv extends RuntimeEnv {
@@ -62,6 +62,9 @@ export function validateRuntimeEnv(env: RuntimeEnv): void {
     throw new Error(`Missing required production environment variable(s): ${missing.join(', ')}.`);
   }
   validateJwtSecret(env.JWT_SECRET);
+  if (insecureEmailSender(env)) {
+    throw new Error('RESEND_BASE_URL must use HTTPS in production.');
+  }
   const baseUrl = env.APP_BASE_URL!.trim();
   let parsed: URL;
   try {
