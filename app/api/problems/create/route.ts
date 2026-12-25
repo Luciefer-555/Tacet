@@ -9,7 +9,7 @@ import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
-import { functionTestCasesSchema, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
+import { functionTestCasesSchema, problemFieldsError, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
 import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
@@ -50,6 +50,8 @@ export async function POST(req: Request) {
     if (!validation.valid) {
       return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
     }
+    const fieldsError = problemFieldsError(body);
+    if (fieldsError) return NextResponse.json({ success: false, error: fieldsError }, { status: 400 });
 
   if (session.role === 'hiring_manager') {
     const companyExists = await Company.exists({ companyId: session.companyId });
@@ -83,6 +85,39 @@ export async function POST(req: Request) {
   const problemFormat = body.problemFormat ?? 'open_ended';
   const chosen = resolveCreateTemplate(body, problemFormat === 'coding' ? 'coding' : 'open_ended');
   if (!chosen.ok) return NextResponse.json(chosen.body, { status: 400 });
+  // Optional schedule: Run/Submit only between opensAt and closesAt.
+  const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt ?? undefined, closesAt: body.closesAt ?? undefined });
+  if (!scheduleResult.success || scheduleOutOfOrder(scheduleResult.data?.opensAt, scheduleResult.data?.closesAt)) {
+    return NextResponse.json({ success: false, error: scheduleResult.success ? SCHEDULE_ORDER_ERROR : 'opensAt and closesAt must be ISO date-times.' }, { status: 400 });
+  }
+
+  // Timed-test length in minutes. Validated here because it reaches the Problem
+  // document as a Number: a non-numeric value used to become NaN and fail the
+  // write with a 500 instead of telling the author what was wrong. The ceiling is
+  // a day, which is far longer than any pilot test and still finite.
+  const timeLimitResult = z
+    .number()
+    .int('timeLimit must be a whole number of minutes.')
+    .min(1, 'timeLimit must be at least 1 minute.')
+    .max(1440, 'timeLimit cannot exceed 1440 minutes.')
+    .optional()
+    .safeParse(body.timeLimit ?? undefined);
+  if (!timeLimitResult.success) {
+    return NextResponse.json(
+      { success: false, error: timeLimitResult.error.issues[0]?.message ?? 'timeLimit must be a whole number of minutes.' },
+      { status: 400 }
+    );
+  }
+
+  // Resubmission cap for coding challenges (timed tests are always one attempt).
+  const maxAttemptsResult = z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional().safeParse(body.maxAttempts ?? undefined);
+  if (!maxAttemptsResult.success) {
+    return NextResponse.json(
+      { success: false, error: `maxAttempts must be a whole number from 1 to ${MAX_ATTEMPTS_CEILING}.` },
+      { status: 400 }
+    );
+  }
+
   let verifiedStages;
   if (body.stages !== undefined) {
     if (!await allowAuthoringAttempt(session.userId, req)) return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
@@ -182,39 +217,6 @@ export async function POST(req: Request) {
     }
   }
 
-  // Optional schedule: Run/Submit only between opensAt and closesAt.
-  const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt ?? undefined, closesAt: body.closesAt ?? undefined });
-  if (!scheduleResult.success || scheduleOutOfOrder(scheduleResult.data?.opensAt, scheduleResult.data?.closesAt)) {
-    return NextResponse.json({ success: false, error: scheduleResult.success ? SCHEDULE_ORDER_ERROR : 'opensAt and closesAt must be ISO date-times.' }, { status: 400 });
-  }
-
-  // Timed-test length in minutes. Validated here because it reaches the Problem
-  // document as a Number: a non-numeric value used to become NaN and fail the
-  // write with a 500 instead of telling the author what was wrong. The ceiling is
-  // a day, which is far longer than any pilot test and still finite.
-  const timeLimitResult = z
-    .number()
-    .int('timeLimit must be a whole number of minutes.')
-    .min(1, 'timeLimit must be at least 1 minute.')
-    .max(1440, 'timeLimit cannot exceed 1440 minutes.')
-    .optional()
-    .safeParse(body.timeLimit ?? undefined);
-  if (!timeLimitResult.success) {
-    return NextResponse.json(
-      { success: false, error: timeLimitResult.error.issues[0]?.message ?? 'timeLimit must be a whole number of minutes.' },
-      { status: 400 }
-    );
-  }
-
-  // Resubmission cap for coding challenges (timed tests are always one attempt).
-  const maxAttemptsResult = z.number().int().min(1).max(MAX_ATTEMPTS_CEILING).optional().safeParse(body.maxAttempts ?? undefined);
-  if (!maxAttemptsResult.success) {
-    return NextResponse.json(
-      { success: false, error: `maxAttempts must be a whole number from 1 to ${MAX_ATTEMPTS_CEILING}.` },
-      { status: 400 }
-    );
-  }
-
   // Use sanitized input from validation (forces visibility='restricted', strips open-problem fields)
     const sanitized = validation.sanitizedInput!;
     const problem = await Problem.create({
@@ -281,8 +283,9 @@ export async function POST(req: Request) {
 
     const { stages: _stages, referenceSolution: _reference, ...safeProblem } = (problem as any).toObject();
     return NextResponse.json({ success: true, problem: safeProblem }, { status: 201 });
-  } catch (error: any) {
+  } catch (error) {
+    // The database's own words name fields and values: they go to the log, never to the caller.
     console.error('Error creating problem:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'The challenge could not be created. Please try again.' }, { status: 500 });
   }
 }

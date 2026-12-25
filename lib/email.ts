@@ -90,38 +90,36 @@ export async function sendCredentialRecoveryEmail(email: string, code: string): 
   });
 }
 
-export type CompanySignupNotice = 'existing_account' | 'details_in_use';
+export type SignupNotice = 'existing_account' | 'details_in_use';
 
 /**
  * What the signup form could not say: whether an account exists is told only to
  * the address itself.
  */
-export async function sendCompanySignupNoticeEmail(email: string, notice: CompanySignupNotice): Promise<void> {
+export async function sendSignupNoticeEmail(email: string, notice: SignupNotice): Promise<void> {
   const base = getAppBaseUrl();
   await sendEmail({
     to: email,
-    subject: 'Your Tacet company signup',
+    subject: 'Your Tacet signup',
     body: notice === 'existing_account'
-      ? `Someone tried to create a Tacet company account with this email address, but it already has an account. Nothing was changed.\n\nLog in: ${base}/login\nGet a new verification link: ${base}/verify-email\n\nIf this was not you, ignore this email.`
-      : `We could not create a Tacet company account with the details you gave. Please sign up again with a different phone number: ${base}/signup\n\nIf this was not you, ignore this email.`,
+      ? `Someone tried to create a Tacet account with this email address, but it already has an account. Nothing was changed.\n\nLog in: ${base}/login\nGet a new verification link: ${base}/verify-email\n\nIf this was not you, ignore this email.`
+      : `We could not create a Tacet account with the details you gave. Please sign up again with a different phone number: ${base}/signup\n\nIf this was not you, ignore this email.`,
   });
 }
 
-export async function sendVerificationEmail(email: string, verificationLink: string, role?: string, profileId?: string): Promise<void> {
-  if (role === 'hiring_manager') {
-    // The Profile ID travels only in this email, so a person who signs up with
-    // an address that is not theirs never learns it.
-    await sendEmail({
-      to: email,
-      subject: 'Verify your Tacet company account',
-      body: `Open this link to confirm that this email address is yours:\n\n${verificationLink}\n\nThe link works once and expires in 24 hours.\n\n${profileId ? `Your Profile ID is ${profileId}. You need it to log in.\n\n` : ''}After that, a person at Tacet reviews your company by hand. You cannot post challenges until they approve it, and we email you when they decide.\n\nIf you did not ask for this account, ignore this email.`,
-    });
-    return;
-  }
-  const roleLabel = role === 'mentor' ? 'mentor account' : 'student account';
+/** What still stands between a verified address and a usable account. */
+const AFTER_VERIFYING: Record<string, string> = {
+  hiring_manager: 'After that, a person at Tacet reviews your company by hand. You cannot post challenges until they approve it, and we email you when they decide.\n\n',
+  mentor: 'A person at Tacet approves each mentor by hand. You cannot post challenges until they do.\n\n',
+};
+const ACCOUNT_LABEL: Record<string, string> = { hiring_manager: 'company account', mentor: 'mentor account' };
+
+export async function sendVerificationEmail(email: string, verificationLink: string, role = 'student', profileId?: string): Promise<void> {
+  // The Profile ID travels only in this email, so a person who signs up with
+  // an address that is not theirs never learns it.
   await sendEmail({
     to: email,
-    subject: `Verify your Tacet ${roleLabel}`,
-    body: `Click this link to verify your account and start posting problems:\n\n${verificationLink}\n\nThis link expires in 24 hours.`,
+    subject: `Verify your Tacet ${ACCOUNT_LABEL[role] ?? 'student account'}`,
+    body: `Open this link to confirm that this email address is yours:\n\n${verificationLink}\n\nThe link works once and expires in 24 hours.\n\n${profileId ? `Your Profile ID is ${profileId}. You need it to log in.\n\n` : ''}${AFTER_VERIFYING[role] ?? ''}If you did not ask for this account, ignore this email.`,
   });
 }

@@ -25,7 +25,7 @@ export interface StudentInput {
   skills: string[];
   role?: string;
   // Future fields — pass null/undefined until the User model has them
-  year?: number | null;
+  year?: string | number | null;
   archetype?: string | null;
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer as createTcpServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,6 +60,8 @@ const sentEmails = [];
 const fakeRankJobs = new Map();
 const runnerLoad = { inFlight: 0, peak: 0 };
 const FAKE_RUNNER_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
+/** How the stand-in SQL service fails: 'drop', 'status' or 'garbage'. Null is healthy. */
+let sqlServiceFault = null;
 const sqlExecutionFixture = {
   query: 'SELECT score FROM results',
   schema: 'CREATE TABLE results (score INTEGER); INSERT INTO results VALUES (7);',
@@ -74,6 +76,14 @@ async function startFakeServices() {
   const handleRequest = async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    if (request.method === 'POST' && request.url === '/extract-document') {
+      // The upload arrives as a form, not JSON; a marker in the file picks the outcome.
+      const upload = Buffer.concat(chunks).toString('latin1');
+      const status = upload.includes('EXTRACT_DOWN') ? 500 : upload.includes('TOO_LITTLE_TEXT') ? 422 : 200;
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(status === 200 ? { extractedText: 'The text the service read from the file.' } : { detail: 'internal detail' }));
+      return;
+    }
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
     if (request.method === 'POST' && request.url === '/emails') {
       sentEmails.push(body);
@@ -82,6 +92,12 @@ async function startFakeServices() {
       return;
     }
     if (request.method === 'POST' && request.url === '/grade-sql') {
+      if (sqlServiceFault === 'drop') { request.socket.destroy(); return; }
+      if (sqlServiceFault) {
+        response.writeHead(sqlServiceFault === 'status' ? 500 : 200, { 'content-type': 'text/html' });
+        response.end('<html>gateway error</html>');
+        return;
+      }
       const passed = request.headers['x-ranking-service-secret'] === 'test-only-ranking-secret'
         && body.studentQuery === sqlExecutionFixture.query
         && body.schemaDefinition === sqlExecutionFixture.schema
@@ -456,32 +472,24 @@ async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = A
     collegeName: 'Test College',
     ...(companyId ? { companyId } : {}),
   });
-  const registrationBody = await registration.json();
   assert.equal(registration.status, 200, 'registration should succeed');
-  assert.equal(registrationBody.user.role, role);
+  assert.equal(registration.headers.get('set-cookie'), null, 'a signup gives no session');
 
-  const registrationCookie = registration.headers.get('set-cookie')?.split(';')[0];
-  assert.ok(registrationCookie, 'registration should set a session cookie');
-  const registrationMeResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: registrationCookie } });
-  assert.equal(registrationMeResponse.status, 200, 'registration session should access /api/user/me');
-  const registrationMe = (await registrationMeResponse.json()).user;
-  assert.equal(registrationMe.role, role, 'registration session should preserve the registered role');
+  // The Profile ID is only in the email. The address stays unverified: its link is not opened here.
+  const profileId = (await mailTo(email)).text.match(/Your Profile ID is (\S+)\. /)?.[1];
+  assert.ok(profileId, 'the signup email should carry the Profile ID');
+  const account = await logIn(profileId, password);
+  assert.equal(account.me.role, role, 'the session should have the registered role');
   if (role === 'mentor') {
-    assert.equal(registrationMe.mentorApprovalStatus, 'pending');
+    assert.equal(account.me.mentorApprovalStatus, 'pending');
     const createResponse = await jsonRequest('/api/problems/create', {
       title: 'Pending mentor challenge', description: 'Must remain blocked until approval.', difficulty: 'Easy',
-    }, { cookie: registrationCookie });
-    assert.equal(createResponse.status, 403, 'pending mentor registration session should not publish challenges');
+    }, { cookie: account.cookie });
+    assert.equal(createResponse.status, 403, 'a pending mentor should not publish challenges');
     assert.equal((await createResponse.json()).code, 'MENTOR_APPROVAL_PENDING');
   }
 
-  return {
-    ...await logIn(registrationBody.user.profileId, password),
-    email,
-    password,
-    profileId: registrationBody.user.profileId,
-    mentorApprovalStatus: registrationBody.user.mentorApprovalStatus,
-  };
+  return { ...account, email, password, profileId, mentorApprovalStatus: account.me.mentorApprovalStatus };
 }
 
 async function logIn(profileId, password) {
@@ -570,7 +578,7 @@ async function submitMongoQuery(studentCookie, hm, query) {
 async function run() {
   try {
     await assertApiPortFree();
-    mongo = await MongoMemoryServer.create({ binary: { version: '7.0.14' }, instance: { dbName: 'tacet_test_app' } });
+    mongo = await MongoMemoryServer.create({ binary: { version: '7.0.14' }, instance: { dbName: 'tacet_test_app', args: ['--setParameter', 'enableTestCommands=1'] } });
     const baseUri = mongo.getUri();
     const TEST_MONGODB_URI = asDatabaseUri(baseUri, 'tacet_test_app');
     const SANDBOX_MONGODB_URI = asDatabaseUri(TEST_MONGODB_URI, 'tacet_test_sandbox');
@@ -2097,6 +2105,7 @@ async function run() {
         dateOfBirth: '1999-03-14',
       });
       assert.equal(adult.status, 200);
+      await mailTo(adultEmail); // the account is made after the answer
       const stored = await seedConnection.db.collection('users').findOne({ email: adultEmail });
       assert.ok(stored.adultVerifiedAt instanceof Date, 'the result of the check was not recorded');
       assert.ok(!JSON.stringify(stored).includes('1999-03-14'), 'the date of birth was stored');
@@ -2650,6 +2659,56 @@ async function run() {
       assert.equal((await submission.json()).submission.passed, true);
     });
 
+    await probe('an outage of the SQL or Mongo grader answers 503, records nothing and leaves the attempt to retry', async () => {
+      const solver = await freshStudent('db-outage', 94);
+      const stored = async (problemId) => {
+        const match = { problemId: new mongoose.Types.ObjectId(problemId) };
+        const [submissions, grades] = await Promise.all(['dbsubmissions', 'gradingaudits'].map((name) => seedConnection.db.collection(name).countDocuments(match)));
+        return { submissions, grades };
+      };
+      const refused = async (problemId, query, name) => {
+        const response = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
+        const body = await response.json();
+        assert.equal(response.status, 503, name + ' returned HTTP ' + response.status);
+        assert.equal(body.code, 'RUNNER_UNAVAILABLE', name);
+        assert.doesNotMatch(body.error, /fetch|HTTP \d|mongodb:|127\.0\.0\.1/, name + ' shows internal text');
+        assert.deepEqual(await stored(problemId), { submissions: 0, grades: 0 }, name + ' recorded something');
+      };
+      const passes = async (problemId, query, name) => {
+        const response = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
+        assert.equal(response.status, 201, name + ': the retry returned HTTP ' + response.status);
+        assert.equal((await response.json()).submission.passed, true, name);
+        assert.deepEqual(await stored(problemId), { submissions: 1, grades: 1 }, name);
+      };
+
+      const { query, schema, rows } = sqlExecutionFixture;
+      const sqlId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(sqlId) }, {
+        $set: { dbType: 'sql', schemaDefinition: schema, referenceQuery: query, expectedResult: rows },
+      });
+      try {
+        for (const fault of ['drop', 'status', 'garbage']) {
+          sqlServiceFault = fault;
+          await refused(sqlId, query, 'SQL ' + fault);
+        }
+      } finally {
+        sqlServiceFault = null;
+      }
+      await passes(sqlId, query, 'SQL');
+
+      const mongoQuery = JSON.stringify([{ $match: { score: { $gt: 0 } } }, { $project: { _id: 0, name: 1 } }]);
+      const mongoId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      const failPoint = (options) => seedConnection.db.admin().command({ configureFailPoint: 'failCommand', ...options });
+      // The sandbox shares this server; a refused submit inserts nothing else.
+      await failPoint({ mode: 'alwaysOn', data: { failCommands: ['insert'], errorCode: 11600 } });
+      try {
+        await refused(mongoId, mongoQuery, 'Mongo shutting down');
+      } finally {
+        await failPoint({ mode: 'off' });
+      }
+      await passes(mongoId, mongoQuery, 'Mongo');
+    });
+
     await probe('a Mongo preview spends the Run budget, and a database submit spends the Submit budget', async () => {
       // The sandbox bounds how much runs at once; it does not bound how often one
       // account can ask. Before this, a student holding down Preview could keep
@@ -2941,6 +3000,32 @@ async function run() {
     const codingDraft = (extra) => ({
       title: 'Verified challenge', description: 'Echo the input.', difficulty: 'Easy', problemFormat: 'coding', gradingMode: 'stdin_stdout',
       language: 'python', enabledLanguages: ['python'], testCases: echoCases, ...extra,
+    });
+
+    await probe('a challenge with a missing or unusable field is refused before anything runs, with no database text', async () => {
+      const staged = { stages: [{ title: 'One', description: 'First', testCases: echoCases, referenceSolution: '# PASS_ALL' }, { title: 'Two', description: 'Second', testCases: echoCases, referenceSolution: '# PASS_ALL' }] };
+      for (const [change, reason] of [
+        [{ title: undefined }, /title/i], [{ title: '   ' }, /title/i], [{ title: 7 }, /title/i], [{ title: 'x'.repeat(201) }, /title/i],
+        [{ title: undefined, ...staged }, /title/i],
+        [{ description: undefined }, /description/i], [{ description: '' }, /description/i],
+        [{ difficulty: 'Brutal' }, /difficulty/i], [{ difficulty: 5 }, /difficulty/i],
+        [{ status: 'archived' }, /status/i], [{ gradingMode: 'guess' }, /grading/i],
+        [{ requiredSkills: [{ name: 'SQL', weight: 'lots' }] }, /skill/i], [{ archetype: { a: 1 } }, /archetype/i],
+        [{ timeLimit: 0 }, /timeLimit/], [{ maxAttempts: 99 }, /maxAttempts/], [{ opensAt: 'soon' }, /opensAt/],
+      ]) {
+        const name = JSON.stringify(change).slice(0, 60);
+        const before = runnerRequests.length;
+        const response = await jsonRequest('/api/problems/create', codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python', ...change }), { cookie: mentorCookie });
+        const body = await response.json();
+        assert.equal(runnerRequests.length, before, `${name} ran in the sandbox first`);
+        assert.equal(response.status, 400, `${name} returned HTTP ${response.status}`);
+        assert.match(body.error, reason, name);
+        assert.doesNotMatch(body.error, /validation failed|Path `|Cast to|not a function/, name);
+      }
+      // Pilot mode is on here and refuses these as "not coding"; without it they are a 400 (scripts/problem-fields.test.mjs).
+      for (const body of ['null', '[]', '7']) {
+        assert.equal((await jsonRequest('/api/problems/create', body, { cookie: mentorCookie })).status, 403, `a body of ${body}`);
+      }
     });
 
     await probe('verify-tests runs the reference solution against every case and reports per-case results', async () => {
@@ -4105,6 +4190,75 @@ async function run() {
       assert.equal(await seedConnection.db.collection('users').countDocuments({ email: known }), 1);
     });
 
+    await probe('student and mentor signup never says whether an email or phone already has an account', async () => {
+      for (const [role, domain, index] of [['student', 'student.example.edu', 61], ['mentor', 'example.test', 71]]) {
+        const post = (change) => jsonRequest('/api/user/register', {
+          username: 'Uniform signup', password: 'test-password-123', role, dateOfBirth: ADULT_DOB,
+          collegeId: 'COLLEGE_TEST', collegeName: 'Test College', ...change,
+        });
+        const known = `uniform-${role}-${runId}@${domain}`;
+        const samePhone = `uniform-phone-${role}-${runId}@${domain}`;
+        const phone = randomPhone(index);
+        const seen = new Set();
+        for (const details of [
+          { email: known, phone },
+          { email: known, phone: randomPhone(index + 1) },
+          { email: samePhone, phone },
+          { email: student.email, phone: randomPhone(index + 2) },
+        ]) {
+          const response = await post(details);
+          if (seen.size === 0) await mailTo(known); // the account is made after the answer
+          assert.equal(response.headers.get('set-cookie'), null, `${role}: a session says the account is new`);
+          seen.add(`${response.status} ${await response.text()}`);
+        }
+        assert.equal(seen.size, 1, `${role}: the answers differ`);
+        assert.match([...seen][0], /^200 /);
+        assert.doesNotMatch([...seen][0], /tacet@|already/);
+        // Only the address itself is told.
+        const welcome = await mailTo(known);
+        assert.ok(linkToken(welcome), `${role}: no verification link`);
+        const stored = await seedConnection.db.collection('users').findOne({ email: known });
+        assert.ok(welcome.text.includes(`Your Profile ID is ${stored.profileId}.`), `${role}: the email does not carry the Profile ID`);
+        assert.equal(stored.role, role);
+        assert.equal(stored.emailVerified, false);
+        assert.match((await mailTo(known, 1)).text, /already has an account/);
+        assert.match((await mailTo(samePhone)).text, /different phone number/);
+        assert.equal(await seedConnection.db.collection('users').countDocuments({ email: { $in: [known, samePhone] } }), 1);
+        // Opening the link gives the Profile ID, as it does for a company.
+        const verified = await jsonRequest('/api/user/verify-email', { token: linkToken(welcome) }, { ip: '203.0.113.62' });
+        assert.equal((await verified.json()).profileId, stored.profileId);
+
+        // Mistakes in the form are still named.
+        for (const [change, reason] of [[{ password: 'short' }, /password/i], [{ phone: 'none' }, /phone/i], [{ email: 'nobody' }, /email/i], [{ username: 'A' }, /username/i]]) {
+          const response = await post({ email: `mistake-${role}-${runId}@${domain}`, phone: randomPhone(index + 3), ...change });
+          assert.equal(response.status, 400);
+          assert.match((await response.json()).error, reason);
+        }
+      }
+      const personal = await jsonRequest('/api/user/register', {
+        username: 'Uniform signup', password: 'test-password-123', role: 'student', dateOfBirth: ADULT_DOB,
+        collegeId: 'COLLEGE_TEST', collegeName: 'Test College', email: `personal-${runId}@example.test`, phone: randomPhone(65),
+      });
+      assert.equal(personal.status, 400);
+      assert.match((await personal.json()).error, /college email/);
+    });
+
+    await probe('login gives one answer for an unknown Profile ID, a wrong password and an account without a password', async () => {
+      const noPassword = `tacet@NOPASS${runId.slice(0, 8)}`;
+      await seedConnection.db.collection('users').insertOne({
+        username: 'No password', profileId: noPassword, email: `no-password-${runId}@student.example.edu`, phone: randomPhone(66),
+        role: 'student', skills: [], collegeId: 'COLLEGE_TEST', collegeName: 'Test College', emailVerified: true, joinedAt: new Date(),
+      });
+      const answers = [];
+      for (const profileId of [student.profileId, 'tacet@NOBODY', noPassword]) {
+        const response = await jsonRequest('/api/user/login', { profileId, password: 'not-the-password' });
+        assert.equal(response.headers.get('set-cookie'), null);
+        answers.push(`${response.status} ${await response.text()}`);
+      }
+      assert.equal(new Set(answers).size, 1, 'the answers differ: ' + answers.map((answer) => answer.slice(0, 3)).join(', '));
+      assert.match(answers[0], /^401 /);
+    });
+
     await probe('a verification link is hashed at rest, works once, expires, and every bad one gets the same answer', async () => {
       const email = `link-${runId}@acme.test`;
       const verify = async (token, ip) => {
@@ -4612,6 +4766,79 @@ async function run() {
       const second = await jsonRequest('/api/submissions/create', { problemId, content: 'duplicate test submission' }, { cookie: student.cookie });
       assert.equal(first.status, 201, `first submission returned HTTP ${first.status}`);
       assert.equal(second.status, 409, `duplicate returned HTTP ${second.status}`);
+    });
+
+    await probe('a file with too little readable text is refused with a reason, and a refused upload leaves no file', async () => {
+      const uploader = await freshStudent('upload', 96);
+      const directory = path.join(root, 'uploads', 'submissions');
+      const kept = async () => (await readdir(directory).catch(() => [])).sort();
+      const before = await kept();
+      const targeted = async () => {
+        const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+        await seedConnection.db.collection('problems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { collegeIds: ['COLLEGE_TEST'] } });
+        return problemId;
+      };
+      const problemId = await targeted();
+      const upload = async (marker, target = problemId) => {
+        const data = new FormData();
+        data.set('problemId', target);
+        data.set('file', new Blob(['%PDF-1.4 ' + marker], { type: 'application/pdf' }), 'answer.pdf');
+        const response = await fetch(`${apiOrigin}/api/submissions/create`, {
+          method: 'POST', headers: { Cookie: uploader.cookie }, body: data, signal: AbortSignal.timeout(60_000),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+      const submissions = () => seedConnection.db.collection('submissions').countDocuments({ problemId: new mongoose.Types.ObjectId(problemId) });
+      try {
+        for (const [marker, status, reason] of [['TOO_LITTLE_TEXT', 422, /too little readable text/i], ['EXTRACT_DOWN', 503, /could not be read right now/i]]) {
+          const refused = await upload(marker);
+          assert.equal(refused.status, status, `${marker} returned HTTP ${refused.status}`);
+          assert.match(refused.body.error, reason);
+          assert.doesNotMatch(refused.body.error, /internal detail/);
+          assert.equal(await submissions(), 0, marker + ' recorded a submission');
+          assert.deepEqual(await kept(), before, marker + ' left the file behind');
+        }
+        assert.equal((await upload('READABLE', objectId)).status, 404);
+        assert.deepEqual(await kept(), before, 'an upload to an unknown challenge left the file behind');
+
+        // The refusals used up nothing: the same student can still submit once.
+        const accepted = await upload('READABLE');
+        assert.equal(accepted.status, 201, `the retry returned HTTP ${accepted.status}`);
+        assert.equal(accepted.body.submission.extractedContent, 'The text the service read from the file.');
+        const stored = accepted.body.submission.fileUrl.split('/').pop();
+        assert.equal((await upload('READABLE')).status, 409);
+        assert.deepEqual((await kept()).filter((name) => !before.includes(name)), [stored], 'only the accepted file is kept');
+      } finally {
+        for (const name of await kept()) if (!before.includes(name)) await unlink(path.join(directory, name));
+      }
+    });
+
+    await probe('a student never learns of a shortlist, before or after the results are released', async () => {
+      const picked = await freshStudent('picked', 97);
+      await seedConnection.db.collection('users').updateOne({ profileId: picked.profileId }, { $set: { emailVerified: true } });
+      const writtenId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      const codingId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'SHRTLST2' });
+      const ids = [writtenId, codingId].map((id) => new mongoose.Types.ObjectId(id));
+      await seedConnection.db.collection('problems').updateOne({ _id: ids[0] }, { $set: { collegeIds: ['COLLEGE_TEST'] } });
+      await unlockStudent(picked, codingId, 'SHRTLST2');
+      const submitCode = () => jsonRequest('/api/submissions/create', { problemId: codingId, code: '# PASS_ALL', language: 'python' }, { cookie: picked.cookie });
+      const hides = async (response, name, status = 200) => {
+        assert.equal(response.status, status, `${name} returned HTTP ${response.status}`);
+        assert.doesNotMatch(await response.text(), /shortlist/i, `${name} mentions a shortlist`);
+      };
+      await hides(await jsonRequest('/api/submissions/create', { problemId: writtenId, content: 'my answer' }, { cookie: picked.cookie }), 'a written submit', 201);
+      await hides(await submitCode(), 'a coding submit', 201);
+      await seedConnection.db.collection('submissions').updateMany({ problemId: { $in: ids } }, { $set: { shortlistedAt: new Date(), shortlistedBy: new mongoose.Types.ObjectId(hmOne.me.userId) } });
+      await hides(await submitCode(), 'a second coding submit', 201);
+      for (const resultsReleasedAt of [null, new Date()]) {
+        await seedConnection.db.collection('problems').updateMany({ _id: { $in: ids } }, { $set: { resultsReleasedAt } });
+        for (const route of [
+          '/api/submissions/mine', '/api/db-submissions/mine', '/api/stats/student', '/api/problems', '/api/problems/open',
+          `/api/problems/${codingId}`, '/api/user/me', '/api/user/profile', '/api/user/portfolio', '/api/user/skill-profile',
+        ]) {
+          await hides(await fetch(apiOrigin + route, { headers: { Cookie: picked.cookie } }), `${route} (released: ${Boolean(resultsReleasedAt)})`);
+        }
+      }
     });
 
     await probe('oversized Next.js upload returns 413', async () => {

@@ -13,11 +13,12 @@ import threading
 import time
 import uuid
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from nim_transport import rate_limit_settings
 from agents import ConfigurationError, ModelUnavailableError, ScoringDeadlineReached, score_submission, generate_variants, generate_and_verify_test_cases, read_explanation
-from sand_flea import extract_document
+from sand_flea import UnreadableDocumentError, extract_document
 
 def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
     expected = os.environ.get("RANKING_SERVICE_SECRET")
@@ -341,7 +342,11 @@ async def extract_document_endpoint(file: UploadFile = File(...), file_type: str
     file_bytes = await file.read(MAX_DOCUMENT_SIZE_BYTES + 1)
     if len(file_bytes) > MAX_DOCUMENT_SIZE_BYTES:
         raise HTTPException(status_code=413, detail="Document exceeds the 15 MB limit.")
-    extracted_text = extract_document(file_bytes, file_type)
+    try:
+        # In a thread: reading a scan can wait on the vision model, and nobody else's request should.
+        extracted_text = await run_in_threadpool(extract_document, file_bytes, file_type)
+    except UnreadableDocumentError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
     return {"extractedText": extracted_text}
 
 
@@ -410,8 +415,17 @@ class SqlGradeRequest(BaseModel):
     comparisonMode: Optional[str] = "unordered"
 
 
+# Longest a student's query may run. Shorter than the app's wait for this
+# service, so a slow query comes back as a grade and never looks like an outage.
+SQL_TIME_LIMIT_SECONDS = 5
+
+
 @app.post("/grade-sql")
 def grade_sql_endpoint(req: SqlGradeRequest):
+    """
+    A 200 is always a verdict on the student's query. Anything else that goes
+    wrong is a 5xx, which the app must not record as an attempt.
+    """
     # 1. First line of defense: AST / regex-level validation
     is_valid, validation_error = validate_read_only_query(req.studentQuery)
     if not is_valid:
@@ -421,27 +435,49 @@ def grade_sql_endpoint(req: SqlGradeRequest):
             "error": f"Security validation failed: {validation_error}"
         }
 
+    def failed(error: str) -> dict:
+        return {"passed": False, "actualResult": [], "expectedResult": req.expectedResult, "error": error}
+
     conn = sqlite3.connect(":memory:")
     try:
-        # Seed schema definition (DDL + fixtures)
-        conn.executescript(req.schemaDefinition)
+        try:
+            # Seed schema definition (DDL + fixtures)
+            conn.executescript(req.schemaDefinition)
 
-        # Compute expected result if not provided
-        expected = req.expectedResult
-        if expected is None and req.referenceQuery:
-            ref_cursor = conn.cursor()
-            ref_cursor.execute(req.referenceQuery)
-            ref_cols = [desc[0] for desc in ref_cursor.description] if ref_cursor.description else []
-            expected = [dict(zip(ref_cols, r)) for r in ref_cursor.fetchall()]
+            # Compute expected result if not provided
+            expected = req.expectedResult
+            if expected is None and req.referenceQuery:
+                ref_cursor = conn.cursor()
+                ref_cursor.execute(req.referenceQuery)
+                ref_cols = [desc[0] for desc in ref_cursor.description] if ref_cursor.description else []
+                expected = [dict(zip(ref_cols, r)) for r in ref_cursor.fetchall()]
 
-        # 2. Second line of defense: Engine-level PRAGMA query_only = 1 lock
-        conn.execute("PRAGMA query_only = 1;")
+            # 2. Second line of defense: Engine-level PRAGMA query_only = 1 lock
+            conn.execute("PRAGMA query_only = 1;")
+        except (sqlite3.Error, sqlite3.Warning) as e:
+            # The challenge itself is broken; the student's query has not run.
+            print(f"[grade-sql] the challenge could not be set up: {type(e).__name__}", flush=True)
+            raise HTTPException(status_code=500, detail="This challenge could not be set up.") from None
 
-        # Execute student query
-        cursor = conn.cursor()
-        cursor.execute(req.studentQuery)
-        cols = [desc[0] for desc in cursor.description] if cursor.description else []
-        actual = [dict(zip(cols, row)) for row in cursor.fetchall()]
+        deadline = time.monotonic() + SQL_TIME_LIMIT_SECONDS
+        conn.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(req.studentQuery)
+            cols = [desc[0] for desc in cursor.description] if cursor.description else []
+            actual = [dict(zip(cols, row)) for row in cursor.fetchall()]
+        except sqlite3.OperationalError as oe:
+            if time.monotonic() > deadline:
+                return failed(f"The query went over the {SQL_TIME_LIMIT_SECONDS} second time limit.")
+            # Catches engine-level read-only violations like "attempt to write a readonly database"
+            return failed(f"Database operational error: {str(oe)}")
+        except (sqlite3.Error, sqlite3.Warning) as e:
+            return failed(f"Execution error: {str(e)}")
+
+        try:
+            json.dumps(actual, allow_nan=False)
+        except (TypeError, ValueError):
+            return failed("The query returned a value that cannot be compared, such as binary data or infinity.")
 
         # Compare results
         if req.comparisonMode == "ordered":
@@ -454,21 +490,6 @@ def grade_sql_endpoint(req: SqlGradeRequest):
             "actualResult": actual,
             "expectedResult": expected,
             "error": None
-        }
-    except sqlite3.OperationalError as oe:
-        # Catches engine-level read-only violations like "attempt to write a readonly database"
-        return {
-            "passed": False,
-            "actualResult": [],
-            "expectedResult": req.expectedResult,
-            "error": f"Database operational error: {str(oe)}"
-        }
-    except Exception as e:
-        return {
-            "passed": False,
-            "actualResult": [],
-            "expectedResult": req.expectedResult,
-            "error": f"Execution error: {str(e)}"
         }
     finally:
         conn.close()

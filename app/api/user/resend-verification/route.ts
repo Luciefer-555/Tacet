@@ -6,7 +6,7 @@ import User from '@/models/user';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { sendVerification, verificationWaitMs } from '@/lib/emailVerificationStore';
 import { allowVerificationResend } from '@/lib/recoveryRateLimit';
-import { resendVerificationTo } from '@/lib/companySignupStore';
+import { resendVerificationTo } from '@/lib/signupStore';
 import { readBoundedBody } from '@/lib/http';
 
 const RATE_LIMITED = { success: false, error: 'Too many verification requests. Please try again later.', code: 'EMAIL_RESEND_RATE_LIMITED' };

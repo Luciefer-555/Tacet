@@ -140,11 +140,17 @@ async function runCommand(sandbox: SandboxHandle, cmd: string, timeoutMs: number
   }
 }
 
-async function readOr(sandbox: SandboxHandle, path: string): Promise<string> {
+/**
+ * A file the program wrote, or nothing when it is not there (a program can
+ * delete its own output). Any other failure to read is a lost sandbox and is
+ * thrown: an empty string would be graded as the student's wrong answer.
+ */
+async function readOutput(sandbox: SandboxHandle, path: string): Promise<string> {
   try {
     return String(await sandbox.files.read(path));
-  } catch {
-    return '';
+  } catch (error) {
+    if ((error as { name?: unknown })?.name === 'FileNotFoundError') return '';
+    throw error;
   }
 }
 
@@ -211,7 +217,7 @@ export function createE2bRunner({
             for (const dir of dirByCode.values()) {
               const compiled = await runCommand(sandbox, `bash ${ROOT}/compile.sh ${dir}`, RUNNER_LIMITS.compileTimeLimitMs + RUNNER_LIMITS.commandSlackMs);
               if (compiled.exitCode === 0) continue;
-              const log = capped(await readOr(sandbox, `${ROOT}/${dir}/compile.log`));
+              const log = capped(await readOutput(sandbox, `${ROOT}/${dir}/compile.log`));
               const timedOut = compiled.exitCode === 137;
               compileFailures.set(dir, {
                 stdout: '',
@@ -234,20 +240,25 @@ export function createE2bRunner({
             try {
               meta = await runCommand(sandbox, `bash ${ROOT}/case.sh ${dirs[index]} ${index}`, limitMs + RUNNER_LIMITS.commandSlackMs);
             } catch (error) {
-              // The SDK's own deadline passed: the in-sandbox limit did not fire, so treat the case as timed out.
+              // The SDK's own deadline passed, so the in-sandbox limit did not fire. That is the
+              // program's doing only if the sandbox still answers; a dead one throws here instead.
               if ((error as { name?: unknown })?.name === 'TimeoutError') {
+                await runCommand(sandbox, 'true', RUNNER_LIMITS.commandSlackMs);
                 results.push({ stdout: '', stderr: '', exitCode: null, runtimeMs: null, timedOut: true, outputLimited: false, compileError: false });
                 continue;
               }
               throw error;
             }
             const [codeText, msText] = meta.stdout.trim().split(/\s+/);
-            const exitCode = Number.isInteger(Number(codeText)) ? Number(codeText) : null;
+            // case.sh always prints the outcome. Without it, a script that was killed is the
+            // program's own crash, and one that "succeeded" lost its answer on the way back.
+            if (!codeText && meta.exitCode === 0) throw new Error('The outcome of a test case was lost.');
+            const exitCode = !codeText ? meta.exitCode : Number.isInteger(Number(codeText)) ? Number(codeText) : null;
             const runtimeMs = Number.isFinite(Number(msText)) ? Number(msText) : null;
-            const out = capped(await readOr(sandbox, `${ROOT}/cases/${index}.out`));
-            const err = capped(await readOr(sandbox, `${ROOT}/cases/${index}.err`));
+            const out = capped(await readOutput(sandbox, `${ROOT}/cases/${index}.out`));
+            const err = capped(await readOutput(sandbox, `${ROOT}/cases/${index}.err`));
             // timeout(1) reports a SIGKILL as 137; it is a time-out only when the limit was actually reached.
-            const timedOut = exitCode === 137 && (runtimeMs === null || runtimeMs >= limitMs - 50);
+            const timedOut = Boolean(codeText) && exitCode === 137 && (runtimeMs === null || runtimeMs >= limitMs - 50);
             // 153 is SIGXFSZ: the program hit the output file-size limit.
             const outputLimited = exitCode === 153 || out.over || err.over;
             results.push({ stdout: out.text, stderr: err.text, exitCode, runtimeMs, timedOut, outputLimited, compileError: false });

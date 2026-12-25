@@ -708,6 +708,18 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **Blind review had holes.** These showed a company who a candidate was before a shortlist: the statistics page, similar submissions, prompt-injection attempts, the AI prompt log, database submissions, skill profiles, and the address of an uploaded answer. They now use `lib/candidateNames.ts`, which gives the label of the ranked list until the shortlist. The rules in `lib/blindReview.ts` did not change.
 - **TACET's own company:** `npm run company:tacet` also fills in a description if there is none, and leaves the logo to the default.
 
+## D-71 — A failure of ours never costs a student an attempt, and signup and login say nothing about who exists
+
+- **Context:** the HTTP smoke test of `main` found that an outage of the SQL service was stored as a failed submission, that the vision model had been retired, that signup and login said whether an account exists, and three smaller leaks.
+- **A grade is only a verdict on the student's work.** A grader that reaches no verdict throws (`RunnerError` for code, `GraderUnavailableError` for SQL and MongoDB). The route then stores nothing and answers 503. An error nobody recognises counts as an outage, so a doubt never costs an attempt. `/grade-sql` answers 200 only with a verdict. A query is stopped after 5 seconds, before the app gives up at 15.
+- **Uploads.** A file is read before anything is stored, and only for a student who may submit. Too little readable text, or a file that cannot be opened, is a 422 that says so. A reader that is down is a 503. Neither uses up the submission, and a file without a submission is deleted.
+- **The vision model is a setting,** `NIM_VISION_MODEL`. The default is the model the service already uses for text, because it was the only listed one that takes pictures and answers our key. On 2026-12-25 it answered text but timed out on every picture. Until a vision model works, scans and photos rely on Tesseract, and a file it cannot read is refused with the 422.
+- **Signup answers alike for every role,** as company signup already did (D-70): no session, no Profile ID, and the lookup runs after the answer. The Profile ID comes in the email and after opening the link. So a student or mentor cannot start without a working email sender.
+- **Login has one answer** for an unknown ID, a wrong password and an account without a password, and takes as long for each.
+- **A new challenge is checked before it runs.** Title, description and the other plain fields are refused with a 400 before any sandbox run, and a database error is never shown.
+- **The shortlist is the reviewer's.** No student reply has `shortlistedAt` or `shortlistedBy`, before or after release.
+- **Left as it is:** a student's own name inside an AI prompt log is not masked when the student wrote it into the prompt.
+
 **Not done yet:**
 
 - Logo and visual polish across the app, and a default closing date (suggest two weeks).
@@ -717,10 +729,11 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - Debugging and code review templates, and the AI assistant, on real E2B with the real model.
 - AI assistant switch in the edit panel; share link for company SQL and Mongo challenges.
 - Live database check; real email check with the live sender.
-- Gnani voice fix, full HTTP smoke test, deployment, pilot terms line about E2B being a third party.
+- Gnani voice fix, deployment, pilot terms line about E2B being a third party.
 - Templates for MCQ, written answers, project task, data science and DevOps.
-- **Added by this work:** the live email check now blocks companies. The sender (Resend) has never sent a real message, and no company can finish signup without the emailed link.
-- **Added by this work:** student and mentor signup still answers "an account with that email or phone already exists". It is rate-limited, but it can be used to test an address, a company's included.
+- **Added by this work:** the live email check now blocks every new account. The sender (Resend) has never sent a real message, and nobody can log in without the Profile ID it carries.
+- **Added by this work:** a vision model that answers pictures. None did on 2026-12-25 (D-71).
+- **Added by this work:** Tesseract in the ranking service image. It is not installed there, and `sand_flea.py` names a Windows path for it, so a scan depends on the vision model alone.
 - **Added by this work:** someone who controls a work mailbox can learn from the email they get that a phone number is already in use.
 - **Added by this work:** a company can rename itself after approval, and no admin is asked again.
 - **Added by this work:** picture metadata is not stripped, so a photo keeps what the camera wrote in it.

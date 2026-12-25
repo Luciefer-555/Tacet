@@ -6,7 +6,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { gradeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
+import { gradeSqlQuery, gradeMongoQuery, GraderUnavailableError } from '@/lib/dbSandbox';
 import { canUseDbProblem, toAccessProblem, type AccessUser } from '@/lib/access';
 import { checkShareUnlock } from '@/lib/accessUtils';
 import { scheduleRefusal } from '@/lib/challengeSchedule';
@@ -94,40 +94,32 @@ export async function POST(req: Request) {
     );
   }
 
-  // Grade the query based on dbType
-  let gradeResult: { passed: boolean; actualResult: any[]; error?: string | null };
-
-  if (problem.dbType === 'sql') {
-    try {
-      gradeResult = await gradeSqlQuery({
-        schemaDefinition: problem.schemaDefinition,
-        studentQuery: query,
-        expectedResult: problem.expectedResult,
-        comparisonMode: problem.resultComparisonMode,
-      });
-    } catch (err: any) {
-      gradeResult = {
-        passed: false,
-        actualResult: [],
-        error: `SQL grading service error: ${err.message}`,
-      };
-    }
-  } else if (problem.dbType === 'mongodb') {
-    try {
-      gradeResult = await gradeMongoQuery({
-        schemaDefinition: problem.schemaDefinition,
-        studentQuery: query,
-        expectedResult: problem.expectedResult,
-        comparisonMode: problem.resultComparisonMode,
-      });
-    } catch {
-      return NextResponse.json(
-        { success: false, error: 'Mongo grading sandbox is unavailable or not configured.' },
-        { status: 503 }
-      );
-    }
-  } else {
+  if (problem.dbType !== 'sql' && problem.dbType !== 'mongodb') {
     return NextResponse.json({ success: false, error: `Unsupported dbType: ${problem.dbType}` }, { status: 400 });
+  }
+
+  // A grader throws when it reaches no verdict. Nothing is recorded then, so
+  // the student's one submission is still theirs to make.
+  let gradeResult: { passed: boolean; actualResult: any[]; error?: string | null };
+  try {
+    const grade = problem.dbType === 'sql' ? gradeSqlQuery : gradeMongoQuery;
+    gradeResult = await grade({
+      schemaDefinition: problem.schemaDefinition,
+      studentQuery: query,
+      expectedResult: problem.expectedResult,
+      comparisonMode: problem.resultComparisonMode,
+    });
+  } catch (error) {
+    // Anything else is a broken challenge, which GraderUnavailableError has not logged.
+    if (!(error instanceof GraderUnavailableError)) console.error(`[db-grader] problem ${problem._id} cannot be graded:`, error);
+    return NextResponse.json(
+      {
+        success: false,
+        code: 'RUNNER_UNAVAILABLE',
+        error: 'The database grader is unavailable right now. Nothing was graded and your attempt was not used; try again in a minute.',
+      },
+      { status: 503, headers: { 'Retry-After': '30' } }
+    );
   }
 
   const submissionStatus = gradeResult.passed ? 'scored' : 'failed_gate';

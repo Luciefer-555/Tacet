@@ -54,6 +54,14 @@ test('student view strips hidden-case details from best result and every attempt
   assert.equal(safe.testResults[0].expectedOutput, 'b');
 });
 
+test('a student never receives who shortlisted them or when, not even as an empty field', () => {
+  for (const shortlistedAt of [new Date(), null]) {
+    const safe = studentSafeSubmission({ _id: '1', code: 'c', testResults: [], shortlistedAt, shortlistedBy: shortlistedAt && 'reviewer-id' });
+    assert.equal('shortlistedAt' in safe, false);
+    assert.equal('shortlistedBy' in safe, false);
+  }
+});
+
 test('a student is told their ranking is running, but not how we schedule it', () => {
   const safe = studentSafeSubmission({
     _id: '1', code: 'c', testResults: [],

@@ -50,8 +50,9 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       message: 'Email verified successfully.',
-      // A company learns its Profile ID by proving it owns the address.
-      ...(user.role === 'hiring_manager' ? { role: user.role, profileId: user.profileId } : {}),
+      // A person learns their Profile ID by proving they own the address.
+      role: user.role,
+      profileId: user.profileId,
     });
   } catch {
     console.error('Email verification could not be processed.');

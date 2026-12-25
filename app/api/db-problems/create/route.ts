@@ -4,7 +4,7 @@ import { connectToDatabase } from '@/lib/mongodb';
 import DbProblem from '@/models/dbProblem';
 import Company from '@/models/company';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { executeSqlQuery, gradeMongoQuery } from '@/lib/dbSandbox';
+import { executeSqlQuery, gradeMongoQuery, GraderUnavailableError } from '@/lib/dbSandbox';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateSeedDefinition } from '@/lib/datasetValidation';
@@ -142,6 +142,10 @@ export async function POST(req: Request) {
       expectedResult = execRes.actualResult;
     }
   } catch (err: any) {
+    // The author's query was never judged, so it is not reported as wrong.
+    if (err instanceof GraderUnavailableError) {
+      return NextResponse.json({ success: false, code: 'RUNNER_UNAVAILABLE', error: err.message }, { status: 503, headers: { 'Retry-After': '30' } });
+    }
     return NextResponse.json(
       { success: false, error: `Verification of reference query failed: ${err.message}` },
       { status: 400 }
