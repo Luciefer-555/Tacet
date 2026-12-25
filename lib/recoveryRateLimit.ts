@@ -231,7 +231,7 @@ export async function allowPacmanModelCall(): Promise<boolean> {
 }
 
 export async function allowRegistrationAttempt(email: string, request: Request): Promise<boolean> {
-  if (shouldBypassRateLimits('recovery')) return true;
+  if (shouldBypassRateLimits('signup')) return true;
 
   const ip = clientIp(request);
   const windowMs = configuredLimit('REGISTER_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
@@ -244,12 +244,17 @@ export async function allowRegistrationAttempt(email: string, request: Request):
   return emailAllowed && ipAllowed;
 }
 
-export async function allowVerificationResend(request: Request): Promise<boolean> {
-  if (shouldBypassRateLimits('recovery')) return true;
+/** Per IP, and per address when the caller names one instead of signing in. */
+export async function allowVerificationResend(request: Request, email?: string): Promise<boolean> {
+  if (shouldBypassRateLimits('signup')) return true;
 
   const windowMs = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS', REQUEST_WINDOW_MS);
   const limit = configuredLimit('RESEND_VERIFICATION_RATE_LIMIT_IP_MAX', 20);
-  return consume(`verification-resend:ip:${digest(clientIp(request))}`, limit, windowMs, windowMs);
+  const [ipAllowed, emailAllowed] = await Promise.all([
+    consume(`verification-resend:ip:${digest(clientIp(request))}`, limit, windowMs, windowMs),
+    email ? consume(`verification-resend:email:${digest(email.toLowerCase())}`, REQUEST_LIMIT, windowMs, windowMs) : true,
+  ]);
+  return ipAllowed && emailAllowed;
 }
 
 /**

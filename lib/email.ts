@@ -9,7 +9,13 @@ interface SendEmailParams {
 export type EmailTransport = 'dev' | 'resend';
 
 export function selectEmailTransport(env: NodeJS.ProcessEnv = process.env): EmailTransport {
-  return env.RESEND_API_KEY && env.NODE_ENV !== 'test' ? 'resend' : 'dev';
+  if (!env.RESEND_API_KEY) return 'dev';
+  // A test never mails anybody, but it may talk to a stand-in on this machine.
+  return env.NODE_ENV !== 'test' || isLoopback(env.RESEND_BASE_URL) ? 'resend' : 'dev';
+}
+
+function isLoopback(url: string | undefined): boolean {
+  return Boolean(url && URL.canParse(url) && new URL(url).hostname === '127.0.0.1');
 }
 
 export function getAppBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -81,6 +87,23 @@ export async function sendCredentialRecoveryEmail(email: string, code: string): 
     to: email,
     subject: 'Your Tacet account recovery code',
     body: `Your recovery code is ${code}. It expires in 15 minutes.`,
+  });
+}
+
+export type CompanySignupNotice = 'existing_account' | 'details_in_use';
+
+/**
+ * What the signup form could not say: whether an account exists is told only to
+ * the address itself.
+ */
+export async function sendCompanySignupNoticeEmail(email: string, notice: CompanySignupNotice): Promise<void> {
+  const base = getAppBaseUrl();
+  await sendEmail({
+    to: email,
+    subject: 'Your Tacet company signup',
+    body: notice === 'existing_account'
+      ? `Someone tried to create a Tacet company account with this email address, but it already has an account. Nothing was changed.\n\nLog in: ${base}/login\nGet a new verification link: ${base}/verify-email\n\nIf this was not you, ignore this email.`
+      : `We could not create a Tacet company account with the details you gave. Please sign up again with a different phone number: ${base}/signup\n\nIf this was not you, ignore this email.`,
   });
 }
 

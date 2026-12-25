@@ -2,11 +2,16 @@ import { z } from 'zod';
 
 import { dateOfBirthSchema } from '@/lib/ageGate';
 import { generateCompanyId } from './registrationHelpers.mjs';
+import { isWorkEmail, WORK_EMAIL_REQUIRED } from '@/lib/workEmail';
+
+export const COMPANY_NAME_MAX = 120;
+
+const DEFAULT_CAMPUS = 'Default Campus';
 
 export const registerSchema = z.object({
   username: z.string().min(2, 'Username must be at least 2 characters long'),
   collegeId: z.string().trim().optional().default('CAMPUS_DEFAULT'),
-  collegeName: z.string().trim().optional().default('Default Campus'),
+  collegeName: z.string().trim().optional().default(DEFAULT_CAMPUS),
   email: z.string().email('Invalid email address'),
   phone: z
     .string()
@@ -20,6 +25,13 @@ export const registerSchema = z.object({
   // Used once, to answer whether this person is old enough, and then dropped.
   // Only the result of that check reaches the database: see lib/ageGate.
   dateOfBirth: dateOfBirthSchema,
+}).superRefine((value, context) => {
+  if (value.role !== 'hiring_manager') return;
+  if (!isWorkEmail(value.email)) context.addIssue({ code: 'custom', path: ['email'], message: WORK_EMAIL_REQUIRED });
+  // A company account carries its company's name in collegeName, which defaults for other roles.
+  if (!value.collegeName || value.collegeName === DEFAULT_CAMPUS || value.collegeName.length > COMPANY_NAME_MAX) {
+    context.addIssue({ code: 'custom', path: ['collegeName'], message: `Enter your company name, up to ${COMPANY_NAME_MAX} characters.` });
+  }
 });
 
 export { generateCompanyId };
