@@ -244,5 +244,5 @@ for the full reply.
 121. **The API suite's stand-in runner echoes its input for `PASS_ALL` code**, and the quiz never asks what can be copied. A probe that needs a quiz uses `SUMS_INPUT` (D-73).
 122. **A rate limit that must not count refused calls uses `takeFromWindow`, not `consume`** (`lib/recoveryRateLimit.ts`): `consume` counts blocked calls and locks out.
 
-123. **A challenge test with empty expected output cannot be stored**: `models/problem.ts` requires the field, and `POST /api/problems/create` answers 500. Not fixed; the local demo leaves such a test out (D-74).
+123. **A challenge test may expect no output** (D-75). Mongoose's `required: true` refuses `''`, so test input and expected output use `models/testCaseText.ts`. A challenge where every output is empty is refused, except a seeded one, whose stored tests are templates.
 124. **The local demo is `npm run demo:local`**, its browser check `npm run demo:smoke` against the running demo. Reset by deleting `.tacet-demo/` (D-74).

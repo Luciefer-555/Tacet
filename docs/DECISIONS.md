@@ -775,3 +775,9 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **Mail goes to a stand-in on `127.0.0.1`** that prints links and keeps the last twenty messages in a git-ignored file. It refuses to start in production, and a production server now refuses a mail sender that is not HTTPS.
 - **E2B and model calls pass through a counting proxy** with a cap per run. The ranking service is started through `scripts/demo/ranking.py`, which counts its model calls without changing the service.
 - **Env files are read for named keys only**, and every other name they define is set blank, so `@next/env` cannot load a real database address into the demo.
+
+## D-75 — A test may expect no output; a challenge may not expect none at all
+
+- **Creating a test with an empty expected output, or an empty input, answered 500.** Both are legitimate for stdin/stdout problems, so both are now stored.
+- **A challenge where every expected output is empty is refused with a 400** before any sandbox runs, on create, verify, edit and ordered stages: a program that prints nothing would pass it.
+- **Seeded challenges are exempt.** Their stored tests are templates that execution fills in. A seeded variant whose reference prints nothing on a case is still refused, as before.
