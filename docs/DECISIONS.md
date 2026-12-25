@@ -751,3 +751,19 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **Added by this work:** a published SQL or MongoDB challenge cannot be edited, so its closing date cannot be moved.
 - **Added by this work:** the coding submission list goes back to its first page after a shortlist, as the database list did.
 - **Added by this work:** company pictures stored before D-72 keep their metadata until they are uploaded again.
+
+## D-73 — What the verification run found, and what stays unsolved
+
+- **Java and C++ get output questions only.** The questions about values inside a program need a trace of the run, and only Python is traced. A Java or C++ quiz asks what the program prints on a changed input, so it has at most three questions, and none for a program that reads no input.
+- **Rating ordinary prose is still unsolved, so most explanations come out "not rated".** A statement is shown as true only when every word of its sentence was settled by a true check. Anything more makes it "partly checked", which counts neither for nor against. This is stricter than before, so fewer explanations are rated.
+- **A changed input keeps the input's shape.** Words and lines change places only with their own kind, and six changes are tried for the three output questions.
+- **Nothing that can be copied is asked.** A question is dropped when its whole answer is in the input shown or written in the code. This also drops many yes/no and 0/1 questions, and an output such as `none` that is written in the code. With fewer than five, the company's note says so.
+- **A sandbox that never answers is given up.** Each request to E2B has 10 seconds and creating a sandbox has 30 seconds in all. The student gets a 503 and no attempt is used. A sandbox that turns up afterwards is killed if it can be found; E2B's own timeout is the backstop.
+- **The assistant's limit counts only questions put to the model.** One the stage or the round cap refuses does not count and is no longer throttled. The window is fixed and has no lockout.
+
+**Not done yet:**
+
+- Rating ordinary prose.
+- Questions about values inside a Java or C++ program.
+- The hung-sandbox limits have only run against a stand-in, not real E2B.
+- The ranking service's own E2B calls keep their old limits.

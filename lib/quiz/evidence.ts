@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import type { RunResult, RunTestsRequest } from '@/lib/runner/index';
-import { changedInputs, wrongOutputs } from './changes';
+import { changedInputs, MAX_CHANGED_INPUTS, wrongOutputs } from './changes';
 import { buildProbeProgram, readProbeResult, type ObservedValue, type ProbeFacts, type ProbeResult } from './probe';
 
 export type QuestionKind = 'value' | 'sequence' | 'returned' | 'loop' | 'branch' | 'calls' | 'callers' | 'output';
@@ -121,6 +121,43 @@ function methodCases(problem: QuizProblem, code: string): QuizCase[] {
     .filter((entry): entry is QuizCase => entry !== null);
 }
 
+export const COPYABLE = 'the answer can be copied from the input or the code';
+
+/** Comments first, so that nothing inside one counts; then text literals, numbers and the three constants. */
+const PYTHON_TOKENS = /#[^\n]*|"""([\s\S]*?)"""|'''([\s\S]*?)'''|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:True|False|None)\b)/g;
+const OTHER_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:true|false|null)\b)/g;
+
+/** What the code has written in it: each single value, and the text with its comments taken out. */
+export interface Written { values: Set<string>; text: string }
+
+/** Spacing, commas, quote style and outer brackets do not stop a value being read off a line. */
+const flat = (text: string) => text.replace(/"/g, "'").replace(/\s*:\s*/g, ':').replace(/[\s,]+/g, ' ').trim();
+
+export function codeConstants(code: string, language: string): Written {
+  const tokens = language === 'python' ? PYTHON_TOKENS : OTHER_TOKENS;
+  const values = new Set<string>();
+  for (const match of code.matchAll(tokens)) {
+    const value = match.slice(1).find((group) => group !== undefined);
+    if (value !== undefined) values.add(value.trim());
+  }
+  // A comment is the only token that begins with the marker it is matched by.
+  const comment = language === 'python' ? /^#/ : /^\/[/*]/;
+  return { values, text: flat(code.replace(tokens, (token) => (comment.test(token) ? ' ' : token))) };
+}
+
+const unwrapped = (text: string) => text.replace(/^\[([\s\S]*)\]$|^\(([\s\S]*)\)$/, '$1$2').replace(/^(['"])([^'"]*)\1$/, '$2').trim();
+
+/** Whether the whole answer sits, as written, in the input shown or in the code. */
+export function copyable(answer: string, input: string, written: Written): boolean {
+  const value = unwrapped(answer.trim());
+  if (!value) return false;
+  if (written.values.has(value)) return true;
+  const escaped = flat(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const whole = new RegExp(`(?<![\\w.-])${escaped}(?![\\w.])`);
+  // Only several values together are looked for in the code's text: one alone has to be a constant.
+  return whole.test(flat(input)) || (value.includes(',') && whole.test(written.text));
+}
+
 const cleanRun = (result: RunResult) => !result.compileError && !result.timedOut && !result.outputLimited && result.exitCode === 0;
 
 /**
@@ -151,7 +188,12 @@ export async function gatherEvidence({ language, code, cases, run }: {
   ];
   const results = await run({ language, programs });
 
+  const constants = codeConstants(code, language);
   const add = (candidate: Candidate) => {
+    // Asking it would show only that the student can copy.
+    if (candidate.kind !== 'callers' && copyable(candidate.answer, candidate.input ?? '', constants)) {
+      return drop(aboutCandidate(candidate), COPYABLE, candidate.kind, candidate.subject);
+    }
     const known = evidence.candidates.some((entry) => entry.kind === candidate.kind && entry.subject === candidate.subject);
     if (!known) evidence.candidates.push(candidate);
   };
@@ -161,7 +203,7 @@ export async function gatherEvidence({ language, code, cases, run }: {
   };
 
   const plain = cases.map((_, index) => [results[index * 2], results[index * 2 + 1]]);
-  outputQuestions(cases, plain, add, drop);
+  outputQuestions(cases, plain, constants, add, drop);
 
   if (language === 'python' && !canFollow) drop('the values inside the program', 'the program is too large to follow');
   followed.forEach((entry, index) => {
@@ -190,22 +232,28 @@ type Drop = (about: string, reason: string, kind?: QuestionKind, subject?: strin
 
 const UNSTABLE = 'it was not the same in two runs of the same code';
 
-function outputQuestions(cases: QuizCase[], plain: RunResult[][], add: Add, drop: Drop): void {
+/** What a candidate is called in the list of questions that were not asked. */
+function aboutCandidate({ kind, subject }: Candidate): string {
+  if (kind === 'value') return `the value of \`${subject}\``;
+  if (kind === 'sequence') return `the values given to \`${subject}\``;
+  if (kind === 'returned') return `what \`${subject}\` returns`;
+  if (kind === 'calls') return `how often \`${subject}\` runs`;
+  return kind === 'loop' ? `the loop on ${subject}` : `the condition on ${subject}`;
+}
+
+function outputQuestions(cases: QuizCase[], plain: RunResult[][], constants: Written, add: Add, drop: Drop): void {
   const known = cases.flatMap((entry, index) => (entry.changed ? [] : [plain[index][0].stdout.trimEnd()]));
   let number = 0;
+  let failure: string | null = null;
   cases.forEach((entry, index) => {
-    if (!entry.changed) return;
-    number += 1;
-    const about = `what the program prints on changed input ${number}`;
+    if (!entry.changed || number >= MAX_CHANGED_INPUTS) return;
     const [first, second] = plain[index];
     const output = first.stdout.trimEnd();
-    if (!cleanRun(first) || !cleanRun(second)) return drop(about, 'the program does not finish cleanly on this input');
-    if (output !== second.stdout.trimEnd()) return drop(about, UNSTABLE);
-    if (!output) return drop(about, 'the program prints nothing on this input');
-    if (output.length > MAX_ANSWER_CHARS || output.split('\n').length > MAX_ANSWER_LINES) return drop(about, 'the output is too long to choose from');
-    if (entry.shown.length > MAX_SHOWN_INPUT_CHARS) return drop(about, 'the input is too long to show');
     const wrong = wrongOutputs(output);
-    if (wrong.length < MIN_WRONG_CHOICES) return drop(about, 'there are not enough different wrong answers');
+    const reason = whyNotAsked(first, second, entry.shown, wrong.length) ?? (copyable(output, entry.shown, constants) ? COPYABLE : null);
+    // This change did not suit the program; the next one is tried in its place.
+    if (reason) { failure ??= reason; return; }
+    number += 1;
     add({
       kind: 'output', subject: `output ${number}`, names: [], line: null, input: entry.shown,
       prompt: 'What does your program give for this input?',
@@ -214,6 +262,18 @@ function outputQuestions(cases: QuizCase[], plain: RunResult[][], add: Add, drop
       rank: known.includes(output) ? 1 : 0,
     });
   });
+  if (failure && number < MAX_CHANGED_INPUTS) drop(`what the program prints on changed input ${number + 1}`, failure);
+}
+
+/** Why two runs on a changed input cannot be asked about, or null when they can. */
+function whyNotAsked(first: RunResult, second: RunResult, shown: string, wrongChoices: number): string | null {
+  const output = first.stdout.trimEnd();
+  if (!cleanRun(first) || !cleanRun(second)) return 'the program does not finish cleanly on this input';
+  if (output !== second.stdout.trimEnd()) return UNSTABLE;
+  if (!output) return 'the program prints nothing on this input';
+  if (output.length > MAX_ANSWER_CHARS || output.split('\n').length > MAX_ANSWER_LINES) return 'the output is too long to choose from';
+  if (shown.length > MAX_SHOWN_INPUT_CHARS) return 'the input is too long to show';
+  return wrongChoices < MIN_WRONG_CHOICES ? 'there are not enough different wrong answers' : null;
 }
 
 function whyNotTrusted(first: ProbeResult, second: ProbeResult, plainFirst: RunResult, plainSecond: RunResult): string | null {

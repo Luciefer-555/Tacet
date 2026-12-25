@@ -170,7 +170,9 @@ async function startFakeServices() {
         const source = String(program.code ?? '');
         const stdin = String(program.stdin ?? '');
         // REFERENCE_EDIT is the author's own solution to the edited tests below.
-        const stdout = source.includes('REFERENCE_EDIT') && stdin === 'new hidden input' ? 'new expected output'
+        // SUMS_INPUT adds up the numbers given, so its output is not a copy of its input.
+        const stdout = source.includes('SUMS_INPUT') ? String(stdin.trim().split(/\s+/).reduce((sum, word) => sum + Number(word), 0))
+          : source.includes('REFERENCE_EDIT') && stdin === 'new hidden input' ? 'new expected output'
           : source.includes('PASS_ALL') ? (FAKE_RUNNER_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
           : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
         // VERDICT_* markers make the fake answer like the sandbox does for those outcomes.
@@ -587,7 +589,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeServices = await startFakeServices();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token', 'signup']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token', 'signup', 'assistant']);
     env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
     const startedAt = performance.now();
     if (apiMode === 'prod') {
@@ -3371,15 +3373,16 @@ async function run() {
     });
 
     await probe('the quiz opens after ranking, keeps its keys on the server, and reaches the owner as a note', async () => {
-      // D-69. The stand-in runner echoes its input for PASS_ALL code, so what the
-      // program prints on a changed input is the only thing it can prove.
+      // D-69. The stand-in runner answers no trace, so what the program prints on
+      // a changed input is the only thing it can prove. It adds the input up: an
+      // output that only repeated the input would not be asked about.
       const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'EXPQNAR2' });
       const problemFilter = { _id: new mongoose.Types.ObjectId(challengeId) };
       const submissionFilter = { problemId: problemFilter._id };
       const problems = seedConnection.db.collection('problems');
       const submissions = seedConnection.db.collection('submissions');
       await problems.updateOne(problemFilter, { $set: { testCases: [
-        { input: '4 7 9', expectedOutput: '4 7 9', hidden: false }, { input: '4 7 10', expectedOutput: '4 7 10', hidden: true },
+        { input: '4 7 9', expectedOutput: '20', hidden: false }, { input: '4 7 10', expectedOutput: '21', hidden: true },
       ] } });
       const explainStudent = await freshStudent('explain', 75);
       const unlock = await fetch(apiOrigin + '/api/challenges/EXPQNAR2', { headers: { Cookie: explainStudent.cookie } });
@@ -3391,7 +3394,7 @@ async function run() {
       const send = (body, cookie = explainStudent.cookie) => jsonRequest(url, body, { cookie });
       assert.equal((await quizNow()).state, 'none', 'nothing to explain before any code is submitted');
 
-      const code = 'print(input()) # PASS_ALL';
+      const code = 'print(sum(map(int, input().split()))) # SUMS_INPUT';
       const submit = await jsonRequest('/api/submissions/create', { problemId: challengeId, code, language: 'python' }, { cookie: explainStudent.cookie });
       assert.equal(submit.status, 201, 'submit returned HTTP ' + submit.status);
       const waiting = await quizNow();
@@ -3430,8 +3433,9 @@ async function run() {
       assert.equal(readerRequests.at(-1).explanation, explanation, 'the existing agent was asked to read it');
       assert.equal((await (await send(explainBody)).json()).code, 'ALREADY_EXPLAINED');
 
-      // The key is what the program printed: for this program, its input.
-      const right = (question) => question.options.find((option) => option.text === question.input).id;
+      // The key is what the program printed: for this program, the sum of its input.
+      const sum = (input) => String(input.trim().split(/\s+/).reduce((total, word) => total + Number(word), 0));
+      const right = (question) => question.options.find((option) => option.text === sum(question.input)).id;
       const answerBody = { action: 'answer', codeHash: quiz.codeHash, answers: [{ questionId: quiz.questions[0].id, optionId: right(quiz.questions[0]) }] };
       assert.equal((await send({ ...answerBody, answers: [{ questionId: 'q1', optionId: 'zz' }] })).status, 400);
       const answered = await send(answerBody);
@@ -3624,6 +3628,36 @@ async function run() {
       assert.ok(rows[0].prompts[0].response.length > 0);
       assert.ok(rows[0].prompts[0].createdAt, 'with a timestamp');
       assert.ok(rows[0].studentName.length > 0, 'and who asked');
+    });
+
+    await probe('only questions the assistant is asked count towards its rate limit, and the wait told is the real one', async () => {
+      const challengeId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'ASKRTE22', templateKind: 'debugging' });
+      await seedConnection.db.collection('problems').updateOne(
+        { _id: new mongoose.Types.ObjectId(challengeId) },
+        { $set: { aiRound: { enabled: true } } },
+      );
+      const student = await freshStudent('ai-rate', 86);
+      assert.equal((await fetch(apiOrigin + '/api/challenges/ASKRTE22', { headers: { Cookie: student.cookie } })).status, 200);
+      const ask = () => jsonRequest(`/api/ai-round/${challengeId}/ask`, { prompt: 'Why?', code: 'pass', language: 'python' }, { cookie: student.cookie });
+
+      for (let n = 0; n < 6; n++) assert.equal((await ask()).status, 409, 'stage 1 refuses, however often it is asked');
+      assert.equal((await jsonRequest(`/api/ai-round/${challengeId}/stage`, { stage: 2 }, { cookie: student.cookie })).status, 200);
+      for (let n = 0; n < 4; n++) assert.equal((await ask()).status, 200, `question ${n + 1} of four`);
+
+      const nimBefore = nimRequests.length;
+      const waits = [];
+      for (let n = 0; n < 2; n++) {
+        const refused = await ask();
+        assert.equal(refused.status, 429, 'the fifth returned HTTP ' + refused.status);
+        const body = await refused.json();
+        assert.equal(body.code, 'ASSISTANT_RATE_LIMITED');
+        const wait = Number(refused.headers.get('retry-after'));
+        assert.ok(wait >= 1 && wait <= 60, 'Retry-After was ' + refused.headers.get('retry-after'));
+        assert.equal(body.error, `You can ask 4 questions every 60 seconds. Try again in ${wait} second${wait === 1 ? '' : 's'}.`);
+        waits.push(wait);
+      }
+      assert.ok(waits[1] <= waits[0], 'asking again does not lengthen the wait');
+      assert.equal(nimRequests.length, nimBefore, 'a refused question sends nothing to the model');
     });
 
     await probe('integrity events are counted for the owner and change nothing about the submission', async () => {

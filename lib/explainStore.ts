@@ -23,10 +23,10 @@ import { studentCanAccessProblem } from './challengeWorkspace';
 import { acquireRunnerSlot } from './executionSlots';
 import { gatherEvidence, quizCases, type Dropped } from './quiz/evidence';
 import {
-  checkClaims, consistencyFlags, explanationInjection, findClaims, groundedClaims, rateExplanation,
+  checkExplanation, consistencyFlags, explanationInjection, findClaims, groundedClaims, rateExplanation,
   type ClaimCheck, type ConsistencyFlag, type Rating,
 } from './quiz/explanation';
-import { chooseQuestions, studentQuestions, type Claim, type QuizQuestion, type StudentQuestion } from './quiz/questions';
+import { chooseQuestions, fewerQuestionsNotice, studentQuestions, type Claim, type QuizQuestion, type StudentQuestion } from './quiz/questions';
 import { readClaims, type Reading } from './quiz/reader';
 import { rankingFinished } from './rankingResultPolicy';
 import { RunnerError, runTests, type RunResult, type RunTestsRequest } from './runner/index';
@@ -269,7 +269,7 @@ export async function explainSolution({ problem, student, codeHash, explanation,
     tripped.length > 0 ? withheld : read({ code, language, explanation }),
   ]);
   const claims = distinctClaims([...groundedClaims(reading.claims, explanation), ...findClaims(explanation, evidence.facts)]);
-  const checks = checkClaims(claims, evidence.facts);
+  const checks = checkExplanation(explanation, claims, evidence.facts);
   const { questions, dropped } = chooseQuestions({ evidence, explanation, claims, seed: `${student.userId}:${codeHash}` });
 
   const now = new Date();
@@ -359,6 +359,8 @@ export interface QuizNote {
   checks: ClaimCheck[];
   injection: string[];
   asked: number;
+  /** Said when fewer than five could be asked of this code. */
+  fewer: string | null;
   dropped: Dropped[];
   questions: Array<{
     prompt: string; input: string | null; about: QuizQuestion['about'];
@@ -397,6 +399,8 @@ export async function loadQuizNote(problem: StudentAccessibleProblem, studentId:
     checks: round?.note?.checks ?? [],
     injection: round?.note?.injection ?? [],
     asked: questions.length,
+    // A round from before D-69 asked written questions, and none was held back.
+    fewer: round?.explainedAt ? fewerQuestionsNotice(questions.length) : null,
     dropped: round?.note?.dropped ?? [],
     questions: questions.map((question) => {
       const text = (id: string | undefined) => question.options.find((option) => option.id === id)?.text ?? null;

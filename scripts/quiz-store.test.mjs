@@ -32,7 +32,7 @@ const PROBLEM = {
     { input: 'z z z\n', expectedOutput: 'HIDDEN-EXPECTED', hidden: true },
   ],
 };
-const EXPLANATION = 'seen is a list of the rows I have met, and total goes up by one for each new row.';
+const EXPLANATION = 'seen is a list of the rows I have met. total goes up.';
 const RANKED = { _id: 'sub1', code: CODE, language: 'python', status: 'scored', rankingStatus: 'ranked', correctnessScore: 1, submittedAt: new Date('2026-12-01') };
 
 const query = (value) => {
@@ -119,6 +119,7 @@ test('answers are graded on the server, once, and a blank stays a blank', async 
 
   const note = await loadQuizNote(PROBLEM, STUDENT.userId, db.submission);
   assert.equal(note.asked, 5);
+  assert.equal(note.fewer, null, 'nothing to say when all five were asked');
   assert.deepEqual(note.questions.slice(0, 3).map((question) => question.correct), [true, false, null]);
   assert.equal(note.questions[2].answered, null);
   assert.ok(third.id);
@@ -139,6 +140,17 @@ test('the company note holds the explanation as written, the rating with its che
   assert.equal(note.flags.length, 1);
   assert.equal(note.complete, true);
   assert.equal(note.codeChanged, false);
+});
+
+test('when fewer than five can be asked, the company is told', async (context) => {
+  const code = 'print(int(input()) * 7)\n';
+  const problem = { ...PROBLEM, testCases: [{ input: '12\n', expectedOutput: '84', hidden: false }] };
+  const db = database(context, { ...RANKED, code });
+  const outcome = await explain({ problem, codeHash: explainCodeHash(code), explanation: 'It multiplies the number it reads by seven and prints that.' });
+  assert.equal(outcome.ok, true);
+  const note = await loadQuizNote(problem, STUDENT.userId, db.submission);
+  assert.ok(note.asked > 0 && note.asked < 5, String(note.asked));
+  assert.equal(note.fewer, `Only ${note.asked} of the usual 5 questions could be asked. The others could not be proven by running the code, or their answers could have been copied from the input or the code.`);
 });
 
 test('an explanation that talks to the grader is flagged and never given to the reader', async (context) => {

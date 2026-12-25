@@ -34,6 +34,16 @@ export const RUNNER_LIMITS = Object.freeze({
   maxSandboxLifetimeMs: 300_000,
   /** How much longer than its in-sandbox limit one command may take before the SDK gives up on it. */
   commandSlackMs: 5_000,
+  /**
+   * How long one request to E2B may go unanswered: creating a sandbox, writing
+   * or reading a file, killing it. The SDK's own default is 60 s.
+   */
+  requestTimeoutMs: 10_000,
+  /**
+   * All creation attempts and the waits between them. A retry starts only when
+   * it can still finish inside this, so a hung E2B is answered well within it.
+   */
+  createBudgetMs: 30_000,
 });
 
 /**
@@ -120,7 +130,7 @@ export type RunnerErrorKind =
 const RUNNER_ERROR_MESSAGES: Record<RunnerErrorKind, string> = {
   busy: 'The code runner is busy. Try again in a few seconds.',
   rate_limited: 'The code runner is handling a burst of submissions. Try again in a few seconds.',
-  unavailable: 'The code runner is unavailable right now. Nothing was graded; try again in a minute.',
+  unavailable: 'The code runner is unavailable right now. Nothing was graded and nothing was used up; you can try again in a minute.',
   unauthorized: 'The code runner is not set up correctly. Nothing was graded; tell your mentor.',
   misconfigured: 'The code runner is not set up correctly. Nothing was graded; tell your mentor.',
   unsupported_language: 'This language cannot be run.',

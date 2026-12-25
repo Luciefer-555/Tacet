@@ -14,6 +14,7 @@ import Submission from '@/models/submission';
 import { candidateNames, unnamedCandidate } from '@/lib/candidateNames';
 import {
   advanceStage,
+  assistantRateRefusal,
   assistantRefusal,
   ASSISTANT_MAX_OUTPUT_TOKENS,
   buildAssistantMessages,
@@ -22,6 +23,7 @@ import {
   type AssistantRefusal,
 } from './aiRound';
 import { askNim, AssistantUnavailableError } from './nimClient';
+import type { AssistantAllowance } from './recoveryRateLimit';
 
 const DUPLICATE_KEY = 11000;
 
@@ -134,11 +136,19 @@ export async function askAssistant(
   problem: ProblemForAssistant,
   studentId: string,
   prompt: string,
-  { code = '', language = '', ask = askNim }: { code?: string; language?: string; ask?: typeof askNim } = {}
+  { code = '', language = '', ask = askNim, admit }: {
+    code?: string;
+    language?: string;
+    ask?: typeof askNim;
+    /** The rate limit, asked only once a question is about to reach the model. */
+    admit?: () => Promise<AssistantAllowance>;
+  } = {}
 ): Promise<AskOutcome> {
   const round = await openStudentAiRound(problem._id, studentId);
   const refusal = assistantRefusal(round);
   if (refusal) return { ok: false, refusal };
+  const allowance = await admit?.();
+  if (allowance && !allowance.allowed) return { ok: false, refusal: assistantRateRefusal(allowance) };
 
   const messages = buildAssistantMessages({ problem, code, language, prompt });
 

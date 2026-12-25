@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createE2bRunner } from '../lib/runner/e2b.ts';
 import { createSandboxGate } from '../lib/runner/gate.ts';
-import { RunnerError, RUNNER_LIMITS, runVerdict, sandboxTimeoutMs } from '../lib/runner/policy.ts';
+import { RunnerError, RUNNER_LIMITS, runnerErrorBody, runVerdict, sandboxTimeoutMs } from '../lib/runner/policy.ts';
 import { testRunnerUrl } from '../lib/runner/testRunner.ts';
 
 /**
@@ -473,4 +473,131 @@ test('internet access stays off: on every sandbox, after retries, and nothing in
   for (const file of ['lib/runner/index.ts', 'lib/runner/policy.ts', 'lib/runner/e2b.ts']) {
     assert.doesNotMatch(readFileSync(file, 'utf8'), /network-control|networkControl/, `${file} must not know about the smoke control`);
   }
+});
+
+// ---------------------------------------------- a sandbox that never answers
+// E2B can accept a connection and say nothing. The SDK waits 60 s for each
+// request, and creation was tried five times, so a student waited minutes.
+
+const never = () => new Promise(() => {});
+const HANG_MS = 20;
+const oneProgram = { language: 'python', programs: [{ code: 'ECHO', stdin: 'a' }] };
+
+/** A clock that moves only when a request or a back-off takes time. */
+function fakeClock() {
+  let at = 0;
+  return { now: () => at, sleep: async (ms) => { at += ms; }, spend: (ms) => { at += ms; } };
+}
+
+test('a named limit on each request is short, and the whole creation has a budget under a minute', () => {
+  assert.ok(RUNNER_LIMITS.requestTimeoutMs >= 5_000 && RUNNER_LIMITS.requestTimeoutMs <= 15_000);
+  assert.ok(RUNNER_LIMITS.createBudgetMs >= RUNNER_LIMITS.requestTimeoutMs && RUNNER_LIMITS.createBudgetMs <= 30_000);
+});
+
+test('a creation that never answers is given up and reported as an outage that used nothing', async () => {
+  const error = await runnerWith({ createSandbox: never }, { requestTimeoutMs: HANG_MS, findAndKill: async () => {} })
+    .runTests(oneProgram).then(() => null, (reason) => reason);
+  assert.ok(isUnavailable(error), String(error));
+  const { status, body, retryAfter } = runnerErrorBody(error);
+  assert.equal(status, 503);
+  assert.match(body.error, /nothing was used up/i);
+  assert.match(body.error, /try again/i);
+  assert.ok(retryAfter);
+});
+
+test('a full hang stops retrying inside the budget instead of running all five attempts', async () => {
+  const clock = fakeClock();
+  let attempts = 0;
+  const createSandbox = async () => {
+    attempts += 1;
+    clock.spend(RUNNER_LIMITS.requestTimeoutMs);
+    throw Object.assign(new Error('aborted'), { name: 'TimeoutError' });
+  };
+  await assert.rejects(runnerWith({ createSandbox }, { ...clock, findAndKill: async () => {} }).runTests(oneProgram), isUnavailable);
+  assert.ok(attempts >= 1 && attempts < 5, `${attempts} attempts`);
+  assert.ok(clock.now() <= RUNNER_LIMITS.createBudgetMs, `${clock.now()} ms`);
+});
+
+test('quick rate limits still get all five attempts', async () => {
+  const clock = fakeClock();
+  let attempts = 0;
+  const createSandbox = async () => { attempts += 1; throw Object.assign(new Error('429'), { name: 'RateLimitError' }); };
+  await assert.rejects(runnerWith({ createSandbox }, clock).runTests(oneProgram), (error) => error.kind === 'rate_limited');
+  assert.equal(attempts, 5);
+});
+
+test('every request to E2B carries the limit', async () => {
+  const asked = [];
+  const fake = fakeSandboxFactory();
+  const createSandbox = async (options) => {
+    asked.push(['create', options.requestTimeoutMs]);
+    const sandbox = await fake.createSandbox(options);
+    const { write, read } = sandbox.files;
+    const { run } = sandbox.commands;
+    const { kill } = sandbox;
+    sandbox.files.write = (path, data, opts) => { asked.push(['write', opts?.requestTimeoutMs]); return write(path, data); };
+    sandbox.files.read = (path, opts) => { asked.push(['read', opts?.requestTimeoutMs]); return read(path); };
+    sandbox.commands.run = (cmd, opts) => { asked.push(['run', opts?.requestTimeoutMs]); return run(cmd, opts); };
+    sandbox.kill = (opts) => { asked.push(['kill', opts?.requestTimeoutMs]); return kill(); };
+    return sandbox;
+  };
+  await runnerWith({ createSandbox }).runTests(oneProgram);
+  assert.deepEqual([...new Set(asked.map(([name]) => name))].sort(), ['create', 'kill', 'read', 'run', 'write']);
+  assert.ok(asked.every(([, ms]) => ms === RUNNER_LIMITS.requestTimeoutMs), JSON.stringify(asked));
+});
+
+for (const [what, hang] of [
+  ['a file write', (sandbox) => { sandbox.files.write = never; }],
+  ['an output read', (sandbox) => { sandbox.files.read = never; }],
+]) {
+  test(`${what} that never answers ends as an outage and the sandbox is killed`, async () => {
+    const fake = fakeSandboxFactory({ onCreate: hang });
+    await assert.rejects(runnerWith(fake, { requestTimeoutMs: HANG_MS }).runTests(oneProgram), isUnavailable);
+    assert.equal(fake.created[0].killed, true);
+  });
+}
+
+test('a command that never answers ends as an outage, whatever the SDK does, and the sandbox is killed', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = fakeSandboxFactory({ onCreate: (sandbox) => { sandbox.commands.run = never; } });
+  let ended = null;
+  runnerWith(fake).runTests(oneProgram).then(() => { ended = 'finished'; }, (error) => { ended = error; });
+  // Ten minutes of pretend time, far past every limit.
+  for (let turn = 0; turn < 10 && !ended; turn++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    context.mock.timers.tick(60_000);
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(ended && isUnavailable(ended), String(ended));
+  assert.equal(fake.created[0].killed, true);
+});
+
+test('a kill that never answers does not hold back a finished result', async () => {
+  const fake = fakeSandboxFactory({ onCreate: (sandbox) => { sandbox.kill = never; } });
+  const [result] = await runnerWith(fake, { requestTimeoutMs: HANG_MS }).runTests(oneProgram);
+  assert.equal(result.stdout, 'a');
+});
+
+test('a sandbox that turns up after we gave up on it is killed', async () => {
+  const fake = fakeSandboxFactory();
+  const createSandbox = async (options) => { await new Promise((resolve) => setTimeout(resolve, HANG_MS * 4)); return fake.createSandbox(options); };
+  await assert.rejects(
+    runnerWith({ createSandbox }, { requestTimeoutMs: HANG_MS, maxCreateAttempts: 1, findAndKill: async () => {} }).runTests(oneProgram),
+    isUnavailable,
+  );
+  await new Promise((resolve) => setTimeout(resolve, HANG_MS * 8));
+  assert.equal(fake.created[0].killed, true);
+});
+
+test('a creation we gave up on is looked for by its own mark and killed, without making the student wait', async () => {
+  const marks = [];
+  const looked = [];
+  const createSandbox = (options) => { marks.push(options.metadata.run); return never(); };
+  await assert.rejects(
+    runnerWith({ createSandbox }, { requestTimeoutMs: HANG_MS, maxCreateAttempts: 1, findAndKill: (metadata) => { looked.push(metadata); return never(); } }).runTests(oneProgram),
+    isUnavailable,
+  );
+  assert.equal(looked.length, 1);
+  assert.ok(marks[0], 'each creation is marked');
+  assert.equal(looked[0].run, marks[0]);
 });
