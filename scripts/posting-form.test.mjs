@@ -19,8 +19,8 @@ import { availableTemplates, PROBLEM_TEMPLATES } from '../lib/problemTemplates.t
 /** The three-step posting form, without React: what it suggests, refuses, says and sends. */
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const COMPANY = { isMentor: false, allCollegeIds: ['COLLEGE_A', 'COLLEGE_B'] };
-const MENTOR = { isMentor: true, allCollegeIds: [] };
+const COMPANY = { isMentor: false };
+const MENTOR = { isMentor: true };
 
 const coding = (kind = 'algorithm', extra = {}) => ({
   ...chooseTemplate(newDraft(), kind),
@@ -124,12 +124,13 @@ test('a Java method draft carries its signature and matching starting code', () 
   assert.match(detailsProblem({ ...draft, functionTests: [{ inputsJson: 'nope', expectedOutput: '4', hidden: false }] }, true), /Test 1/);
 });
 
-test('a query draft open to all names every college, because a query challenge has no link', () => {
+test('a query draft open to all names no college: students open it with the link, as they open a coding one', () => {
   const { url, body } = buildCreateRequest(query('sql', { rowOrderMatters: true }), COMPANY);
   assert.equal(url, '/api/db-problems/create');
   assert.equal(body.dbType, 'sql');
   assert.equal(body.resultComparisonMode, 'ordered');
-  assert.deepEqual(body.collegeIds, ['COLLEGE_A', 'COLLEGE_B']);
+  assert.equal('collegeIds' in body, false);
+  for (const draft of [query('sql'), coding()]) assert.match(summaryLines(draft, COMPANY).join(' '), /Any student with your link can take part/);
   assert.equal('maxAttempts' in body, false);
   assert.equal(buildCreateRequest(query('mongo'), COMPANY).body.dbType, 'mongodb');
 });
@@ -161,7 +162,7 @@ test('step 2 refuses a schedule or audience that cannot work', () => {
   assert.match(scheduleProblem(coding('algorithm', { attempts: '11' }), COMPANY), /attempts/i);
   assert.match(scheduleProblem(coding('algorithm', { attempts: '1.5' }), COMPANY), /attempts/i);
   assert.match(scheduleProblem(coding('algorithm', { timeLimit: '0' }), MENTOR), /minutes/i);
-  assert.match(scheduleProblem(query('sql'), { isMentor: false, allCollegeIds: [] }), /no colleges/i);
+  assert.equal(scheduleProblem(query('sql'), COMPANY), null, 'the link reaches students before any college is on TACET');
 });
 
 test('the summary is plain words, and claims AI ranking only where it happens', () => {

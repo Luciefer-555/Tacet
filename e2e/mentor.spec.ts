@@ -571,7 +571,7 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('Problem Created & Published!', { exact: true })).toBeVisible();
     };
 
-    // MongoDB, open to all: a query challenge has no link, so every college is named.
+    // MongoDB, open to all: no college is named, and students open it with the link.
     const mongoTitle = 'E2E Company MongoDB ' + randomUUID().slice(0, 6);
     await form.getByLabel('Title', { exact: true }).fill(mongoTitle);
     await expect(form.getByRole('radio', { name: /^MongoDB query/ })).toBeChecked();
@@ -579,11 +579,15 @@ test.describe('mentor journeys', () => {
     await form.getByLabel('The data students query').fill('[{"_id": 1, "role": "engineer"}, {"_id": 2, "role": "manager"}]');
     await form.getByLabel('The query that gives the right answer').fill('{"role": "engineer"}');
     await goToReview(form);
-    await expect(form.getByRole('list', { name: 'Summary' })).toContainText('Students of every college on TACET can take part.');
+    await expect(form.getByRole('list', { name: 'Summary' })).toContainText('Any student with your link can take part.');
     await publish('/api/db-problems/create');
     const mongoProblem = await testConnection.collection('dbproblems').findOne({ title: mongoTitle });
     assert.ok(mongoProblem);
-    expect(mongoProblem.collegeIds.length).toBeGreaterThan(0);
+    expect(mongoProblem.collegeIds ?? []).toEqual([]);
+    const mongoCard = page.getByTestId('mentor-problem-card').filter({ hasText: mongoTitle });
+    await mongoCard.getByRole('button', { name: 'Share Link', exact: true }).click();
+    await expect(mongoCard.locator('code').filter({ hasText: /^[A-Z2-9]{8}$/ })).toBeVisible();
+    await shot(page, 'mentor', 'company-database-share-link');
     await page.getByRole('button', { name: '+ Post Another Problem', exact: true }).click();
 
     // Coding, for one college.

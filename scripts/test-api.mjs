@@ -2651,7 +2651,7 @@ async function run() {
       assert.equal((await login(labStudent.password, '198.51.100.79')).status, 200, 'the same account still works from another IP');
     });
 
-    await probe('M1: database problems use college targeting, not share codes', async () => {
+    await probe('M1: a database problem for chosen colleges needs no share code there, and is closed elsewhere', async () => {
       const targeted = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_TEST'] });
       const otherCollege = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_OTHER'] });
       const seed = await fetch(apiOrigin + '/api/db-problems/' + targeted + '/seed', { headers: { Cookie: student.cookie } });
@@ -2675,9 +2675,42 @@ async function run() {
       assert.notEqual(regenerated.shareCode, info.shareCode);
       const revoked = await (await jsonRequest('/api/problems/' + dbId + '/share', { action: 'revoke' }, { method: 'PATCH', cookie: mentorCookie })).json();
       assert.ok(revoked.revokedAt, 'revoke should set revokedAt');
-      // Hiring-manager database problems keep college targeting and get no share code.
-      const hmDb = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
-      assert.equal((await fetch(apiOrigin + '/api/problems/' + hmDb + '/share', { headers: { Cookie: hmOne.cookie } })).status, 404);
+    });
+
+    await probe('a company shares a database challenge by code, and stays blind to who opened it', async () => {
+      const problemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: null });
+      const shareUrl = apiOrigin + '/api/problems/' + problemId + '/share';
+      const solver = await freshStudent('company-db-link', 94);
+      const submit = () => jsonRequest('/api/db-submissions/create', { problemId, query: JSON.stringify([{ $match: { score: { $gt: 0 } } }, { $project: { _id: 0, name: 1 } }]) }, { cookie: solver.cookie });
+      const open = (code, cookie = solver.cookie) => fetch(apiOrigin + '/api/challenges/' + code, { headers: { Cookie: cookie } });
+
+      assert.equal((await submit()).status, 404, 'nobody has the link yet');
+      assert.equal((await fetch(shareUrl, { headers: { Cookie: hmTwo.cookie } })).status, 404, 'another company');
+      const { shareCode } = await (await fetch(shareUrl, { headers: { Cookie: hmOne.cookie } })).json();
+      assert.match(shareCode, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      assert.equal((await open(shareCode, hmTwo.cookie)).status, 404, 'another company with the code');
+
+      const opened = await open(shareCode);
+      assert.equal(opened.status, 200);
+      const text = await opened.text();
+      assert.match(text, /schemaDefinition/);
+      assert.doesNotMatch(text, /referenceQuery|expectedResult/);
+      const graded = await submit();
+      assert.equal(graded.status, 201, 'submit after opening the link returned HTTP ' + graded.status);
+
+      const list = await (await fetch(apiOrigin + '/api/db-submissions/for-problem/' + problemId, { headers: { Cookie: hmOne.cookie } })).text();
+      assert.match(list, /Candidate #1/);
+      for (const needle of [solver.me.userId, solver.me.username, solver.me.email].filter(Boolean)) assert.ok(!list.includes(needle), 'the list shows ' + needle);
+
+      // A new code ends the old one, for a student who had already opened it too.
+      const { shareCode: next } = await (await jsonRequest('/api/problems/' + problemId + '/share', { action: 'regenerate' }, { method: 'PATCH', cookie: hmOne.cookie })).json();
+      assert.equal((await open(shareCode)).status, 404);
+      assert.equal((await submit()).status, 404);
+      assert.equal((await open(next)).status, 200);
+
+      // Chosen colleges stay a limit when somebody passes the link on.
+      await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { collegeIds: ['COLLEGE_OTHER'] } });
+      assert.equal((await open(next)).status, 404);
     });
 
     await probe('SQL reference execution publishes the expected rows and submit forwards them to grading', async () => {

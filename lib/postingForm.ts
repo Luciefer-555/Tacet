@@ -45,10 +45,9 @@ export interface PostingDraft {
   timeLimit: string;
 }
 
-/** Who is posting. `allCollegeIds` is every college a company may choose. */
+/** Who is posting. */
 export interface PosterContext {
   isMentor: boolean;
-  allCollegeIds: string[];
 }
 
 export function newDraft(): PostingDraft {
@@ -204,10 +203,7 @@ const isWholeNumber = (value: string, min: number, max: number) =>
 /** What step 2 still needs, or null. */
 export function scheduleProblem(draft: PostingDraft, poster: PosterContext, now = Date.now()): string | null {
   const template = PROBLEM_TEMPLATES[draft.kind];
-  if (!poster.isMentor) {
-    if (draft.audience === 'colleges' && draft.collegeIds.length === 0) return 'Choose at least one college, or open it to all.';
-    if (template.family !== 'coding' && poster.allCollegeIds.length === 0) return 'There are no colleges on TACET yet, so nobody could see this challenge.';
-  }
+  if (!poster.isMentor && draft.audience === 'colleges' && draft.collegeIds.length === 0) return 'Choose at least one college, or open it to all.';
   const opensAt = draft.opensAt ? new Date(draft.opensAt).getTime() : null;
   const closesAt = draft.closesAt ? new Date(draft.closesAt).getTime() : null;
   if (closesAt !== null && closesAt <= now) return 'The closing time is in the past.';
@@ -218,17 +214,11 @@ export function scheduleProblem(draft: PostingDraft, poster: PosterContext, now 
   return null;
 }
 
-/** Colleges to send. A query challenge has no link, so "open to all" has to name them all. */
-function targetColleges(draft: PostingDraft, poster: PosterContext): string[] | undefined {
-  if (poster.isMentor) return undefined;
-  if (draft.audience === 'colleges') return draft.collegeIds;
-  return PROBLEM_TEMPLATES[draft.kind].family === 'coding' ? undefined : poster.allCollegeIds;
-}
-
 /** The request that publishes this draft. */
 export function buildCreateRequest(draft: PostingDraft, poster: PosterContext): { url: string; body: Record<string, unknown> } {
   const template = PROBLEM_TEMPLATES[draft.kind];
-  const collegeIds = targetColleges(draft, poster);
+  // Open to all names no college: any student with the link can open it.
+  const collegeIds = !poster.isMentor && draft.audience === 'colleges' ? draft.collegeIds : undefined;
   const shared = {
     templateKind: draft.kind,
     title: draft.title.trim(),
@@ -297,7 +287,7 @@ export function summaryLines(draft: PostingDraft, poster: PosterContext): string
 
   if (poster.isMentor) lines.push('Students of your college can open it with your link.');
   else if (draft.audience === 'colleges') lines.push(`Only students of ${plural(draft.collegeIds.length, 'college')} you chose can take part.`);
-  else lines.push(template.family === 'coding' ? 'Any student with your link can take part.' : 'Students of every college on TACET can take part.');
+  else lines.push('Any student with your link can take part.');
 
   const at = (value: string) => new Date(value).toLocaleString();
   lines.push(`It opens ${draft.opensAt ? `on ${at(draft.opensAt)}` : 'as soon as you publish'} and ${draft.closesAt ? `closes on ${at(draft.closesAt)}` : 'has no closing date'}.`);

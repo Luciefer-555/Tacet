@@ -30,8 +30,8 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const { code: raw } = await context.params;
   const code = raw.trim().toUpperCase();
   if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) return challengeUnavailableResponse();
-  // A code names a mentor challenge in either collection, or a hiring-manager
-  // coding challenge. Codes are unique across the two problem collections.
+  // A code names a mentor challenge in either collection, or a hiring manager's
+  // coding or database challenge. Codes are unique across the two collections.
   const standard = await Problem.findOne({
     shareCode: code,
     status: 'open',
@@ -75,11 +75,13 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
       if (err?.code !== 11000) throw err;
     }
   }
+  const brand = brandOf(await companyBrands([problem.companyId]), problem.companyId);
   if (database) {
     // Database challenge: statement and schema only; the reference query and expected result never leave the server.
     const schedule = scheduleState(problem);
     const locked = viewerMode === 'student' && schedule === 'not_open';
     return NextResponse.json({ success: true, problem: {
+      ...brand,
       _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description, difficulty: problem.difficulty,
       problemFormat: problem.dbType, dbType: problem.dbType, schemaDefinition: locked ? '' : problem.schemaDefinition,
       locked, opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null, closed: schedule === 'closed', visibility: 'restricted',
@@ -94,7 +96,6 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
       closed: schedule === 'closed', visibility: 'restricted',
     }, ...(viewerMode === 'owner-preview' ? { preview: { mode: 'owner', revoked, expired } } : {}) });
   }
-  const brand = brandOf(await companyBrands([problem.companyId]), problem.companyId);
   const enabledLanguages = enabledLanguagesFor(problem);
   const timeLimit = typeof problem.timeLimit === 'number' && problem.timeLimit > 0 ? problem.timeLimit : null;
   // A timed challenge's content (statement, samples, starter code) is withheld from
