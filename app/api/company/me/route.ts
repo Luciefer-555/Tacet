@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
+
+import { AuthError, requireAuth } from '@/lib/auth';
+import { loadCompanyProfile } from '@/lib/companyProfileStore';
 import { connectToDatabase } from '@/lib/mongodb';
-import Company from '@/models/company';
-import { requireAuth, AuthError } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 
+/** The signed-in company's own profile. The company comes from the session, never from the request. */
 export async function GET() {
   let session;
   try {
@@ -19,11 +21,6 @@ export async function GET() {
   }
 
   await connectToDatabase();
-  const company = await Company.findOne({ companyId: session.companyId }).lean();
-
-  return NextResponse.json({
-    success: true,
-    hasCompany: Boolean(company),
-    company: company || null,
-  });
+  const company = await loadCompanyProfile(session.companyId);
+  return NextResponse.json({ success: true, hasCompany: Boolean(company), company });
 }

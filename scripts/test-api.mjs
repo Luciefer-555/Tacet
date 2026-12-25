@@ -4170,6 +4170,60 @@ async function run() {
       assert.equal((await post()).status, 201);
     });
 
+    await probe('a company saves its own profile, and only a real PNG or JPEG becomes a picture', async () => {
+      const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('png-body')]);
+      const SVG = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
+      const save = (cookie, fields) => {
+        const data = new FormData();
+        for (const [key, value] of Object.entries({ name: 'Acme Robotics', description: 'We build robots.', ...fields })) {
+          if (Array.isArray(value)) data.set(key, new Blob([value[0]], { type: value[1] }), value[2]);
+          else data.set(key, value);
+        }
+        return fetch(`${apiOrigin}/api/company/onboard`, { method: 'POST', headers: { Cookie: cookie }, body: data, signal: AbortSignal.timeout(30_000) });
+      };
+      const profile = async (cookie) => (await (await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: cookie } })).json()).company;
+      const otherBefore = await profile(hmTwo.cookie);
+
+      for (const [file, status, why] of [
+        [[SVG, 'image/svg+xml', 'logo.svg'], 400, 'an SVG'],
+        [[SVG, 'image/png', 'logo.png'], 400, 'an SVG named as a PNG'],
+        [[PNG, 'image/jpeg', 'logo.jpg'], 400, 'a PNG named as a JPEG'],
+        [[Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]), 'image/png', 'logo.png'], 413, 'too large'],
+        [[Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)]), 'image/png', 'logo.png'], 413, 'far too large'],
+      ]) {
+        for (const kind of ['logo', 'banner']) assert.equal((await save(hmOne.cookie, { [kind]: file })).status, status, `${kind}: ${why}`);
+      }
+      assert.equal((await save(hmOne.cookie, { website: 'javascript:alert(1)' })).status, 400);
+      assert.equal((await save(hmOne.cookie, { name: '  ' })).status, 400);
+      assert.equal(await seedConnection.db.collection('companyimages').countDocuments({}), 0, 'a refused picture is not stored');
+
+      // A company id in the form is ignored: the session decides whose profile this is.
+      const saved = await save(hmOne.cookie, { companyId: hmTwo.me.companyId, logo: [PNG, 'image/png', 'logo.png'] });
+      assert.equal(saved.status, 200);
+      const company = await profile(hmOne.cookie);
+      assert.deepEqual((await saved.json()).company, company);
+      assert.deepEqual(Object.keys(company).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'website']);
+      assert.equal(company.name, 'Acme Robotics');
+      assert.equal(company.bannerUrl, null);
+      assert.deepEqual(await profile(hmTwo.cookie), otherBefore, 'the other company is unchanged');
+
+      // Any signed-in person may load it, nobody else, and it can only be a picture.
+      const image = await fetch(apiOrigin + company.logoUrl, { headers: { Cookie: student.cookie } });
+      assert.equal(image.status, 200);
+      assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG);
+      assert.equal(image.headers.get('content-type'), 'image/png');
+      assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(image.headers.get('content-security-policy') ?? '', /sandbox/);
+      assert.match(image.headers.get('cache-control') ?? '', /private/);
+      assert.equal((await fetch(apiOrigin + company.logoUrl)).status, 401);
+      assert.equal((await fetch(`${apiOrigin}/api/company/images/${'0'.repeat(24)}`, { headers: { Cookie: student.cookie } })).status, 404);
+
+      for (const cookie of [student.cookie, mentorCookie]) assert.equal((await save(cookie, {})).status, 403);
+      const removed = await save(hmOne.cookie, { removeLogo: 'true' });
+      assert.equal((await removed.json()).company.logoUrl, null);
+      assert.equal((await fetch(apiOrigin + company.logoUrl, { headers: { Cookie: student.cookie } })).status, 404);
+    });
+
     await probe('approving and revoking a company is admin-only, and revocation is immediate', async () => {
       const subject = await registerAndLogin({
         role: 'hiring_manager', email: `hm-approval-${runId}@example.test`, phone: randomPhone(14),

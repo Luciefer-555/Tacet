@@ -1,22 +1,19 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import path from 'path';
-import fs from 'fs/promises';
 import { connectToDatabase } from '@/lib/mongodb';
-import Company from '@/models/company';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { ALLOWED_UPLOAD_EXTENSIONS, hasValidUploadSignature } from '@/lib/uploadSecurity';
+import { COMPANY_DESCRIPTION_MAX, COMPANY_IMAGE_MAX_BYTES, COMPANY_NAME_MAX, companyImageType } from '@/lib/companyImages';
+import { saveCompanyProfile, type CompanyPicture } from '@/lib/companyProfileStore';
+import { readBoundedBody } from '@/lib/http';
 
 export const runtime = 'nodejs';
 
-const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'company-logos');
-const ALLOWED_IMAGE_TYPES: string[] = ALLOWED_UPLOAD_EXTENSIONS.filter((ext) => ['png', 'jpg', 'jpeg', 'webp'].includes(ext));
-const MAX_LOGO_SIZE_BYTES = 5 * 1024 * 1024; // 5MB limit
-const MAX_MULTIPART_SIZE_BYTES = MAX_LOGO_SIZE_BYTES + 64 * 1024;
+/** A logo, a banner and the text fields. */
+const MAX_FORM_BYTES = 2 * COMPANY_IMAGE_MAX_BYTES + 64 * 1024;
 
 /**
- * The text fields of the multipart form. The logo itself is checked separately,
- * by extension and by file signature.
+ * The text fields of the multipart form. The pictures are checked separately,
+ * by lib/companyImages.
  *
  * `website` is stored and later rendered as a link, so it is normalised to an
  * http(s) URL rather than kept as free text: `javascript:` in that field would
@@ -26,7 +23,7 @@ const MAX_MULTIPART_SIZE_BYTES = MAX_LOGO_SIZE_BYTES + 64 * 1024;
  * company document.
  */
 const onboardSchema = z.object({
-  name: z.string().trim().min(1, 'Company name is required.').max(120, 'Company name is too long.'),
+  name: z.string().trim().min(1, 'Company name is required.').max(COMPANY_NAME_MAX, 'Company name is too long.'),
   website: z
     .string()
     .trim()
@@ -50,12 +47,31 @@ const onboardSchema = z.object({
   description: z
     .string()
     .trim()
-    .max(2000, 'Description is too long.')
+    .max(COMPANY_DESCRIPTION_MAX, 'Description is too long.')
     .transform((value) => (value === '' ? null : value))
     .nullable()
     .optional(),
+  removeLogo: z.literal('true').optional(),
+  removeBanner: z.literal('true').optional(),
 });
 
+const refuse = (status: number, error: string) => NextResponse.json({ success: false, error }, { status });
+
+/** The picture under this field, undefined when none was chosen, or the refusal. */
+async function pictureFrom(form: FormData, kind: 'logo' | 'banner'): Promise<CompanyPicture | undefined | Response> {
+  const file = form.get(kind);
+  if (file === null) return undefined;
+  if (typeof file === 'string') return refuse(400, `The ${kind} must be a file.`);
+  // What a browser sends for a file field left empty.
+  if (file.size === 0 && file.name === '') return undefined;
+  if (file.size > COMPANY_IMAGE_MAX_BYTES) return refuse(413, `The ${kind} is larger than 1 MB.`);
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const contentType = companyImageType(bytes, file.type, file.name);
+  if (!contentType) return refuse(400, `The ${kind} must be a PNG or JPEG picture.`);
+  return { contentType, bytes };
+}
+
+/** Save the signed-in company's own profile. The company comes from the session, never from the form. */
 export async function POST(req: Request) {
   let session;
   try {
@@ -75,18 +91,19 @@ export async function POST(req: Request) {
   const contentType = req.headers.get('content-type') || '';
   if (!contentType.includes('multipart/form-data')) {
     return NextResponse.json(
-      { success: false, error: 'Request must be multipart/form-data with company logo.' },
+      { success: false, error: 'Request must be multipart/form-data.' },
       { status: 400 }
     );
   }
 
-  const contentLength = Number(req.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_SIZE_BYTES) {
-    return NextResponse.json({ success: false, error: 'Logo upload exceeds the 5MB size limit.' }, { status: 413 });
+  const body = await readBoundedBody(req, MAX_FORM_BYTES);
+  if (body instanceof Response) return body;
+  let formData: FormData;
+  try {
+    formData = await new Response(new Uint8Array(body), { headers: { 'Content-Type': contentType } }).formData();
+  } catch {
+    return refuse(400, 'The form could not be read.');
   }
-
-  const formData = await req.formData();
-  const logoFile = formData.get('logo') as File | null;
 
   // Only strings are read out of the form: a File in a text field is rejected
   // rather than stringified into the company record.
@@ -98,6 +115,8 @@ export async function POST(req: Request) {
     name: textField('name'),
     website: textField('website'),
     description: textField('description'),
+    removeLogo: textField('removeLogo'),
+    removeBanner: textField('removeBanner'),
   });
   if (!parsed.success) {
     return NextResponse.json(
@@ -105,65 +124,22 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
-  const { name, website, description } = parsed.data;
+  const { name, website, description, removeLogo, removeBanner } = parsed.data;
 
-  if (!logoFile) {
-    return NextResponse.json(
-      { success: false, error: 'Company logo upload is required.' },
-      { status: 400 }
-    );
-  }
-
-  if (logoFile.size > MAX_LOGO_SIZE_BYTES) {
-    return NextResponse.json(
-      { success: false, error: 'Logo file exceeds the 5MB size limit.' },
-      { status: 413 }
-    );
-  }
-
-  const ext = (logoFile.name.split('.').pop() || '').toLowerCase();
-  if (!ALLOWED_IMAGE_TYPES.includes(ext)) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: `Unsupported logo image format: .${ext}. Allowed formats: ${ALLOWED_IMAGE_TYPES.join(', ')}`,
-      },
-      { status: 400 }
-    );
-  }
-
-  const buffer = Buffer.from(await logoFile.arrayBuffer());
-  if (!hasValidUploadSignature(buffer, ext)) {
-    return NextResponse.json({ success: false, error: 'Logo contents do not match the file extension.' }, { status: 400 });
-  }
+  const logo = await pictureFrom(formData, 'logo');
+  if (logo instanceof Response) return logo;
+  const banner = await pictureFrom(formData, 'banner');
+  if (banner instanceof Response) return banner;
 
   await connectToDatabase();
-
-  await fs.mkdir(UPLOAD_DIR, { recursive: true });
-  const sanitizedFilename = `${session.userId}_${Date.now()}.${ext}`;
-  const savedFilePath = path.join(UPLOAD_DIR, sanitizedFilename);
-  await fs.writeFile(savedFilePath, buffer);
-  const logoUrl = `/uploads/company-logos/${sanitizedFilename}`;
-
-  const company = await Company.findOneAndUpdate(
-    { companyId: session.companyId },
-    {
-      companyId: session.companyId,
-      name,
-      logoUrl,
-      website: website ?? null,
-      description: description ?? null,
-      createdBy: session.userId,
-      createdAt: new Date(),
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
-  );
-
-  return NextResponse.json(
-    {
-      success: true,
-      company,
-    },
-    { status: 201 }
-  );
+  const company = await saveCompanyProfile(session.companyId, session.userId, {
+    name,
+    website: website ?? null,
+    description: description ?? null,
+    logo,
+    banner,
+    removeLogo: removeLogo === 'true',
+    removeBanner: removeBanner === 'true',
+  });
+  return NextResponse.json({ success: true, company });
 }
