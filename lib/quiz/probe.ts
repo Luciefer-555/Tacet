@@ -8,6 +8,12 @@
  * what it saw: how often each loop body ran, what each function returned, what
  * each variable held.
  *
+ * Python shuffles the order of a set of words on every start, and two runs can
+ * agree by luck. So one run takes such sets in sorted order and the other in
+ * reverse: whatever follows that order then always differs and is dropped. A
+ * set's order can also show in ways that cannot be turned round (`pop`, or
+ * printing the set); a run that does that is not used at all.
+ *
  * What it reports is trusted only after `lib/quiz/facts.ts` has checked it
  * against a plain run of the unchanged code and against a second probe run.
  *
@@ -221,6 +227,66 @@ def observed(value):
     add(small_changes, 3)
     return {"text": text, "type": NAMES[type(value)], "wrong": wrong}
 
+# ---- the order of a set, which Python does not fix
+
+STATE = {"sorts": False, "unordered": False}
+TAKES_ITEMS = {"list", "tuple", "enumerate", "zip", "map", "filter", "iter", "next", "reversed", "sorted", "sum", "min", "max", "dict", "deque", "Counter", "OrderedDict", "chain", "reduce", "accumulate", "islice", "join", "extend", "extendleft", "fromkeys", "fsum", "heapify", "from_iterable"}
+SHOWS_ITEMS = {"str", "repr", "print", "format", "ascii", "write", "dumps", "pformat", "pprint"}
+
+def shuffled(value):
+    return type(value) in (set, frozenset) and len(value) > 1 and not all(type(item) in (int, bool, float) for item in value)
+
+def in_order(value):
+    return sorted(value, key=repr, reverse=P["reverse"]) if shuffled(value) else value
+
+def shown(value):
+    if shuffled(value):
+        STATE["unordered"] = True
+    return value
+
+def wrap(function, node):
+    if isinstance(node, ast.Starred):
+        return node
+    return ast.copy_location(ast.Call(ast.Name(function, ast.Load()), [node], []), node)
+
+class Order(ast.NodeTransformer):
+    def items(self, node):
+        self.generic_visit(node)
+        node.iter = wrap("__quiz_order__", node.iter)
+        return node
+
+    visit_For = visit_comprehension = items
+
+    def visit_Starred(self, node):
+        self.generic_visit(node)
+        if isinstance(node.ctx, ast.Load):
+            node.value = wrap("__quiz_order__", node.value)
+        return node
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        if any(isinstance(target, (ast.Tuple, ast.List)) for target in node.targets):
+            node.value = wrap("__quiz_order__", node.value)
+        return node
+
+    def visit_YieldFrom(self, node):
+        self.generic_visit(node)
+        node.value = wrap("__quiz_order__", node.value)
+        return node
+
+    def visit_FormattedValue(self, node):
+        self.generic_visit(node)
+        node.value = wrap("__quiz_shown__", node.value)
+        return node
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else None
+        function = "__quiz_order__" if name in TAKES_ITEMS else "__quiz_shown__" if name in SHOWS_ITEMS else None
+        if function:
+            node.args = [wrap(function, arg) for arg in node.args]
+        return node
+
 # ---- adding counters to the parsed program
 
 COUNTS = []
@@ -379,7 +445,6 @@ class Instrument(ast.NodeTransformer):
 BY_INDEX = {}
 BY_CODE = {}
 BY_NAME = {}
-STATE = {"sorts": False}
 
 def probe(index, *value):
     COUNTS[index] += 1
@@ -416,6 +481,8 @@ def watch(frame, event, arg):
     if event == "c_call":
         if frame.f_code.co_filename == FILE and (arg is sorted or (getattr(arg, "__name__", "") == "sort" and type(getattr(arg, "__self__", None)) is list)):
             STATE["sorts"] = True
+        if frame.f_code.co_filename == FILE and getattr(arg, "__name__", "") == "pop" and shuffled(getattr(arg, "__self__", None)):
+            STATE["unordered"] = True
         return
     if frame.f_code.co_filename != FILE:
         return
@@ -443,7 +510,7 @@ def main():
     except (SyntaxError, ValueError, RecursionError):
         return emit({"ok": False, "reason": "not parsed"})
     instrument = Instrument()
-    tree = ast.fix_missing_locations(instrument.visit(tree))
+    tree = ast.fix_missing_locations(Order().visit(instrument.visit(tree)))
     for variable in VARIABLES.values():
         BY_INDEX[variable["index"]] = variable
     names = [f["name"] for f in FUNCTIONS]
@@ -451,6 +518,8 @@ def main():
     for entry in unique:
         BY_CODE[(entry["name"], entry["first"])] = BY_NAME[entry["name"]] = entry
     builtins.__quiz_probe__ = probe
+    builtins.__quiz_order__ = in_order
+    builtins.__quiz_shown__ = shown
 
     module = types.ModuleType("__main__")
     module.__file__ = "main.py"
@@ -472,6 +541,8 @@ def main():
         threading.setprofile(None)
     if failure:
         return emit({"ok": False, "reason": failure})
+    if STATE["unordered"]:
+        return emit({"ok": False, "reason": "uses the order of a set, which Python does not fix"})
     captured.flush()
     stdout = raw.getvalue().decode("utf-8", "replace")
 
@@ -508,9 +579,9 @@ main()
 `;
 
 /** The program to run: the probe with the student's source inside it as data. */
-export function buildProbeProgram(source: string, nonce: string): string {
+export function buildProbeProgram(source: string, nonce: string, { reverse = false }: { reverse?: boolean } = {}): string {
   // A JSON string is also a valid Python string literal.
-  const payload = JSON.stringify(JSON.stringify({ source, nonce }));
+  const payload = JSON.stringify(JSON.stringify({ source, nonce, reverse }));
   return PROBE.replace('__PAYLOAD__', () => payload);
 }
 

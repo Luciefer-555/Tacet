@@ -224,3 +224,33 @@ test('the right choice is not always in the same place, and the order is fixed f
   }
   assert.ok(keys.size >= 3, [...keys].join());
 });
+
+// ------------------------------------------------------- order that Python does not fix
+
+/** Every value here follows the order of a set of words, which Python shuffles on every start. */
+const UNORDERED = {
+  'a loop': 'words = set(input().split())\nout = []\nfor w in words:\n    out.append(w)\nprint(len(out))\n',
+  'a comprehension': 'words = set(input().split())\nout = [w for w in words]\nprint(len(out))\n',
+  'list()': 'words = set(input().split())\nout = list(words)\nprint(len(out))\n',
+  'join': 'words = set(input().split())\nout = "-".join(words)\nprint(len(out))\n',
+  'unpacking': 'words = set(input().split())\nout, last = words\nprint(len(words))\n',
+  'a star': 'words = set(input().split())\nout = [*words]\nprint(len(out))\n',
+  'pop': 'words = set(input().split())\nout = words.pop()\nprint(1)\n',
+  'text of the set': 'words = set(input().split())\nout = str(words)\nprint(len(out))\n',
+  'an f-string': 'words = set(input().split())\nout = f"{words}"\nprint(len(out))\n',
+};
+
+test('a value that follows the order of a set of words is never asked, even when runs agree by luck', async () => {
+  // Two words agree by luck half the time, so one pass here would prove little.
+  await Promise.all(Object.entries(UNORDERED).flatMap(([name, code]) => [1, 2, 3].map(async () => {
+    const evidence = await evidenceFor(code, { on: { testCases: [{ input: 'pear fig\n', hidden: false }] } });
+    assert.equal(evidence.candidates.some((entry) => entry.subject === 'out'), false, name);
+  })));
+});
+
+test('a set whose order does not matter is still asked about', async () => {
+  const evidence = await evidenceFor('words = set(input().split())\ntotal = 0\nfor w in words:\n    total += 1\nout = sorted(words)\nprint(total)\n', { on: { testCases: [{ input: 'pear fig kiwi\n', hidden: false }] } });
+  const answer = (subject) => evidence.candidates.find((entry) => entry.kind === 'value' && entry.subject === subject)?.answer;
+  assert.equal(answer('total'), '3', JSON.stringify(evidence.dropped));
+  assert.equal(answer('out'), "['fig', 'kiwi', 'pear']");
+});

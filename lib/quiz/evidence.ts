@@ -3,7 +3,7 @@
  * answers are proven.
  *
  * Nothing here asks a model anything. A question exists only if its answer was
- * read from a run of this student's own code, came out the same in two separate
+ * read from a run of this student's own code, came out the same in separate
  * runs, and, for the values seen from inside, if following the run did not
  * change what the program printed. Everything else is dropped with a reason.
  */
@@ -140,8 +140,9 @@ export async function gatherEvidence({ language, code, cases, run }: {
     return evidence;
   }
 
+  // One takes sets in sorted order and the other in reverse, so nothing can agree by luck.
   const nonces = [randomUUID(), randomUUID()];
-  const probes = nonces.map((nonce) => buildProbeProgram(code, nonce));
+  const probes = nonces.map((nonce, turn) => buildProbeProgram(code, nonce, { reverse: turn === 1 }));
   const canFollow = language === 'python' && Buffer.byteLength(probes[0]) <= MAX_PROBE_BYTES;
   const followed = canFollow ? cases.filter((entry) => !entry.changed) : [];
   const programs = [
