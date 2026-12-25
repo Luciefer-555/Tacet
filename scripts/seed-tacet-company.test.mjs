@@ -63,6 +63,21 @@ test('--apply names the company TACET, approves it and records the approval once
   assert.doesNotMatch(lines.join('\n'), /desk@/, 'the email is masked');
 });
 
+test('--apply fills in what TACET does, once, and leaves the logo to the platform default', async () => {
+  const company = () => db.collection('companies').findOne({ companyId: 'COMP_1' });
+  await seed();
+  await run([]);
+  assert.equal((await company()).description, undefined, 'a dry run writes nothing');
+  await run();
+  const { description, logoUrl } = await company();
+  assert.ok(description.length > 0 && description.length <= 500);
+  assert.equal(logoUrl ?? null, null, 'no logo means the TACET logo');
+
+  await db.collection('companies').updateOne({ companyId: 'COMP_1' }, { $set: { description: 'Our own words.' } });
+  await run();
+  assert.equal((await company()).description, 'Our own words.', 'what the company wrote is kept');
+});
+
 test('a company account with no recorded status counts as pending', async () => {
   await seed();
   await db.collection('users').updateOne({ email: EMAIL }, { $unset: { companyApprovalStatus: 1 } });

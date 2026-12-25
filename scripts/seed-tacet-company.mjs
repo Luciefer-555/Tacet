@@ -9,7 +9,9 @@
  *        npm run company:tacet            # dry run: prints what it would do
  *        npm run company:tacet -- --apply # writes
  *
- * It names that account's company TACET and approves it. It never creates an
+ * It names that account's company TACET, describes it if it has no description,
+ * and approves it. TACET needs no logo upload: a company without a logo is
+ * shown with the TACET logo. It never creates an
  * account and never sets a password, so there is no secret to pass around. The
  * approval goes in the approval audit trail. Output masks the email address.
  * Running it again is a no-op.
@@ -21,6 +23,7 @@ import { maskEmail } from '../lib/adminBootstrap.ts';
 import { companyApprovalOf } from '../lib/companyApproval.ts';
 
 export const TACET_COMPANY_NAME = 'TACET';
+export const TACET_COMPANY_DESCRIPTION = 'TACET runs skill challenges that students solve and companies review.';
 
 /** Why this account cannot become the TACET company, or null. */
 export function tacetCompanyRefusal(user) {
@@ -54,19 +57,21 @@ export async function runSeedTacetCompany({ argv = process.argv, env = process.e
     const other = await companies.findOne({ name: /^tacet$/i, companyId: { $ne: user.companyId } }, { projection: { _id: 1 } });
     if (other) throw new Error(`Another company is already named ${TACET_COMPANY_NAME}. Nothing was changed.`);
 
-    const company = await companies.findOne({ companyId: user.companyId }, { projection: { name: 1 } });
+    const company = await companies.findOne({ companyId: user.companyId }, { projection: { name: 1, description: 1 } });
     const rename = company?.name !== TACET_COMPANY_NAME;
+    const describe = !company?.description;
     const approve = companyApprovalOf(user) !== 'approved';
 
     log(apply ? 'Applying.' : 'Dry run: nothing will be written. Pass --apply to write.');
     log(rename ? `  name the company of ${who} ${TACET_COMPANY_NAME}` : `  the company of ${who} is already named ${TACET_COMPANY_NAME}`);
+    if (describe) log('  fill in its description, which is empty');
     log(approve ? '  approve it to post challenges' : '  it is already approved');
     if (!apply) return { applied: false, renamed: false, approved: false };
 
-    if (rename) {
+    if (rename || describe) {
       await companies.updateOne(
         { companyId: user.companyId },
-        { $set: { name: TACET_COMPANY_NAME }, $setOnInsert: { createdBy: user._id, createdAt: new Date() } },
+        { $set: { name: TACET_COMPANY_NAME, ...(describe ? { description: TACET_COMPANY_DESCRIPTION } : {}) }, $setOnInsert: { createdBy: user._id, createdAt: new Date() } },
         { upsert: true },
       );
     }
