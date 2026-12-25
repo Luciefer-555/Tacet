@@ -1,4 +1,5 @@
 import { stagesSchema } from './problemStages';
+import { expectsSomeOutput, NO_EXPECTED_OUTPUT_ERROR } from '@/lib/problemSchemas';
 import { CHALLENGE_LANGUAGE_VALUES } from './challengeLanguages';
 import { acquireRunnerSlot } from './executionSlots';
 import { RunnerError, runnerErrorBody } from './runner/index';
@@ -22,6 +23,8 @@ export async function verifyStageDefinitions(problem: StageProblem, input: unkno
     if (problem.seededVariants?.enabled) {
       const invalid = assertAuthorable({ ...problem, ...stage });
       if (invalid) return { ok: false as const, status: 400, error: invalid };
+    } else if (!expectsSomeOutput(stage.testCases)) {
+      return { ok: false as const, status: 400, error: NO_EXPECTED_OUTPUT_ERROR };
     }
   }
   const release = await acquireRunnerSlot();

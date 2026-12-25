@@ -3158,6 +3158,32 @@ async function run() {
       assert.equal((await verify({ gradingMode: 'stdin_stdout', testCases: echoCases, referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }, attemptsStudent.cookie)).status, 403);
     });
 
+    await probe('a test may expect no output, but not every test of a challenge', async () => {
+      // The echoing stand-in prints nothing for an empty input, which is the empty expected output.
+      const nothing = { input: '', expectedOutput: '', hidden: true };
+      const post = (testCases) => jsonRequest('/api/problems/create',
+        codingDraft({ referenceSolution: '# PASS_ALL', referenceLanguage: 'python', testCases }), { cookie: mentorCookie });
+
+      const created = await post([...echoCases, nothing]);
+      assert.equal(created.status, 201, 'create returned HTTP ' + created.status);
+      const problemId = (await created.json()).problem._id;
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(problemId) });
+      assert.deepEqual(stored.testCases.map((testCase) => testCase.expectedOutput), ['alpha', 'beta', '']);
+
+      const before = runnerRequests.length;
+      const refused = await post([nothing, { ...nothing, hidden: false }]);
+      assert.equal(refused.status, 400, 'every test empty returned HTTP ' + refused.status);
+      assert.match((await refused.json()).error, /at least one test must expect some output/i);
+      assert.equal(runnerRequests.length, before, 'it ran in the sandbox first');
+
+      const patch = (testCases) => jsonRequest('/api/problems/' + problemId, { testCases }, { method: 'PATCH', cookie: mentorCookie });
+      const edited = await patch([echoCases[0], nothing]);
+      assert.equal(edited.status, 200, 'edit returned HTTP ' + edited.status);
+      const emptied = await patch([nothing]);
+      assert.equal(emptied.status, 400, 'an edit to every test empty returned HTTP ' + emptied.status);
+      assert.match((await emptied.json()).error, /at least one test must expect some output/i);
+    });
+
     await probe('a seeded challenge gives each student their own numbers, graded against the reference run on those numbers', async () => {
       // Spec 1. The fake runner echoes stdin for PASS_ALL code, so the expected
       // output of a case is whatever that student's own input was.

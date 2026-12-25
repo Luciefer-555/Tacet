@@ -11,7 +11,7 @@ import { acquireRunnerSlot } from '@/lib/executionSlots';
 import { RunnerError, runnerErrorBody } from '@/lib/runner/index';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
-import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
+import { expectsSomeOutput, functionTestCasesSchema, NO_EXPECTED_OUTPUT_ERROR, stdinTestCasesSchema } from '@/lib/problemSchemas';
 import { REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { verifySeededVariants } from '@/lib/publishGate';
 import { AI_ROUND_NOT_ALLOWED, aiAssistedAllowed, startingCodeProblem, STARTING_CODE_PASSES, templateOf } from '@/lib/problemTemplates';
@@ -136,6 +136,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   // the reference against them would always fail. Sample variants are built by
   // running it instead, and each student's own variant when they open it.
   const seeded = skipsReferenceVerification(problem, edit);
+  if (edit.testCases && !seeded && !expectsSomeOutput(edit.testCases)) return { refused: true, status: 400, body: { success: false, error: NO_EXPECTED_OUTPUT_ERROR } } as EditRefusal;
   if (seeded && !edit.stages && (edit.seededVariants || edit.testCases || edit.description !== undefined)) {
     const variants = await verifySeededVariants({ ...problem, ...edit });
     if (!variants.ok) {
