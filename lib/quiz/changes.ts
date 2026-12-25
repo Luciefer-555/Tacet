@@ -22,6 +22,10 @@ function distinct(values: Array<string | null>, not: string[], most: number): st
   return kept;
 }
 
+const isNumber = (word: string) => /^-?\d+(?:\.\d+)?$/.test(word);
+/** A line as words and numbers. Lines that differ in this are not interchangeable input. */
+const shapeOf = (line: string) => line.split(/\s+/).filter(Boolean).map((word) => (isNumber(word) ? '#' : 'a')).join(' ');
+
 /** One more in the last place shown: 7 to 8, 3.50 to 3.51, -2 to -1. */
 function nudge(number: string, by: 1 | -1): string {
   const decimals = number.split('.')[1]?.length ?? 0;
@@ -33,6 +37,8 @@ function replaceNumber(text: string, which: 'first' | 'last', by: 1 | -1): strin
   const found = [...text.matchAll(NUMBER)];
   const match = which === 'first' ? found[0] : found.at(-1);
   if (!match || match.index === undefined) return null;
+  // A count or a size that was never negative is not made so.
+  if (by === -1 && !match[0].startsWith('-') && Number(nudge(match[0], by)) < 0) return null;
   return text.slice(0, match.index) + nudge(match[0], by) + text.slice(match.index + match[0].length);
 }
 
@@ -43,17 +49,32 @@ function swapLines(text: string, first: number, second: number): string | null {
   return lines.join('\n');
 }
 
-function swapFirstWords(text: string): string | null {
-  const match = /(\S+)([ \t]+)(\S+)/.exec(text);
-  if (!match) return null;
-  return text.slice(0, match.index) + match[3] + match[2] + match[1] + text.slice(match.index + match[0].length);
+/** Two lines of an input change places only when they have the same shape. */
+function swapAlikeLines(text: string, first: number, second: number): string | null {
+  const lines = text.split('\n');
+  const [a, b] = [lines[first], lines[second]];
+  return a !== undefined && b !== undefined && shapeOf(a) === shapeOf(b) ? swapLines(text, first, second) : null;
 }
 
+/** The first two neighbouring words of one kind change places, so "pen 3" never becomes "3 pen". */
+function swapAlikeWords(text: string): string | null {
+  for (const match of text.matchAll(/(?<!\S)(\S+)([ \t]+)(?=(\S+))/g)) {
+    const [pair, first, gap, second] = match;
+    if (isNumber(first) !== isNumber(second) || first === second) continue;
+    return text.slice(0, match.index) + second + gap + first + text.slice(match.index + pair.length + second.length);
+  }
+  return null;
+}
+
+/** How many questions about a changed input are asked, and how many changes are run to find them. */
 export const MAX_CHANGED_INPUTS = 3;
+export const MAX_CHANGED_CANDIDATES = 6;
 
 /**
- * Inputs a little different from a visible example. One that matches a hidden
- * test input is left out, so a question can never show a hidden test.
+ * Inputs a little different from a visible example, of the same shape. Not every
+ * one will suit the program, so more are offered than are asked. One that
+ * matches a hidden test input is left out, so a question can never show a hidden
+ * test.
  */
 export function changedInputs(input: string, hidden: string[]): string[] {
   const body = input.trimEnd();
@@ -62,12 +83,15 @@ export function changedInputs(input: string, hidden: string[]): string[] {
   return distinct(
     [
       replaceNumber(body, 'last', 1),
-      lines >= 3 ? swapLines(body, lines - 2, lines - 1) : null,
-      swapFirstWords(body),
+      lines >= 3 ? swapAlikeLines(body, lines - 2, lines - 1) : null,
+      swapAlikeWords(body),
       replaceNumber(body, 'first', 1),
+      replaceNumber(body, 'last', -1),
+      lines >= 4 ? swapAlikeLines(body, 1, 2) : null,
+      replaceNumber(body, 'first', -1),
     ].map((value) => (value === null ? null : value + tail)),
     [input, ...hidden],
-    MAX_CHANGED_INPUTS,
+    MAX_CHANGED_CANDIDATES,
   );
 }
 

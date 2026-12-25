@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import type { RunResult, RunTestsRequest } from '@/lib/runner/index';
-import { changedInputs, wrongOutputs } from './changes';
+import { changedInputs, MAX_CHANGED_INPUTS, wrongOutputs } from './changes';
 import { buildProbeProgram, readProbeResult, type ObservedValue, type ProbeFacts, type ProbeResult } from './probe';
 
 export type QuestionKind = 'value' | 'sequence' | 'returned' | 'loop' | 'branch' | 'calls' | 'callers' | 'output';
@@ -193,19 +193,16 @@ const UNSTABLE = 'it was not the same in two runs of the same code';
 function outputQuestions(cases: QuizCase[], plain: RunResult[][], add: Add, drop: Drop): void {
   const known = cases.flatMap((entry, index) => (entry.changed ? [] : [plain[index][0].stdout.trimEnd()]));
   let number = 0;
+  let failure: string | null = null;
   cases.forEach((entry, index) => {
-    if (!entry.changed) return;
-    number += 1;
-    const about = `what the program prints on changed input ${number}`;
+    if (!entry.changed || number >= MAX_CHANGED_INPUTS) return;
     const [first, second] = plain[index];
     const output = first.stdout.trimEnd();
-    if (!cleanRun(first) || !cleanRun(second)) return drop(about, 'the program does not finish cleanly on this input');
-    if (output !== second.stdout.trimEnd()) return drop(about, UNSTABLE);
-    if (!output) return drop(about, 'the program prints nothing on this input');
-    if (output.length > MAX_ANSWER_CHARS || output.split('\n').length > MAX_ANSWER_LINES) return drop(about, 'the output is too long to choose from');
-    if (entry.shown.length > MAX_SHOWN_INPUT_CHARS) return drop(about, 'the input is too long to show');
     const wrong = wrongOutputs(output);
-    if (wrong.length < MIN_WRONG_CHOICES) return drop(about, 'there are not enough different wrong answers');
+    const reason = whyNotAsked(first, second, entry.shown, wrong.length);
+    // This change did not suit the program; the next one is tried in its place.
+    if (reason) { failure ??= reason; return; }
+    number += 1;
     add({
       kind: 'output', subject: `output ${number}`, names: [], line: null, input: entry.shown,
       prompt: 'What does your program give for this input?',
@@ -214,6 +211,18 @@ function outputQuestions(cases: QuizCase[], plain: RunResult[][], add: Add, drop
       rank: known.includes(output) ? 1 : 0,
     });
   });
+  if (failure && number < MAX_CHANGED_INPUTS) drop(`what the program prints on changed input ${number + 1}`, failure);
+}
+
+/** Why two runs on a changed input cannot be asked about, or null when they can. */
+function whyNotAsked(first: RunResult, second: RunResult, shown: string, wrongChoices: number): string | null {
+  const output = first.stdout.trimEnd();
+  if (!cleanRun(first) || !cleanRun(second)) return 'the program does not finish cleanly on this input';
+  if (output !== second.stdout.trimEnd()) return UNSTABLE;
+  if (!output) return 'the program prints nothing on this input';
+  if (output.length > MAX_ANSWER_CHARS || output.split('\n').length > MAX_ANSWER_LINES) return 'the output is too long to choose from';
+  if (shown.length > MAX_SHOWN_INPUT_CHARS) return 'the input is too long to show';
+  return wrongChoices < MIN_WRONG_CHOICES ? 'there are not enough different wrong answers' : null;
 }
 
 function whyNotTrusted(first: ProbeResult, second: ProbeResult, plainFirst: RunResult, plainSecond: RunResult): string | null {

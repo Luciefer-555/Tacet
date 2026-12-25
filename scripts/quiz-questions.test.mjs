@@ -62,6 +62,52 @@ test('a changed input is never one of the hidden test inputs', () => {
   assert.doesNotMatch(JSON.stringify(cases), /secret/);
 });
 
+/** Each line as words and numbers: "pen 3" is "a #". A change must not alter this. */
+const shape = (text) => text.trimEnd().split('\n').map((line) => line.split(/\s+/).map((word) => (/^-?\d+(\.\d+)?$/.test(word) ? '#' : 'a')).join(' '));
+
+test('a changed input keeps the shape of the input, so "pen 3" never becomes "3 pen"', () => {
+  for (const input of ['2\npen 3\nink 5\n', '3\nann 9\nbob 7\n4\n', 'apple 2 pear\n10\n', '0\n']) {
+    const changed = changedInputs(input, []);
+    assert.ok(changed.length >= 1, input);
+    for (const entry of changed) assert.deepEqual(shape(entry), shape(input), JSON.stringify([input, entry]));
+  }
+});
+
+test('a changed number never turns a count negative', () => {
+  assert.equal(changedInputs('0\n', []).some((input) => input.includes('-')), false);
+});
+
+const READS_N_ROWS = 'n = int(input())\ntotal = 0\nfor _ in range(n):\n    name, count = input().split()\n    total += int(count)\nprint(total)\n';
+const changedDrops = (evidence) => evidence.dropped.filter((entry) => entry.about.includes('changed input'));
+
+test('a change the program cannot run on is replaced by another, not dropped from the quiz', async () => {
+  // Raising the row count on the first line asks for a row that is not there.
+  const on = { testCases: [{ input: '2\npen 3\nink 5\n', hidden: false }] };
+  const cases = quizCases(on, READS_N_ROWS);
+  assert.ok(cases.some((entry) => entry.changed && entry.shown.startsWith('3\n')), 'the failing change is among those tried');
+  const evidence = await evidenceFor(READS_N_ROWS, { on });
+  const outputs = evidence.candidates.filter((entry) => entry.kind === 'output');
+  assert.deepEqual(outputs.map((entry) => entry.subject), ['output 1', 'output 2', 'output 3']);
+  assert.deepEqual(changedDrops(evidence), []);
+});
+
+test('only when no change can be run is the question reported as not asked, once', async () => {
+  const code = 'import sys\ndata = sys.stdin.read()\nassert data == "5 6\\n"\nprint(int(data.split()[0]) * 7)\n';
+  const evidence = await evidenceFor(code, { on: { testCases: [{ input: '5 6\n', hidden: false }] } });
+  assert.equal(evidence.candidates.some((entry) => entry.kind === 'output'), false);
+  assert.deepEqual(changedDrops(evidence), [{ about: 'what the program prints on changed input 1', reason: 'the program does not finish cleanly on this input' }]);
+});
+
+test('a method challenge has enough changed arguments to choose from', () => {
+  const on = {
+    gradingMode: 'function_signature', functionName: 'add', returnType: 'int',
+    parameters: [{ name: 'a', type: 'int' }, { name: 'b', type: 'int' }],
+    functionTestCases: [{ inputs: { a: 20, b: 30 }, expectedOutput: 50, hidden: false }],
+  };
+  const cases = quizCases(on, 'class Solution { public int add(int a, int b) { return a + b; } }');
+  assert.ok(cases.filter((entry) => entry.changed).length >= 3, JSON.stringify(cases.map((entry) => entry.shown)));
+});
+
 // ------------------------------------------------------- proven keys
 
 test('every answer key is what the code really did', async () => {
