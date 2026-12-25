@@ -4091,6 +4091,7 @@ async function run() {
         { email: student.email, phone: randomPhone(54) },
       ]) {
         const response = await jsonRequest('/api/user/register', companyForm(details));
+        if (seen.size === 0) await mailTo(known); // the account is made after the answer
         assert.equal(response.headers.get('set-cookie'), null);
         seen.add(`${response.status} ${await response.text()}`);
       }

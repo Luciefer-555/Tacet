@@ -33,20 +33,19 @@ async function conflict(email: string, phone: string): Promise<CompanySignupNoti
  * Create a company account that cannot be used yet: its email is unverified
  * and an admin has not approved it.
  *
- * The caller learns nothing about what already exists. Whatever happened is
- * told only to the email address, by the returned job, which the route runs
- * after it has answered so that neither the body nor the time taken differs.
+ * The route runs all of this after it has answered, so neither the words nor
+ * the time taken tell the caller what already exists. Whatever happened is told
+ * only to the email address, by the returned job.
  */
 export async function signUpCompany(
   signup: CompanySignup,
   mail: CompanySignupMail = { verification: sendVerification, notice: sendCompanySignupNoticeEmail },
 ): Promise<() => Promise<void>> {
   const { username, companyName, email, phone, password, skills } = signup;
-  // Before the lookup, so an address already in use takes as long as a new one.
-  const passwordHash = await bcrypt.hash(password, 12);
-
   const known = await conflict(email, phone);
   if (known) return () => mail.notice(email, known);
+
+  const passwordHash = await bcrypt.hash(password, 12);
 
   const companyId = companyIdForRegistration('hiring_manager');
   let user;

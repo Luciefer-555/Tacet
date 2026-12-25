@@ -163,3 +163,12 @@ test('signup and resend are limited per address and per IP, known address or not
     for (const key of ['TACET_TEST_ENFORCE_RATE_LIMITS', 'REGISTER_RATE_LIMIT_IP_MAX', 'RESEND_VERIFICATION_RATE_LIMIT_IP_MAX']) delete process.env[key];
   }
 });
+
+test('the signup route looks nothing up before it has answered, so its timing says nothing', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../app/api/user/register/route.ts', import.meta.url), 'utf8');
+  const branch = source.slice(source.indexOf("if (role === 'hiring_manager') {"), source.indexOf('return NextResponse.json(COMPANY_SIGNUP_ANSWER)'));
+  assert.ok(branch.length > 0, 'the company branch moved: check it again');
+  assert.match(branch, /^if \(role === 'hiring_manager'\) \{\s*after\(async \(\) => \{/);
+  assert.match(branch, /signUpCompany/);
+});

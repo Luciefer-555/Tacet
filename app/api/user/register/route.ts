@@ -81,12 +81,13 @@ export async function POST(request: Request) {
     }
 
     if (role === 'hiring_manager') {
-      const sendMail = await signUpCompany({ username, companyName: collegeName, email: normalizedEmail, phone, password, skills });
       after(async () => {
         try {
+          const sendMail = await signUpCompany({ username, companyName: collegeName, email: normalizedEmail, phone, password, skills });
           await sendMail();
         } catch {
-          console.error('Company signup email could not be delivered.');
+          // The error may quote the email or phone, so it is not logged.
+          console.error('A company signup could not be completed, or its email could not be delivered.');
         }
       });
       return NextResponse.json(COMPANY_SIGNUP_ANSWER);
