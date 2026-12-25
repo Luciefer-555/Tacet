@@ -154,6 +154,20 @@ test('step 1 says what is missing, one thing at a time', () => {
   assert.equal(detailsProblem(query('sql'), false), null, 'a query is run by the server when it is published');
 });
 
+test('a new challenge closes two weeks from now, unless the poster clears or changes it', () => {
+  const now = new Date(2030, 0, 30, 9, 5, 42);
+  assert.equal(newDraft(now).closesAt, '2030-02-13T09:05', 'in the poster\'s own time, as the field shows it');
+  const days = (new Date(newDraft().closesAt).getTime() - Date.now()) / 86_400_000;
+  assert.ok(Math.abs(days - 14) < 0.1, String(days));
+
+  const kept = buildCreateRequest(coding('algorithm', { closesAt: newDraft(now).closesAt }), COMPANY).body;
+  assert.equal(kept.closesAt, new Date(2030, 1, 13, 9, 5).toISOString());
+  const cleared = coding('algorithm', { closesAt: '' });
+  assert.equal('closesAt' in buildCreateRequest(cleared, COMPANY).body, false);
+  assert.equal(scheduleProblem(cleared, COMPANY), null);
+  assert.match(summaryLines(cleared, COMPANY).join(' '), /has no closing date/);
+});
+
 test('step 2 refuses a schedule or audience that cannot work', () => {
   assert.equal(scheduleProblem(coding(), COMPANY), null, 'the defaults are ready to publish');
   assert.match(scheduleProblem(coding('algorithm', { audience: 'colleges' }), COMPANY), /college/i);

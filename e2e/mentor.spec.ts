@@ -584,6 +584,8 @@ test.describe('mentor journeys', () => {
     const mongoProblem = await testConnection.collection('dbproblems').findOne({ title: mongoTitle });
     assert.ok(mongoProblem);
     expect(mongoProblem.collegeIds ?? []).toEqual([]);
+    // Nobody touched the closing date, so it is two weeks away.
+    expect(Math.abs((mongoProblem.closesAt.getTime() - Date.now()) / 86_400_000 - 14)).toBeLessThan(0.1);
     const mongoCard = page.getByTestId('mentor-problem-card').filter({ hasText: mongoTitle });
     await mongoCard.getByRole('button', { name: 'Share Link', exact: true }).click();
     await expect(mongoCard.locator('code').filter({ hasText: /^[A-Z2-9]{8}$/ })).toBeVisible();
@@ -597,6 +599,9 @@ test.describe('mentor journeys', () => {
     await fillTest(form, 1, '1 2', '3');
     await verifyReferenceSolution(form);
     await form.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(form.getByLabel('Closes', { exact: true })).not.toHaveValue('');
+    await form.getByRole('button', { name: 'No closing date', exact: true }).click();
+    await expect(form.getByLabel('Closes', { exact: true })).toHaveValue('');
     await form.getByLabel('Only the colleges I choose').check();
     await form.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(form.getByRole('alert')).toContainText('Choose at least one college');
@@ -607,6 +612,7 @@ test.describe('mentor journeys', () => {
     const codingProblem = await testConnection.collection('problems').findOne({ title: codingTitle });
     assert.ok(codingProblem);
     expect(codingProblem.collegeIds).toHaveLength(1);
+    expect(codingProblem.closesAt ?? null).toBeNull();
     expect(codingProblem.templateKind).toBe('algorithm');
     expect(codingProblem.aiRound).toEqual({ enabled: false });
   });

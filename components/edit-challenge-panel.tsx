@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { toLocalInput } from "@/lib/challengeSchedule"
 
 type StdinCase = { input: string; expectedOutput: string; hidden: boolean }
 type FunctionCaseText = { inputs: string; expectedOutput: string; hidden: boolean }
@@ -21,11 +22,6 @@ type Loaded = {
   functionCases: FunctionCaseText[]
 }
 
-const toLocalInput = (iso: string | null | undefined) => {
-  if (!iso) return ""
-  const date = new Date(iso)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-}
 const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null)
 
 const inputClass = "w-full rounded border border-[#E8E2D9] bg-[#FAF7F2] px-2 py-1.5 text-xs text-[#1A1A1A]"

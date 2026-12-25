@@ -44,6 +44,13 @@ export function sessionDeadlineMs(startedAt: Date | string, timeLimitMinutes: nu
   return close === null ? byLimit : Math.min(byLimit, close);
 }
 
+/** A moment as a datetime-local field shows it: the viewer's own time, to the minute. */
+export function toLocalInput(value: Date | string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 /** opensAt/closesAt as sent by the mentor form (ISO strings or null to clear). */
 export const scheduleFieldsSchema = z.object({
   opensAt: z.string().datetime().nullable().optional(),

@@ -266,8 +266,9 @@ function AudienceStep({ draft, template, update, colleges, isMentor }: StepProps
         <Field id="posting-opens" label="Opens" help="Leave it empty to open as soon as you publish.">
           <input id="posting-opens" type="datetime-local" value={draft.opensAt} onChange={(event) => update({ opensAt: event.target.value })} className={INPUT_CLASS} />
         </Field>
-        <Field id="posting-closes" label="Closes" help="Leave it empty for no closing date. Nobody can submit after this time.">
+        <Field id="posting-closes" label="Closes" help="Two weeks from now unless you change it. Nobody can submit after this time.">
           <input id="posting-closes" type="datetime-local" value={draft.closesAt} onChange={(event) => update({ closesAt: event.target.value })} className={INPUT_CLASS} />
+          {draft.closesAt && <button type="button" onClick={() => update({ closesAt: "" })} className="text-xs text-[#3F3FF3] underline">No closing date</button>}
         </Field>
       </div>
 
