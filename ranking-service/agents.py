@@ -948,6 +948,95 @@ def _extract_json(text: str):
     raise ValueError(f"No valid JSON found in LLM output: {text[:300]}")
 
 
+READER_MAX_TOKENS = 1500
+MAX_READ_CLAIMS = 20
+CLAIM_VALUES = {
+    "type": ("list", "dictionary", "set", "tuple", "text", "number", "true or false"),
+    "direction": ("increases", "decreases"),
+    "recursion": (True, False),
+    "sorting": (True, False),
+    "loops_over": (True, False),
+    "called": (True, False),
+    "nested_loops": (True, False),
+    "other": (None,),
+}
+NAMELESS_CLAIMS = ("sorting", "nested_loops", "other")
+READER_SYSTEM_MESSAGE = (
+    "You read a student's explanation of their own program and list the statements it makes about the code. "
+    "You do not judge them: never say whether a statement is right, and never rate the explanation. "
+    "A program checks each statement by running the code.\n"
+    f"{UNTRUSTED_NOTE}\n"
+    'Output ONLY valid JSON: {"claims": [{"quote": "<exact words copied from the explanation>", '
+    '"kind": "<kind>", "name": "<variable or function name from the code, or null>", "value": <value>}]}\n'
+    "Kinds and their values:\n"
+    '- "type": what kind of value a variable holds or a function returns. Value: "list", "dictionary", "set", '
+    '"tuple", "text", "number" or "true or false".\n'
+    '- "direction": how a number variable changes. Value: "increases" or "decreases".\n'
+    '- "recursion": whether the named function calls itself. Value: true or false.\n'
+    '- "called": whether the named function is called. Value: true or false.\n'
+    '- "loops_over": a loop goes over the named variable. Value: true or false.\n'
+    '- "sorting": whether the program sorts. Name null. Value: true or false.\n'
+    '- "nested_loops": whether there is a loop inside a loop. Name null. Value: true or false.\n'
+    '- "other": any other statement about how the code works. Name null, value null.\n'
+    f"Record what the student said even when it is wrong. List at most {MAX_READ_CLAIMS}. "
+    "A list of keywords with no statement gives an empty list."
+)
+
+
+def _read_claim(row) -> Optional[dict]:
+    """One statement with only the four known fields, or None. A verdict in the reply has nowhere to go."""
+    if not isinstance(row, dict):
+        return None
+    quote, kind, name, value = (row.get(field) for field in ("quote", "kind", "name", "value"))
+    if not isinstance(quote, str) or not quote.strip() or kind not in CLAIM_VALUES:
+        return None
+    # Compared with the type as well, because 1 == True in Python.
+    if not any(value == allowed and type(value) is type(allowed) for allowed in CLAIM_VALUES[kind]):
+        return None
+    if kind in NAMELESS_CLAIMS:
+        name = None
+    elif not isinstance(name, str) or not name.strip() or len(name) > 100:
+        return None
+    return {"quote": quote.strip()[:500], "kind": kind, "name": name, "value": value}
+
+
+def read_explanation(code: str, language: str, explanation: str) -> dict:
+    """What a student's explanation says about their code, listed by the technical evaluator.
+
+    The reading carries no verdict: the app settles each statement against a run
+    of the code, and nothing here reaches a score. Raises ModelUnavailableError
+    when there is no usable reply, so silence is never taken for "says nothing".
+    """
+    reason = detect_prompt_injection(explanation)
+    if reason:
+        return {"claims": [], "injectionReason": reason}
+
+    config = {**without_thinking(nvidia_llm_config()), "max_tokens": READER_MAX_TOKENS}
+    [reader], _judge, proxy = build_agents(is_coding=True, config=config, panel={"evaluators": ["technical"]})
+    reader.update_system_message(READER_SYSTEM_MESSAGE)
+    try:
+        proxy.initiate_chat(
+            reader,
+            message=(
+                f"Language: {language}\n"
+                f"{fence_untrusted('CODE', code, MAX_RANKED_CODE_CHARS)}\n"
+                f"{fence_untrusted('EXPLANATION', explanation, 4000)}"
+            ),
+            max_turns=1,
+            silent=True,
+        )
+        reply = _extract_json(str((proxy.last_message(reader) or {}).get("content") or ""))
+        rows = reply["claims"]
+        if not isinstance(rows, list):
+            raise ValueError("claims is not a list")
+    except ConfigurationError:
+        raise
+    except Exception as error:
+        raise ModelUnavailableError(f"The explanation could not be read ({type(error).__name__}).") from None
+    claims = [claim for claim in map(_read_claim, rows) if claim]
+    return {"claims": claims[:MAX_READ_CLAIMS], "injectionReason": None}
+
+
 def generate_variants(raw_data: str, n: int) -> dict:
     """
     Two-stage pipeline:

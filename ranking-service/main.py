@@ -16,7 +16,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Up
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from nim_transport import rate_limit_settings
-from agents import ConfigurationError, ModelUnavailableError, ScoringDeadlineReached, score_submission, generate_variants, generate_and_verify_test_cases
+from agents import ConfigurationError, ModelUnavailableError, ScoringDeadlineReached, score_submission, generate_variants, generate_and_verify_test_cases, read_explanation
 from sand_flea import extract_document
 
 def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
@@ -278,6 +278,21 @@ def get_rank_job(job_id: str):
     if snapshot["status"] == "failed":
         body["error"] = snapshot.get("error", "Ranking failed.")
     return body
+
+
+class ReadExplanationRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64 * 1024)
+    language: str = Field(max_length=32)
+    explanation: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/read-explanation")
+def read_explanation_endpoint(req: ReadExplanationRequest):
+    """The statements in a student's explanation. No verdict and no score: the app checks them."""
+    try:
+        return read_explanation(req.code, req.language, req.explanation)
+    except ModelUnavailableError:
+        raise HTTPException(status_code=503, detail="The explanation reader is unavailable.") from None
 
 
 class VariantRequest(BaseModel):
