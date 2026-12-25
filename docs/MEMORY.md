@@ -243,3 +243,6 @@ for the full reply.
 120. **Tesseract is found on the PATH or through `TESSERACT_CMD`.** The test that reads a real picture is skipped where it is not installed, so look for the skip.
 121. **The API suite's stand-in runner echoes its input for `PASS_ALL` code**, and the quiz never asks what can be copied. A probe that needs a quiz uses `SUMS_INPUT` (D-73).
 122. **A rate limit that must not count refused calls uses `takeFromWindow`, not `consume`** (`lib/recoveryRateLimit.ts`): `consume` counts blocked calls and locks out.
+
+123. **A challenge test with empty expected output cannot be stored**: `models/problem.ts` requires the field, and `POST /api/problems/create` answers 500. Not fixed; the local demo leaves such a test out (D-74).
+124. **The local demo is `npm run demo:local`**, its browser check `npm run demo:smoke` against the running demo. Reset by deleting `.tacet-demo/` (D-74).
