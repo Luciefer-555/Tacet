@@ -339,6 +339,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
 );
 
 ProblemSchema.index({ postedBy: 1 });
+// A company's dashboard lists its own challenges, newest first.
+ProblemSchema.index({ companyId: 1, createdAt: -1 });
 ProblemSchema.index({ status: 1, difficulty: 1 });
 ProblemSchema.index({ shareCode: 1 }, { unique: true, sparse: true });
 // The deadline sweep: closed, not finished, least recently looked at first.

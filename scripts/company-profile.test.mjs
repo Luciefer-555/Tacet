@@ -113,3 +113,8 @@ test('a challenge without a company, or with one that is gone, has no brand', as
   assert.deepEqual(brandOf(brands, 'COMP_1'), { companyName: 'Acme', companyLogoUrl: null });
   for (const id of [undefined, null, 'COMP_2']) assert.deepEqual(brandOf(brands, id), { companyName: null, companyLogoUrl: null });
 });
+
+test('a company\'s own list of challenges is read through an index', async () => {
+  const { default: Problem } = await import('../models/problem.ts');
+  assert.ok(Problem.schema.indexes().some(([fields]) => JSON.stringify(fields) === '{"companyId":1,"createdAt":-1}'));
+});
