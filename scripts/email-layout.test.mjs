@@ -115,3 +115,18 @@ test('a link written by a user is not made clickable', async () => {
   await approvals.sendApprovalDecisionEmail({ email: to, kind: 'mentor', decision: 'reject', reason: 'see https://evil.example/login' });
   assert.doesNotMatch(mails[0].html, /href="https:\/\/evil/);
 });
+
+test('the logo travels inside the email, not from a server', async () => {
+  for (const [, send] of EVERY_EMAIL) {
+    mails.length = 0;
+    await send();
+    const { html, attachments } = mails[0];
+    assert.match(html, /<img src="cid:tacet-logo"[^>]+alt="/);
+    assert.equal(attachments.length, 1);
+    assert.equal(attachments[0].content_id, 'tacet-logo');
+    assert.equal(attachments[0].content_type, 'image/png');
+    const png = Buffer.from(attachments[0].content, 'base64');
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    assert.ok(png.length < 8 * 1024, `the logo is ${png.length} bytes`);
+  }
+});

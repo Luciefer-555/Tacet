@@ -1,5 +1,6 @@
 import { Resend } from 'resend';
 import { renderEmail, type EmailLink } from './emailLayout';
+import { EMAIL_LOGO } from './emailLogo';
 
 interface SendEmailParams {
   to: string;
@@ -69,6 +70,7 @@ export async function sendEmail({ to, subject, body, links }: SendEmailParams): 
       to,
       subject,
       ...renderEmail(body, links),
+      attachments: [EMAIL_LOGO],
     });
     if (error) throw new Error('Resend rejected the email.');
   } catch {

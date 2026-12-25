@@ -13,6 +13,8 @@ export interface EmailLink {
   label?: string;
 }
 
+import { EMAIL_LOGO } from './emailLogo';
+
 const NAVY = '#0c1222';
 const GOLD = '#c8a74c';
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -82,7 +84,7 @@ export function renderEmail(body: string, links: EmailLink[] = []): { html: stri
 <body class="page" style="margin:0;padding:0;background:#f2f3f5">
 <table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f3f5"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;font-family:${FONT}">
-<tr><td bgcolor="${NAVY}" style="padding:16px 24px;border-radius:10px 10px 0 0"><span style="font-size:20px;font-weight:700;letter-spacing:4px;color:${GOLD}">TACET</span></td></tr>
+<tr><td bgcolor="${NAVY}" style="padding:16px 24px;border-radius:10px 10px 0 0"><img src="cid:${EMAIL_LOGO.contentId}" width="48" height="48" alt="" style="vertical-align:middle;border:0;margin-right:12px"><span style="vertical-align:middle;font-size:20px;font-weight:700;letter-spacing:4px;color:${GOLD}">TACET</span></td></tr>
 <tr><td class="card" style="padding:24px;background:#ffffff;color:#1a1f2b;font-size:15px;line-height:1.6;border-radius:0 0 10px 10px">
 ${content}
 </td></tr>
