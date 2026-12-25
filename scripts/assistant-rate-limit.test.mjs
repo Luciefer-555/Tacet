@@ -17,6 +17,7 @@ process.env.TACET_TEST_ENFORCE_RATE_LIMITS = 'assistant';
 let mongod;
 let limits;
 let store;
+let round;
 
 test.before(async () => {
   mongod = await MongoMemoryServer.create();
@@ -25,6 +26,7 @@ test.before(async () => {
   await mongoose.connect(url.toString());
   limits = await import('../lib/recoveryRateLimit.ts');
   store = await import('../lib/aiRoundStore.ts');
+  round = await import('../lib/aiRound.ts');
 });
 
 test.after(async () => {
@@ -57,6 +59,13 @@ test('a question refused for the address does not use up one of the student\'s o
   }
   for (const moment of [5, 6, 7, 8]) assert.equal((await take(second, '10.0.0.3', moment)).allowed, true, `question at ${moment} s`);
   assert.equal((await take(second, '10.0.0.3', 9)).allowed, false);
+});
+
+test('a refusal for the shared address says so', () => {
+  assert.equal(
+    round.assistantRateRefusal({ retryAfterSeconds: 1, max: 60, windowSeconds: 60, shared: true }).error,
+    'Your network has reached its limit of 60 questions every 60 seconds. Try again in 1 second.',
+  );
 });
 
 test('questions the round refuses do not count, and the fifth real one is refused with the real wait', async () => {
