@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+// A throwaway `_` is not something a student can be asked to explain.
+test('nothing is asked about a throwaway name', async () => {
+  const code = 'left, _, right = input().partition(":")\n_size = len(left)\nprint(right + left)';
+  const evidence = await gatherEvidence({ language: 'python', code, cases: quizCases({ testCases: [{ input: 'ab:cd', hidden: false }] }, code), run: runLocalPython });
+  assert.ok(evidence.candidates.length > 0);
+  assert.equal(evidence.candidates.some((entry) => entry.names.some((name) => name.startsWith("_"))), false);
+});
 
 import { changedInputs, wrongOutputs } from '../lib/quiz/changes.ts';
 import { gatherEvidence, quizCases } from '../lib/quiz/evidence.ts';

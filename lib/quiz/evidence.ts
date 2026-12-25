@@ -237,7 +237,9 @@ function agreeing(first: ProbeFacts, second: ProbeFacts, drop: Drop): ProbeFacts
     functions: keep(first.functions, second.functions, (entry) => [`what \`${entry.name}\` returns`, 'returned', entry.name]),
     loops: keep(first.loops, second.loops, (entry) => [`the loop on line ${entry.line}`, 'loop', `line ${entry.line}`]),
     branches: keep(first.branches, second.branches, (entry) => [`the condition on line ${entry.line}`, 'branch', `line ${entry.line}`]),
-    variables: keep(first.variables, second.variables, (entry) => [`the value of \`${entry.name}\``, 'value', entry.name]),
+    // `_` and `_name` mark a value the program does not use, so nobody is asked about them.
+    variables: keep(first.variables, second.variables, (entry) => [`the value of \`${entry.name}\``, 'value', entry.name])
+      .filter((entry) => !entry.name.startsWith('_')),
   };
 }
 

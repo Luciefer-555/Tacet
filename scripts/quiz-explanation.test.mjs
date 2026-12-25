@@ -80,6 +80,19 @@ test('a claim whose words are not in the explanation is thrown away', () => {
   assert.deepEqual(groundedClaims(claims, GOOD).map((claim) => claim.kind), ['type']);
 });
 
+test('a claim the quote does not state is not checked in the student\'s name', () => {
+  // Seen on a real run: "kept marks which messages stay" came back as "`remaining` decreases" and earned credit.
+  const text = 'total goes up for a new row. seen marks which rows stay. seen is not a list. the number of rows is what comes out.';
+  const claim = (quote, kind, name, value) => ({ quote, kind, name, value });
+  const kinds = (claims) => groundedClaims(claims, text).map((entry) => [entry.kind, entry.name, entry.value]);
+  assert.deepEqual(kinds([claim('total goes up for a new row', 'direction', 'total', 'increases')]), [['direction', 'total', 'increases']]);
+  const open = [['other', null, null]];
+  assert.deepEqual(kinds([claim('seen marks which rows stay', 'direction', 'total', 'increases')]), open, 'it names something else');
+  assert.deepEqual(kinds([claim('seen marks which rows stay', 'type', 'seen', 'dictionary')]), open, 'it does not say what kind');
+  assert.deepEqual(kinds([claim('the number of rows', 'type', 'total', 'number')]), open);
+  assert.deepEqual(kinds([claim('seen is not a list', 'type', 'seen', 'list')]), open, 'it says the opposite');
+});
+
 // ---------------------------------------------------------------- the rating
 
 test('a correct explanation rates well, with reasons that name the checked statements', () => {

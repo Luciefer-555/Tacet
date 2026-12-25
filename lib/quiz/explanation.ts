@@ -38,10 +38,39 @@ export function explanationInjection(explanation: string): string[] {
 
 const spaced = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** Only claims in the student's own words. A quote the student never wrote is not evidence of anything. */
+/** Words a quote must contain before it can be taken to say this. */
+const SAYS: Partial<Record<Claim['kind'], RegExp>> = {
+  recursion: /\bitself\b|\brecurs/i,
+  sorting: /\bsort/i,
+  loops_over: /\b(?:loop|iterat|each|every|through|over|walk)/i,
+  called: /\bcall/i,
+  nested_loops: /\b(?:nested|inside|double|two loops)/i,
+};
+const DIRECTIONS: Record<string, RegExp> = {
+  increases: /\b(?:up|increas|grow|add|count)/i,
+  decreases: /\b(?:down|decreas|shrink|subtract|reduc)/i,
+};
+const NEGATED = /\b(?:not|never|no|without)\b|n't\b/i;
+
+/** Whether the quote itself names the thing and says this about it. */
+function states({ quote, kind, name, value }: Claim): boolean {
+  if (kind === 'other') return true;
+  if (name !== null && !mentions(quote, name)) return false;
+  if (NEGATED.test(quote) !== (value === false)) return false;
+  if (kind === 'type') return (quote.toLowerCase().match(/[a-z]+/g) ?? []).some((word) => KINDS[word] === value);
+  if (kind === 'direction') return DIRECTIONS[String(value)]?.test(quote) ?? false;
+  return SAYS[kind]?.test(quote) ?? false;
+}
+
+/**
+ * Only claims in the student's own words. A quote the student never wrote is
+ * dropped. A real quote that does not state what the agent read into it stays
+ * as a statement nobody checked, so it earns nothing and costs nothing.
+ */
 export function groundedClaims(claims: Claim[], explanation: string): Claim[] {
   const written = spaced(explanation);
-  return claims.filter((claim) => spaced(claim.quote).length > 0 && written.includes(spaced(claim.quote))).slice(0, MAX_CLAIMS);
+  return claims.filter((claim) => spaced(claim.quote).length > 0 && written.includes(spaced(claim.quote))).slice(0, MAX_CLAIMS)
+    .map((claim) => (states(claim) ? claim : { quote: claim.quote, kind: 'other', name: null, value: null }));
 }
 
 // ---------------------------------------------------------------- finding statements
