@@ -4813,6 +4813,34 @@ async function run() {
       }
     });
 
+    await probe('a student never learns of a shortlist, before or after the results are released', async () => {
+      const picked = await freshStudent('picked', 97);
+      await seedConnection.db.collection('users').updateOne({ profileId: picked.profileId }, { $set: { emailVerified: true } });
+      const writtenId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      const codingId = await insertCodingChallenge({ postedBy: mentorId, postedByRole: 'mentor', collegeId: 'COLLEGE_TEST', shareCode: 'SHRTLST2' });
+      const ids = [writtenId, codingId].map((id) => new mongoose.Types.ObjectId(id));
+      await seedConnection.db.collection('problems').updateOne({ _id: ids[0] }, { $set: { collegeIds: ['COLLEGE_TEST'] } });
+      await unlockStudent(picked, codingId, 'SHRTLST2');
+      const submitCode = () => jsonRequest('/api/submissions/create', { problemId: codingId, code: '# PASS_ALL', language: 'python' }, { cookie: picked.cookie });
+      const hides = async (response, name, status = 200) => {
+        assert.equal(response.status, status, `${name} returned HTTP ${response.status}`);
+        assert.doesNotMatch(await response.text(), /shortlist/i, `${name} mentions a shortlist`);
+      };
+      await hides(await jsonRequest('/api/submissions/create', { problemId: writtenId, content: 'my answer' }, { cookie: picked.cookie }), 'a written submit', 201);
+      await hides(await submitCode(), 'a coding submit', 201);
+      await seedConnection.db.collection('submissions').updateMany({ problemId: { $in: ids } }, { $set: { shortlistedAt: new Date(), shortlistedBy: new mongoose.Types.ObjectId(hmOne.me.userId) } });
+      await hides(await submitCode(), 'a second coding submit', 201);
+      for (const resultsReleasedAt of [null, new Date()]) {
+        await seedConnection.db.collection('problems').updateMany({ _id: { $in: ids } }, { $set: { resultsReleasedAt } });
+        for (const route of [
+          '/api/submissions/mine', '/api/db-submissions/mine', '/api/stats/student', '/api/problems', '/api/problems/open',
+          `/api/problems/${codingId}`, '/api/user/me', '/api/user/profile', '/api/user/portfolio', '/api/user/skill-profile',
+        ]) {
+          await hides(await fetch(apiOrigin + route, { headers: { Cookie: picked.cookie } }), `${route} (released: ${Boolean(resultsReleasedAt)})`);
+        }
+      }
+    });
+
     await probe('oversized Next.js upload returns 413', async () => {
       const data = new FormData();
       data.set('problemId', objectId);

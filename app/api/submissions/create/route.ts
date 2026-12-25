@@ -467,7 +467,12 @@ export async function POST(req: Request) {
       console.error('Neo4j graph sync failed for submission:', err);
     });
 
-    return NextResponse.json({ success: true, submission }, { status: 201 });
+    return NextResponse.json({
+      success: true,
+      submission: studentSafeSubmission(
+        withheldUntilRelease(submission.toObject(), isResultsReleased(problem as { resultsReleasedAt?: unknown } | null)),
+      ),
+    }, { status: 201 });
   } catch (error) {
     console.error('Error creating submission:', error);
     return NextResponse.json({ success: false, error: 'Failed to create submission.' }, { status: 500 });

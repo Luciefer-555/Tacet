@@ -139,6 +139,7 @@ export function studentSafeTestResults(results: unknown): GradedTestResult[] {
  * Student view of their own submission: hidden-case details removed everywhere,
  * including attempts. Agent flags, the re-rank marker and the AI rationale are
  * reviewer-only (the rationale is written with classmates' code in the prompt).
+ * So is the shortlist, before and after release: hearing about it is the company's decision.
  */
 export function studentSafeSubmission<T extends Record<string, any>>(submission: T) {
   // rankingStatus stays: a student is told their ranking is still running.
@@ -147,7 +148,8 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
     attempts, testResults, aiFlags: _aiFlags, rankStale: _rankStale, aiRationale: _aiRationale,
     aiInjectionReason: _aiInjectionReason,
     rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt, judgeAttempts: _judgeAttempts,
-    stageProgress: _stageProgress, stageRevision: _stageRevision, ...rest
+    stageProgress: _stageProgress, stageRevision: _stageRevision,
+    shortlistedAt: _shortlistedAt, shortlistedBy: _shortlistedBy, ...rest
   } = submission;
   // publicScoreView removes the raw panel score and leaves the tier and a band:
   // a student is told where their work stands, not handed a number to argue
