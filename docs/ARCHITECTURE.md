@@ -121,6 +121,7 @@ Collection names below are Mongoose defaults and `UNVERIFIED`. Field lists are w
 | **DbSubmission** | Unique index `{problemId, studentId}`. Deterministic grading result |
 | **AiRound** | Unique index `{problemId, studentId}`. `stage`, `prompts[]` with `outcome: answered \| failed \| stage_changed` |
 | **IntegrityLog** | Unique index `{problemId, studentId}`. Paste, large-paste and focus-loss counts and times, never pasted text. Not read by grading or ranking |
+| **ExplainSession** | Unique index `{problemId, studentId}`. One explanation and quiz per code version. `questions` (with keys), `note` and `previous` are `select: false`. Not read by grading or ranking |
 | **CodingTest / TestSession** | Server-side start time, `draftCode`, deadline, `autoPromoted` / `autoPromotionReason` |
 
 ### 5.2 Neo4j
@@ -156,6 +157,7 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/stats/mentor` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/student` | yes | DbProblem, DbSubmission, Problem, Submission, User |
 | POST | `/api/integrity/[problemId]` | student | Problem, DbProblem, IntegrityLog (one paste or focus-loss event; 60 a minute) |
+| GET, POST | `/api/explain/[problemId]` | student | Problem, Submission, ExplainSession (POST `explain` runs their code; POST `answer` is taken once; keys never leave the server) |
 | POST | `/api/submissions/create` | yes | Problem, Submission, TestSession |
 | GET | `/api/submissions/for-problem/[problemId]?page=&pageSize=` | yes | Problem, Submission, User (owner only; ranked page of row fields, pageSize ≤ 100) |
 | GET | `/api/submissions/for-problem/[problemId]/[submissionId]` | yes | Problem, Submission, User (owner only; code, per-test results, attempts) |
@@ -200,6 +202,7 @@ The authenticated shell is a client-side page switcher in `app/page.tsx`. Studen
 | `/extract-document` | Sand Flea: PDF/PPTX/DOCX/image → text |
 | `/rank` | Seashell scoring, synchronous (kept for compatibility) |
 | `/rank-jobs` (POST), `/rank-jobs/{id}` (GET) | Same Seashell scoring as a background job. Jobs live in process memory; after a restart the app marks an unknown job failed and the reviewer ranks again |
+| `/read-explanation` | Lists what an explanation says about the code, with the existing technical evaluator. No verdict and no score |
 | variant-generation endpoint | Shellfish. Path `UNVERIFIED` |
 
 ## 7. Grading pipelines

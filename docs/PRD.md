@@ -99,7 +99,7 @@ Each row was checked against the code on `main` (route, library and UI component
 
 | Feature | Status | Where |
 |---|---|---|
-| Explain-your-code | Built | `lib/explainYourCode.ts`, `/api/explain/[problemId]`, `/api/problems/[id]/explain`, `ExplainYourCodePanel`, `ExplainAnswersPanel` |
+| Explain-your-code | Built | `lib/quiz/`, `lib/explainStore.ts`, `/api/explain/[problemId]`, `ExplainYourCodePanel`, `QuizNote` in the submission detail (D-69) |
 | Code similarity flagging | Built | `lib/codeSimilarity.ts`, `lib/similarityStore.ts`, `/api/problems/[id]/similarity`, `SimilarityPanel` |
 | AI-assisted round with prompt log | Built | `lib/aiRound.ts`, `/api/ai-round/[problemId]`, `/api/problems/[id]/ai-round`, `AiRoundPanel`, `AiPromptLogPanel` |
 | Prompt-injection challenge | Built | `lib/promptInjection.ts`, `/api/injection/[problemId]`, `/api/problems/[id]/injection`, `InjectionAttackPanel`, `InjectionAttemptsPanel` |
