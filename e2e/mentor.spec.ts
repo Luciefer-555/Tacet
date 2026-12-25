@@ -767,6 +767,40 @@ test.describe('mentor journeys', () => {
     await shot(page, 'mentor', 'pilot-mode-ranked-list');
   });
 
+  test('the edit panel has an AI assistant switch only where the kind of challenge permits it', async ({ page }) => {
+    assert.ok(testConnection);
+    const db = testConnection;
+    const owner = await db.collection('users').findOne({ profileId: e2eProfiles.hiringManager });
+    const titles = { debugging: 'E2E Assistant Debugging', algorithm: 'E2E Assistant Algorithm' };
+    for (const [templateKind, title] of Object.entries(titles)) {
+      await db.collection('problems').insertOne({
+        title, templateKind, description: 'Fix it.', difficulty: 'Easy', status: 'open', visibility: 'restricted',
+        companyId: 'COMP_E2E_TEST', collegeIds: [], problemType: 'company', problemFormat: 'coding', gradingMode: 'stdin_stdout',
+        language: 'python', enabledLanguages: ['python'], testCases: [{ input: 'a', expectedOutput: 'a', hidden: false }],
+        postedBy: owner!._id, postedByRole: 'hiring_manager', requiredSkills: [], variants: [], createdAt: new Date(),
+      });
+    }
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    const panel = page.getByRole('region', { name: 'Edit challenge' });
+    const assistant = panel.getByRole('checkbox', { name: 'Let students use an AI assistant' });
+    const edit = (title: string) => page.getByTestId('mentor-problem-card').filter({ hasText: title }).getByRole('button', { name: 'Edit', exact: true }).click();
+    const stored = async () => (await db.collection('problems').findOne({ title: titles.debugging }))?.aiRound?.enabled;
+
+    await edit(titles.algorithm);
+    await expect(panel.getByLabel('Title')).toHaveValue(titles.algorithm);
+    await expect(assistant).toHaveCount(0);
+    await edit(titles.debugging);
+    await expect(panel.getByLabel('Title')).toHaveValue(titles.debugging);
+    await expect(assistant).not.toBeChecked();
+    for (const on of [true, false]) {
+      await assistant.setChecked(on);
+      await panel.getByRole('button', { name: 'Save changes', exact: true }).click();
+      await expect(panel.getByRole('status')).toHaveText('Saved.');
+      expect(await stored()).toBe(on);
+      if (on) await shot(page, 'mentor', 'edit-panel-ai-assistant');
+    }
+  });
+
   test('mentor edits a published challenge and re-grades after changing tests', async ({ page }) => {
     await loginThroughForm(page, activeMentorProfileId);
     await page.locator('header nav').getByRole('button', { name: 'Problem Statements', exact: true }).click();

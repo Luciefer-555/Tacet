@@ -13,6 +13,9 @@ type Loaded = {
   maxAttempts: string
   opensAt: string
   closesAt: string
+  aiAssistant: boolean
+  /** The kind of challenge decides this, not the owner. The server checks it again. */
+  aiAssistantPermitted: boolean
   gradingMode: string
   testCases: StdinCase[]
   functionCases: FunctionCaseText[]
@@ -56,6 +59,8 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
         maxAttempts: String(p.maxAttempts ?? 3),
         opensAt: toLocalInput(p.opensAt),
         closesAt: toLocalInput(p.closesAt),
+        aiAssistant: Boolean(p.aiAssistant),
+        aiAssistantPermitted: Boolean(p.aiAssistantPermitted),
         gradingMode: p.gradingMode ?? "stdin_stdout",
         testCases: (p.testCases ?? []).map((tc: any) => ({ input: tc.input ?? "", expectedOutput: tc.expectedOutput ?? "", hidden: Boolean(tc.hidden) })),
         functionCases: (p.functionTestCases ?? []).map((tc: any) => ({ inputs: JSON.stringify(tc.inputs ?? {}), expectedOutput: JSON.stringify(tc.expectedOutput ?? null), hidden: Boolean(tc.hidden) })),
@@ -81,6 +86,7 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
       if (form.maxAttempts !== original.maxAttempts) body.maxAttempts = Number(form.maxAttempts)
       if (form.opensAt !== original.opensAt) body.opensAt = fromLocalInput(form.opensAt)
       if (form.closesAt !== original.closesAt) body.closesAt = fromLocalInput(form.closesAt)
+      if (form.aiAssistant !== original.aiAssistant) body.aiRound = { enabled: form.aiAssistant }
       if (!isFunction && JSON.stringify(form.testCases) !== JSON.stringify(original.testCases)) body.testCases = form.testCases
       if (isFunction && JSON.stringify(form.functionCases) !== JSON.stringify(original.functionCases)) {
         try {
@@ -139,6 +145,16 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
         <label className="block">Opens at<input className={inputClass} type="datetime-local" value={form.opensAt} onChange={(e) => update({ opensAt: e.target.value })} /></label>
         <label className="block">Closes at<input className={inputClass} type="datetime-local" value={form.closesAt} onChange={(e) => update({ closesAt: e.target.value })} /></label>
       </div>
+
+      {form.aiAssistantPermitted && (
+        <div>
+          <label className="flex items-center gap-2 font-medium">
+            <input type="checkbox" checked={form.aiAssistant} onChange={(e) => update({ aiAssistant: e.target.checked })} aria-describedby={`assistant-help-${problemId}`} />
+            Let students use an AI assistant
+          </label>
+          <p id={`assistant-help-${problemId}`} className="mt-1 text-[11px] text-[#78716C]">When it is on, students can ask it questions in the editor for part of the challenge, and you see every question.</p>
+        </div>
+      )}
 
       <fieldset className="space-y-2">
         <legend className="font-medium">Test cases</legend>

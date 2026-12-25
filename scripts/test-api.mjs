@@ -2341,6 +2341,21 @@ async function run() {
       await assertBlind('after removing the shortlist');
     });
 
+    await probe('the owner is told whether the kind of challenge permits the AI assistant, and only then can switch it on', async () => {
+      for (const [templateKind, shareCode, permitted] of [['debugging', 'ASSISTN2', true], ['algorithm', 'ASSISTN3', false]]) {
+        const id = await insertCodingChallenge({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode, templateKind });
+        const read = async (cookie) => (await (await fetch(`${apiOrigin}/api/problems/${id}`, { headers: { Cookie: cookie } })).json()).problem;
+        const owned = await read(hmOne.cookie);
+        assert.deepEqual([owned.aiAssistantPermitted, owned.aiAssistant], [permitted, false], templateKind);
+        const on = await jsonRequest(`/api/problems/${id}`, { aiRound: { enabled: true } }, { cookie: hmOne.cookie, method: 'PATCH' });
+        assert.equal(on.status, permitted ? 200 : 400, templateKind);
+        assert.equal((await read(hmOne.cookie)).aiAssistant, permitted);
+        assert.equal((await jsonRequest(`/api/problems/${id}`, { aiRound: { enabled: false } }, { cookie: hmTwo.cookie, method: 'PATCH' })).status, 404);
+        assert.equal((await fetch(`${apiOrigin}/api/challenges/${shareCode}`, { headers: { Cookie: verifiedStudentCookie } })).status, 200);
+        assert.equal('aiAssistantPermitted' in await read(verifiedStudentCookie), false, 'a student sees only whether it is on');
+      }
+    });
+
     await probe('a company reads its challenges and its database submissions one page at a time', async () => {
       const problemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
       await insertCodingChallenge({ postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId, title: 'Paged list', shareCode: 'PAGEDLS2' });
