@@ -55,6 +55,7 @@ import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challeng
 import { retryGuidance } from "@/lib/retryGuidance"
 import { fetchWithBusyRetry } from "@/lib/busyRetry"
 import { DbProblemEditor } from "@/components/db-problem-editor"
+import CompanyLogo, { CompanyByline } from "@/components/company-logo"
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -1124,6 +1125,7 @@ interface ProblemListItem {
   description?: string
   format: string
   companyName?: string | null
+  companyLogoUrl?: string | null
   className?: string | null
   postedAt?: string
   gradingMode?: string | null
@@ -1289,7 +1291,8 @@ function MyProblemsList({
                   <span className="block truncate text-sm font-semibold text-[#1A1A1A]">{prob.title}</span>
                   <span className="flex flex-wrap gap-2 text-xs text-[#78716C]">
                     <span>{prob.format.toUpperCase()}</span>
-                    {(prob.companyName || prob.className) && <span>• {prob.companyName || prob.className}</span>}
+                    <CompanyByline name={prob.companyName} url={prob.companyLogoUrl} className="font-medium text-[#1A1A1A]" />
+                    {!prob.companyName && prob.className && <span>• {prob.className}</span>}
                     {prob.postedAt && <span>• {new Date(prob.postedAt).toLocaleDateString()}</span>}
                   </span>
                 </span>

@@ -106,3 +106,10 @@ test('an image id that is unknown or malformed finds nothing', async () => {
   assert.equal(await store.loadCompanyImage('not-an-id'), null);
   assert.equal(await store.loadCompanyImage(String(new mongoose.Types.ObjectId())), null);
 });
+
+test('a challenge without a company, or with one that is gone, has no brand', async () => {
+  const { brandOf } = await import('../lib/companyProfileStore.ts');
+  const brands = new Map([['COMP_1', { companyName: 'Acme', companyLogoUrl: null }]]);
+  assert.deepEqual(brandOf(brands, 'COMP_1'), { companyName: 'Acme', companyLogoUrl: null });
+  for (const id of [undefined, null, 'COMP_2']) assert.deepEqual(brandOf(brands, id), { companyName: null, companyLogoUrl: null });
+});

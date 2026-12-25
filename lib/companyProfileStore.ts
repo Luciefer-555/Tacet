@@ -92,6 +92,11 @@ export interface CompanyBrand {
   companyLogoUrl: string | null;
 }
 
+/** The brand on one challenge. A mentor's challenge has none. */
+export function brandOf(brands: Map<string, CompanyBrand>, companyId: string | null | undefined): CompanyBrand | { companyName: null; companyLogoUrl: null } {
+  return (companyId ? brands.get(companyId) : undefined) ?? { companyName: null, companyLogoUrl: null };
+}
+
 /** What a student sees of each company: its name and its logo, and nothing else. One query for any number. */
 export async function companyBrands(companyIds: Array<string | null | undefined>): Promise<Map<string, CompanyBrand>> {
   const ids = [...new Set(companyIds.filter((id): id is string => Boolean(id)))];

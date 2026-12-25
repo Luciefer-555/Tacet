@@ -3938,9 +3938,26 @@ async function run() {
 
     await probe('cross-company submission access returns generic 404', async () => {
       const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      const submissionId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('submissions').insertOne({
+        _id: submissionId, problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(student.me.userId),
+        content: 'PRIVATE-ANSWER', status: 'submitted', submittedAt: new Date(),
+      });
+      const listOf = async (cookie) => (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: cookie } })).json()).problems;
+      const own = (await listOf(hmOne.cookie)).find((problem) => problem.id === String(problemId));
+      assert.deepEqual([own.state, own.submissionCount], ['open', 1], 'the owner sees its state and count');
+      assert.ok(!(await listOf(hmTwo.cookie)).some((problem) => problem.id === String(problemId)), 'the other company does not see it listed');
       const response = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmTwo.cookie } });
       assert.equal(response.status, 404, `received HTTP ${response.status}`);
       assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
+      for (const path of [`/api/submissions/for-problem/${problemId}/${submissionId}`, `/api/problems/${problemId}`, `/api/problems/${problemId}/export`,
+        `/api/problems/${problemId}/similarity`, `/api/problems/${problemId}/injection`, `/api/problems/${problemId}/ai-round`, `/api/db-submissions/for-problem/${problemId}`]) {
+        const denied = await fetch(apiOrigin + path, { headers: { Cookie: hmTwo.cookie } });
+        assert.equal(denied.status, 404, `${path} answered HTTP ${denied.status} to another company`);
+        assert.doesNotMatch(await denied.text(), /PRIVATE-ANSWER/);
+      }
+      const edited = await jsonRequest(`/api/problems/${problemId}`, { title: 'Taken over' }, { cookie: hmTwo.cookie, method: 'PATCH' });
+      assert.equal(edited.status, 404, `edit returned HTTP ${edited.status}`);
       const rank = await fetch(`${apiOrigin}/api/submissions/rank/${problemId}`, { method: 'POST', headers: { Cookie: hmTwo.cookie } });
       assert.equal(rank.status, 404, `rank returned HTTP ${rank.status}`);
       assert.deepEqual(await rank.json(), { success: false, error: 'Problem not found.' });
@@ -4012,7 +4029,7 @@ async function run() {
         `/api/problems/${guessedProblemId}/export`,
         `/api/problems/${realProblemId}/similarity`,
         `/api/problems/${realProblemId}/similarity?counts=1`,
-        `/api/stats/hiring-manager`,
+        `/api/company/me`,
         `/api/problems/${realProblemId}`,
         `/api/problems`,
         `/api/db-submissions/for-problem/${realProblemId}`,
@@ -4216,6 +4233,17 @@ async function run() {
       assert.match(image.headers.get('content-security-policy') ?? '', /sandbox/);
       assert.match(image.headers.get('cache-control') ?? '', /private/);
       assert.equal((await fetch(apiOrigin + company.logoUrl)).status, 401);
+
+      // A student sees the name and the logo on the company's challenge and in the list, and nothing else of the company.
+      const brandedId = await insertCodingChallenge({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode: 'BRANDED2' });
+      const opened = await fetch(`${apiOrigin}/api/challenges/BRANDED2`, { headers: { Cookie: verifiedStudent.cookie } });
+      assert.equal(opened.status, 200);
+      const listed = (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: verifiedStudent.cookie } })).json()).problems;
+      for (const seen of [(await opened.json()).problem, listed.find((problem) => problem.id === String(brandedId))]) {
+        assert.equal(seen.companyName, 'Acme Robotics');
+        assert.equal(seen.companyLogoUrl, company.logoUrl);
+        assert.doesNotMatch(JSON.stringify(seen), /COMP_|We build robots/);
+      }
       assert.equal((await fetch(`${apiOrigin}/api/company/images/${'0'.repeat(24)}`, { headers: { Cookie: student.cookie } })).status, 404);
 
       for (const cookie of [student.cookie, mentorCookie]) assert.equal((await save(cookie, {})).status, 403);
@@ -4260,7 +4288,7 @@ async function run() {
       const subjectId = subjectRow._id.toString();
 
       // Blocked before approval.
-      const before = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const before = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(before.status, 403);
 
       const approved = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'approve' },
@@ -4270,7 +4298,7 @@ async function run() {
 
       // Working on the very next request, with the same session cookie: the
       // status is read from the database, not from the token.
-      const after = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const after = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(after.status, 200, 'approval did not take effect on the next request');
 
       const revoked = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'revoke' },
@@ -4278,7 +4306,7 @@ async function run() {
       assert.equal(revoked.status, 200);
       assert.equal((await revoked.json()).company.companyApprovalStatus, 'pending');
 
-      const afterRevoke = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const afterRevoke = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(afterRevoke.status, 403, 'a revoked company kept its access');
       assert.equal((await afterRevoke.json()).code, 'COMPANY_APPROVAL_PENDING');
 
@@ -4286,7 +4314,7 @@ async function run() {
         { cookie: adminCookie, method: 'PATCH' });
       assert.equal(rejected.status, 200);
       assert.equal((await rejected.json()).company.companyApprovalStatus, 'rejected');
-      const afterReject = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const afterReject = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(afterReject.status, 403);
       assert.equal((await afterReject.json()).code, 'COMPANY_APPROVAL_REJECTED');
 

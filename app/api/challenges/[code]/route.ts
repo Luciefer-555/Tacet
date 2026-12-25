@@ -11,6 +11,7 @@ import { canOpenShareCode, challengeViewerMode } from '@/lib/challengeAccessDeci
 import { Types } from 'mongoose';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { maxAttemptsFor } from '@/lib/submissionAttempts';
+import { brandOf, companyBrands } from '@/lib/companyProfileStore';
 import { findDbChallengeByCode } from '@/lib/challengeSharing';
 import { z } from 'zod';
 import { loadStudentStageProblem, stagePublicFields } from '@/lib/stageStore';
@@ -93,6 +94,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
       closed: schedule === 'closed', visibility: 'restricted',
     }, ...(viewerMode === 'owner-preview' ? { preview: { mode: 'owner', revoked, expired } } : {}) });
   }
+  const brand = brandOf(await companyBrands([problem.companyId]), problem.companyId);
   const enabledLanguages = enabledLanguagesFor(problem);
   const timeLimit = typeof problem.timeLimit === 'number' && problem.timeLimit > 0 ? problem.timeLimit : null;
   // A timed challenge's content (statement, samples, starter code) is withheld from
@@ -116,6 +118,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   }
   const detail = {
     ...stagePublicFields(problem),
+    ...brand,
     _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description,
     locked, opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null, closed: schedule === 'closed',
     difficulty: problem.difficulty, problemFormat: 'coding', gradingMode: problem.gradingMode ?? 'stdin_stdout',
