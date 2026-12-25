@@ -68,3 +68,11 @@ test('student email verification gate exposes a stable reason code only for unve
   assert.deepEqual(studentEmailVerificationGate(undefined, false), { allowed: true });
 });
 process.env.NODE_ENV ??= 'test';
+
+test('under test, mail leaves the process only for a stand-in on this machine', () => {
+  const env = (RESEND_BASE_URL) => ({ NODE_ENV: 'test', RESEND_API_KEY: 'key', RESEND_BASE_URL });
+  assert.equal(selectEmailTransport(env('http://127.0.0.1:4010')), 'resend');
+  for (const url of [undefined, '', 'https://api.resend.com', 'http://127.0.0.1.evil.test', 'http://127.0.0.1@evil.test', 'not a url']) {
+    assert.equal(selectEmailTransport(env(url)), 'dev', String(url));
+  }
+});

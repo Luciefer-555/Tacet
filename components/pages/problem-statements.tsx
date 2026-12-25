@@ -55,6 +55,10 @@ import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challeng
 import { retryGuidance } from "@/lib/retryGuidance"
 import { fetchWithBusyRetry } from "@/lib/busyRetry"
 import { DbProblemEditor } from "@/components/db-problem-editor"
+import CompanyLogo, { CompanyByline } from "@/components/company-logo"
+import CompanyProfileEditor from "@/components/company-profile-editor"
+import type { ChallengeState } from "@/lib/challengeSchedule"
+import type { CompanyProfile } from "@/lib/companyProfileStore"
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -944,177 +948,6 @@ function StudentView() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// COMPANY ONBOARDING GATE
-// ═══════════════════════════════════════════════════════════════════════════
-
-function CompanyOnboardingGate({ onCompleted }: { onCompleted: (company: any) => void }) {
-  const [name, setName] = useState("")
-  const [website, setWebsite] = useState("")
-  const [description, setDescription] = useState("")
-  const [logoFile, setLogoFile] = useState<File | null>(null)
-  const [logoPreview, setLogoPreview] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        setError("Logo file must be smaller than 5MB.")
-        return
-      }
-      setLogoFile(file)
-      setError(null)
-      const reader = new FileReader()
-      reader.onload = () => setLogoPreview(reader.result as string)
-      reader.readAsDataURL(file)
-    }
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError(null)
-    if (!name.trim()) {
-      setError("Company name is required.")
-      return
-    }
-    if (!logoFile) {
-      setError("Company logo upload is required.")
-      return
-    }
-
-    setSubmitting(true)
-    try {
-      const fd = new FormData()
-      fd.append("name", name.trim())
-      fd.append("logo", logoFile)
-      if (website.trim()) fd.append("website", website.trim())
-      if (description.trim()) fd.append("description", description.trim())
-
-      const res = await fetch("/api/company/onboard", {
-        method: "POST",
-        body: fd,
-      })
-      const json = await res.json()
-      if (!res.ok || !json.success) {
-        throw new Error(json.error ?? "Failed to create company profile.")
-      }
-      onCompleted(json.company)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Onboarding failed.")
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <Card className="rounded-2xl border border-[#E8E2D9] bg-white p-6 sm:p-8 shadow-sm relative overflow-hidden">
-      <div className="absolute top-0 left-0 right-0 h-1 bg-[#1A1A1A]"></div>
-
-      <div className="flex items-start gap-4 mb-6">
-        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#FAF7F2] text-[#1A1A1A] border border-[#E8E2D9] shrink-0">
-          <Building2 className="h-6 w-6" />
-        </div>
-        <div>
-          <div className="text-xs uppercase tracking-wider font-bold text-[#3F3FF3]">Onboarding Required</div>
-          <h2 className="font-serif text-2xl font-normal tracking-tight text-[#1A1A1A] mt-1">Set Up Your Company Profile</h2>
-          <p className="text-sm text-[#78716C] mt-1">
-            Complete your company profile before posting problem statements to candidates. This establishes your organization across candidate challenges.
-          </p>
-        </div>
-      </div>
-
-      {error && (
-        <div className="mb-6">
-          <StatusBanner kind="error">{error}</StatusBanner>
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-5">
-        <div className="space-y-2">
-          <Label className="text-sm font-medium text-[#1A1A1A]">
-            Company Name <span className="text-red-500">*</span>
-          </Label>
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Acme Robotics Labs"
-            className="bg-[#FAF7F2] border-[#E8E2D9] text-[#1A1A1A] placeholder:text-[#A8A29E] focus:border-[#1A1A1A] focus:bg-white"
-            required
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label className="text-sm font-medium text-[#1A1A1A]">
-            Company Logo <span className="text-red-500">*</span>
-          </Label>
-          <div className="flex items-center gap-4">
-            {logoPreview ? (
-              <div className="w-16 h-16 rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-1 flex items-center justify-center overflow-hidden shrink-0">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={logoPreview} alt="Logo preview" className="w-full h-full object-contain" />
-              </div>
-            ) : (
-              <div className="w-16 h-16 rounded-xl border-2 border-dashed border-[#E8E2D9] bg-[#FAF7F2] flex items-center justify-center text-[#A8A29E] shrink-0">
-                <Building2 className="w-6 h-6" />
-              </div>
-            )}
-            <div className="flex-1">
-              <Input
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                onChange={handleFileChange}
-                className="bg-[#FAF7F2] border-[#E8E2D9] text-[#1A1A1A] text-xs file:bg-black file:text-white file:border-0 file:rounded-full file:px-3 file:py-1 file:text-xs file:font-medium hover:file:bg-zinc-800 cursor-pointer"
-                required
-              />
-              <p className="text-[11px] text-[#78716C] mt-1">PNG, JPG, WebP, or SVG up to 5MB.</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label className="text-sm font-medium text-[#1A1A1A]">Website (Optional)</Label>
-            <Input
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
-              placeholder="https://example.com"
-              className="bg-[#FAF7F2] border-[#E8E2D9] text-[#1A1A1A] placeholder:text-[#A8A29E] focus:border-[#1A1A1A] focus:bg-white"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label className="text-sm font-medium text-[#1A1A1A]">Company Description (Optional)</Label>
-            <Input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Next-generation robotics and autonomous systems"
-              className="bg-[#FAF7F2] border-[#E8E2D9] text-[#1A1A1A] placeholder:text-[#A8A29E] focus:border-[#1A1A1A] focus:bg-white"
-            />
-          </div>
-        </div>
-
-        <div className="pt-2">
-          <Button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-full bg-black hover:bg-zinc-800 text-white font-medium py-3 transition-all cursor-pointer"
-          >
-            {submitting ? (
-              <div className="flex items-center gap-2">
-                <RefreshCw className="h-4 w-4 animate-spin" />
-                <span>Creating Company Profile...</span>
-              </div>
-            ) : (
-              "Complete Company Setup & Continue"
-            )}
-          </Button>
-        </div>
-      </form>
-    </Card>
-  )
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // MY PROBLEMS LIST TABLE (Part C)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1124,15 +957,24 @@ interface ProblemListItem {
   description?: string
   format: string
   companyName?: string | null
+  companyLogoUrl?: string | null
   className?: string | null
   postedAt?: string
   gradingMode?: string | null
   language?: string | null
   difficulty?: string
   status?: string
+  state?: ChallengeState
   submissionCount?: number
   isDbProblem?: boolean
   createdAt?: string
+}
+
+const STATE_BADGE: Record<ChallengeState, { label: string; className: string }> = {
+  open: { label: "Open", className: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  not_open: { label: "Not open yet", className: "bg-amber-50 text-amber-700 border-amber-200" },
+  closed: { label: "Closed", className: "bg-[#F5F2EC] text-[#57534E] border-[#E8E2D9]" },
+  draft: { label: "Draft", className: "bg-[#F5F2EC] text-[#57534E] border-[#E8E2D9]" },
 }
 
 function MyProblemsList({
@@ -1253,14 +1095,14 @@ function MyProblemsList({
       <div className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] p-8 text-center space-y-2">
         <FileText className="h-8 w-8 text-[#A8A29E] mx-auto" />
         <h4 className="text-sm font-semibold text-[#1A1A1A]">
-          {isMentor ? "No challenges posted yet" : "No problems posted yet"}
+          {isMentor ? "No challenges posted yet" : "No challenges yet"}
         </h4>
         <p className="text-xs text-[#78716C] max-w-sm mx-auto">
           {pilotMentor
             ? "Create your first challenge using the + Add Challenge button above."
             : isMentor
             ? "Create your first challenge using the + Add Challenge button above."
-            : "Create your first problem statement using the + Add Problem button above."}
+            : "Create your first challenge using the Create challenge button above."}
         </p>
       </div>
     )
@@ -1270,7 +1112,7 @@ function MyProblemsList({
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-[#78716C] px-1">
         <span>
-          Showing {problems.length} {isMentor ? "challenge(s)" : "problem(s)"}
+          Showing {problems.length} {studentMode ? "problem(s)" : "challenge(s)"}
         </span>
       </div>
 
@@ -1289,7 +1131,8 @@ function MyProblemsList({
                   <span className="block truncate text-sm font-semibold text-[#1A1A1A]">{prob.title}</span>
                   <span className="flex flex-wrap gap-2 text-xs text-[#78716C]">
                     <span>{prob.format.toUpperCase()}</span>
-                    {(prob.companyName || prob.className) && <span>• {prob.companyName || prob.className}</span>}
+                    <CompanyByline name={prob.companyName} url={prob.companyLogoUrl} className="font-medium text-[#1A1A1A]" />
+                    {!prob.companyName && prob.className && <span>• {prob.className}</span>}
                     {prob.postedAt && <span>• {new Date(prob.postedAt).toLocaleDateString()}</span>}
                   </span>
                 </span>
@@ -1337,6 +1180,11 @@ function MyProblemsList({
                   >
                     {formatBadgeText}
                   </Badge>
+                  {!isMentor && prob.state && (
+                    <Badge variant="outline" className={`px-2 py-0.5 text-[10px] font-bold uppercase ${STATE_BADGE[prob.state].className}`}>
+                      {STATE_BADGE[prob.state].label}
+                    </Badge>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 text-xs text-[#78716C] font-mono flex-wrap">
@@ -2345,11 +2193,11 @@ function HiringManagerView({ role }: { role?: string }) {
   // PILOT_MODE: no class management and no database-submission tab for mentors.
   const { pilotMode } = useAuth()
   const pilotMentor = isMentor && pilotMode
-  const mentorNoun = isMentor ? "Challenge" : "Problem"
   const isHm = role === "hiring_manager"
   const [checkingCompany, setCheckingCompany] = useState(isHm)
   const [hasCompany, setHasCompany] = useState(!isHm)
-  const [company, setCompany] = useState<any>(null)
+  const [company, setCompany] = useState<CompanyProfile | null>(null)
+  const [editingProfile, setEditingProfile] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [expandedPanel, setExpandedPanel] = useState<string | null>(null)
@@ -2395,8 +2243,9 @@ function HiringManagerView({ role }: { role?: string }) {
   if (isHm && !hasCompany) {
     return (
       <div className="py-4">
-        <CompanyOnboardingGate
-          onCompleted={(newCompany) => {
+        <CompanyProfileEditor
+          company={null}
+          onSaved={(newCompany) => {
             setCompany(newCompany)
             setHasCompany(true)
           }}
@@ -2408,25 +2257,23 @@ function HiringManagerView({ role }: { role?: string }) {
   return (
     <div className="space-y-8">
       {/* ── Company / Organization Header ── */}
-      <div className="rounded-2xl border border-[#E8E2D9] bg-white p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
+      <div className="overflow-hidden rounded-2xl border border-[#E8E2D9] bg-white shadow-sm">
+        {isHm && (company?.bannerUrl
+          // eslint-disable-next-line @next/next/no-img-element -- served to signed-in users only, which the image optimiser cannot be
+          ? <img src={company.bannerUrl} alt="" className="h-28 w-full object-cover" />
+          : <div aria-hidden="true" className="h-10 w-full bg-[#3F3FF3]/10" />)}
+        <div className="flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
         <div className="flex items-center gap-4">
-          {company?.logoUrl ? (
-            <div className="w-12 h-12 rounded-xl bg-[#FAF7F2] border border-[#E8E2D9] p-1 flex items-center justify-center overflow-hidden shrink-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={company.logoUrl} alt={company.name} className="w-full h-full object-contain" />
-            </div>
-          ) : (
-            <div className="w-12 h-12 rounded-xl bg-[#3F3FF3]/10 border border-[#3F3FF3]/20 flex items-center justify-center text-[#3F3FF3] shrink-0">
-              <Building2 className="w-6 h-6" />
-            </div>
-          )}
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] text-[#1A1A1A]">
+            {isHm ? <CompanyLogo url={company?.logoUrl} size={36} /> : <Building2 className="h-6 w-6 text-[#3F3FF3]" />}
+          </div>
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-serif italic font-bold text-[#1A1A1A]">
-                {company?.name || (isMentor ? `Mentor Campus ${mentorNoun} Desk` : "Organization Dashboard")}
+                {company?.name || (isMentor ? "Mentor Campus Challenge Desk" : "Your company")}
               </h2>
               <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] uppercase font-bold">
-                {isMentor ? "CAMPUS VERIFIED" : "VERIFIED ORG"}
+                {isMentor ? "CAMPUS VERIFIED" : "APPROVED"}
               </Badge>
             </div>
             <div className="flex items-center gap-3 text-xs text-[#78716C] mt-0.5">
@@ -2448,14 +2295,32 @@ function HiringManagerView({ role }: { role?: string }) {
           </div>
         </div>
 
-        <Button
-          onClick={() => setShowAddModal(!showAddModal)}
-          className="rounded-full bg-black text-white hover:bg-zinc-800 text-xs py-2 px-5 font-medium cursor-pointer shrink-0"
-        >
-          <Plus className="h-4 w-4 mr-1.5" />
-          {showAddModal ? "Hide Form" : isMentor ? `+ Add ${mentorNoun}` : "+ Add Problem"}
-        </Button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {isHm && (
+            <Button type="button" variant="outline" onClick={() => setEditingProfile(!editingProfile)} className="rounded-full border-[#E8E2D9] bg-white px-5 py-2 text-xs text-[#1A1A1A]">
+              {editingProfile ? "Close profile" : "Edit profile"}
+            </Button>
+          )}
+          <Button
+            onClick={() => setShowAddModal(!showAddModal)}
+            className="rounded-full bg-black text-white hover:bg-zinc-800 text-xs py-2 px-5 font-medium cursor-pointer"
+          >
+            <Plus className="h-4 w-4 mr-1.5" />
+            {showAddModal ? "Hide Form" : isMentor ? "+ Add Challenge" : "Create challenge"}
+          </Button>
+        </div>
+        </div>
       </div>
+
+      {isHm && editingProfile && (
+        <CompanyProfileEditor
+          company={company}
+          onSaved={(saved) => {
+            setCompany(saved)
+            setEditingProfile(false)
+          }}
+        />
+      )}
 
       <>
           {/* ── Add Problem Form Drawer ── */}
@@ -2468,7 +2333,7 @@ function HiringManagerView({ role }: { role?: string }) {
               </div>
               <div>
                 <h3 className="font-serif italic text-lg font-bold text-[#1A1A1A]">
-                  {isMentor ? "Create New Challenge" : "Create New Problem Statement"}
+                  Create New Challenge
                 </h3>
                 <p className="text-xs text-[#78716C]">
                   Three short steps. Nothing is published until you press Publish on the last one.
@@ -2507,10 +2372,10 @@ function HiringManagerView({ role }: { role?: string }) {
             </div>
             <div>
               <h2 className="font-serif italic text-lg font-bold text-[#1A1A1A]">
-                {isMentor ? "My Challenges" : "My Posted Problems"}
+                My Challenges
               </h2>
               <p className="text-xs text-[#78716C]">
-                All problems published under your organization with live submission counts.
+                {isHm ? "Every challenge of your company, with its state and submission count." : "All problems published under your organization with live submission counts."}
               </p>
             </div>
           </div>
@@ -2630,7 +2495,7 @@ export default function ProblemStatements() {
             : isMentor
             ? "Challenges Dashboard"
             : role === "hiring_manager"
-            ? "Problems Dashboard"
+            ? "Company Dashboard"
             : "Problem Statements"}
         </h1>
         <p className="text-[#78716C] font-sans mb-10 text-base">
@@ -2639,7 +2504,7 @@ export default function ProblemStatements() {
             : isMentor
             ? "Post restricted challenges and review their ranked submissions."
             : role === "hiring_manager"
-            ? "Post problems and manage submissions from candidates."
+            ? "Create challenges and review submissions. Candidates stay unnamed until you shortlist them."
             : "Browse and submit your solutions to open problems."}
         </p>
 

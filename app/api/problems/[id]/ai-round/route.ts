@@ -9,7 +9,8 @@ import { findOwnedProblem } from '@/lib/reviewSubmissions';
  * The AI-assisted round's prompt log for one challenge, for its owner (spec 4):
  * who asked, in which stage, what they asked and what came back. Owner-only
  * through lib/scope ownedProblemFilter, with the generic 404 for everyone else.
- * This route never writes.
+ * A company reads a label for each candidate until it shortlists them. This
+ * route never writes.
  */
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   let session;
@@ -25,7 +26,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     await connectToDatabase();
     const problem = await findOwnedProblem(session, id);
     if (!problem) return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
-    return NextResponse.json({ success: true, rows: await loadOwnerAiRounds(problem) });
+    return NextResponse.json({ success: true, rows: await loadOwnerAiRounds(problem, session.role) });
   } catch (error) {
     console.error('Error reading the AI prompt log:', error);
     return NextResponse.json({ success: false, error: 'Failed to load the prompt log.' }, { status: 500 });

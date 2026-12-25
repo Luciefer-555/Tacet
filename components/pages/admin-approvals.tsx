@@ -19,6 +19,8 @@ type PendingRow = {
   collegeName?: string
   collegeId?: string
   companyId?: string
+  companyName?: string | null
+  emailVerified?: boolean
 }
 
 // Mirrors APPROVAL_REASON_MAX in lib/accountApproval.ts; the server enforces it.
@@ -149,7 +151,7 @@ export default function AdminApprovalsPage() {
                       <p className="text-xs text-muted-foreground">
                         {kind === "mentor"
                           ? [row.collegeName, row.collegeId].filter(Boolean).join(" · ")
-                          : row.companyId}
+                          : [row.companyName ?? "No company name", row.emailVerified ? "email verified" : "email not verified yet"].join(" · ")}
                         {row.signedUpAt ? ` · signed up ${new Date(row.signedUpAt).toLocaleDateString()}` : ""}
                       </p>
                     </div>
@@ -218,7 +220,9 @@ export default function AdminApprovalsPage() {
         </h1>
         <p className="text-sm text-muted-foreground">
           Mentors and companies cannot create challenges or see submissions until you approve them.
-          Each decision emails the person and is kept in the audit trail.
+          Each decision emails the person and is kept in the audit trail. A verified work email shows that they can
+          read mail at that domain, not that they work there: check the company yourself. A company you approve before
+          its email is verified still cannot be used until it is.
         </p>
       </header>
 

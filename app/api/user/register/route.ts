@@ -1,37 +1,27 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
 import bcrypt from 'bcryptjs';
 
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
-import Company from '@/models/company';
 import CollegeCommunity from '@/models/collegeCommunity';
 import { syncStudentNode } from '@/lib/graphSync';
-import { createSession, createVerificationToken, setSessionCookie } from '@/lib/auth';
-import { getAppBaseUrl, sendVerificationEmail } from '@/lib/email';
+import { createSession, setSessionCookie } from '@/lib/auth';
+import { sendVerification } from '@/lib/emailVerificationStore';
 import { allowRegistrationAttempt } from '@/lib/recoveryRateLimit';
-import { companyIdForRegistration, registerSchema } from '@/lib/registrationSecurity';
+import { registerSchema } from '@/lib/registrationSecurity';
+import { signUpCompany } from '@/lib/companySignupStore';
 import { adultVerification, ageGateRefusal } from '@/lib/ageGate';
-import { generateProfileId } from '@/lib/registrationHelpers.mjs';
+import { generateUniqueProfileId } from '@/lib/uniqueProfileId';
 
 export const runtime = 'nodejs';
 
-async function generateUniqueProfileId(): Promise<string> {
-  let profileId = generateProfileId();
-  let attempts = 0;
-
-  while (attempts < 10) {
-    // Awaits in sequence on purpose: bounded to 10 tries and each try depends on the last.
-    const exists = await User.exists({ profileId });
-    if (!exists) {
-      return profileId;
-    }
-    profileId = generateProfileId();
-    attempts += 1;
-  }
-
-  throw new Error('Failed to generate a unique profile ID. Please try again.');
-}
+/** The one answer to every company signup, whether or not the email or phone already has an account. */
+const COMPANY_SIGNUP_ANSWER = {
+  success: true,
+  checkEmail: true,
+  message: 'Check your inbox. If this address can be used, we have sent it a link that works once and expires in 24 hours. After you open it, a person at Tacet reviews your company by hand before you can post.',
+};
 
 export async function POST(request: Request) {
   try {
@@ -90,6 +80,19 @@ export async function POST(request: Request) {
       );
     }
 
+    if (role === 'hiring_manager') {
+      after(async () => {
+        try {
+          const sendMail = await signUpCompany({ username, companyName: collegeName, email: normalizedEmail, phone, password, skills });
+          await sendMail();
+        } catch {
+          // The error may quote the email or phone, so it is not logged.
+          console.error('A company signup could not be completed, or its email could not be delivered.');
+        }
+      });
+      return NextResponse.json(COMPANY_SIGNUP_ANSWER);
+    }
+
     const existingUser = await User.findOne({ $or: [{ email: normalizedEmail }, { phone }] });
     if (existingUser) {
       return NextResponse.json({ success: false, error: 'An account with that email or phone already exists.' }, { status: 409 });
@@ -99,13 +102,11 @@ export async function POST(request: Request) {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    const companyId = companyIdForRegistration(role);
     const user = await User.create({
       username,
       profileId,
       collegeId,
       collegeName,
-      ...(companyId ? { companyId } : {}),
       email: normalizedEmail,
       phone,
       ...adultVerification(),
@@ -113,35 +114,13 @@ export async function POST(request: Request) {
       role,
       emailVerified: false,
       ...(role === 'mentor' ? { mentorApprovalStatus: 'pending' as const } : {}),
-      ...(role === 'hiring_manager' ? { companyApprovalStatus: 'pending' as const } : {}),
       passwordHash,
     });
 
-    if (companyId) {
-      await Company.create({
-        companyId,
-        name: collegeName || 'Partner Company',
-        createdBy: user._id,
-      });
-    }
-
-    if (user.role === 'student' || user.role === 'hiring_manager' || user.role === 'mentor') {
-      let verificationLink: string;
-      let tokenIssuedAt: Date;
-      try {
-        tokenIssuedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
-        const token = await createVerificationToken(String((user as any)._id), tokenIssuedAt);
-        verificationLink = `${getAppBaseUrl()}/verify-email?token=${token}`;
-        await sendVerificationEmail(user.email, verificationLink, user.role);
-      } catch {
-        console.error('Signup verification email could not be delivered.');
-        verificationLink = '';
-        tokenIssuedAt = new Date(0);
-      }
-      if (verificationLink) {
-        user.emailVerificationTokenIssuedAt = tokenIssuedAt;
-        await user.save();
-      }
+    try {
+      await sendVerification(user);
+    } catch {
+      console.error('Signup verification email could not be delivered.');
     }
 
     if ((user.role === 'student' || user.role === 'mentor') && collegeId) {
@@ -171,7 +150,6 @@ export async function POST(request: Request) {
         username: user.username,
         role: user.role as any,
         emailVerified: Boolean(user.emailVerified),
-        companyId: user.companyId ?? undefined,
         collegeId: user.collegeId ?? undefined,
       });
       await setSessionCookie(sessionToken);
@@ -192,14 +170,13 @@ export async function POST(request: Request) {
         role: user.role,
         ...(user.role === 'student' ? { emailVerified: Boolean(user.emailVerified) } : {}),
         ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus } : {}),
-        ...(user.role === 'hiring_manager' ? { companyApprovalStatus: user.companyApprovalStatus } : {}),
         joinedAt: user.joinedAt,
         email: user.email,
       },
     });
-  } catch (error) {
-    console.error('Error registering user:', error);
-    const message = error instanceof Error ? error.message : 'Internal server error';
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  } catch {
+    // A database error can quote the email or phone it clashed on: neither log nor return it.
+    console.error('Registration could not be completed.');
+    return NextResponse.json({ success: false, error: 'We could not create the account. Please try again.' }, { status: 500 });
   }
 }

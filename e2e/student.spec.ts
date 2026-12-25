@@ -612,10 +612,10 @@ test('student edits profile and logs out', async ({ page }) => {
     await expect(page.getByRole('button', { name: /Add Challenge|Add Problem/ })).toHaveCount(0);
     await shot(page, 'student', 'student-problem-statements-role-view');
 
-    for (const role of ['mentor', 'hiring-manager'] as const) {
-      const response = await page.context().request.get(`${appOrigin}/api/stats/${role}`);
-      expect(response.status(), `${role} stats must be role protected`).toBe(403);
-      console.info(`[student access] GET /api/stats/${role} -> HTTP ${response.status()}`);
+    for (const [role, path] of [['mentor', '/api/stats/mentor'], ['hiring-manager', '/api/company/me']] as const) {
+      const response = await page.context().request.get(`${appOrigin}${path}`);
+      expect(response.status(), `${path} must be role protected`).toBe(403);
+      console.info(`[student access] GET ${path} -> HTTP ${response.status()}`);
       await shot(page, 'student', `${role}-surface-denied`);
     }
   });

@@ -693,3 +693,37 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **Added by this work:** a rating for explanations in ordinary prose. On the real run below, four of four came back "not rated".
 - **Added by this work:** questions about values inside a program for languages other than Python.
 - **Added by this work:** the quiz through the running app against real E2B and the real model together. The parts were run for real; the app tests use local stand-ins.
+
+## D-70 — A company account opens only after a verified work email and a person's approval
+
+- **Context:** a company could sign up with any address, was signed in at once, and learned from the answer whether an email already had an account. Its dashboard was a statistics page that named the best candidate before any shortlist.
+- **Work email.** `FREE_EMAIL_DOMAINS` in `lib/workEmail.ts` lists the refused providers. Passing it proves only that the domain is not on the list. It does not prove that the person works there, and no text says it does. That is what the manual approval is for.
+- **Both conditions, on every request.** `companyApprovalRefusal` refuses a company that is rejected, unverified or not approved, inside `requireAuth`, from the database. An admin may approve before the email is verified; the account opens when both are true. A company approved earlier that never verified must verify now. The waiting screen says which step is open and that a person decides by hand.
+- **Links.** For every role the token is 32 random bytes, stored as a hash, good for 24 hours, and spent by one atomic update. A newer link replaces the older one. Every bad token gets the same answer. Links mailed before this change stop working; a new one can be asked for.
+- **Nothing is revealed.** Every company signup gets one answer, and no session. The lookup and the writes run after that answer, so its timing says nothing either. An address that already has an account is told by email. A company reads its Profile ID in the email, or after opening the link.
+- **Limits.** Signup and asking for a new link are each limited per address (5) and per IP (20) in 15 minutes; using a link per IP. `signup` is its own limiter.
+- **Profile.** Name, what we do, website, logo, banner. Pictures are PNG or JPEG only, judged by their bytes, with the name and declared type agreeing, at most 1 MB. They are kept in MongoDB (`CompanyImage`), because files on disk do not survive a deployment and object storage would be new infrastructure. They are served to signed-in users only, with `nosniff` and a sandbox policy. Without a logo the TACET logo is shown.
+- **What students see:** the name and the logo, on the list and on the challenge. The company's id, website and description stay out of those replies.
+- **The dashboard is the existing challenge screen**, now the company's home, with state, counts and the profile. `/api/stats/hiring-manager` and its page are deleted. The explanation rating is labelled advisory; "not rated" is its own state.
+- **Blind review had holes.** These showed a company who a candidate was before a shortlist: the statistics page, similar submissions, prompt-injection attempts, the AI prompt log, database submissions, skill profiles, and the address of an uploaded answer. They now use `lib/candidateNames.ts`, which gives the label of the ranked list until the shortlist. The rules in `lib/blindReview.ts` did not change.
+- **TACET's own company:** `npm run company:tacet` also fills in a description if there is none, and leaves the logo to the default.
+
+**Not done yet:**
+
+- Logo and visual polish across the app, and a default closing date (suggest two weeks).
+- "Invite shortlisted candidate" flow for a second round (coding, voice, aptitude): after the pilot.
+- Explanation rating for ordinary prose (today most come out "not rated").
+- Quiz for languages other than Python; the whole quiz in the running app with real E2B and the real model.
+- Debugging and code review templates, and the AI assistant, on real E2B with the real model.
+- AI assistant switch in the edit panel; share link for company SQL and Mongo challenges.
+- Live database check; real email check with the live sender.
+- Gnani voice fix, full HTTP smoke test, deployment, pilot terms line about E2B being a third party.
+- Templates for MCQ, written answers, project task, data science and DevOps.
+- **Added by this work:** the live email check now blocks companies. The sender (Resend) has never sent a real message, and no company can finish signup without the emailed link.
+- **Added by this work:** student and mentor signup still answers "an account with that email or phone already exists". It is rate-limited, but it can be used to test an address, a company's included.
+- **Added by this work:** someone who controls a work mailbox can learn from the email they get that a phone number is already in use.
+- **Added by this work:** a company can rename itself after approval, and no admin is asked again.
+- **Added by this work:** picture metadata is not stripped, so a photo keeps what the camera wrote in it.
+- **Added by this work:** logos uploaded before this change are not shown, because their address held the uploader's id. Those companies upload again. Answers uploaded as files before this change also keep an address with the student's id in it, which a company can read.
+- **Added by this work:** a company's list of challenges is not paginated.
+- **Added by this work:** a SQL or MongoDB challenge has no shortlist, so its candidates stay unnamed for good.

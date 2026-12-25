@@ -13,6 +13,7 @@ export interface PublicUser {
   companyId?: string
   emailVerified?: boolean
   mentorApprovalStatus?: "pending" | "approved" | "rejected"
+  companyApprovalStatus?: "pending" | "approved" | "rejected"
   skills?: string[]
   role: string
   joinedAt?: string
@@ -72,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               email: data.profile.email,
               joinedAt: data.profile.joinedAt,
               mentorApprovalStatus: data.profile.mentorApprovalStatus,
+              companyApprovalStatus: data.profile.companyApprovalStatus,
             }
 
             setUser(serverProfile)

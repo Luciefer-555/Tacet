@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import mongoose, { type Connection } from 'mongoose';
 import { request, type APIRequestContext, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { appOrigin } from './env';
@@ -69,8 +69,8 @@ async function verifyReferenceSolution(form: Locator): Promise<void> {
 async function finishDashboardSplash(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
   await action(page, 'dashboard-splash-skipped', () => page.getByRole('button', { name: 'skip', exact: true }).click());
-  // Problem Statements is in the nav with or without PILOT_MODE (which hides Dashboard).
-  await expect(page.locator('header nav').getByRole('button', { name: 'Problem Statements', exact: true })).toBeVisible();
+  // A mentor always has Problem Statements (PILOT_MODE hides Dashboard); a company has only Dashboard.
+  await expect(page.locator('header nav').getByRole('button', { name: /^(Problem Statements|Dashboard)$/ }).first()).toBeVisible();
 }
 
 // Softly records an unexpected UI/API failure and continues into later journey steps.
@@ -564,8 +564,7 @@ test.describe('mentor journeys', () => {
   test('a company posts to everyone or to the colleges it chooses', async ({ page }) => {
     assert.ok(testConnection);
     await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
-    await page.getByRole('button', { name: 'Problem Statements', exact: true }).click();
-    await page.getByRole('button', { name: /Add Problem/ }).click();
+    await page.getByRole('button', { name: 'Create challenge', exact: true }).click();
     const form = page.locator('form').last();
     const publish = async (route: string) => {
       const created = page.waitForResponse((response) => response.url().endsWith(route) && response.request().method() === 'POST');
@@ -608,6 +607,96 @@ test.describe('mentor journeys', () => {
     expect(codingProblem.collegeIds).toHaveLength(1);
     expect(codingProblem.templateKind).toBe('algorithm');
     expect(codingProblem.aiRound).toEqual({ enabled: false });
+  });
+
+  test('a company runs everything from its dashboard and does not learn who a candidate is', async ({ page, browser }) => {
+    assert.ok(testConnection);
+    const db = testConnection;
+    const title = 'E2E Company Dashboard Challenge';
+    const problemId = new mongoose.Types.ObjectId();
+    const owner = await db.collection('users').findOne({ profileId: e2eProfiles.hiringManager });
+    const now = new Date();
+    await db.collection('problems').insertOne({
+      _id: problemId, title, description: 'Print the input.', difficulty: 'Easy', status: 'open', visibility: 'restricted',
+      companyId: 'COMP_E2E_TEST', collegeIds: ['E2E_TEST_COLLEGE'], problemType: 'company', problemFormat: 'coding', gradingMode: 'stdin_stdout',
+      language: 'python', enabledLanguages: ['python'], testCases: [{ input: 'a', expectedOutput: 'a', hidden: false }],
+      postedBy: owner!._id, postedByRole: 'hiring_manager', requiredSkills: [], variants: [], createdAt: now,
+    });
+    // One explanation the checker rated, and one it could not rate: a company sees both states.
+    const words = { rated: 'It prints the first line it reads.', unrated: 'I just did it the usual way.' };
+    for (const [profileId, code, explanation, level, score] of [
+      [e2eProfiles.student, 'print(input())', words.rated, 'good', 90],
+      [e2eProfiles.studentB, 'x = input()\nprint(x)', words.unrated, null, 70],
+    ] as const) {
+      const student = await db.collection('users').findOne({ profileId });
+      const submissionId = new mongoose.Types.ObjectId();
+      await db.collection('submissions').insertOne({
+        _id: submissionId, problemId, studentId: student!._id, code, language: 'python', status: 'scored', rankingStatus: 'ranked',
+        testResults: [{ input: 'a', expectedOutput: 'a', actualOutput: 'a', passed: true, hidden: false, verdict: 'passed' }],
+        correctnessScore: 1, correctnessTier: 3, correctnessGatePassed: true, aiScore: score, submittedAt: now, createdAt: now, updatedAt: now,
+      });
+      await db.collection('explainsessions').insertOne({
+        problemId, studentId: student!._id, submissionId, codeHash: createHash('sha256').update(code).digest('hex'), explanation, explainedAt: now,
+        questions: [], answers: [], answeredAt: null, previous: [],
+        note: { rating: { level, reasons: ['Seeded for this test.'] }, checks: [], injection: [], dropped: [], flags: [] },
+      });
+    }
+
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    await expect(page.getByRole('heading', { name: 'Company Dashboard', exact: true })).toBeVisible();
+    await expect(page.locator('header nav').getByRole('button')).toHaveText(['Dashboard']);
+
+    // The profile: a file that is not a picture is refused in words, then a real PNG is shown.
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    await page.getByRole('button', { name: 'Edit profile', exact: true }).click();
+    const profile = page.getByRole('form', { name: 'Company profile' });
+    await profile.getByLabel('Company name').fill('Acme Robotics');
+    await profile.getByLabel('What we do').fill('We build robots.');
+    await profile.getByLabel('Logo', { exact: true }).setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(profile.getByRole('alert')).toHaveText('The logo must be a PNG or JPEG picture.');
+    await profile.getByLabel('Logo', { exact: true }).setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: PNG });
+    await shot(page, 'mentor', 'company-profile-editor');
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByRole('heading', { name: 'Acme Robotics', exact: true })).toBeVisible();
+    const logo = page.locator('img[src^="/api/company/images/"]');
+    await expect(logo).toHaveCount(1);
+    expect(await logo.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(1);
+
+    // Its challenges, with state and counts, and the note on each submission.
+    const card = page.getByTestId('mentor-problem-card').filter({ hasText: title });
+    await expect(card).toContainText('Open');
+    await expect(card).toContainText('2 Submission(s)');
+    await shot(page, 'mentor', 'company-dashboard');
+    await card.getByRole('button', { name: /Inspect Submissions/ }).click();
+    await expect(page.getByText('2 submission(s)', { exact: true })).toBeVisible();
+    const note = page.getByRole('region', { name: 'Explanation note' });
+    for (const [index, rating, explanation] of [[0, 'good', words.rated], [1, 'not rated', words.unrated]] as const) {
+      await page.getByRole('button', { name: 'Details', exact: true }).nth(index).click();
+      await expect(note).toContainText(`Explanation rating (advisory): ${rating}`);
+      await expect(note).toContainText(explanation);
+      await expect(note).toContainText('It does not change the rank, the band or the score.');
+      await expect(page.getByRole('region', { name: 'Integrity note' })).toBeVisible();
+      await expect(page.locator('body')).not.toContainText(/E2E student|e2e-student|E2E Test College/);
+      await note.scrollIntoViewIfNeeded();
+      await shot(page, 'mentor', `company-note-${rating.replace(' ', '-')}`);
+      await page.getByRole('button', { name: 'Hide details', exact: true }).click();
+    }
+
+    // The student sees the name and the logo beside the challenge.
+    const studentContext = await browser.newContext();
+    try {
+      const studentPage = await studentContext.newPage();
+      const signedIn = await studentContext.request.post(new URL('/api/user/login', appOrigin).toString(), { data: { profileId: e2eProfiles.student, password: e2ePassword } });
+      expect(signedIn.status()).toBe(200);
+      await studentPage.goto(new URL('/problem-statements', appOrigin).toString());
+      const row = studentPage.getByRole('button', { name: new RegExp(title) });
+      await expect(row).toContainText('Acme Robotics');
+      await expect(row.locator('img[src^="/api/company/images/"]')).toBeVisible();
+      await shot(studentPage, 'mentor', 'student-sees-company');
+    } finally {
+      await studentContext.close();
+    }
   });
 
   test('PILOT_MODE leaves mentors only create, share, and the ranked list', async ({ page }) => {

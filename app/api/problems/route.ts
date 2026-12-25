@@ -6,7 +6,8 @@ import DbProblem from '@/models/dbProblem';
 import Submission from '@/models/submission';
 import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
-import Company from '@/models/company';
+import { challengeState } from '@/lib/challengeSchedule';
+import { brandOf, companyBrands } from '@/lib/companyProfileStore';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 
 export const runtime = 'nodejs';
@@ -28,15 +29,13 @@ export async function GET() {
       Problem.find(scope).select('title problemFormat companyId createdAt visibility sourceUrl sourceLicence').sort({ createdAt: -1 }).lean(),
       DbProblem.find(scope).select('title dbType companyId createdAt visibility').sort({ createdAt: -1 }).lean(),
     ]);
-    const companyIds = [...standardProblems, ...dbProblems].map((problem) => problem.companyId).filter(Boolean);
-    const companies = await Company.find({ companyId: { $in: companyIds } }).select('companyId name').lean();
-    const companyNames = new Map(companies.map((company) => [company.companyId, company.name]));
+    const brands = await companyBrands([...standardProblems, ...dbProblems].map((problem) => problem.companyId));
     const problems = [
       ...standardProblems.map((problem: any) => ({
         id: String(problem._id),
         title: problem.title,
         format: problem.problemFormat || 'open_ended',
-        companyName: problem.companyId ? companyNames.get(problem.companyId) ?? null : null,
+        ...brandOf(brands, problem.companyId),
         postedAt: problem.createdAt,
         visibility: problem.visibility || 'restricted',
         sourceUrl: problem.sourceUrl ?? null,
@@ -46,7 +45,7 @@ export async function GET() {
         id: String(problem._id),
         title: problem.title,
         format: problem.dbType === 'sql' ? 'sql' : 'mongodb',
-        companyName: problem.companyId ? companyNames.get(problem.companyId) ?? null : null,
+        ...brandOf(brands, problem.companyId),
         postedAt: problem.createdAt,
         // Database problems can be open practice too since item 9b; a hardcoded
         // 'restricted' here labelled every one of them wrongly in the student list.
@@ -71,10 +70,12 @@ export async function GET() {
     filter = { collegeId: session.collegeId, postedBy: new Types.ObjectId(session.userId) };
   }
 
+  const LISTED = 'title description difficulty status visibility sourceUrl sourceLicence opensAt closesAt createdAt';
   // Fetch standard and database problems in parallel
   const [stdProblems, dbProblems] = (await Promise.all([
-    Problem.find(session.role === 'mentor' ? { ...filter, postedByRole: 'mentor' } : filter).sort({ createdAt: -1 }).lean(),
-    DbProblem.find(filter).sort({ createdAt: -1 }).lean(),
+    Problem.find(session.role === 'mentor' ? { ...filter, postedByRole: 'mentor' } : filter)
+      .select(`${LISTED} problemFormat gradingMode language`).sort({ createdAt: -1 }).lean(),
+    DbProblem.find(filter).select(`${LISTED} dbType`).sort({ createdAt: -1 }).lean(),
   ])) as [any[], any[]];
 
   // Aggregation pipelines do not cast types: match on the stored ObjectIds, not strings.
@@ -115,6 +116,7 @@ export async function GET() {
       language: p.language || null,
       difficulty: p.difficulty || 'Medium',
       status: p.status || 'open',
+      state: challengeState(p),
       visibility: p.visibility || 'restricted',
       sourceUrl: p.sourceUrl || null,
       sourceLicence: p.sourceLicence || null,
@@ -131,6 +133,7 @@ export async function GET() {
       language: p.dbType,
       difficulty: p.difficulty || 'Medium',
       status: p.status || 'open',
+      state: challengeState(p),
       visibility: p.visibility || 'restricted',
       sourceUrl: p.sourceUrl || null,
       sourceLicence: p.sourceLicence || null,

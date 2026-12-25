@@ -9,7 +9,13 @@ interface SendEmailParams {
 export type EmailTransport = 'dev' | 'resend';
 
 export function selectEmailTransport(env: NodeJS.ProcessEnv = process.env): EmailTransport {
-  return env.RESEND_API_KEY && env.NODE_ENV !== 'test' ? 'resend' : 'dev';
+  if (!env.RESEND_API_KEY) return 'dev';
+  // A test never mails anybody, but it may talk to a stand-in on this machine.
+  return env.NODE_ENV !== 'test' || isLoopback(env.RESEND_BASE_URL) ? 'resend' : 'dev';
+}
+
+function isLoopback(url: string | undefined): boolean {
+  return Boolean(url && URL.canParse(url) && new URL(url).hostname === '127.0.0.1');
 }
 
 export function getAppBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -84,8 +90,35 @@ export async function sendCredentialRecoveryEmail(email: string, code: string): 
   });
 }
 
-export async function sendVerificationEmail(email: string, verificationLink: string, role?: string): Promise<void> {
-  const roleLabel = role === 'mentor' ? 'mentor account' : role === 'student' ? 'student account' : 'hiring manager account';
+export type CompanySignupNotice = 'existing_account' | 'details_in_use';
+
+/**
+ * What the signup form could not say: whether an account exists is told only to
+ * the address itself.
+ */
+export async function sendCompanySignupNoticeEmail(email: string, notice: CompanySignupNotice): Promise<void> {
+  const base = getAppBaseUrl();
+  await sendEmail({
+    to: email,
+    subject: 'Your Tacet company signup',
+    body: notice === 'existing_account'
+      ? `Someone tried to create a Tacet company account with this email address, but it already has an account. Nothing was changed.\n\nLog in: ${base}/login\nGet a new verification link: ${base}/verify-email\n\nIf this was not you, ignore this email.`
+      : `We could not create a Tacet company account with the details you gave. Please sign up again with a different phone number: ${base}/signup\n\nIf this was not you, ignore this email.`,
+  });
+}
+
+export async function sendVerificationEmail(email: string, verificationLink: string, role?: string, profileId?: string): Promise<void> {
+  if (role === 'hiring_manager') {
+    // The Profile ID travels only in this email, so a person who signs up with
+    // an address that is not theirs never learns it.
+    await sendEmail({
+      to: email,
+      subject: 'Verify your Tacet company account',
+      body: `Open this link to confirm that this email address is yours:\n\n${verificationLink}\n\nThe link works once and expires in 24 hours.\n\n${profileId ? `Your Profile ID is ${profileId}. You need it to log in.\n\n` : ''}After that, a person at Tacet reviews your company by hand. You cannot post challenges until they approve it, and we email you when they decide.\n\nIf you did not ask for this account, ignore this email.`,
+    });
+    return;
+  }
+  const roleLabel = role === 'mentor' ? 'mentor account' : 'student account';
   await sendEmail({
     to: email,
     subject: `Verify your Tacet ${roleLabel}`,

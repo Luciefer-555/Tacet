@@ -14,10 +14,10 @@ const pairs = [
   { score: 0.72, studentIds: ['s2', 's3'], submissionIds: ['b', 'c'] },
 ];
 
-const students = [
-  { _id: 's1', username: 'Asha', collegeName: 'SVCE' },
-  { _id: 's2', username: 'Ben', collegeName: 'SVCE' },
-];
+const students = new Map([
+  ['s1', { name: 'Asha', college: 'SVCE' }],
+  ['s2', { name: 'Ben', college: 'SVCE' }],
+]);
 
 test('a finding carries each student name and a whole-number percentage', () => {
   const findings = namedFindings(pairs, students);
@@ -30,7 +30,7 @@ test('a student the lookup did not return is still named, never dropped', () => 
   const findings = namedFindings(pairs, students);
   assert.equal(findings.length, 2, 'a missing name must not remove a finding');
   assert.equal(findings[1].students[1].name, 'Unknown student');
-  assert.equal(findings[1].students[1].id, 's3');
+  assert.equal(JSON.stringify(findings).includes('s3'), false, 'no student id is passed on');
 });
 
 test('a finding holds no code and no verdict', () => {
@@ -45,7 +45,7 @@ test('the comparison is capped, because it is quadratic', () => {
 });
 
 test('no submissions means no findings, not an error', () => {
-  assert.deepEqual(namedFindings([], []), []);
+  assert.deepEqual(namedFindings([], new Map()), []);
 });
 
 test('flag counts say how many pairs a submission is in, and nothing more', async () => {
@@ -66,7 +66,7 @@ test('flag counts say how many pairs a submission is in, and nothing more', asyn
 test('flag counts carry no score, verdict or ordering', async () => {
   const { flagCountsBySubmission } = await import('../lib/similarityFindings.ts');
   const counts = flagCountsBySubmission([
-    { similarityPercent: 99, students: [{ id: 's1', name: 'A', college: null }], submissionIds: ['a', 'b'] },
+    { similarityPercent: 99, students: [{ name: 'A', college: null }], submissionIds: ['a', 'b'] },
   ]);
   // Only counts come out: no percentages, names or judgements to act on.
   assert.deepEqual(Object.values(counts), [1, 1]);

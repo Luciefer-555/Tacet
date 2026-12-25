@@ -134,8 +134,9 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 
 | Methods | Path | Auth | Models touched |
 |---|---|---|---|
-| GET | `/api/company/me` | yes | Company |
-| POST | `/api/company/onboard` | yes | Company |
+| GET | `/api/company/images/[id]` | yes | CompanyImage (a logo or banner, for any signed-in user) |
+| GET | `/api/company/me` | company | Company (its own profile) |
+| POST | `/api/company/onboard` | company | Company, CompanyImage (creates or edits its own profile) |
 | GET | `/api/db-problems/[problemId]` | yes | DbProblem |
 | GET | `/api/db-problems/[problemId]/seed` | student | DbProblem seed data only |
 | POST | `/api/db-problems/[problemId]/mongo-preview` | student | Mongo DbProblem read-only preview |
@@ -153,7 +154,6 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | GET | `/api/problems/[id]/export` | yes | Problem, Submission, User (owner only; ranked list as CSV, no code or tests; formula-safe cells) |
 | GET | `/api/problems` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/colleges` | yes | User (distinct student/mentor college IDs) |
-| GET | `/api/stats/hiring-manager` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/mentor` | yes | DbProblem, DbSubmission, Problem, Submission |
 | GET | `/api/stats/student` | yes | DbProblem, DbSubmission, Problem, Submission, User |
 | POST | `/api/integrity/[problemId]` | student | Problem, DbProblem, IntegrityLog (one paste or focus-loss event; 60 a minute) |
@@ -176,14 +176,14 @@ This inventory was generated from the current filesystem (`app/api/**/route.ts` 
 | POST | `/api/user/recover-credentials/request` | no | User |
 | POST | `/api/user/recover-credentials/verify` | no | User |
 | POST | `/api/user/register` | no | CollegeCommunity, User |
-| POST | `/api/user/resend-verification` | yes | User |
+| POST | `/api/user/resend-verification` | session, or an email address in the body | User |
 | POST | `/api/user/reset-password` | no | User |
 | POST | `/api/user/verify-email` | no | User |
 | GET | `/uploads/[...path]` | yes | Submission, Problem (submissions only) |
 
-`/api/pages-router` does not exist in the current filesystem. The file-backed uploads are written by `/api/company/onboard` and `/api/submissions/create`, then served by `/uploads/[...path]`; serving requires authentication and applies the existing submission ownership scopes.
+`/api/pages-router` does not exist in the current filesystem. The file-backed uploads are written by `/api/submissions/create`, then served by `/uploads/[...path]`; serving requires authentication and applies the existing submission ownership scopes.
 
-For `GET /api/problems`, students receive only `{ id, title, format, companyName, postedAt, visibility, sourceUrl, sourceLicence }`, scoped by verified-email rules for open problems, company targeting, and share-code unlocks for restricted mentor challenges. `GET /api/problems/[id]` and `GET /api/db-problems/[problemId]` apply the same access policy; student responses never include answer keys, hidden tests, rubrics, or dataset internals. Hiring managers remain company-scoped and mentors see only challenges they created.
+For `GET /api/problems`, students receive only `{ id, title, format, companyName, companyLogoUrl, postedAt, visibility, sourceUrl, sourceLicence }`, scoped by verified-email rules for open problems, company targeting, and share-code unlocks for restricted mentor challenges. `GET /api/problems/[id]` and `GET /api/db-problems/[problemId]` apply the same access policy; student responses never include answer keys, hidden tests, rubrics, or dataset internals. Hiring managers remain company-scoped and mentors see only challenges they created.
 
 `DbProblemEditor` loads SQL seed data from `GET /api/db-problems/[problemId]/seed`, which selects only `dbType` and the existing `schemaDefinition` after applying the student visibility scope. It lazily loads `sql.js` and `/sql-wasm.wasm`, creates the browser SQLite database from that exact schema/fixture string, and runs `db.exec(query)` locally. The server-side graded Submit path is unchanged and receives the same `schemaDefinition`, so preview and grading use the same DDL and rows. SQL Run never creates a submission or calls an API route.
 

@@ -27,3 +27,18 @@ test('a timed session ends at its time limit or closesAt, whichever is first', (
   assert.equal(sessionDeadlineMs(startedAt, 60, at(5)), now + 5 * 60_000);
   assert.equal(sessionDeadlineMs(startedAt, 10, at(30)), now + 10 * 60_000);
 });
+
+test('the state on a dashboard also knows a draft and a challenge closed by hand', async () => {
+  const { challengeState } = await import('../lib/challengeSchedule.ts');
+  const now = Date.parse('2026-12-25T10:00:00Z');
+  const before = '2026-12-25T09:00:00Z';
+  const after = '2026-12-25T11:00:00Z';
+  for (const [problem, expected] of [
+    [{}, 'open'],
+    [{ status: 'open', closesAt: after }, 'open'],
+    [{ status: 'open', opensAt: after }, 'not_open'],
+    [{ status: 'open', closesAt: before }, 'closed'],
+    [{ status: 'closed', closesAt: after }, 'closed'],
+    [{ status: 'draft' }, 'draft'],
+  ]) assert.equal(challengeState(problem, now), expected, JSON.stringify(problem));
+});

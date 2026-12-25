@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Check, Copy, Eye, EyeOff, GraduationCap, Briefcase, Sparkles } from "lucide-react"
 import Logo from "@/components/logo"
+import ResendVerification from "@/components/resend-verification"
+import { isWorkEmail, WORK_EMAIL_REQUIRED } from "@/lib/workEmail"
 import { Rise, Morph } from "cube-motion/react"
 
 type Status = { kind: "error" | "success"; message: string } | null
@@ -153,6 +155,7 @@ export default function SignupPage() {
   const [status, setStatus] = useState<Status>(null)
   const [createdAccount, setCreatedAccount] = useState<CreatedAccount | null>(null)
   const [copiedProfileId, setCopiedProfileId] = useState(false)
+  const [companySignup, setCompanySignup] = useState<{ email: string; message: string } | null>(null)
 
   const { login } = useAuth()
   const router = useRouter()
@@ -201,6 +204,16 @@ export default function SignupPage() {
         return
       }
     }
+    if (selectedRole === "hiring_manager") {
+      if (!isWorkEmail(formData.email)) {
+        setStatus({ kind: "error", message: WORK_EMAIL_REQUIRED })
+        return
+      }
+      if (!formData.companyName.trim()) {
+        setStatus({ kind: "error", message: "Company name is required." })
+        return
+      }
+    }
     if (!formData.phone.trim()) {
       setStatus({ kind: "error", message: "Phone number is required." })
       return
@@ -230,7 +243,7 @@ export default function SignupPage() {
           phone: formData.phone.trim(),
           dateOfBirth: formData.dateOfBirth,
           collegeId: selectedRole === "hiring_manager" ? "CAMPUS_DEFAULT" : formData.collegeId.trim(),
-          collegeName: selectedRole === "hiring_manager" ? (formData.companyName.trim() || "Partner Company") : formData.collegeName.trim(),
+          collegeName: selectedRole === "hiring_manager" ? formData.companyName.trim() : formData.collegeName.trim(),
           password: formData.password,
           skills: formData.skills
             .split(",")
@@ -245,8 +258,12 @@ export default function SignupPage() {
         throw new Error(json.error ?? "Unable to create account. Please try again.")
       }
 
-      login(json.user)
       setStatus(null)
+      if (json.checkEmail) {
+        setCompanySignup({ email: formData.email.trim(), message: json.message })
+        return
+      }
+      login(json.user)
       setCreatedAccount({
         profileId: json.user.profileId,
         role: selectedRole,
@@ -258,6 +275,20 @@ export default function SignupPage() {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (companySignup) {
+    return (
+      <main className="dark flex min-h-screen items-center justify-center bg-zinc-950 px-6 py-12 text-white">
+        <section className="w-full max-w-xl space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 text-center shadow-xl sm:p-12">
+          <h1 className="text-3xl font-semibold tracking-tight">Check your email</h1>
+          <p className="break-words text-sm font-medium">{companySignup.email}</p>
+          <p className="text-sm leading-6 text-zinc-300">{companySignup.message}</p>
+          <p className="text-sm leading-6 text-zinc-300">The email also has your Profile ID, which you need to log in. No email after a few minutes? Check your spam folder, or ask for a new link.</p>
+          <ResendVerification email={companySignup.email} />
+        </section>
+      </main>
+    )
   }
 
   if (createdAccount) {
@@ -272,11 +303,6 @@ export default function SignupPage() {
           {createdAccount.role === "mentor" && (
             <p className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
               Your mentor account is awaiting approval.
-            </p>
-          )}
-          {createdAccount.role === "hiring_manager" && (
-            <p className="rounded-xl border border-blue-400/30 bg-blue-400/10 px-4 py-3 text-sm text-blue-100">
-              Email verification is required before you can post.
             </p>
           )}
           {createdAccount.message && (
@@ -433,7 +459,7 @@ export default function SignupPage() {
             {/* Email Address */}
             <div className="space-y-1.5">
               <Label htmlFor="email" className="text-sm font-medium text-zinc-200">
-                Email address <span className="text-[#3F3FF3]">*</span>{" "}
+                {selectedRole === "hiring_manager" ? "Work email" : "Email address"} <span className="text-[#3F3FF3]">*</span>{" "}
                 {selectedRole === "student" && (
                   <span className="text-xs text-zinc-400">(.edu or .ac required)</span>
                 )}
@@ -453,6 +479,11 @@ export default function SignupPage() {
                 onChange={handleChange}
                 className="h-11 bg-zinc-900 border-zinc-800 text-white placeholder:text-zinc-500 rounded-lg focus-visible:border-[#3F3FF3] focus-visible:ring-0"
               />
+              {selectedRole === "hiring_manager" && (
+                <p className="text-xs leading-5 text-zinc-400">
+                  Gmail, Outlook, Yahoo and similar addresses are not accepted. We email you a link to confirm the address. Then a person at TACET reviews your company by hand; you cannot post until they approve it.
+                </p>
+              )}
             </div>
 
             {/* Phone */}

@@ -8,13 +8,14 @@ import ProblemStatements from "@/components/pages/problem-statements"
 import Profile from "@/components/pages/profile"
 import AboutTacet from "@/components/pages/about-tacet"
 import WrappedDashboard from "@/components/pages/wrapped-dashboard"
+import CompanyStatus from "@/components/company-status"
 import { HeroSplash } from "@/components/hero-splash"
 import { useState } from "react"
 
 export default function Page() {
   const { isLoggedIn, user, pilotMode } = useAuth()
-  // In PILOT_MODE mentors only create, share, and rank: their home is Problem Statements.
-  const pilotMentor = pilotMode && user?.role === "mentor"
+  // Companies, and mentors in PILOT_MODE, only create, share, and rank: their home is their challenges.
+  const challengesHome = user?.role === "hiring_manager" || (pilotMode && user?.role === "mentor")
   const [currentPage, setCurrentPage] = useState("dashboard")
   const [heroDone, setHeroDone] = useState(false)
 
@@ -34,6 +35,10 @@ export default function Page() {
     )
   }
 
+  if (isLoggedIn && user?.role === "hiring_manager" && (user.emailVerified !== true || user.companyApprovalStatus !== "approved")) {
+    return <CompanyStatus />
+  }
+
   if (!heroDone) {
     return <HeroSplash onComplete={() => setHeroDone(true)} />
   }
@@ -46,7 +51,7 @@ export default function Page() {
     switch (currentPage) {
       case "dashboard":
       case "wrapped":
-        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
+        return challengesHome ? <ProblemStatements /> : <WrappedDashboard />
       case "problem-statements":
         return <ProblemStatements />
       case "profile":
@@ -54,7 +59,7 @@ export default function Page() {
       case "about":
         return <AboutTacet />
       default:
-        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
+        return challengesHome ? <ProblemStatements /> : <WrappedDashboard />
     }
   }
 

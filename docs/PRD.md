@@ -29,7 +29,7 @@ Name history: SyncIn → SEBBY → TACET. The logo (a ring of sharp four-point s
 | Role | Built? | Scope | What they do |
 |---|---|---|---|
 | **Student** | Built | College-scoped (`collegeId`) | Solve open problems and restricted challenges unlocked by share code, take timed tests, see own stats |
-| **Hiring manager** | Built | Company-scoped (`companyId`) | Complete company onboarding, verify email, post problems, view ranked submissions |
+| **Hiring manager** | Built | Company-scoped (`companyId`) | Sign up with a work email, verify it, wait for approval by an admin, edit the company profile, post problems, view ranked submissions |
 | **Mentor** | Built | Own challenges in their college | Create restricted challenges, share a link/code, and review ranked submissions for challenges they created |
 | **College admin / HOD** | **Planned** | College-wide | See participation, top students, active companies. Not a revenue feature: colleges come later as a paying segment. `/api/admin/pilot-metrics` exists as an API only, with no dashboard UI |
 
@@ -87,7 +87,7 @@ Status: **Built** = implemented and verified at least once end to end. **Partial
 
 | Feature | Status | Notes |
 |---|---|---|
-| Role-based stats dashboard | Built | `/api/stats/{student,mentor,hiring-manager}`; honest "calibrating" state |
+| Role-based stats dashboard | Built | `/api/stats/{student,mentor}`; a company's dashboard is its list of challenges; honest "calibrating" state |
 | Student persona card | Built | From real submission behavior; needs 2+ submissions |
 | Shareable card / export image | Built | Canvas-based; lanyard card and Wrapped export |
 | Landing page (dither background, 3D lanyard, splash video) | Built | Dark theme, separate from the app |

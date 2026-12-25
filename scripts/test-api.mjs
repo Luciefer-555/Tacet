@@ -56,6 +56,7 @@ const runnerRequests = [];
 const rankingRequests = [];
 const readerRequests = [];
 const nimRequests = [];
+const sentEmails = [];
 const fakeRankJobs = new Map();
 const runnerLoad = { inFlight: 0, peak: 0 };
 const FAKE_RUNNER_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
@@ -75,6 +76,7 @@ async function startFakeServices() {
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
     if (request.method === 'POST' && request.url === '/emails') {
+      sentEmails.push(body);
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ id: 'local-test-email' }));
       return;
@@ -235,21 +237,23 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     PILOT_MODE: 'true',
     PACMAN_ENABLED: 'true',
     APP_BASE_URL: apiOrigin,
+    // The real sender, pointed at the local stand-in, so a probe can open the link that was mailed.
+    RESEND_API_KEY: 'local-api-test-email-key',
+    EMAIL_FROM: 'TACET test <tacet@example.test>',
+    RESEND_BASE_URL: fixtureOrigin,
+    // Every fixture account signs up from one loopback address; the per-address limit stays at its default.
+    REGISTER_RATE_LIMIT_IP_MAX: '1000',
+    RESEND_VERIFICATION_RATE_LIMIT_IP_MAX: '1000',
   });
   if (apiMode === 'prod') {
     Object.assign(env, {
       NODE_ENV: 'production',
       NEXT_DIST_DIR: '.next-api',
       APP_BASE_URL: `https://${apiHost}:${apiPort}`,
-      RESEND_API_KEY: 'local-api-test-email-key',
-      EMAIL_FROM: 'TACET test <tacet@example.test>',
-      RESEND_BASE_URL: fixtureOrigin,
       NODE_EXTRA_CA_CERTS: fixtureCaPath,
       // Production always enforces limiters. Keep the narrow challenge, Run
       // and login budgets exercised by this suite, and allow the shared fixture
       // accounts and loopback IP to complete the unrelated probes.
-      REGISTER_RATE_LIMIT_IP_MAX: '1000',
-      RESEND_VERIFICATION_RATE_LIMIT_IP_MAX: '1000',
       SUBMISSION_RATE_LIMIT_USER_MAX: '1000',
       SUBMISSION_RATE_LIMIT_IP_MAX: '1000',
     });
@@ -403,8 +407,44 @@ function randomPhone(index) {
 // gate itself pass their own.
 const ADULT_DOB = '2000-01-01';
 
+/** The next email to this address after `skip` earlier ones. Company mail goes out after the response. */
+async function mailTo(email, skip = 0) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const found = sentEmails.filter((message) => [message.to].flat().includes(email))[skip];
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('No email arrived.');
+}
+
+const linkToken = (message) => message.text.match(/verify-email\?token=([a-f0-9]{64})/)?.[1];
+
+function companyForm({ email, phone, companyId, collegeName = 'Test Company' }) {
+  return {
+    username: `Test company ${randomUUID().slice(0, 8)}`, email, phone, password: 'test-password-123',
+    role: 'hiring_manager', dateOfBirth: ADULT_DOB, collegeName, ...(companyId ? { companyId } : {}),
+  };
+}
+
+/** Sign up a company the way a person does: no session until the mailed link gives them their Profile ID. */
+async function signUpVerifiedCompany(details) {
+  const registration = await jsonRequest('/api/user/register', companyForm(details));
+  assert.equal(registration.status, 200, 'company signup should succeed');
+  assert.equal(registration.headers.get('set-cookie'), null, 'a company has no session before it verifies');
+  const verified = await jsonRequest('/api/user/verify-email', { token: linkToken(await mailTo(details.email)) }, { ip: `203.0.113.${100 + (companySignups++ % 100)}` });
+  assert.equal(verified.status, 200, 'the mailed link should verify the address');
+  const { profileId } = await verified.json();
+  return { user: { profileId, role: 'hiring_manager' } };
+}
+let companySignups = 0;
+
 async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = ADULT_DOB }) {
   const password = 'test-password-123';
+  if (role === 'hiring_manager') {
+    const { user } = await signUpVerifiedCompany({ email, phone, companyId });
+    return { ...await logIn(user.profileId, password), email, password, profileId: user.profileId };
+  }
   const registration = await jsonRequest('/api/user/register', {
     username: `Test ${role} ${randomUUID().slice(0, 8)}`,
     email,
@@ -412,7 +452,8 @@ async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = A
     password,
     role,
     dateOfBirth,
-    ...(role === 'hiring_manager' ? { collegeName: 'Test Company' } : { collegeId: 'COLLEGE_TEST', collegeName: 'Test College' }),
+    collegeId: 'COLLEGE_TEST',
+    collegeName: 'Test College',
     ...(companyId ? { companyId } : {}),
   });
   const registrationBody = await registration.json();
@@ -434,25 +475,24 @@ async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = A
     assert.equal((await createResponse.json()).code, 'MENTOR_APPROVAL_PENDING');
   }
 
-  const login = await jsonRequest('/api/user/login', {
-    profileId: registrationBody.user.profileId,
+  return {
+    ...await logIn(registrationBody.user.profileId, password),
+    email,
     password,
-  });
+    profileId: registrationBody.user.profileId,
+    mentorApprovalStatus: registrationBody.user.mentorApprovalStatus,
+  };
+}
+
+async function logIn(profileId, password) {
+  const login = await jsonRequest('/api/user/login', { profileId, password });
   assert.equal(login.status, 200, 'login should succeed');
   const cookie = login.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie, 'login should set a session cookie');
 
   const meResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
   assert.equal(meResponse.status, 200);
-  const me = (await meResponse.json()).user;
-  return {
-    cookie,
-    me,
-    email,
-    password,
-    profileId: registrationBody.user.profileId,
-    mentorApprovalStatus: registrationBody.user.mentorApprovalStatus,
-  };
+  return { cookie, me: (await meResponse.json()).user };
 }
 
 async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manager', collegeId }) {
@@ -539,7 +579,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeServices = await startFakeServices();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token', 'signup']);
     env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
     const startedAt = performance.now();
     if (apiMode === 'prod') {
@@ -2165,6 +2205,21 @@ async function run() {
         // The list and the export rank their rows, so they can number the
         // candidate; the single-submission view has no rank to number by.
         assert.ok(text.includes('Candidate'), `${path} does not label the candidate`);
+      }
+
+      // The other places a company could have read a name: a query on a database
+      // challenge, and the skill profile behind the work.
+      const dbProblemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeId: 'COLLEGE_TEST' });
+      await seedConnection.db.collection('dbsubmissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(dbProblemId), studentId: blindStudentId, query: 'SELECT 1',
+        actualResult: [], passed: true, status: 'passed_gate', submittedAt: new Date(),
+      });
+      for (const path of [`/api/db-submissions/for-problem/${dbProblemId}`, `/api/skill-profile/${blindStudentId}`]) {
+        const response = await fetch(`${apiOrigin}${path}`, { headers: { Cookie: hmOne.cookie } });
+        assert.equal(response.status, 200, path);
+        const text = await response.text();
+        for (const needle of [blindName, blindEmail, blindCollege]) assert.ok(!text.includes(needle), `${path} leaked ${needle}`);
+        assert.ok(text.includes('Candidate'), path);
       }
 
       // The work really is still there: the list carries the tier and the code
@@ -3883,9 +3938,26 @@ async function run() {
 
     await probe('cross-company submission access returns generic 404', async () => {
       const problemId = await insertProblem({ companyId: hmOne.me.companyId, postedBy: hmOne.me.userId });
+      const submissionId = new mongoose.Types.ObjectId();
+      await seedConnection.db.collection('submissions').insertOne({
+        _id: submissionId, problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(student.me.userId),
+        content: 'PRIVATE-ANSWER', status: 'submitted', submittedAt: new Date(),
+      });
+      const listOf = async (cookie) => (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: cookie } })).json()).problems;
+      const own = (await listOf(hmOne.cookie)).find((problem) => problem.id === String(problemId));
+      assert.deepEqual([own.state, own.submissionCount], ['open', 1], 'the owner sees its state and count');
+      assert.ok(!(await listOf(hmTwo.cookie)).some((problem) => problem.id === String(problemId)), 'the other company does not see it listed');
       const response = await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}`, { headers: { Cookie: hmTwo.cookie } });
       assert.equal(response.status, 404, `received HTTP ${response.status}`);
       assert.deepEqual(await response.json(), { success: false, error: 'Problem not found.' });
+      for (const path of [`/api/submissions/for-problem/${problemId}/${submissionId}`, `/api/problems/${problemId}`, `/api/problems/${problemId}/export`,
+        `/api/problems/${problemId}/similarity`, `/api/problems/${problemId}/injection`, `/api/problems/${problemId}/ai-round`, `/api/db-submissions/for-problem/${problemId}`]) {
+        const denied = await fetch(apiOrigin + path, { headers: { Cookie: hmTwo.cookie } });
+        assert.equal(denied.status, 404, `${path} answered HTTP ${denied.status} to another company`);
+        assert.doesNotMatch(await denied.text(), /PRIVATE-ANSWER/);
+      }
+      const edited = await jsonRequest(`/api/problems/${problemId}`, { title: 'Taken over' }, { cookie: hmTwo.cookie, method: 'PATCH' });
+      assert.equal(edited.status, 404, `edit returned HTTP ${edited.status}`);
       const rank = await fetch(`${apiOrigin}/api/submissions/rank/${problemId}`, { method: 'POST', headers: { Cookie: hmTwo.cookie } });
       assert.equal(rank.status, 404, `rank returned HTTP ${rank.status}`);
       assert.deepEqual(await rank.json(), { success: false, error: 'Problem not found.' });
@@ -3957,7 +4029,7 @@ async function run() {
         `/api/problems/${guessedProblemId}/export`,
         `/api/problems/${realProblemId}/similarity`,
         `/api/problems/${realProblemId}/similarity?counts=1`,
-        `/api/stats/hiring-manager`,
+        `/api/company/me`,
         `/api/problems/${realProblemId}`,
         `/api/problems`,
         `/api/db-submissions/for-problem/${realProblemId}`,
@@ -3993,6 +4065,194 @@ async function run() {
       assert.equal(me.status, 200, 'a pending company cannot read its own account');
     });
 
+    await probe('company signup refuses free email providers and a missing company name', async () => {
+      for (const [change, reason] of [
+        [{ email: `desk-${runId}@gmail.com` }, /work email/i],
+        [{ email: `desk-${runId}@Outlook.com` }, /work email/i],
+        [{ email: `desk-${runId}@proton.me` }, /work email/i],
+        [{ collegeName: '' }, /company name/i],
+      ]) {
+        const response = await jsonRequest('/api/user/register', { ...companyForm({ email: `desk-${runId}@acme.test`, phone: randomPhone(51) }), ...change });
+        assert.equal(response.status, 400);
+        assert.match((await response.json()).error, reason);
+      }
+      assert.equal(await seedConnection.db.collection('users').countDocuments({ email: { $regex: `^desk-${runId}@` } }), 0);
+    });
+
+    await probe('company signup never says whether an email or phone already has an account', async () => {
+      const seen = new Set();
+      const known = `uniform-${runId}@acme.test`;
+      const phone = randomPhone(52);
+      for (const details of [
+        { email: known, phone },
+        { email: known, phone: randomPhone(53) },
+        { email: `uniform-phone-${runId}@acme.test`, phone },
+        // An address that belongs to a student or a mentor is no different.
+        { email: student.email, phone: randomPhone(54) },
+      ]) {
+        const response = await jsonRequest('/api/user/register', companyForm(details));
+        if (seen.size === 0) await mailTo(known); // the account is made after the answer
+        assert.equal(response.headers.get('set-cookie'), null);
+        seen.add(`${response.status} ${await response.text()}`);
+      }
+      assert.equal(seen.size, 1, 'the answers differ');
+      assert.doesNotMatch([...seen][0], /tacet@|COMP_|already/);
+      assert.match([...seen][0], /by hand/, 'the person is told that approval is manual');
+      // Only the address itself is told.
+      assert.ok(linkToken(await mailTo(known)));
+      assert.match((await mailTo(known, 1)).text, /already has an account/);
+      assert.match((await mailTo(`uniform-phone-${runId}@acme.test`)).text, /different phone number/);
+      assert.equal(await seedConnection.db.collection('users').countDocuments({ email: known }), 1);
+    });
+
+    await probe('a verification link is hashed at rest, works once, expires, and every bad one gets the same answer', async () => {
+      const email = `link-${runId}@acme.test`;
+      const verify = async (token, ip) => {
+        const response = await jsonRequest('/api/user/verify-email', { token }, { ip });
+        return { status: response.status, body: await response.json() };
+      };
+      await jsonRequest('/api/user/register', companyForm({ email, phone: randomPhone(55) }));
+      const message = await mailTo(email);
+      const token = linkToken(message);
+      const stored = await seedConnection.db.collection('users').findOne({ email });
+      assert.equal(JSON.stringify(stored).includes(token), false, 'the token is stored in the clear');
+      assert.equal(stored.emailVerificationTokenHash, hashResetToken(token));
+      assert.match(message.text, new RegExp(stored.profileId), 'the Profile ID is in the email');
+      assert.match(message.text, /by hand/);
+
+      const expires = stored.emailVerificationTokenExpires;
+      const users = seedConnection.db.collection('users');
+      await users.updateOne({ email }, { $set: { emailVerificationTokenExpires: new Date(Date.now() - 1000) } });
+      const expired = await verify(token, '203.0.113.60');
+      await users.updateOne({ email }, { $set: { emailVerificationTokenExpires: expires } });
+      const first = await verify(token, '203.0.113.60');
+      assert.equal(first.status, 200);
+      assert.equal(first.body.profileId, stored.profileId);
+      const again = await verify(token, '203.0.113.60');
+      const unknown = await verify('0'.repeat(64), '203.0.113.60');
+      assert.equal(expired.status, 400);
+      assert.deepEqual(again, expired);
+      assert.deepEqual(unknown, expired);
+      assert.equal((await users.findOne({ email })).emailVerified, true);
+    });
+
+    await probe('asking for a new link by email gives one answer and is limited per address', async () => {
+      const waiting = `resend-${runId}@acme.test`;
+      await jsonRequest('/api/user/register', companyForm({ email: waiting, phone: randomPhone(56) }));
+      await mailTo(waiting);
+      await seedConnection.db.collection('users').updateOne({ email: waiting }, { $set: { emailVerificationTokenIssuedAt: new Date(Date.now() - 10 * 60_000) } });
+      const ask = async (email) => {
+        const response = await jsonRequest('/api/user/resend-verification', { email });
+        return `${response.status} ${await response.text()}`;
+      };
+      // Unverified, verified, and no account at all.
+      const answers = [await ask(waiting), await ask(hmOne.email), await ask(`nobody-${runId}@acme.test`)];
+      assert.equal(new Set(answers).size, 1, 'the answers differ');
+      assert.match(answers[0], /^200 /);
+      assert.ok(linkToken(await mailTo(waiting, 1)), 'the waiting account is mailed a second link');
+      for (const email of [waiting, `nobody-${runId}@acme.test`]) {
+        for (let i = 0; i < 4; i += 1) assert.match(await ask(email), /^200 /);
+        assert.match(await ask(email), /^429 /, 'a sixth request for one address');
+      }
+      assert.equal((await jsonRequest('/api/user/resend-verification', { email: 'not-an-address' })).status, 400);
+    });
+
+    await probe('company signup is limited per address, whether or not the address has an account', async () => {
+      const codes = { known: [], unknown: [] };
+      for (let i = 0; i < 6; i += 1) {
+        // The unknown one never gets an account: its phone number is taken.
+        codes.known.push((await jsonRequest('/api/user/register', companyForm({ email: `limit-${runId}@acme.test`, phone: randomPhone(57) }))).status);
+        codes.unknown.push((await jsonRequest('/api/user/register', companyForm({ email: `limit-none-${runId}@acme.test`, phone: student.me.phone ?? randomPhone(57) }))).status);
+      }
+      assert.deepEqual(codes.known, [200, 200, 200, 200, 200, 429]);
+      assert.deepEqual(codes.unknown, codes.known);
+    });
+
+    await probe('an approved company with an unverified email is refused, and verifying opens it at once', async () => {
+      const subject = await registerAndLogin({ role: 'hiring_manager', email: `hm-unverified-${runId}@acme.test`, phone: randomPhone(58) });
+      const users = seedConnection.db.collection('users');
+      await users.updateOne({ email: subject.email }, { $set: { companyApprovalStatus: 'approved', emailVerified: false } });
+      for (const path of ['/api/problems', '/api/company/me', `/api/problems/${sharedChallengeId}`, `/api/submissions/for-problem/${sharedChallengeId}`]) {
+        const response = await fetch(`${apiOrigin}${path}`, { headers: { Cookie: subject.cookie } });
+        assert.equal(response.status, 403, path);
+        assert.equal((await response.json()).code, 'COMPANY_EMAIL_UNVERIFIED', path);
+      }
+      const post = () => jsonRequest('/api/problems/create', { title: 'Company task', description: 'Any task at all.', difficulty: 'Easy', problemFormat: 'open_ended' }, { cookie: subject.cookie });
+      assert.equal((await post()).status, 403);
+
+      // It can still ask for a link, and the same session works as soon as the link is opened.
+      const resend = await jsonRequest('/api/user/resend-verification', undefined, { method: 'POST', cookie: subject.cookie });
+      assert.equal(resend.status, 200);
+      const token = linkToken(await mailTo(subject.email, 1));
+      assert.equal((await jsonRequest('/api/user/verify-email', { token }, { ip: '203.0.113.61' })).status, 200);
+      assert.equal((await post()).status, 201);
+    });
+
+    await probe('a company saves its own profile, and only a real PNG or JPEG becomes a picture', async () => {
+      const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('png-body')]);
+      const SVG = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
+      const save = (cookie, fields) => {
+        const data = new FormData();
+        for (const [key, value] of Object.entries({ name: 'Acme Robotics', description: 'We build robots.', ...fields })) {
+          if (Array.isArray(value)) data.set(key, new Blob([value[0]], { type: value[1] }), value[2]);
+          else data.set(key, value);
+        }
+        return fetch(`${apiOrigin}/api/company/onboard`, { method: 'POST', headers: { Cookie: cookie }, body: data, signal: AbortSignal.timeout(30_000) });
+      };
+      const profile = async (cookie) => (await (await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: cookie } })).json()).company;
+      const otherBefore = await profile(hmTwo.cookie);
+
+      for (const [file, status, why] of [
+        [[SVG, 'image/svg+xml', 'logo.svg'], 400, 'an SVG'],
+        [[SVG, 'image/png', 'logo.png'], 400, 'an SVG named as a PNG'],
+        [[PNG, 'image/jpeg', 'logo.jpg'], 400, 'a PNG named as a JPEG'],
+        [[Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]), 'image/png', 'logo.png'], 413, 'too large'],
+        [[Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)]), 'image/png', 'logo.png'], 413, 'far too large'],
+      ]) {
+        for (const kind of ['logo', 'banner']) assert.equal((await save(hmOne.cookie, { [kind]: file })).status, status, `${kind}: ${why}`);
+      }
+      assert.equal((await save(hmOne.cookie, { website: 'javascript:alert(1)' })).status, 400);
+      assert.equal((await save(hmOne.cookie, { name: '  ' })).status, 400);
+      assert.equal(await seedConnection.db.collection('companyimages').countDocuments({}), 0, 'a refused picture is not stored');
+
+      // A company id in the form is ignored: the session decides whose profile this is.
+      const saved = await save(hmOne.cookie, { companyId: hmTwo.me.companyId, logo: [PNG, 'image/png', 'logo.png'] });
+      assert.equal(saved.status, 200);
+      const company = await profile(hmOne.cookie);
+      assert.deepEqual((await saved.json()).company, company);
+      assert.deepEqual(Object.keys(company).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'website']);
+      assert.equal(company.name, 'Acme Robotics');
+      assert.equal(company.bannerUrl, null);
+      assert.deepEqual(await profile(hmTwo.cookie), otherBefore, 'the other company is unchanged');
+
+      // Any signed-in person may load it, nobody else, and it can only be a picture.
+      const image = await fetch(apiOrigin + company.logoUrl, { headers: { Cookie: student.cookie } });
+      assert.equal(image.status, 200);
+      assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG);
+      assert.equal(image.headers.get('content-type'), 'image/png');
+      assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(image.headers.get('content-security-policy') ?? '', /sandbox/);
+      assert.match(image.headers.get('cache-control') ?? '', /private/);
+      assert.equal((await fetch(apiOrigin + company.logoUrl)).status, 401);
+
+      // A student sees the name and the logo on the company's challenge and in the list, and nothing else of the company.
+      const brandedId = await insertCodingChallenge({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode: 'BRANDED2' });
+      const opened = await fetch(`${apiOrigin}/api/challenges/BRANDED2`, { headers: { Cookie: verifiedStudentCookie } });
+      assert.equal(opened.status, 200);
+      const listed = (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: verifiedStudentCookie } })).json()).problems;
+      for (const seen of [(await opened.json()).problem, listed.find((problem) => problem.id === String(brandedId))]) {
+        assert.equal(seen.companyName, 'Acme Robotics');
+        assert.equal(seen.companyLogoUrl, company.logoUrl);
+        assert.doesNotMatch(JSON.stringify(seen), /COMP_|We build robots/);
+      }
+      assert.equal((await fetch(`${apiOrigin}/api/company/images/${'0'.repeat(24)}`, { headers: { Cookie: student.cookie } })).status, 404);
+
+      for (const cookie of [student.cookie, mentorCookie]) assert.equal((await save(cookie, {})).status, 403);
+      const removed = await save(hmOne.cookie, { removeLogo: 'true' });
+      assert.equal((await removed.json()).company.logoUrl, null);
+      assert.equal((await fetch(apiOrigin + company.logoUrl, { headers: { Cookie: student.cookie } })).status, 404);
+    });
+
     await probe('approving and revoking a company is admin-only, and revocation is immediate', async () => {
       const subject = await registerAndLogin({
         role: 'hiring_manager', email: `hm-approval-${runId}@example.test`, phone: randomPhone(14),
@@ -4001,8 +4261,10 @@ async function run() {
       const listed = await fetch(`${apiOrigin}/api/admin/companies`, { headers: { Cookie: adminCookie } });
       assert.equal(listed.status, 200);
       const pendingList = await listed.json();
-      assert.ok(pendingList.companies.some((company) => company.email === subject.email),
-        'the pending company is not in the admin list');
+      const listedCompany = pendingList.companies.find((company) => company.email === subject.email);
+      assert.ok(listedCompany, 'the pending company is not in the admin list');
+      assert.equal(listedCompany.companyName, 'Test Company', 'the admin decides about a company, so its name is shown');
+      assert.equal(listedCompany.emailVerified, true);
 
       // Nobody but an admin may approve: not the company itself, not a mentor,
       // not a student, not an anonymous request.
@@ -4027,7 +4289,7 @@ async function run() {
       const subjectId = subjectRow._id.toString();
 
       // Blocked before approval.
-      const before = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const before = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(before.status, 403);
 
       const approved = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'approve' },
@@ -4037,7 +4299,7 @@ async function run() {
 
       // Working on the very next request, with the same session cookie: the
       // status is read from the database, not from the token.
-      const after = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const after = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(after.status, 200, 'approval did not take effect on the next request');
 
       const revoked = await jsonRequest(`/api/admin/companies/${subjectId}`, { decision: 'revoke' },
@@ -4045,7 +4307,7 @@ async function run() {
       assert.equal(revoked.status, 200);
       assert.equal((await revoked.json()).company.companyApprovalStatus, 'pending');
 
-      const afterRevoke = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const afterRevoke = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(afterRevoke.status, 403, 'a revoked company kept its access');
       assert.equal((await afterRevoke.json()).code, 'COMPANY_APPROVAL_PENDING');
 
@@ -4053,7 +4315,7 @@ async function run() {
         { cookie: adminCookie, method: 'PATCH' });
       assert.equal(rejected.status, 200);
       assert.equal((await rejected.json()).company.companyApprovalStatus, 'rejected');
-      const afterReject = await fetch(`${apiOrigin}/api/stats/hiring-manager`, { headers: { Cookie: subject.cookie } });
+      const afterReject = await fetch(`${apiOrigin}/api/company/me`, { headers: { Cookie: subject.cookie } });
       assert.equal(afterReject.status, 403);
       assert.equal((await afterReject.json()).code, 'COMPANY_APPROVAL_REJECTED');
 

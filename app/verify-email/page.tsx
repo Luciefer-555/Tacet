@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/app/providers"
+import ResendVerification from "@/components/resend-verification"
 
-type PageState = { kind: "loading" | "success" | "error"; message: string }
+type PageState = { kind: "loading" | "success" | "error"; message: string; companyProfileId?: string }
 
 export default function VerifyEmailPage() {
   const router = useRouter()
@@ -38,9 +39,13 @@ export default function VerifyEmailPage() {
         const meResponse = await fetch("/api/user/me", { credentials: "include", cache: "no-store" })
         if (meResponse.ok) {
           const me = await meResponse.json()
-          if (me.user?.role === "student") login({ ...user, ...me.user })
+          if (me.user?.role === "student" || me.user?.role === "hiring_manager") login({ ...user, ...me.user })
         }
-        setState({ kind: "success", message: body.message ?? "Email verified successfully." })
+        setState({
+          kind: "success",
+          message: body.message ?? "Email verified successfully.",
+          ...(body.role === "hiring_manager" ? { companyProfileId: body.profileId } : {}),
+        })
       } catch {
         setState({ kind: "error", message: "We could not verify your email. Please try again." })
       }
@@ -54,6 +59,13 @@ export default function VerifyEmailPage() {
       <section className="w-full max-w-lg space-y-5 rounded-2xl border border-[#E8E2D9] bg-white p-8 text-center">
         <h1 className="font-serif text-4xl">Verify your email</h1>
         <p role={state.kind === "error" ? "alert" : "status"} className="text-sm text-[#57534E]">{state.message}</p>
+        {state.companyProfileId && (
+          <div className="space-y-3 text-sm text-[#57534E]">
+            <p>Your Profile ID is <strong className="font-mono text-[#1A1A1A]">{state.companyProfileId}</strong>. You need it to log in.</p>
+            <p>A person at TACET now reviews your company by hand; this is not automatic. You can post challenges once they approve it, and we will email you when they decide.</p>
+          </div>
+        )}
+        {state.kind === "error" && <ResendVerification askForEmail />}
         {state.kind !== "loading" && (
           <button type="button" onClick={() => router.push("/")} className="rounded-full bg-black px-5 py-2 text-sm font-medium text-white">
             Continue to TACET

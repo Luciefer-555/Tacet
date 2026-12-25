@@ -3,7 +3,8 @@ import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 export interface CompanyDocument extends Document {
   companyId: string;
   name: string;
-  logoUrl?: string;
+  logoUrl?: string | null;
+  bannerUrl?: string | null;
   website?: string;
   description?: string;
   createdBy: Types.ObjectId;
@@ -25,6 +26,10 @@ const CompanySchema = new Schema<CompanyDocument>(
       trim: true,
     },
     logoUrl: {
+      type: String,
+      default: null,
+    },
+    bannerUrl: {
       type: String,
       default: null,
     },

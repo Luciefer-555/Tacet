@@ -17,6 +17,7 @@ import { TimedTestController } from "@/components/timed-test-controller"
 import { ChallengeTestPanel } from "@/components/challenge-test-panel"
 import { verdictLabel } from "@/lib/judgeVerdict"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
+import { CompanyByline } from "@/components/company-logo"
 import { DbChallengeView, type DbChallenge } from "@/components/db-challenge-view"
 import { StageStepper, type StageStep } from "@/components/stage-stepper"
 import { fetchWithBusyRetry } from "@/lib/busyRetry"
@@ -26,6 +27,7 @@ type Problem = {
   stageIndex?: number; stageSteps?: StageStep[]; stagesCompleted?: number; stageAttemptsUsed?: number
   _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null; closesAt?: string | null; closed?: boolean
   problemFormat?: 'coding' | 'open_ended'
+  companyName?: string | null; companyLogoUrl?: string | null
   // True only when the company switched the AI assistant on for this challenge.
   aiAssistant?: boolean
   language: string; enabledLanguages: string[]; starterCode: Record<string, string>
@@ -249,6 +251,7 @@ export default function ChallengePage() {
     </section>
   </main>
   if (problem.locked && problem.timeLimit) return <main className="min-h-screen bg-zinc-950 p-8 text-zinc-200">
+    <CompanyByline name={problem.companyName} url={problem.companyLogoUrl} className="mb-2 text-sm text-zinc-300" />
     <h1 className="text-2xl font-bold">{problem.title}</h1>
     <p className="mt-2 text-sm text-zinc-400">
       {problem.opensAt && new Date(problem.opensAt) > new Date()
@@ -263,7 +266,10 @@ export default function ChallengePage() {
   return <main className="flex h-screen min-h-[600px] flex-col overflow-hidden bg-zinc-950 text-zinc-100">
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-800 px-5">
       <a className="font-bold tracking-wide text-indigo-400" href="/problem-statements">TACET / CHALLENGE</a>
-      <div className="truncate px-3 text-sm font-medium">{problem.title}</div>
+      <div className="flex min-w-0 items-center gap-3 px-3 text-sm">
+        <CompanyByline name={problem.companyName} url={problem.companyLogoUrl} className="text-zinc-300" />
+        <span className="truncate font-medium">{problem.title}</span>
+      </div>
       <div className="text-xs text-zinc-400">{problem.difficulty}</div>
     </header>
     <StageStepper steps={problem.stageSteps} current={problem.stageIndex ?? 0} busy={busy} onSelect={index => void selectStage(index)} />

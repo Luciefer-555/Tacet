@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import Submission from '@/models/submission';
-import Company from '@/models/company';
+import { brandOf, companyBrands } from '@/lib/companyProfileStore';
 import { requireAuth, AuthError } from '@/lib/auth';
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 
@@ -41,16 +41,13 @@ export async function GET() {
   }
 
   const problemIds = problems.map((p) => String(p._id));
-  const companyIds = problems.map((p) => p.companyId).filter(Boolean) as string[];
 
-  const [submissionCounts, companies] = await Promise.all([
+  const [submissionCounts, brands] = await Promise.all([
     Submission.aggregate([
       { $match: { problemId: { $in: problemIds } } },
       { $group: { _id: '$problemId', count: { $sum: 1 } } },
     ]),
-    companyIds.length > 0
-      ? Company.find({ companyId: { $in: companyIds } }).select('companyId name').lean()
-      : Promise.resolve([]),
+    companyBrands(problems.map((p) => p.companyId)),
   ]);
 
   const countMap: Record<string, number> = {};
@@ -58,14 +55,13 @@ export async function GET() {
     if (row._id) countMap[String(row._id)] = row.count;
   }
 
-  const companyNames = new Map((companies as { companyId: string; name: string }[]).map((c) => [c.companyId, c.name]));
-
   const result = problems.map((p) => ({
     id: String(p._id),
     title: p.title,
     difficulty: p.difficulty,
     format: p.problemFormat || 'coding',
-    companyName: p.sourceCompany ?? (p.companyId ? (companyNames.get(p.companyId) ?? null) : null),
+    // The company a public problem comes from has a name here, but no account and so no logo.
+    ...(p.sourceCompany ? { companyName: p.sourceCompany, companyLogoUrl: null } : brandOf(brands, p.companyId)),
     sourceUrl: p.sourceUrl ?? null,
     sourceLicence: p.sourceLicence ?? null,
     submissionCount: countMap[String(p._id)] ?? 0,

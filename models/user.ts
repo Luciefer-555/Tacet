@@ -27,6 +27,9 @@ export interface UserDocument extends Document {
   /** Why an admin rejected (or paused) this mentor or company. Emailed to them; cleared on approval. */
   approvalReason?: string;
   emailVerificationTokenIssuedAt?: Date | null;
+  /** sha256 of the emailed link's token. The token itself is never stored. */
+  emailVerificationTokenHash?: string;
+  emailVerificationTokenExpires?: Date;
   loggedOutAt?: Date | null;
   /**
    * When this account's holder confirmed they are over the minimum age. The
@@ -133,6 +136,8 @@ const UserSchema = new Schema<UserDocument>(
       type: Date,
       default: null,
     },
+    emailVerificationTokenHash: { type: String, select: false },
+    emailVerificationTokenExpires: { type: Date, select: false },
     adultVerifiedAt: {
       type: Date,
       default: null,
@@ -169,6 +174,7 @@ const UserSchema = new Schema<UserDocument>(
 );
 
 UserSchema.index({ collegeId: 1, profileId: 1 });
+UserSchema.index({ emailVerificationTokenHash: 1 }, { sparse: true });
 
 export const User: Model<UserDocument> = mongoose.models.User || mongoose.model<UserDocument>('User', UserSchema);
 

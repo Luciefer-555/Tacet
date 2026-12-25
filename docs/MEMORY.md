@@ -230,3 +230,8 @@ for the full reply.
 107. **A quiz key comes from a run, never from a model or a pattern** (D-69). Add a question kind in `lib/quiz/evidence.ts` only if two runs can prove it, and drop it with a reason otherwise. `scripts/quiz-probe.test.mjs` runs real local Python.
 108. **`rankingFinished` (`lib/rankingResultPolicy.ts`) opens the quiz.** A better resubmission goes back to waiting.
 109. **The ranking agent over-reads.** Asked to list statements, it attached claims to variables the sentence never named. `groundedClaims` keeps one only if the quote names the thing and says it. Check any new model output against the text it cites in the same way.
+110. **A company account needs `emailVerified` and `companyApprovalStatus: 'approved'`** (D-70). Both are re-read in `getSession` and checked in `requireAuth`. A test that seeds a hiring manager must set both.
+111. **Company signup answers the same whatever happened** (D-70). Do the lookup and the writes in `after()`, never before the answer, and tell the address by email. A test waits for that email.
+112. **Any new screen that names a candidate must go through `lib/candidateNames.ts`** (or `blindStudentFields` for a list). Six places read the student directly and broke blind review. `scripts/company-blindness.test.mjs` covers them.
+113. **Under `NODE_ENV=test` email is sent only when `RESEND_BASE_URL` is 127.0.0.1**, which is how the API tests read real links.
+114. **`TEST_API_MODE=prod npm run test:api` tests a production build.** On a laptop the default dev mode can time out while it compiles routes.

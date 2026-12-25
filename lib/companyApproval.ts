@@ -1,8 +1,8 @@
 /**
  * Company verification (Phase A step 7).
  *
- * A company must be approved by an admin before it can post a challenge or see
- * any submission. The decision is one function, called from `requireAuth`, so
+ * A company must verify its email and be approved by an admin before it can
+ * post a challenge or see any submission. The decision is one function, called from `requireAuth`, so
  * no route can forget it; and the status is re-read from the database on every
  * request, so a revocation takes effect on the next request rather than at the
  * next login.
@@ -19,6 +19,7 @@ export type CompanyApprovalStatus = (typeof COMPANY_APPROVAL_STATUSES)[number];
 interface ApprovalSubject {
   role?: string;
   companyApprovalStatus?: unknown;
+  emailVerified?: unknown;
 }
 
 /** The subject's status, defaulting to pending for a hiring manager. */
@@ -36,13 +37,12 @@ export function companyApprovalOf(subject: ApprovalSubject): CompanyApprovalStat
  * than forcing every caller to check the role first.
  */
 export function isCompanyApproved(subject: ApprovalSubject): boolean {
-  if (subject?.role !== 'hiring_manager') return true;
-  return companyApprovalOf(subject) === 'approved';
+  return companyApprovalRefusal(subject) === null;
 }
 
 export interface CompanyApprovalRefusal {
   status: 403;
-  code: 'COMPANY_APPROVAL_PENDING' | 'COMPANY_APPROVAL_REJECTED';
+  code: 'COMPANY_EMAIL_UNVERIFIED' | 'COMPANY_APPROVAL_PENDING' | 'COMPANY_APPROVAL_REJECTED';
   message: string;
 }
 
@@ -56,17 +56,18 @@ export function companyApprovalRefusal(subject: ApprovalSubject): CompanyApprova
   if (subject?.role !== 'hiring_manager') return null;
 
   const status = companyApprovalOf(subject);
-  if (status === 'approved') return null;
-
-  return status === 'rejected'
-    ? {
-        status: 403,
-        code: 'COMPANY_APPROVAL_REJECTED',
-        message: 'This company account was not approved.',
-      }
-    : {
-        status: 403,
-        code: 'COMPANY_APPROVAL_PENDING',
-        message: 'This company account is awaiting approval by an administrator.',
-      };
+  if (status === 'rejected') {
+    return { status: 403, code: 'COMPANY_APPROVAL_REJECTED', message: 'This company account was not approved.' };
+  }
+  if (subject.emailVerified !== true) {
+    return { status: 403, code: 'COMPANY_EMAIL_UNVERIFIED', message: 'Verify your work email before using this company account.' };
+  }
+  if (status !== 'approved') {
+    return {
+      status: 403,
+      code: 'COMPANY_APPROVAL_PENDING',
+      message: 'This company account is awaiting approval by an administrator.',
+    };
+  }
+  return null;
 }
