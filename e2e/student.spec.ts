@@ -271,7 +271,7 @@ test.describe('student journeys', () => {
       expect(quiz.explanation).toBe(explanation);
       expect(quiz.questions[0].correct).toBe(true);
       await mentor.goto(new URL('/problem-statements', appOrigin).toString());
-      await mentor.getByRole('button', { name: /Inspect Submissions/ }).first().click();
+      await mentor.getByTestId('mentor-problem-card').filter({ hasText: 'E2E Add Two Numbers' }).getByRole('button', { name: /Inspect Submissions/ }).click();
       await mentor.getByRole('button', { name: 'Details', exact: true }).first().click();
       const note = mentor.getByRole('region', { name: 'Explanation note' });
       await expect(note).toContainText(explanation);
