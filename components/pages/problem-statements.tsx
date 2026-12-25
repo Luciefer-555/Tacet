@@ -3,7 +3,6 @@
 import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/app/providers"
 import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS } from "@/lib/challengeLanguages"
-import { ExplainAnswersPanel } from "@/components/pages/explain-answers-panel"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
 import { AiRoundPanel } from "@/components/ai-round-panel"
 import { FocusLossWarning, IntegrityNote, useIntegrityLog } from "@/components/integrity-log"
@@ -657,8 +656,8 @@ function StudentView() {
             <StageStepper steps={problemMeta.stageSteps} current={problemMeta.stageIndex ?? 0} busy={submitting || running || loadingMeta} onSelect={index => void selectStage(index)} />
             <p className="whitespace-pre-wrap text-sm">{problemMeta.description}</p>
             <HintBulb key={`${problemId}:${problemMeta.stageIndex ?? 0}`} problemId={problemId.trim()} stageIndex={problemMeta.stageIndex ?? 0} />
-            <ExplainYourCodePanel key={`${problemId}:${mySubmissions[0]?.submittedAt ?? ""}`} problemId={problemId.trim()} />
           </>}
+          {problemMeta && isCodingProblem && <ExplainYourCodePanel key={`${problemId}:${mySubmissions[0]?.submittedAt ?? ""}`} problemId={problemId.trim()} />}
           {problemMeta?.problemFormat === "db_query" ? (
             <div className="space-y-4">
               <DbProblemEditor dbType={problemMeta.dbType === "mongodb" ? "mongodb" : "sql"} schemaDefinition={problemMeta.schemaDefinition || ""} problemId={problemId.trim()} value={codeContent} onChange={setCodeContent} />
@@ -2038,8 +2037,6 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
 
       {/* Spec 2: pairs worth a second look, on request. Read-only by design. */}
       {submissions.some((sub) => sub.language != null) && <SimilarityPanel problemId={problemId} />}
-      {/* Spec 3: the students' own explanations of their own code. */}
-      {submissions.some((sub) => sub.language != null) && <ExplainAnswersPanel problemId={problemId} />}
       {submissions.some((sub) => sub.language != null) && <AiPromptLogPanel problemId={problemId} />}
       {submissions.some((sub) => sub.language != null) && <InjectionAttemptsPanel problemId={problemId} />}
 

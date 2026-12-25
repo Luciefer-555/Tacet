@@ -3,6 +3,8 @@
 import { useState } from "react"
 import { verdictLabel } from "@/lib/judgeVerdict"
 import { IntegrityNote } from "@/components/integrity-log"
+import { QuizNote } from "@/components/quiz-note"
+import type { QuizNote as QuizNoteData } from "@/lib/explainStore"
 import type { IntegritySummary } from "@/lib/integritySignals"
 
 export type ReviewTestResult = {
@@ -33,6 +35,7 @@ export type ReviewSubmission = {
   submittedAt: string
   attempts?: ReviewAttempt[]
   integrity?: IntegritySummary | null
+  quiz?: QuizNoteData | null
 }
 
 const percent = (rate?: number | null) => `${Math.round((rate ?? 0) * 100)}%`
@@ -104,6 +107,7 @@ export function SubmissionReview({ submission }: { submission: ReviewSubmission 
         </pre>
       </div>
 
+      <QuizNote note={submission.quiz} />
       <IntegrityNote integrity={submission.integrity} />
     </div>
   )

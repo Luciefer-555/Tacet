@@ -640,7 +640,7 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 
 **Not done yet:**
 
-- Quiz rebuild (provable answer keys, free-text explanation, five MCQs): next branch.
+- Quiz rebuild: done in D-69.
 - Company accounts: company-email-domain signup with a verification link, plus admin approval for the pilot: separate branch.
 - Company profile (logo, banner, short description) and the company dashboard with explain-quality ratings (excellent, good, mid and so on): separate branch, after the quiz rebuild.
 - Logo and overall visual polish: after this PR merges.
@@ -651,3 +651,45 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - A share link for company SQL and MongoDB challenges.
 - A check of the live database for challenges with no reference solution, or with the AI-assisted round already on. It could not be reached while this was built.
 - The assistant, the new templates and the paste and focus signals against the real sandbox and model. The tests use local stand-ins.
+
+## D-69 — A quiz question is asked only when a run of the student's own code has proven its answer
+
+- **Context:** D-67 took the old quiz out of the ranking because it asked false questions and graded by keywords. This replaces it. The old templates, regex and grader are deleted.
+- **Flow.** It opens after grading and ranking. The student explains their code in their own words, then answers up to five multiple-choice questions, two on things they mentioned and three on things they did not. Each part is sent once per version of the code.
+- **Where a key comes from.** `lib/quiz/evidence.ts` runs the submitted code in the sandbox, twice as submitted and, for Python, twice more under a probe (`lib/quiz/probe.ts`) that uses Python's own parser and trace hook. A question exists only if the runs agree and following the run did not change what the program printed. The two probe runs take sets in opposite orders, so an answer that depends on set order cannot agree by luck. Everything else is dropped with a reason the company can read. No model writes a question or a key.
+- **What can be asked.** Any language: what the program prints on a slightly changed example, never on an input that equals a hidden test. Python only: what a variable held, the values it was given, what a call returned, and how often a loop, condition or function ran.
+- **The explanation** is shown to the company as written. Statements about the code are found by fixed rules (`findClaims`) and by the ranking service's existing technical evaluator (`POST /read-explanation`), which lists statements and gives no verdict. A statement counts only if its quote is in the student's text, names the thing and says it. The run then settles it.
+- **The rating is worked out by code**, from the settled statements and how much of the program the text names. Excellent: 4 or more true, none false, half the names. Good: 2 or more true, at least four true for each false one, a quarter of the names. Fair: more true than false. Weak: otherwise. None: no explanation. When nothing could be settled it is "not rated" and the company is asked to read it. That is not a sixth rating.
+- **Injection.** The text goes through the existing detector first. A flagged one is not given to the model, is not rated on what it asks for, and is flagged to the company.
+- **For the company only a note**, inside the detail of one submission: right, wrong or blank per question, how many were asked, what was dropped, and where an answer went against the explanation. No total. The ranked list, the export and the ranking service never see it. The separate answers list is gone; it showed names before a candidate was shortlisted.
+- **For the student** the reply says their answers were sent, not which were right.
+- **Mandatory with the AI-assisted option:** the submission is labelled incomplete to the student and the company until the quiz is done. It does not stop a release or change a rank.
+- **Resubmission** opens a new quiz for the new code hash; the old one is kept in `previous`. Answers from the old quiz stay readable and ungraded.
+- **When it opens.** Ranking runs when a challenge closes, or when its owner presses Rank. So most students take the quiz after the challenge has closed.
+- **Real run, 2026-12-25** (E2B sandbox and the NVIDIA model, the pilot problems' own solutions, explanations written for the test):
+
+  | Problem | Asked | Proven | Dropped | Seconds |
+  |---|---|---|---|---|
+  | ai-context-window-trim | 5 | 24 | 3 | 19.6 |
+  | security-log-redaction | 5 | 8 | 5 | 19.5 |
+  | staged-tiny-neural-net | 5 | 62 | 23 | 24.9 |
+  | biz-clean-applicants | 5 | 63 | 10 | 25.9 |
+
+  Reasons for a drop: too long to choose from, cannot be shown exactly, returns nothing, not the same in two runs, or the program fails on the changed input. With local Python instead of E2B, 34 of the 35 Python pilot solutions got five questions and `nlp-stopword-filter` got four.
+- **What the real run changed.** The model tied one sentence to an unrelated variable, and the explanation was rated excellent on it. That is why a quote must name the thing and say it. With that rule all four explanations were "not rated": ordinary prose ("removes everything that is not a digit") is not in a form a run can settle yet.
+- **Limits.** The probe runs in the same process as the student's code, so a student could tamper with it, but only their own quiz would change. An explanation shown as written may name its author.
+
+**Not done yet:**
+
+- Company accounts: company-email signup with a verification link, plus admin approval for the pilot.
+- Company profile (logo, banner, short description) and company dashboard that shows the explanation rating: separate branch after this one.
+- Logo and visual polish, and a default closing date (suggest two weeks).
+- AI assistant switch in the edit panel; share link for company SQL and MongoDB challenges.
+- Debugging and code review templates, and the AI assistant with the real model, on real E2B.
+- Live database check of existing problems for `aiRound` and variants.
+- Gnani voice fix, full HTTP smoke test, deployment.
+- Pilot terms line: student code goes to E2B, a third party.
+- Templates for MCQ, written answers, project task, data science and DevOps.
+- **Added by this work:** a rating for explanations in ordinary prose. On the real run below, four of four came back "not rated".
+- **Added by this work:** questions about values inside a program for languages other than Python.
+- **Added by this work:** the quiz through the running app against real E2B and the real model together. The parts were run for real; the app tests use local stand-ins.

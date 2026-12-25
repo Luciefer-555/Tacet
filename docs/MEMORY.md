@@ -227,3 +227,6 @@ for the full reply.
 104. **A company SQL or MongoDB challenge with no `collegeIds` is visible to nobody** (`canViewProblem`), and those challenges have no share link. A company coding challenge with none can be opened by any student who has the link. Older notes that say "empty means all colleges" are out of date.
 105. **Integrity signals must never reach grading or ranking** (D-68). They are in `IntegrityLog`, not on the submission, and `scripts/integrity.test.mjs` scans the grading and ranking code for them.
 106. **The code editor is CodeMirror, not Monaco.** `lib/editorLanguage.ts` holds the highlighting for each language, for the student's page and the posting form's preview.
+107. **A quiz key comes from a run, never from a model or a pattern** (D-69). Add a question kind in `lib/quiz/evidence.ts` only if two runs can prove it, and drop it with a reason otherwise. `scripts/quiz-probe.test.mjs` runs real local Python.
+108. **`rankingFinished` (`lib/rankingResultPolicy.ts`) opens the quiz.** A better resubmission goes back to waiting.
+109. **The ranking agent over-reads.** Asked to list statements, it attached claims to variables the sentence never named. `groundedClaims` keeps one only if the quote names the thing and says it. Check any new model output against the text it cites in the same way.

@@ -14,6 +14,7 @@ import { storedJudge } from '@/lib/pacmanJudgeStore';
 import { companyTranscriptView } from '@/lib/pacman/transcript';
 import { transcriptForStudent } from '@/lib/pacmanTranscriptStore';
 import { integrityByStudent } from '@/lib/integrityStore';
+import { loadQuizNote, type StudentAccessibleProblem } from '@/lib/explainStore';
 
 /**
  * One page of submissions in ranked order: correctness tier, then the panel's
@@ -90,7 +91,7 @@ async function attachShortlistedIdentities(
 export async function findOwnedProblem(user: Pick<AccessUser, 'userId' | 'role' | 'collegeId' | 'companyId'>, problemId: string) {
   const ownerScope = ownedProblemFilter(user);
   if (!ownerScope || !Types.ObjectId.isValid(problemId)) return null;
-  return Problem.findOne({ _id: problemId, ...ownerScope }).select('_id problemFormat').lean();
+  return Problem.findOne({ _id: problemId, ...ownerScope }).select('_id problemFormat templateKind dbType aiRound').lean() as unknown as Promise<StudentAccessibleProblem | null>;
 }
 
 /**
@@ -131,10 +132,10 @@ export async function listProblemSubmissions(
  * Full detail of one submission on an owned problem: code, per-test results,
  * attempts. Blind for a company until it shortlists this candidate.
  */
-export async function getProblemSubmission(problem: { _id: unknown }, submissionId: string, viewerRole?: string) {
+export async function getProblemSubmission(problem: StudentAccessibleProblem, submissionId: string, viewerRole?: string) {
   if (!Types.ObjectId.isValid(submissionId)) return null;
   const row = await Submission.findOne({ _id: submissionId, problemId: problem._id })
-    .select('_id studentId code language content fileUrl fileType testResults correctnessScore correctnessTier submittedAt attempts shortlistedAt')
+    .select('_id studentId code language content fileUrl fileType testResults correctnessScore correctnessTier stagesCompleted status rankingStatus submittedAt attempts shortlistedAt')
     .populate('studentId', blindStudentFields(viewerRole))
     .lean();
   if (!row) return null;
@@ -153,9 +154,12 @@ export async function getProblemSubmission(problem: { _id: unknown }, submission
   // company view: a candidate who opened with their own name and college put
   // that into the text themselves, and no blind rule on the row around it
   // would take it out.
-  const [judged, transcript, signals] = studentId
-    ? await Promise.all([storedJudge(studentId), transcriptForStudent(studentId), integrityByStudent(problem._id, [studentId])])
-    : [null, null, null];
+  const [judged, transcript, signals, quiz] = studentId
+    ? await Promise.all([
+        storedJudge(studentId), transcriptForStudent(studentId), integrityByStudent(problem._id, [studentId]),
+        loadQuizNote(problem, studentId, row as unknown as Parameters<typeof loadQuizNote>[2]),
+      ])
+    : [null, null, null, null];
   const pacmanJudge = judged
     ? companyJudgeView(judged, { viewerRole, rank: null })
     : null;
@@ -164,7 +168,7 @@ export async function getProblemSubmission(problem: { _id: unknown }, submission
     : null;
 
   // Counts and times only, and only here: the ranked list and the export never carry them.
-  return { ...blinded, pacmanJudge, pacmanTranscript, integrity: signals?.get(studentId) ?? null };
+  return { ...blinded, pacmanJudge, pacmanTranscript, integrity: signals?.get(studentId) ?? null, quiz };
 }
 
 /**
