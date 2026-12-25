@@ -41,7 +41,7 @@ sequenceDiagram
   A-->>W: role + profile re-derived from the session
 ```
 
-Hiring managers and mentors must **verify email** before posting. Hiring managers must also finish **company onboarding**. Both are enforced on the server, not just hidden in the UI.
+Hiring managers and mentors must **verify email** before posting. Hiring managers sign up with a work email, get no session until they verify it, and must also be **approved by an admin** (D-70). All of it is enforced on the server, not just hidden in the UI.
 
 ## A3. Hiring manager posts a problem
 
