@@ -19,6 +19,7 @@ process.env.NEO4J_URI ??= 'bolt://127.0.0.1:1';
 process.env.NEO4J_USER ??= 'test';
 process.env.NEO4J_PASSWORD ??= 'test';
 const { verifyStageDefinitions } = await import('../lib/stageAuthoring.ts');
+const { verifyTestsSchema } = await import('../lib/referenceVerification.ts');
 
 const printed = { input: '1', expectedOutput: '1', hidden: false };
 const silent = { input: '2', expectedOutput: '', hidden: true };
@@ -51,6 +52,11 @@ describe('a test that expects no output', () => {
       assert.equal(result.success, false, JSON.stringify(nothing));
       assert.equal(result.error.issues[0].message, schemas.NO_EXPECTED_OUTPUT_ERROR);
     }
+  });
+
+  test('is refused by the check button too, when every test expects it', () => {
+    const body = { testCases: [silent, silent], referenceSolution: 'pass', referenceLanguage: 'python' };
+    assert.equal(verifyTestsSchema.safeParse(body).error?.issues[0]?.message, schemas.NO_EXPECTED_OUTPUT_ERROR);
   });
 
   test('may be what every template of a seeded challenge says, to be filled in by execution', () => {
