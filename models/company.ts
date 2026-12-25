@@ -3,6 +3,7 @@ import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 export interface CompanyDocument extends Document {
   companyId: string;
   name: string;
+  pendingName?: string | null;
   logoUrl?: string | null;
   bannerUrl?: string | null;
   website?: string;
@@ -23,6 +24,13 @@ const CompanySchema = new Schema<CompanyDocument>(
     name: {
       type: String,
       required: true,
+      trim: true,
+    },
+    // The name the company asked for. Nobody but the company and an admin sees
+    // it until an admin approves it (lib/companyProfileStore).
+    pendingName: {
+      type: String,
+      default: null,
       trim: true,
     },
     logoUrl: {
@@ -57,6 +65,9 @@ const CompanySchema = new Schema<CompanyDocument>(
     timestamps: false,
   }
 );
+
+// The admin's queue. Only companies waiting for a name are in it.
+CompanySchema.index({ pendingName: 1 }, { partialFilterExpression: { pendingName: { $type: 'string' } } });
 
 const Company: Model<CompanyDocument> =
   mongoose.models.Company || mongoose.model<CompanyDocument>('Company', CompanySchema);

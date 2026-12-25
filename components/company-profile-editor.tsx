@@ -52,7 +52,14 @@ export default function CompanyProfileEditor({ company, onSaved }: { company: Co
 
       <div className="space-y-2">
         <Label htmlFor="company-name">Company name</Label>
-        <Input id="company-name" name="name" required maxLength={COMPANY_NAME_MAX} defaultValue={company?.name ?? ""} className={FIELD} />
+        <Input id="company-name" name="name" required maxLength={COMPANY_NAME_MAX} defaultValue={company?.pendingName ?? company?.name ?? ""} className={FIELD} />
+        {company && (
+          <p className="text-xs text-[#78716C]">
+            {company.pendingName
+              ? `“${company.pendingName}” is waiting for approval. Students still see “${company.name}”.`
+              : "Students see a new name after an admin approves it."}
+          </p>
+        )}
       </div>
       <div className="space-y-2">
         <Label htmlFor="company-description">What we do</Label>

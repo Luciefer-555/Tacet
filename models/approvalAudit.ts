@@ -2,7 +2,7 @@ import mongoose, { Model, Schema, Types } from 'mongoose';
 
 /**
  * Append-only record of every approval decision: an admin approving, rejecting
- * or revoking a mentor or a company, an operator promoting the first admin
+ * or revoking a mentor or a company or deciding on a company's new name, an operator promoting the first admin
  * with scripts/create-admin.mjs, and a challenge owner releasing ranked
  * results to students (D-53).
  *
@@ -15,7 +15,7 @@ import mongoose, { Model, Schema, Types } from 'mongoose';
 
 export const APPROVAL_AUDIT_DECISIONS = ['approve', 'reject', 'revoke', 'promote_admin', 'release_results'] as const;
 export type ApprovalAuditDecision = (typeof APPROVAL_AUDIT_DECISIONS)[number];
-export const APPROVAL_AUDIT_SUBJECTS = ['mentor', 'company', 'admin', 'challenge'] as const;
+export const APPROVAL_AUDIT_SUBJECTS = ['mentor', 'company', 'company_name', 'admin', 'challenge'] as const;
 export const APPROVAL_AUDIT_VIA = ['admin', 'bootstrap', 'owner'] as const;
 export type ApprovalAuditSubject = (typeof APPROVAL_AUDIT_SUBJECTS)[number];
 
@@ -23,7 +23,7 @@ export interface ApprovalAuditDocument extends mongoose.Document {
   subjectId: Types.ObjectId;
   subjectKind: ApprovalAuditSubject;
   decision: ApprovalAuditDecision;
-  /** The status (or, for a promotion, the role) before the decision. */
+  /** The status (for a promotion the role, for a new name the name) before the decision. */
   fromStatus: string;
   toStatus: string;
   reason: string | null;

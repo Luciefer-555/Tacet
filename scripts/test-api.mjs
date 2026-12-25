@@ -4474,8 +4474,8 @@ async function run() {
       assert.equal(saved.status, 200);
       const company = await profile(hmOne.cookie);
       assert.deepEqual((await saved.json()).company, company);
-      assert.deepEqual(Object.keys(company).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'website']);
-      assert.equal(company.name, 'Acme Robotics');
+      assert.deepEqual(Object.keys(company).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'pendingName', 'website']);
+      assert.deepEqual([company.name, company.pendingName], ['Test Company', 'Acme Robotics'], 'a new name waits for an admin');
       assert.equal(company.bannerUrl, null);
       assert.deepEqual(await profile(hmTwo.cookie), otherBefore, 'the other company is unchanged');
 
@@ -4495,10 +4495,26 @@ async function run() {
       assert.equal(opened.status, 200);
       const listed = (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: verifiedStudentCookie } })).json()).problems;
       for (const seen of [(await opened.json()).problem, listed.find((problem) => problem.id === String(brandedId))]) {
-        assert.equal(seen.companyName, 'Acme Robotics');
+        assert.equal(seen.companyName, 'Test Company');
         assert.equal(seen.companyLogoUrl, company.logoUrl);
-        assert.doesNotMatch(JSON.stringify(seen), /COMP_|We build robots/);
+        assert.doesNotMatch(JSON.stringify(seen), /COMP_|We build robots|Acme Robotics/);
       }
+
+      // Only an admin decides on the new name, and only on the one that is waiting.
+      const namePath = `/api/admin/company-names/${hmOne.me.companyId}`;
+      const approval = { decision: 'approve', name: 'Acme Robotics' };
+      for (const cookie of [hmOne.cookie, hmTwo.cookie, student.cookie, mentorCookie]) {
+        assert.equal((await jsonRequest(namePath, approval, { cookie, method: 'PATCH' })).status, 403);
+      }
+      assert.equal((await jsonRequest(namePath, approval, { method: 'PATCH' })).status, 401);
+      const queue = await (await fetch(`${apiOrigin}/api/admin/companies`, { headers: { Cookie: adminCookie } })).json();
+      assert.deepEqual(queue.names, [{ companyId: hmOne.me.companyId, name: 'Test Company', pendingName: 'Acme Robotics' }]);
+      for (const [body, status] of [[{ decision: 'maybe', name: 'Acme Robotics' }, 400], [{ decision: 'approve' }, 400], [{ ...approval, name: 'Google' }, 409], [approval, 200], [approval, 409]]) {
+        assert.equal((await jsonRequest(namePath, body, { cookie: adminCookie, method: 'PATCH' })).status, status, JSON.stringify(body));
+      }
+      const renamed = await (await fetch(`${apiOrigin}/api/challenges/BRANDED2`, { headers: { Cookie: verifiedStudentCookie } })).json();
+      assert.equal(renamed.problem.companyName, 'Acme Robotics');
+      assert.equal((await profile(hmOne.cookie)).pendingName, null);
       assert.equal((await fetch(`${apiOrigin}/api/company/images/${'0'.repeat(24)}`, { headers: { Cookie: student.cookie } })).status, 404);
 
       for (const cookie of [student.cookie, mentorCookie]) assert.equal((await save(cookie, {})).status, 403);

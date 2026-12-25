@@ -660,7 +660,8 @@ test.describe('mentor journeys', () => {
     await profile.getByLabel('Logo', { exact: true }).setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: PNG });
     await shot(page, 'mentor', 'company-profile-editor');
     await profile.getByRole('button', { name: 'Save profile' }).click();
-    await expect(page.getByRole('heading', { name: 'Acme Robotics', exact: true })).toBeVisible();
+    await expect(page.getByText('The new name “Acme Robotics” is waiting for approval.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Acme Robotics', exact: true })).toHaveCount(0);
     const logo = page.locator('img[src^="/api/company/images/"]');
     await expect(logo).toHaveCount(1);
     expect(await logo.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(1);
@@ -685,18 +686,33 @@ test.describe('mentor journeys', () => {
       await page.getByRole('button', { name: 'Hide details', exact: true }).click();
     }
 
-    // The student sees the name and the logo beside the challenge.
+    // The student sees the logo beside the challenge, and the new name only once an admin approves it.
     const studentContext = await browser.newContext();
+    const adminContext = await browser.newContext();
     try {
       const studentPage = await studentContext.newPage();
       const signedIn = await studentContext.request.post(new URL('/api/user/login', appOrigin).toString(), { data: { profileId: e2eProfiles.student, password: e2ePassword } });
       expect(signedIn.status()).toBe(200);
       await studentPage.goto(new URL('/problem-statements', appOrigin).toString());
       const row = studentPage.getByRole('button', { name: new RegExp(title) });
+      await expect(row).toBeVisible();
+      await expect(row).not.toContainText('Acme Robotics');
+
+      const adminPage = await adminContext.newPage();
+      const adminIn = await adminContext.request.post(new URL('/api/user/login', appOrigin).toString(), { data: { profileId: e2eProfiles.admin, password: e2ePassword } });
+      expect(adminIn.status()).toBe(200);
+      await adminPage.goto(new URL('/admin', appOrigin).toString());
+      const waiting = adminPage.getByTestId('pending-name').filter({ hasText: 'Acme Robotics' });
+      await shot(adminPage, 'mentor', 'admin-company-name');
+      await waiting.getByRole('button', { name: 'Approve', exact: true }).click();
+      await expect(waiting).toHaveCount(0);
+
+      await studentPage.reload();
       await expect(row).toContainText('Acme Robotics');
       await expect(row.locator('img[src^="/api/company/images/"]')).toBeVisible();
       await shot(studentPage, 'mentor', 'student-sees-company');
     } finally {
+      await adminContext.close();
       await studentContext.close();
     }
   });

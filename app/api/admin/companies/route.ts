@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAuth } from '@/lib/auth';
+import { pendingCompanyNames } from '@/lib/companyProfileStore';
 import { connectToDatabase } from '@/lib/mongodb';
 import Company from '@/models/company';
 import User from '@/models/user';
@@ -11,7 +12,8 @@ export const runtime = 'nodejs';
  *
  * A hiring manager with no recorded status is pending — a company that was
  * never reviewed has not been approved — so this lists both the explicit
- * pending records and the ones with no field at all.
+ * pending records and the ones with no field at all. `names` are the new names
+ * approved companies asked for, decided on PATCH /api/admin/company-names/:companyId.
  */
 export async function GET() {
   try {
@@ -30,13 +32,15 @@ export async function GET() {
     .sort({ joinedAt: 1 })
     .lean();
 
-  const names = await Company.find({ companyId: { $in: companies.map((company) => company.companyId) } })
-    .select('companyId name')
-    .lean();
-  const nameById = new Map(names.map((company) => [company.companyId, company.name]));
+  const [current, names] = await Promise.all([
+    Company.find({ companyId: { $in: companies.map((company) => company.companyId) } }).select('companyId name').lean(),
+    pendingCompanyNames(),
+  ]);
+  const nameById = new Map(current.map((company) => [company.companyId, company.name]));
 
   return NextResponse.json({
     success: true,
+    names,
     companies: companies.map((company) => ({
       id: company._id.toString(),
       name: company.username,

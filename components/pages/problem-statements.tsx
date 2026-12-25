@@ -2369,6 +2369,9 @@ function HiringManagerView({ role }: { role?: string }) {
                 {isMentor ? "CAMPUS VERIFIED" : "APPROVED"}
               </Badge>
             </div>
+            {company?.pendingName && (
+              <p role="status" className="mt-0.5 text-xs text-[#78716C]">The new name “{company.pendingName}” is waiting for approval.</p>
+            )}
             <div className="flex items-center gap-3 text-xs text-[#78716C] mt-0.5">
               {company?.website && (
                 <a
