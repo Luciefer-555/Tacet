@@ -770,6 +770,24 @@ test.describe('mentor journeys', () => {
     await expect(rows).toHaveCount(52);
   });
 
+  test("a company's database challenge is a company challenge, whatever the request says", async ({ page }) => {
+    assert.ok(testConnection);
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    const title = 'E2E Claimed Mentor Challenge';
+    const response = await page.request.post(new URL('/api/db-problems/create', appOrigin).toString(), {
+      headers: { Origin: appOrigin },
+      data: {
+        title, description: 'Return everything.', dbType: 'mongodb', schemaDefinition: JSON.stringify([{ name: 'A', score: 1 }]),
+        referenceQuery: JSON.stringify([{ $project: { _id: 0, name: 1 } }]), collegeIds: ['E2E_TEST_COLLEGE'], problemType: 'mentor_challenge',
+      },
+    });
+    expect(response.status(), await response.text()).toBe(201);
+    const stored = await testConnection.collection('dbproblems').findOne({ title });
+    // The limit to the chosen colleges hangs on this (lib/access canSubmitToProblem).
+    expect(stored?.problemType).toBe('company');
+    expect(stored?.collegeIds).toEqual(['E2E_TEST_COLLEGE']);
+  });
+
   test('PILOT_MODE leaves mentors only create, share, and the ranked list', async ({ page }) => {
     // The e2e server runs with the flag off (other mentor tests need the extras),
     // so this session reads pilotMode: true from the profile response.
