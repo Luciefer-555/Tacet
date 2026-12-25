@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAuth } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
+import Company from '@/models/company';
 import User from '@/models/user';
 
 export const runtime = 'nodejs';
@@ -25,9 +26,14 @@ export async function GET() {
     role: 'hiring_manager',
     $or: [{ companyApprovalStatus: 'pending' }, { companyApprovalStatus: { $exists: false } }],
   })
-    .select('username email companyId joinedAt companyApprovalStatus')
+    .select('username email companyId joinedAt companyApprovalStatus emailVerified')
     .sort({ joinedAt: 1 })
     .lean();
+
+  const names = await Company.find({ companyId: { $in: companies.map((company) => company.companyId) } })
+    .select('companyId name')
+    .lean();
+  const nameById = new Map(names.map((company) => [company.companyId, company.name]));
 
   return NextResponse.json({
     success: true,
@@ -36,6 +42,8 @@ export async function GET() {
       name: company.username,
       email: company.email,
       companyId: company.companyId,
+      companyName: nameById.get(company.companyId ?? '') ?? null,
+      emailVerified: company.emailVerified === true,
       signedUpAt: company.joinedAt,
       companyApprovalStatus: company.companyApprovalStatus ?? 'pending',
     })),

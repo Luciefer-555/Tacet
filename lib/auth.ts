@@ -88,6 +88,7 @@ export async function getSession(): Promise<SessionPayload | null> {
       // whenever the company happens to log in again. Default deny: a record
       // with no status has not been approved.
       session.companyApprovalStatus = user.companyApprovalStatus ?? 'pending';
+      session.emailVerified = user.emailVerified === true;
     } else {
       delete session.companyApprovalStatus;
     }
@@ -140,8 +141,8 @@ export async function requireAuth(
       pending ? 'MENTOR_APPROVAL_PENDING' : 'MENTOR_APPROVAL_REJECTED'
     );
   }
-  // A company must be approved before it can post a challenge or see any
-  // submission. The check is here rather than in each route so no route can
+  // A company must have a verified email and be approved before it can post a
+  // challenge or see any submission. The check is here rather than in each route so no route can
   // forget it, and it refuses before any lookup, so the refusal is identical
   // for a real id and a guessed one. `allowUnapprovedCompany` is for the few
   // routes a waiting company still needs: its own profile, and logging out.

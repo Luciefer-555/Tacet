@@ -56,6 +56,7 @@ const runnerRequests = [];
 const rankingRequests = [];
 const readerRequests = [];
 const nimRequests = [];
+const sentEmails = [];
 const fakeRankJobs = new Map();
 const runnerLoad = { inFlight: 0, peak: 0 };
 const FAKE_RUNNER_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
@@ -75,6 +76,7 @@ async function startFakeServices() {
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
     if (request.method === 'POST' && request.url === '/emails') {
+      sentEmails.push(body);
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ id: 'local-test-email' }));
       return;
@@ -235,21 +237,23 @@ function testEnvironment(testMongoUri, sandboxMongoUri, enforcedRateLimiters = [
     PILOT_MODE: 'true',
     PACMAN_ENABLED: 'true',
     APP_BASE_URL: apiOrigin,
+    // The real sender, pointed at the local stand-in, so a probe can open the link that was mailed.
+    RESEND_API_KEY: 'local-api-test-email-key',
+    EMAIL_FROM: 'TACET test <tacet@example.test>',
+    RESEND_BASE_URL: fixtureOrigin,
+    // Every fixture account signs up from one loopback address; the per-address limit stays at its default.
+    REGISTER_RATE_LIMIT_IP_MAX: '1000',
+    RESEND_VERIFICATION_RATE_LIMIT_IP_MAX: '1000',
   });
   if (apiMode === 'prod') {
     Object.assign(env, {
       NODE_ENV: 'production',
       NEXT_DIST_DIR: '.next-api',
       APP_BASE_URL: `https://${apiHost}:${apiPort}`,
-      RESEND_API_KEY: 'local-api-test-email-key',
-      EMAIL_FROM: 'TACET test <tacet@example.test>',
-      RESEND_BASE_URL: fixtureOrigin,
       NODE_EXTRA_CA_CERTS: fixtureCaPath,
       // Production always enforces limiters. Keep the narrow challenge, Run
       // and login budgets exercised by this suite, and allow the shared fixture
       // accounts and loopback IP to complete the unrelated probes.
-      REGISTER_RATE_LIMIT_IP_MAX: '1000',
-      RESEND_VERIFICATION_RATE_LIMIT_IP_MAX: '1000',
       SUBMISSION_RATE_LIMIT_USER_MAX: '1000',
       SUBMISSION_RATE_LIMIT_IP_MAX: '1000',
     });
@@ -403,8 +407,44 @@ function randomPhone(index) {
 // gate itself pass their own.
 const ADULT_DOB = '2000-01-01';
 
+/** The next email to this address after `skip` earlier ones. Company mail goes out after the response. */
+async function mailTo(email, skip = 0) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const found = sentEmails.filter((message) => [message.to].flat().includes(email))[skip];
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('No email arrived.');
+}
+
+const linkToken = (message) => message.text.match(/verify-email\?token=([a-f0-9]{64})/)?.[1];
+
+function companyForm({ email, phone, companyId, collegeName = 'Test Company' }) {
+  return {
+    username: `Test company ${randomUUID().slice(0, 8)}`, email, phone, password: 'test-password-123',
+    role: 'hiring_manager', dateOfBirth: ADULT_DOB, collegeName, ...(companyId ? { companyId } : {}),
+  };
+}
+
+/** Sign up a company the way a person does: no session until the mailed link gives them their Profile ID. */
+async function signUpVerifiedCompany(details) {
+  const registration = await jsonRequest('/api/user/register', companyForm(details));
+  assert.equal(registration.status, 200, 'company signup should succeed');
+  assert.equal(registration.headers.get('set-cookie'), null, 'a company has no session before it verifies');
+  const verified = await jsonRequest('/api/user/verify-email', { token: linkToken(await mailTo(details.email)) }, { ip: `203.0.113.${100 + (companySignups++ % 100)}` });
+  assert.equal(verified.status, 200, 'the mailed link should verify the address');
+  const { profileId } = await verified.json();
+  return { user: { profileId, role: 'hiring_manager' } };
+}
+let companySignups = 0;
+
 async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = ADULT_DOB }) {
   const password = 'test-password-123';
+  if (role === 'hiring_manager') {
+    const { user } = await signUpVerifiedCompany({ email, phone, companyId });
+    return { ...await logIn(user.profileId, password), email, password, profileId: user.profileId };
+  }
   const registration = await jsonRequest('/api/user/register', {
     username: `Test ${role} ${randomUUID().slice(0, 8)}`,
     email,
@@ -412,7 +452,8 @@ async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = A
     password,
     role,
     dateOfBirth,
-    ...(role === 'hiring_manager' ? { collegeName: 'Test Company' } : { collegeId: 'COLLEGE_TEST', collegeName: 'Test College' }),
+    collegeId: 'COLLEGE_TEST',
+    collegeName: 'Test College',
     ...(companyId ? { companyId } : {}),
   });
   const registrationBody = await registration.json();
@@ -434,25 +475,24 @@ async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = A
     assert.equal((await createResponse.json()).code, 'MENTOR_APPROVAL_PENDING');
   }
 
-  const login = await jsonRequest('/api/user/login', {
-    profileId: registrationBody.user.profileId,
+  return {
+    ...await logIn(registrationBody.user.profileId, password),
+    email,
     password,
-  });
+    profileId: registrationBody.user.profileId,
+    mentorApprovalStatus: registrationBody.user.mentorApprovalStatus,
+  };
+}
+
+async function logIn(profileId, password) {
+  const login = await jsonRequest('/api/user/login', { profileId, password });
   assert.equal(login.status, 200, 'login should succeed');
   const cookie = login.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie, 'login should set a session cookie');
 
   const meResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: cookie } });
   assert.equal(meResponse.status, 200);
-  const me = (await meResponse.json()).user;
-  return {
-    cookie,
-    me,
-    email,
-    password,
-    profileId: registrationBody.user.profileId,
-    mentorApprovalStatus: registrationBody.user.mentorApprovalStatus,
-  };
+  return { cookie, me: (await meResponse.json()).user };
 }
 
 async function insertProblem({ companyId, postedBy, postedByRole = 'hiring_manager', collegeId }) {
@@ -539,7 +579,7 @@ async function run() {
 
     seedConnection = await mongoose.createConnection(TEST_MONGODB_URI).asPromise();
     fakeServices = await startFakeServices();
-    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token']);
+    const env = testEnvironment(TEST_MONGODB_URI, SANDBOX_MONGODB_URI, ['challenge', 'run', 'login', 'token', 'signup']);
     env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(root, 'e2e', 'support', 'font-responses.cjs');
     const startedAt = performance.now();
     if (apiMode === 'prod') {
@@ -3993,6 +4033,128 @@ async function run() {
       assert.equal(me.status, 200, 'a pending company cannot read its own account');
     });
 
+    await probe('company signup refuses free email providers and a missing company name', async () => {
+      for (const [change, reason] of [
+        [{ email: `desk-${runId}@gmail.com` }, /work email/i],
+        [{ email: `desk-${runId}@Outlook.com` }, /work email/i],
+        [{ email: `desk-${runId}@proton.me` }, /work email/i],
+        [{ collegeName: '' }, /company name/i],
+      ]) {
+        const response = await jsonRequest('/api/user/register', { ...companyForm({ email: `desk-${runId}@acme.test`, phone: randomPhone(51) }), ...change });
+        assert.equal(response.status, 400);
+        assert.match((await response.json()).error, reason);
+      }
+      assert.equal(await seedConnection.db.collection('users').countDocuments({ email: { $regex: `^desk-${runId}@` } }), 0);
+    });
+
+    await probe('company signup never says whether an email or phone already has an account', async () => {
+      const seen = new Set();
+      const known = `uniform-${runId}@acme.test`;
+      const phone = randomPhone(52);
+      for (const details of [
+        { email: known, phone },
+        { email: known, phone: randomPhone(53) },
+        { email: `uniform-phone-${runId}@acme.test`, phone },
+        // An address that belongs to a student or a mentor is no different.
+        { email: student.email, phone: randomPhone(54) },
+      ]) {
+        const response = await jsonRequest('/api/user/register', companyForm(details));
+        assert.equal(response.headers.get('set-cookie'), null);
+        seen.add(`${response.status} ${await response.text()}`);
+      }
+      assert.equal(seen.size, 1, 'the answers differ');
+      assert.doesNotMatch([...seen][0], /tacet@|COMP_|already/);
+      assert.match([...seen][0], /by hand/, 'the person is told that approval is manual');
+      // Only the address itself is told.
+      assert.ok(linkToken(await mailTo(known)));
+      assert.match((await mailTo(known, 1)).text, /already has an account/);
+      assert.match((await mailTo(`uniform-phone-${runId}@acme.test`)).text, /different phone number/);
+      assert.equal(await seedConnection.db.collection('users').countDocuments({ email: known }), 1);
+    });
+
+    await probe('a verification link is hashed at rest, works once, expires, and every bad one gets the same answer', async () => {
+      const email = `link-${runId}@acme.test`;
+      const verify = async (token, ip) => {
+        const response = await jsonRequest('/api/user/verify-email', { token }, { ip });
+        return { status: response.status, body: await response.json() };
+      };
+      await jsonRequest('/api/user/register', companyForm({ email, phone: randomPhone(55) }));
+      const message = await mailTo(email);
+      const token = linkToken(message);
+      const stored = await seedConnection.db.collection('users').findOne({ email });
+      assert.equal(JSON.stringify(stored).includes(token), false, 'the token is stored in the clear');
+      assert.equal(stored.emailVerificationTokenHash, hashResetToken(token));
+      assert.match(message.text, new RegExp(stored.profileId), 'the Profile ID is in the email');
+      assert.match(message.text, /by hand/);
+
+      const expires = stored.emailVerificationTokenExpires;
+      const users = seedConnection.db.collection('users');
+      await users.updateOne({ email }, { $set: { emailVerificationTokenExpires: new Date(Date.now() - 1000) } });
+      const expired = await verify(token, '203.0.113.60');
+      await users.updateOne({ email }, { $set: { emailVerificationTokenExpires: expires } });
+      const first = await verify(token, '203.0.113.60');
+      assert.equal(first.status, 200);
+      assert.equal(first.body.profileId, stored.profileId);
+      const again = await verify(token, '203.0.113.60');
+      const unknown = await verify('0'.repeat(64), '203.0.113.60');
+      assert.equal(expired.status, 400);
+      assert.deepEqual(again, expired);
+      assert.deepEqual(unknown, expired);
+      assert.equal((await users.findOne({ email })).emailVerified, true);
+    });
+
+    await probe('asking for a new link by email gives one answer and is limited per address', async () => {
+      const waiting = `resend-${runId}@acme.test`;
+      await jsonRequest('/api/user/register', companyForm({ email: waiting, phone: randomPhone(56) }));
+      await mailTo(waiting);
+      await seedConnection.db.collection('users').updateOne({ email: waiting }, { $set: { emailVerificationTokenIssuedAt: new Date(Date.now() - 10 * 60_000) } });
+      const ask = async (email) => {
+        const response = await jsonRequest('/api/user/resend-verification', { email });
+        return `${response.status} ${await response.text()}`;
+      };
+      // Unverified, verified, and no account at all.
+      const answers = [await ask(waiting), await ask(hmOne.email), await ask(`nobody-${runId}@acme.test`)];
+      assert.equal(new Set(answers).size, 1, 'the answers differ');
+      assert.match(answers[0], /^200 /);
+      assert.ok(linkToken(await mailTo(waiting, 1)), 'the waiting account is mailed a second link');
+      for (const email of [waiting, `nobody-${runId}@acme.test`]) {
+        for (let i = 0; i < 4; i += 1) assert.match(await ask(email), /^200 /);
+        assert.match(await ask(email), /^429 /, 'a sixth request for one address');
+      }
+      assert.equal((await jsonRequest('/api/user/resend-verification', { email: 'not-an-address' })).status, 400);
+    });
+
+    await probe('company signup is limited per address, whether or not the address has an account', async () => {
+      const codes = { known: [], unknown: [] };
+      for (let i = 0; i < 6; i += 1) {
+        // The unknown one never gets an account: its phone number is taken.
+        codes.known.push((await jsonRequest('/api/user/register', companyForm({ email: `limit-${runId}@acme.test`, phone: randomPhone(57) }))).status);
+        codes.unknown.push((await jsonRequest('/api/user/register', companyForm({ email: `limit-none-${runId}@acme.test`, phone: student.me.phone ?? randomPhone(57) }))).status);
+      }
+      assert.deepEqual(codes.known, [200, 200, 200, 200, 200, 429]);
+      assert.deepEqual(codes.unknown, codes.known);
+    });
+
+    await probe('an approved company with an unverified email is refused, and verifying opens it at once', async () => {
+      const subject = await registerAndLogin({ role: 'hiring_manager', email: `hm-unverified-${runId}@acme.test`, phone: randomPhone(58) });
+      const users = seedConnection.db.collection('users');
+      await users.updateOne({ email: subject.email }, { $set: { companyApprovalStatus: 'approved', emailVerified: false } });
+      for (const path of ['/api/problems', '/api/company/me', `/api/problems/${sharedChallengeId}`, `/api/submissions/for-problem/${sharedChallengeId}`]) {
+        const response = await fetch(`${apiOrigin}${path}`, { headers: { Cookie: subject.cookie } });
+        assert.equal(response.status, 403, path);
+        assert.equal((await response.json()).code, 'COMPANY_EMAIL_UNVERIFIED', path);
+      }
+      const post = () => jsonRequest('/api/problems/create', { title: 'Company task', description: 'Any task at all.', difficulty: 'Easy', problemFormat: 'open_ended' }, { cookie: subject.cookie });
+      assert.equal((await post()).status, 403);
+
+      // It can still ask for a link, and the same session works as soon as the link is opened.
+      const resend = await jsonRequest('/api/user/resend-verification', undefined, { method: 'POST', cookie: subject.cookie });
+      assert.equal(resend.status, 200);
+      const token = linkToken(await mailTo(subject.email, 1));
+      assert.equal((await jsonRequest('/api/user/verify-email', { token }, { ip: '203.0.113.61' })).status, 200);
+      assert.equal((await post()).status, 201);
+    });
+
     await probe('approving and revoking a company is admin-only, and revocation is immediate', async () => {
       const subject = await registerAndLogin({
         role: 'hiring_manager', email: `hm-approval-${runId}@example.test`, phone: randomPhone(14),
@@ -4001,8 +4163,10 @@ async function run() {
       const listed = await fetch(`${apiOrigin}/api/admin/companies`, { headers: { Cookie: adminCookie } });
       assert.equal(listed.status, 200);
       const pendingList = await listed.json();
-      assert.ok(pendingList.companies.some((company) => company.email === subject.email),
-        'the pending company is not in the admin list');
+      const listedCompany = pendingList.companies.find((company) => company.email === subject.email);
+      assert.ok(listedCompany, 'the pending company is not in the admin list');
+      assert.equal(listedCompany.companyName, 'Test Company', 'the admin decides about a company, so its name is shown');
+      assert.equal(listedCompany.emailVerified, true);
 
       // Nobody but an admin may approve: not the company itself, not a mentor,
       // not a student, not an anonymous request.

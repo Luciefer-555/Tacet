@@ -53,7 +53,7 @@ export default function LoginPage() {
         throw new Error(json.error ?? "Sign-in failed. Please try again.")
       }
 
-      const serverUser = json.user as { username: string; role: string; emailVerified?: boolean; mentorApprovalStatus?: "pending" | "approved" | "rejected" }
+      const serverUser = json.user as { username: string; role: string; emailVerified?: boolean; mentorApprovalStatus?: "pending" | "approved" | "rejected"; companyApprovalStatus?: "pending" | "approved" | "rejected" }
       login({
         username: serverUser.username,
         profileId: profileId.trim(),
@@ -65,6 +65,7 @@ export default function LoginPage() {
         joinedAt: new Date().toISOString(),
         email: email.trim() || undefined,
         mentorApprovalStatus: serverUser.mentorApprovalStatus,
+        companyApprovalStatus: serverUser.companyApprovalStatus,
       })
 
       setStatus({ kind: "success", message: "Signed in successfully." })

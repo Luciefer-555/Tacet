@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getSession, requireAuth, AuthError } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
+import { companyApprovalOf } from '@/lib/companyApproval';
 import { isPilotMode } from '@/lib/pilotMode';
 import { pacmanEnabled } from '@/lib/pacman/config';
 
@@ -18,6 +19,7 @@ function sanitizeProfile(userDoc: any) {
     email: userDoc.email ?? '',
     role: userDoc.role ?? 'student',
     ...(userDoc.role === 'student' ? { emailVerified: Boolean(userDoc.emailVerified) } : {}),
+    ...(userDoc.role === 'hiring_manager' ? { emailVerified: userDoc.emailVerified === true, companyApprovalStatus: companyApprovalOf(userDoc) } : {}),
     ...(userDoc.role === 'mentor' ? { mentorApprovalStatus: userDoc.mentorApprovalStatus ?? 'approved' } : {}),
     collegeId: userDoc.collegeId ?? '',
     collegeName: userDoc.collegeName ?? '',

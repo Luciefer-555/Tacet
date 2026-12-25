@@ -16,8 +16,21 @@ test('a hiring manager with no recorded status is not approved', () => {
   assert.equal(isCompanyApproved({ role: 'hiring_manager' }), false);
 });
 
+test('approval counts only once the email is verified', () => {
+  // Both halves, in either order: an admin may approve before the link is opened.
+  for (const emailVerified of [undefined, false, null, 'true']) {
+    const subject = { role: 'hiring_manager', companyApprovalStatus: 'approved', emailVerified };
+    assert.equal(isCompanyApproved(subject), false, String(emailVerified));
+    const refusal = companyApprovalRefusal(subject);
+    assert.equal(refusal.status, 403);
+    assert.equal(refusal.code, 'COMPANY_EMAIL_UNVERIFIED');
+    assert.match(refusal.message, /verify/i);
+  }
+  assert.equal(companyApprovalRefusal({ role: 'hiring_manager', companyApprovalStatus: 'pending' }).code, 'COMPANY_EMAIL_UNVERIFIED');
+});
+
 test('only an approved company is approved', () => {
-  assert.equal(isCompanyApproved({ role: 'hiring_manager', companyApprovalStatus: 'approved' }), true);
+  assert.equal(isCompanyApproved({ role: 'hiring_manager', companyApprovalStatus: 'approved', emailVerified: true }), true);
   assert.equal(isCompanyApproved({ role: 'hiring_manager', companyApprovalStatus: 'pending' }), false);
   assert.equal(isCompanyApproved({ role: 'hiring_manager', companyApprovalStatus: 'rejected' }), false);
 });
@@ -36,7 +49,7 @@ test('the gate applies to hiring managers and to nobody else', () => {
 });
 
 test('a pending company is refused with a status an interface can act on', () => {
-  const refusal = companyApprovalRefusal({ role: 'hiring_manager', companyApprovalStatus: 'pending' });
+  const refusal = companyApprovalRefusal({ role: 'hiring_manager', companyApprovalStatus: 'pending', emailVerified: true });
   assert.equal(refusal.status, 403);
   assert.equal(refusal.code, 'COMPANY_APPROVAL_PENDING');
   assert.match(refusal.message, /approval|approved|review/i);
@@ -52,7 +65,7 @@ test('a rejected company is told it was rejected, not left waiting', () => {
 });
 
 test('an approved company is not refused', () => {
-  assert.equal(companyApprovalRefusal({ role: 'hiring_manager', companyApprovalStatus: 'approved' }), null);
+  assert.equal(companyApprovalRefusal({ role: 'hiring_manager', companyApprovalStatus: 'approved', emailVerified: true }), null);
 });
 
 test('the statuses are the same three the mentor flow uses', () => {
@@ -74,6 +87,12 @@ test('requireAuth gates hiring managers the way it gates mentors', async () => {
   assert.match(source, /companyApprovalRefusal/, 'requireAuth does not call the shared decision');
   assert.ok(!/companyApprovalStatus\s*!==\s*['"]approved['"]/.test(source),
     'auth.ts decides approval itself instead of calling lib/companyApproval.ts');
+});
+
+test('getSession re-reads a company\'s verified email, so the gate never trusts the token', async () => {
+  const source = await readFile(new URL('../lib/auth.ts', import.meta.url), 'utf8');
+  const company = source.slice(source.indexOf("if (session.role === 'hiring_manager')"));
+  assert.match(company.slice(0, company.indexOf('} else {')), /session\.emailVerified = user\.emailVerified === true/);
 });
 
 test('the admin company routes exist and are admin-only', async () => {

@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { connectToDatabase } from '@/lib/mongodb';
 import User from '@/models/user';
 import { createSession, setSessionCookie } from '@/lib/auth';
+import { companyApprovalOf } from '@/lib/companyApproval';
 import { allowLoginAttempt, clearLoginFailures, recordLoginFailure } from '@/lib/recoveryRateLimit';
 
 export const runtime = 'nodejs';
@@ -91,6 +92,7 @@ export async function POST(request: Request) {
         username: user.username,
         role: user.role,
         ...(user.role === 'student' ? { emailVerified: Boolean(user.emailVerified) } : {}),
+        ...(user.role === 'hiring_manager' ? { emailVerified: user.emailVerified === true, companyApprovalStatus: companyApprovalOf(user) } : {}),
         ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus ?? 'approved' } : {}),
       },
     });

@@ -8,6 +8,7 @@ import ProblemStatements from "@/components/pages/problem-statements"
 import Profile from "@/components/pages/profile"
 import AboutTacet from "@/components/pages/about-tacet"
 import WrappedDashboard from "@/components/pages/wrapped-dashboard"
+import CompanyStatus from "@/components/company-status"
 import { HeroSplash } from "@/components/hero-splash"
 import { useState } from "react"
 
@@ -32,6 +33,10 @@ export default function Page() {
         </div>
       </main>
     )
+  }
+
+  if (isLoggedIn && user?.role === "hiring_manager" && (user.emailVerified !== true || user.companyApprovalStatus !== "approved")) {
+    return <CompanyStatus />
   }
 
   if (!heroDone) {
