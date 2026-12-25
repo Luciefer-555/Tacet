@@ -723,6 +723,53 @@ test.describe('mentor journeys', () => {
     }
   });
 
+  test('a company shortlists a query from the second page and keeps its place in the list', async ({ page }) => {
+    assert.ok(testConnection);
+    const db = testConnection;
+    const title = 'E2E Long Query List';
+    const problemId = new mongoose.Types.ObjectId();
+    const owner = await db.collection('users').findOne({ profileId: e2eProfiles.hiringManager });
+    const student = await db.collection('users').findOne({ profileId: e2eProfiles.student });
+    await db.collection('dbproblems').insertOne({
+      _id: problemId, title, description: 'Return the names.', difficulty: 'Easy', dbType: 'sql', schemaDefinition: 'CREATE TABLE t (name TEXT);',
+      status: 'open', visibility: 'restricted', problemType: 'company', companyId: 'COMP_E2E_TEST', postedBy: owner!._id, postedByRole: 'hiring_manager', createdAt: new Date(),
+    });
+    const start = Date.now() - 3_600_000;
+    const right = (minute: number, studentId: mongoose.Types.ObjectId) => ({
+      problemId, studentId, query: `SELECT ${minute}`, actualResult: [], passed: true, error: null, status: 'scored', submittedAt: new Date(start + minute * 1000), shortlistedAt: null,
+    });
+    // 52 right answers: the student we can name is the last one.
+    await db.collection('dbsubmissions').insertMany([
+      ...Array.from({ length: 51 }, (_, index) => right(index + 1, new mongoose.Types.ObjectId())), right(60, student!._id as mongoose.Types.ObjectId),
+    ]);
+
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    await page.getByTestId('mentor-problem-card').filter({ hasText: title }).getByRole('button', { name: /Inspect Submissions/ }).click();
+    const rows = page.getByTestId('db-submission');
+    await expect(rows).toHaveCount(50);
+
+    // An answer that arrived meanwhile moves the last row of this page onto the next one.
+    await db.collection('dbsubmissions').insertOne(right(0, new mongoose.Types.ObjectId()));
+    const more = page.getByRole('button', { name: /^Load more/ });
+    await page.route('**/api/db-submissions/for-problem/**', (route) => route.fulfill({ status: 429, json: { error: 'Failed to load database submissions.' } }), { times: 1 });
+    await more.click();
+    await expect(page.getByText('Failed to load database submissions.')).toBeVisible();
+    await expect(rows, 'a failed page leaves the others').toHaveCount(50);
+    await more.click();
+    await expect(rows, 'no row twice').toHaveCount(52);
+
+    const last = rows.last();
+    await expect(last).toContainText('Candidate #53');
+    await last.getByRole('button', { name: 'Shortlist', exact: true }).click();
+    await expect(last).toContainText(String(student!.username));
+    await expect(last).toContainText(String(student!.email));
+    await expect(rows).toHaveCount(52);
+    await last.getByRole('button', { name: 'Shortlisted · Remove', exact: true }).click();
+    await expect(last).toContainText('Candidate #53');
+    await expect(last).not.toContainText(String(student!.email));
+    await expect(rows).toHaveCount(52);
+  });
+
   test('PILOT_MODE leaves mentors only create, share, and the ranked list', async ({ page }) => {
     // The e2e server runs with the flag off (other mentor tests need the extras),
     // so this session reads pilotMode: true from the profile response.

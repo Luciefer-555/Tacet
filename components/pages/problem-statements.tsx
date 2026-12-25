@@ -2081,12 +2081,15 @@ interface DbSubmissionItem {
   integrity?: IntegritySummary | null
 }
 
+const DB_SUBMISSIONS_PER_PAGE = 50
+
 function DbSubmissionsPanel({ problemId }: { problemId: string }) {
   const [submissions, setSubmissions] = useState<DbSubmissionItem[]>([])
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [shortlisting, setShortlisting] = useState<string | null>(null)
-  const [shortlistError, setShortlistError] = useState<string | null>(null)
+  // Said above the list, which stays.
+  const [actionError, setActionError] = useState<string | null>(null)
   const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
 
   useEffect(() => {
@@ -2096,19 +2099,25 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
   async function handleShortlist(sub: DbSubmissionItem) {
     setShortlisting(sub.id)
-    setShortlistError(null)
+    setActionError(null)
     try {
       await saveShortlist(problemId, sub.id, !sub.shortlisted)
-      await loadSubmissions()
+      // The server decides what this row shows now. The rest of the loaded list keeps its place.
+      const index = submissions.findIndex((row) => row.id === sub.id)
+      const json = await fetchPage(Math.floor(index / DB_SUBMISSIONS_PER_PAGE) + 1)
+      const saved = json.submissions.find((row) => row.id === sub.id)
+      if (saved) setSubmissions((current) => current.map((row) => (row.id === sub.id ? saved : row)))
+      // Answers that came in meanwhile moved it to another page.
+      else await loadSubmissions()
     } catch (err) {
-      setShortlistError(err instanceof Error ? err.message : "Could not update the shortlist.")
+      setActionError(err instanceof Error ? err.message : "Could not update the shortlist.")
     } finally {
       setShortlisting(null)
     }
   }
 
   async function fetchPage(page: number) {
-    const res = await fetch(`/api/db-submissions/for-problem/${problemId}?page=${page}`)
+    const res = await fetch(`/api/db-submissions/for-problem/${problemId}?page=${page}&pageSize=${DB_SUBMISSIONS_PER_PAGE}`)
     const json = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(json.error ?? "Failed to load database submissions.")
     return json as { submissions: DbSubmissionItem[]; page: number; total: number; hasMore: boolean }
@@ -2130,12 +2139,14 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
   async function loadMore() {
     setPaging((current) => ({ ...current, loadingMore: true }))
+    setActionError(null)
     try {
       const json = await fetchPage(paging.page + 1)
-      setSubmissions((current) => [...current, ...(json.submissions ?? [])])
+      // An answer sent meanwhile pushes one already shown onto this page.
+      setSubmissions((current) => [...current, ...json.submissions.filter((next) => !current.some((shown) => shown.id === next.id))])
       setPaging({ page: json.page, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
     } catch (err) {
-      setFetchError(err instanceof Error ? err.message : "Unknown error")
+      setActionError(err instanceof Error ? err.message : "Could not load more submissions.")
       setPaging((current) => ({ ...current, loadingMore: false }))
     }
   }
@@ -2154,7 +2165,7 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
   return (
     <div className="pt-3 space-y-4">
-      {shortlistError && <StatusBanner kind="error">{shortlistError}</StatusBanner>}
+      {actionError && <StatusBanner kind="error">{actionError}</StatusBanner>}
       <div className="flex items-center justify-between">
         <p className="text-xs text-[#78716C] font-sans">{paging.total} database submission(s)</p>
         <div className="flex items-center gap-2">
