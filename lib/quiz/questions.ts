@@ -121,6 +121,14 @@ function toQuestion(candidate: Candidate, index: number, seed: string, about: Qu
   };
 }
 
+/** What the company is told when fewer than five were asked, or null when five were. */
+export function fewerQuestionsNotice(asked: number): string | null {
+  if (asked >= MAX_QUIZ_QUESTIONS) return null;
+  const why = 'could not be proven by running the code, or their answers could have been copied from the input or the code';
+  if (asked === 0) return `No question could be asked. The questions ${why}.`;
+  return `Only ${asked} of the usual ${MAX_QUIZ_QUESTIONS} questions could be asked. The others ${why}.`;
+}
+
 /**
  * Up to five proven questions for this explanation. When one group is short the
  * rest come from what else was proven; when fewer than five were proven, fewer

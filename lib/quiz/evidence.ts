@@ -121,6 +121,35 @@ function methodCases(problem: QuizProblem, code: string): QuizCase[] {
     .filter((entry): entry is QuizCase => entry !== null);
 }
 
+export const COPYABLE = 'the answer can be copied from the input or the code';
+
+/** Comments first, so that nothing inside one counts; then text literals, numbers and the three constants. */
+const PYTHON_TOKENS = /#[^\n]*|"""([\s\S]*?)"""|'''([\s\S]*?)'''|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:True|False|None)\b)/g;
+const OTHER_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:true|false|null)\b)/g;
+
+/** Every value written into the code, as it could be given for an answer. */
+export function codeConstants(code: string, language: string): Set<string> {
+  const found = new Set<string>();
+  for (const match of code.matchAll(language === 'python' ? PYTHON_TOKENS : OTHER_TOKENS)) {
+    const value = match.slice(1).find((group) => group !== undefined);
+    if (value !== undefined) found.add(value.trim());
+  }
+  return found;
+}
+
+/** Spacing, commas and outer brackets do not stop a value being read off a line. */
+const flat = (text: string) => text.replace(/[\s,]+/g, ' ').trim();
+const unwrapped = (text: string) => text.replace(/^\[([\s\S]*)\]$|^\(([\s\S]*)\)$/, '$1$2').replace(/^(['"])([^'"]*)\1$/, '$2').trim();
+
+/** Whether the whole answer sits, as written, in the input shown or among the constants of the code. */
+export function copyable(answer: string, input: string, constants: Set<string>): boolean {
+  const value = unwrapped(answer.trim());
+  if (!value) return false;
+  if (constants.has(value)) return true;
+  const escaped = flat(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\w.-])${escaped}(?![\\w.])`).test(flat(input));
+}
+
 const cleanRun = (result: RunResult) => !result.compileError && !result.timedOut && !result.outputLimited && result.exitCode === 0;
 
 /**
@@ -151,7 +180,12 @@ export async function gatherEvidence({ language, code, cases, run }: {
   ];
   const results = await run({ language, programs });
 
+  const constants = codeConstants(code, language);
   const add = (candidate: Candidate) => {
+    // Asking it would show only that the student can copy.
+    if (candidate.kind !== 'callers' && copyable(candidate.answer, candidate.input ?? '', constants)) {
+      return drop(aboutCandidate(candidate), COPYABLE, candidate.kind, candidate.subject);
+    }
     const known = evidence.candidates.some((entry) => entry.kind === candidate.kind && entry.subject === candidate.subject);
     if (!known) evidence.candidates.push(candidate);
   };
@@ -161,7 +195,7 @@ export async function gatherEvidence({ language, code, cases, run }: {
   };
 
   const plain = cases.map((_, index) => [results[index * 2], results[index * 2 + 1]]);
-  outputQuestions(cases, plain, add, drop);
+  outputQuestions(cases, plain, constants, add, drop);
 
   if (language === 'python' && !canFollow) drop('the values inside the program', 'the program is too large to follow');
   followed.forEach((entry, index) => {
@@ -190,7 +224,16 @@ type Drop = (about: string, reason: string, kind?: QuestionKind, subject?: strin
 
 const UNSTABLE = 'it was not the same in two runs of the same code';
 
-function outputQuestions(cases: QuizCase[], plain: RunResult[][], add: Add, drop: Drop): void {
+/** What a candidate is called in the list of questions that were not asked. */
+function aboutCandidate({ kind, subject }: Candidate): string {
+  if (kind === 'value') return `the value of \`${subject}\``;
+  if (kind === 'sequence') return `the values given to \`${subject}\``;
+  if (kind === 'returned') return `what \`${subject}\` returns`;
+  if (kind === 'calls') return `how often \`${subject}\` runs`;
+  return kind === 'loop' ? `the loop on ${subject}` : `the condition on ${subject}`;
+}
+
+function outputQuestions(cases: QuizCase[], plain: RunResult[][], constants: Set<string>, add: Add, drop: Drop): void {
   const known = cases.flatMap((entry, index) => (entry.changed ? [] : [plain[index][0].stdout.trimEnd()]));
   let number = 0;
   let failure: string | null = null;
@@ -199,7 +242,7 @@ function outputQuestions(cases: QuizCase[], plain: RunResult[][], add: Add, drop
     const [first, second] = plain[index];
     const output = first.stdout.trimEnd();
     const wrong = wrongOutputs(output);
-    const reason = whyNotAsked(first, second, entry.shown, wrong.length);
+    const reason = whyNotAsked(first, second, entry.shown, wrong.length) ?? (copyable(output, entry.shown, constants) ? COPYABLE : null);
     // This change did not suit the program; the next one is tried in its place.
     if (reason) { failure ??= reason; return; }
     number += 1;

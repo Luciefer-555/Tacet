@@ -61,6 +61,7 @@ export function QuizNote({ note }: { note?: Note | null }) {
       {note.explanation !== null && (
         <div>
           <p className="font-medium">Questions asked: {note.asked}{note.asked > 0 && !note.answered ? " (not answered yet)" : ""}</p>
+          {note.fewer && <p className="mt-1 text-[#78716C]">{note.fewer}</p>}
           {note.asked > 0 && <p className="mt-1 text-[#78716C]">A wrong or blank answer does not count against the student. Every answer was proven by running their code.</p>}
           <ol className="mt-1 list-decimal space-y-2 pl-4">
             {note.questions.map((question, index) => (

@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 // A throwaway `_` is not something a student can be asked to explain.
 test('nothing is asked about a throwaway name', async () => {
-  const code = 'left, _, right = input().partition(":")\n_size = len(left)\nprint(right + left)';
+  const code = 'left, _, right = input().partition(":")\n_size = len(left)\nboth = right + left\nprint(both)';
   const evidence = await gatherEvidence({ language: 'python', code, cases: quizCases({ testCases: [{ input: 'ab:cd', hidden: false }] }, code), run: runLocalPython });
   assert.ok(evidence.candidates.length > 0);
   assert.equal(evidence.candidates.some((entry) => entry.names.some((name) => name.startsWith("_"))), false);
 });
 
 import { changedInputs, wrongOutputs } from '../lib/quiz/changes.ts';
-import { gatherEvidence, quizCases } from '../lib/quiz/evidence.ts';
+import { codeConstants, copyable, gatherEvidence, quizCases } from '../lib/quiz/evidence.ts';
 import { chooseQuestions, mentions, studentQuestions, MAX_QUIZ_QUESTIONS } from '../lib/quiz/questions.ts';
 import { runLocalPython } from './fixtures/local-python.mjs';
 
@@ -30,7 +30,8 @@ const COUNT_DISTINCT = [
   'print(solve(values))',
 ].join('\n');
 
-const problem = (input = '4 7 4 9\n', extra = {}) => ({
+// No count of this input can be read off it, so the counting questions can still be asked.
+const problem = (input = 'a b a b a c\n', extra = {}) => ({
   testCases: [{ input, expectedOutput: 'x', hidden: false }, { input: '4 7 4 10\n', expectedOutput: 'secret', hidden: true }],
   ...extra,
 });
@@ -56,7 +57,7 @@ test('a wrong output always differs from the real one', () => {
 test('a changed input is never one of the hidden test inputs', () => {
   assert.ok(changedInputs('4 7 4 9\n', []).includes('4 7 4 10\n'));
   assert.equal(changedInputs('4 7 4 9\n', ['4 7 4 10']).some((input) => input.trim() === '4 7 4 10'), false);
-  const cases = quizCases(problem(), COUNT_DISTINCT);
+  const cases = quizCases(problem('4 7 4 9\n'), COUNT_DISTINCT);
   assert.ok(cases.length >= 2);
   assert.doesNotMatch(JSON.stringify(cases.map((entry) => entry.shown)), /4 7 4 10/);
   assert.doesNotMatch(JSON.stringify(cases), /secret/);
@@ -108,6 +109,44 @@ test('a method challenge has enough changed arguments to choose from', () => {
   assert.ok(cases.filter((entry) => entry.changed).length >= 3, JSON.stringify(cases.map((entry) => entry.shown)));
 });
 
+// ------------------------------------------------------- nothing that can be copied
+
+const COPY = 'the answer can be copied from the input or the code';
+const answersOf = (evidence) => Object.fromEntries(evidence.candidates.map((entry) => [`${entry.kind} ${entry.subject}`, entry.answer]));
+
+test('a question answered by copying the input or a constant in the code is not asked', async () => {
+  // `count` holds the 3 on the input's count line, and `limit` a 5 that is written in the code.
+  const code = 'n = int(input())\nitems = input().split()\ncount = 0\nfor item in items:\n    count += 1\nlimit = max(5, 2)\ntotal = count * limit * 7\nprint(total)\n';
+  const evidence = await evidenceFor(code, { on: { testCases: [{ input: '3\na b c\n', hidden: false }] } });
+  const asked = answersOf(evidence);
+  assert.equal(asked['value count'], undefined, JSON.stringify(asked));
+  assert.equal(asked['value limit'], undefined);
+  assert.equal(asked['loop line 4'], undefined, 'three passes, and 3 is on the input');
+  assert.equal(asked['value total'], '105', 'what has to be worked out is still asked');
+  for (const about of ['the value of `count`', 'the value of `limit`', 'the loop on line 4']) {
+    assert.ok(evidence.dropped.some((entry) => entry.about === about && entry.reason === COPY), `${about}: ${JSON.stringify(evidence.dropped)}`);
+  }
+});
+
+test('an output that is only a word written in the code is not asked about', async () => {
+  const evidence = await evidenceFor('input()\nprint("none")\n', { on: { testCases: [{ input: '4 7\n', hidden: false }] } });
+  assert.equal(evidence.candidates.some((entry) => entry.kind === 'output'), false);
+  assert.ok(evidence.dropped.some((entry) => entry.about === 'what the program prints on changed input 1' && entry.reason === COPY), JSON.stringify(evidence.dropped));
+});
+
+test('copying means the whole value as written, not a part of a longer one', () => {
+  const none = new Set();
+  assert.equal(copyable('3', '3\na b c\n', none), true);
+  assert.equal(copyable('3', '30 13 3.5 -3\n', none), false);
+  assert.equal(copyable("'pen'", 'pen 3\n', none), true, 'quotes around a text value hide nothing');
+  assert.equal(copyable('1, 2, 3', '1 2 3\n', none), true, 'a run of values read off one line');
+  assert.equal(copyable('[1, 2, 3]', '1,2,3\n', none), true);
+  assert.equal(copyable('6', '1 2 3\n', none), false);
+  assert.equal(copyable('5', '1 2\n', codeConstants('limit = 5  # not 9\nname = "9"\n', 'python')), true);
+  assert.equal(copyable('7', '1 2\n', codeConstants('x = 1  # 7\n', 'python')), false, 'a comment is not a constant');
+  assert.equal(copyable('2', '9\n', codeConstants('half = n // 2\n', 'python')), true);
+});
+
 // ------------------------------------------------------- proven keys
 
 test('every answer key is what the code really did', async () => {
@@ -128,10 +167,10 @@ test('every answer key is what the code really did', async () => {
   }
   const everything = evidence.candidates;
   const find = (kind, subject) => everything.find((entry) => entry.kind === kind && entry.subject === subject);
-  assert.equal(find('value', 'seen').answer, "{'4': 1, '7': 1, '9': 1}");
+  assert.equal(find('value', 'seen').answer, "{'a': 1, 'b': 1, 'c': 1}");
   assert.equal(find('returned', 'solve').answer, '3');
-  assert.equal(find('loop', 'line 5').answer, '4');
-  assert.equal(find('branch', 'line 6').answer, '1');
+  assert.equal(find('loop', 'line 5').answer, '6');
+  assert.equal(find('branch', 'line 6').answer, '3');
 });
 
 test('an answer that changes from run to run is dropped, not asked', async () => {
