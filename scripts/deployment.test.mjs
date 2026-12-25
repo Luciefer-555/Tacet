@@ -134,6 +134,14 @@ test('the ranking service image is pinned to Python 3.12', () => {
   assert.match(dockerfile, /--workers",\s*"1"/);
 });
 
+test('the ranking service image installs Tesseract, while it is still root', () => {
+  const dockerfile = read('ranking-service/Dockerfile').replaceAll(/^#.*$/gm, '');
+  const install = dockerfile.search(/apt-get install [^\n]*\btesseract-ocr\b/);
+  assert.ok(install > 0, 'a scanned answer cannot be read without it');
+  assert.ok(install < dockerfile.indexOf('USER ranking'));
+  assert.doesNotMatch(read('ranking-service/sand_flea.py'), /[A-Z]:\\/, 'a Windows path does not exist in the image');
+});
+
 test('the compose file builds the ranking service rather than pulling an image', () => {
   assert.equal(compose.services['ranking-service'].image, null);
   assert.equal(compose.services.app.image, null);

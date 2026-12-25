@@ -13,9 +13,6 @@ from pptx import Presentation
 from docx import Document as DocxDocument
 from openai import OpenAI
 
-# Add tesseract cmd path as fallback
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-
 from agents import NVIDIA_MODEL, llm_config  # reuse the same NVIDIA config as Seashell/Shellfish
 
 # The provider retires models: the previous one answers 410 since 2026-11-05.
@@ -25,6 +22,14 @@ DEFAULT_VISION_MODEL = NVIDIA_MODEL
 VISION_TIMEOUT_SECONDS = 30
 # All the pictures of one document together. The app gives up on the file after 120 seconds.
 VISION_BUDGET_SECONDS = 80
+
+
+def tesseract_command() -> str:
+    """TESSERACT_CMD when Tesseract is not on the PATH, as it is in the image."""
+    return (os.environ.get("TESSERACT_CMD") or "").strip() or "tesseract"
+
+
+pytesseract.pytesseract.tesseract_cmd = tesseract_command()
 
 
 def vision_model() -> str:
