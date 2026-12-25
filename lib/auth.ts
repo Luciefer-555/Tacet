@@ -27,31 +27,6 @@ export interface SessionPayload {
   iat?: number;
 }
 
-interface VerificationTokenPayload {
-  userId: string;
-  purpose: 'email_verification';
-  iat?: number;
-}
-
-export async function createVerificationToken(userId: string, issuedAt = new Date()): Promise<string> {
-  const token = await new SignJWT({ userId, purpose: 'email_verification' })
-    .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt(Math.floor(issuedAt.getTime() / 1000))
-    .setExpirationTime('24h')
-    .sign(getJwtSecret());
-  return token;
-}
-
-export async function verifyVerificationToken(token: string): Promise<VerificationTokenPayload | null> {
-  try {
-    const { payload } = await jwtVerify(token, getJwtSecret());
-    if (payload.purpose !== 'email_verification') return null;
-    return payload as unknown as VerificationTokenPayload;
-  } catch {
-    return null;
-  }
-}
-
 export async function createSession(payload: SessionPayload): Promise<string> {
   // Keep subsecond precision so a session created just after logout in the
   // same second is distinguishable from the previous session's whole-second iat.

@@ -84,8 +84,18 @@ export async function sendCredentialRecoveryEmail(email: string, code: string): 
   });
 }
 
-export async function sendVerificationEmail(email: string, verificationLink: string, role?: string): Promise<void> {
-  const roleLabel = role === 'mentor' ? 'mentor account' : role === 'student' ? 'student account' : 'hiring manager account';
+export async function sendVerificationEmail(email: string, verificationLink: string, role?: string, profileId?: string): Promise<void> {
+  if (role === 'hiring_manager') {
+    // The Profile ID travels only in this email, so a person who signs up with
+    // an address that is not theirs never learns it.
+    await sendEmail({
+      to: email,
+      subject: 'Verify your Tacet company account',
+      body: `Open this link to confirm that this email address is yours:\n\n${verificationLink}\n\nThe link works once and expires in 24 hours.\n\n${profileId ? `Your Profile ID is ${profileId}. You need it to log in.\n\n` : ''}After that, a person at Tacet reviews your company by hand. You cannot post challenges until they approve it, and we email you when they decide.\n\nIf you did not ask for this account, ignore this email.`,
+    });
+    return;
+  }
+  const roleLabel = role === 'mentor' ? 'mentor account' : 'student account';
   await sendEmail({
     to: email,
     subject: `Verify your Tacet ${roleLabel}`,
