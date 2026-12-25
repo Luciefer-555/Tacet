@@ -122,6 +122,17 @@ export function rankingEligibility(isCoding: boolean) {
     : { status: 'submitted' };
 }
 
+/**
+ * Whether ranking has nothing left to do for a coding submission: it was
+ * scored, given up on, or is not one that ranking takes (rankingEligibility).
+ * A better resubmission goes back to "submitted" and waits again.
+ */
+export function rankingFinished(submission: { status?: string | null; rankingStatus?: string | null; correctnessScore?: number | null; stagesCompleted?: number | null }): boolean {
+  if (submission.rankingStatus === 'failed' || submission.rankingStatus === 'ai_unavailable') return true;
+  const eligible = (submission.correctnessScore ?? 0) > 0 || (submission.stagesCompleted ?? 0) > 0;
+  return !eligible || (submission.status !== 'submitted' && submission.status !== 'failed_gate');
+}
+
 export type RankSnapshotEntry = { submissionId: string | Types.ObjectId; submittedAt: Date | string };
 
 /**
