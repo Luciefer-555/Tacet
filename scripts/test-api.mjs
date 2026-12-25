@@ -2342,7 +2342,7 @@ async function run() {
     });
 
     await probe('the owner is told whether the kind of challenge permits the AI assistant, and only then can switch it on', async () => {
-      for (const [templateKind, shareCode, permitted] of [['debugging', 'ASSISTN2', true], ['algorithm', 'ASSISTN3', false]]) {
+      for (const [templateKind, shareCode, permitted] of [['debugging', 'ASSTNTA2', true], ['algorithm', 'ASSTNTA3', false]]) {
         const id = await insertCodingChallenge({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode, templateKind });
         const read = async (cookie) => (await (await fetch(`${apiOrigin}/api/problems/${id}`, { headers: { Cookie: cookie } })).json()).problem;
         const owned = await read(hmOne.cookie);
@@ -2887,8 +2887,8 @@ async function run() {
       const ownerView = await (await open(mentorCookie)).json();
       assert.equal(ownerView.preview?.mode, 'owner');
       assert.equal((await open(otherMentorCookie)).status, 404);
-      // Hiring-manager database problems are never opened by code, even with one stored.
-      await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode: 'DBHMQK23' });
+      // A company's database challenge opens by code too, but only for the colleges it chose.
+      await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_OTHER'], shareCode: 'DBHMQK23' });
       assert.equal((await fetch(apiOrigin + '/api/challenges/DBHMQK23', { headers: { Cookie: opener.cookie } })).status, 404);
       await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(dbId) }, { $set: { shareRevokedAt: new Date() } });
       assert.equal((await open(opener.cookie)).status, 404, 'revoked code');
