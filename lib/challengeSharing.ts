@@ -6,8 +6,8 @@ import { generateShareCode } from '@/lib/shareCode';
 
 /**
  * Share codes for challenges a student opens at /challenge/<code>: mentor challenges
- * in any standard format, hiring-manager coding challenges, and mentor SQL/Mongo.
- * Hiring-manager database problems keep college targeting and are never shareable.
+ * in any standard format, hiring-manager coding challenges, and SQL/Mongo challenges
+ * of either. A hiring manager's old open-ended problems are never shareable.
  *
  * A code is unique across both collections, so one code always names one challenge.
  */
@@ -29,12 +29,8 @@ const GENERATION_TRIES = 8;
 export async function findOwnedShareTarget(id: string, session: { userId: string; role: string }): Promise<ShareTarget | null> {
   if (!Types.ObjectId.isValid(id) || !Types.ObjectId.isValid(session.userId)) return null;
   const owner = { _id: id, postedBy: new Types.ObjectId(session.userId), postedByRole: session.role };
-  if (session.role === 'hiring_manager') {
-    const coding = await Problem.findOne({ ...owner, problemFormat: 'coding' });
-    return coding ? { model: Problem, doc: coding } : null;
-  }
-  const mentorProblem = await Problem.findOne(owner);
-  if (mentorProblem) return { model: Problem, doc: mentorProblem };
+  const standard = await Problem.findOne(session.role === 'hiring_manager' ? { ...owner, problemFormat: 'coding' } : owner);
+  if (standard) return { model: Problem, doc: standard };
   const database = await DbProblem.findOne(owner);
   return database ? { model: DbProblem, doc: database } : null;
 }
@@ -102,9 +98,9 @@ export async function setShareExpiry(target: ShareTarget, expiresAt: Date | null
 }
 
 /** Fields a student or owner may see for a database challenge opened by code (never the answer). */
-const DB_CHALLENGE_FIELDS = 'title description difficulty dbType schemaDefinition status postedBy postedByRole problemType collegeId shareCode shareRevokedAt shareExpiresAt opensAt closesAt';
+const DB_CHALLENGE_FIELDS = 'title description difficulty dbType schemaDefinition status visibility postedBy postedByRole problemType companyId collegeId collegeIds shareCode shareRevokedAt shareExpiresAt opensAt closesAt';
 
-/** An open mentor SQL/Mongo challenge by its share code, or null. */
+/** An open SQL/Mongo challenge of a mentor or a company by its share code, or null. */
 export async function findDbChallengeByCode(code: string) {
-  return DbProblem.findOne({ shareCode: code, postedByRole: 'mentor', status: 'open' }).select(DB_CHALLENGE_FIELDS).lean();
+  return DbProblem.findOne({ shareCode: code, postedByRole: { $in: ['mentor', 'hiring_manager'] }, status: 'open' }).select(DB_CHALLENGE_FIELDS).lean();
 }

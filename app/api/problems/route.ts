@@ -1,18 +1,17 @@
 import { NextResponse } from 'next/server';
-import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import DbProblem from '@/models/dbProblem';
-import Submission from '@/models/submission';
-import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { challengeState } from '@/lib/challengeSchedule';
+import { listOwnedChallenges } from '@/lib/challengeList';
 import { brandOf, companyBrands } from '@/lib/companyProfileStore';
+import { parseReviewPage } from '@/lib/reviewPaging';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 
 export const runtime = 'nodejs';
 
-export async function GET() {
+/** A student's problems, or ?page=&pageSize= of the challenges a company or mentor owns. */
+export async function GET(request: Request) {
   let session;
   try {
     session = await requireAuth(['student', 'hiring_manager', 'mentor']);
@@ -57,97 +56,9 @@ export async function GET() {
     return NextResponse.json({ success: true, problems });
   }
 
-  let filter: Record<string, any> = {};
-  if (session.role === 'hiring_manager') {
-    if (!session.companyId) {
-      return NextResponse.json({ success: true, problems: [] });
-    }
-    filter = { companyId: session.companyId };
-  } else if (session.role === 'mentor') {
-    if (!session.collegeId) {
-      return NextResponse.json({ success: true, problems: [] });
-    }
-    filter = { collegeId: session.collegeId, postedBy: new Types.ObjectId(session.userId) };
+  const paging = parseReviewPage(new URL(request.url).searchParams);
+  if (!paging) {
+    return NextResponse.json({ success: false, error: 'page must be 1 or more and pageSize from 1 to 100.' }, { status: 400 });
   }
-
-  const LISTED = 'title description difficulty status visibility sourceUrl sourceLicence opensAt closesAt createdAt';
-  // Fetch standard and database problems in parallel
-  const [stdProblems, dbProblems] = (await Promise.all([
-    Problem.find(session.role === 'mentor' ? { ...filter, postedByRole: 'mentor' } : filter)
-      .select(`${LISTED} problemFormat gradingMode language`).sort({ createdAt: -1 }).lean(),
-    DbProblem.find(filter).select(`${LISTED} dbType`).sort({ createdAt: -1 }).lean(),
-  ])) as [any[], any[]];
-
-  // Aggregation pipelines do not cast types: match on the stored ObjectIds, not strings.
-  const stdIds = stdProblems.map((p) => p._id);
-  const dbIds = dbProblems.map((p) => p._id);
-
-  // Aggregate submission counts cheaply in two grouped queries
-  const [stdCounts, dbCounts] = await Promise.all([
-    stdIds.length > 0
-      ? Submission.aggregate([
-          { $match: { problemId: { $in: stdIds } } },
-          { $group: { _id: '$problemId', count: { $sum: 1 } } },
-        ])
-      : Promise.resolve([]),
-    dbIds.length > 0
-      ? DbSubmission.aggregate([
-          { $match: { problemId: { $in: dbIds } } },
-          { $group: { _id: '$problemId', count: { $sum: 1 } } },
-        ])
-      : Promise.resolve([]),
-  ]);
-
-  const countMap: Record<string, number> = {};
-  for (const c of stdCounts) {
-    if (c._id) countMap[String(c._id)] = c.count;
-  }
-  for (const c of dbCounts) {
-    if (c._id) countMap[String(c._id)] = c.count;
-  }
-
-  const items = [
-    ...stdProblems.map((p) => ({
-      id: p._id.toString(),
-      title: p.title,
-      description: p.description,
-      format: p.problemFormat || 'open_ended',
-      gradingMode: p.gradingMode || (p.problemFormat === 'coding' ? 'stdin_stdout' : null),
-      language: p.language || null,
-      difficulty: p.difficulty || 'Medium',
-      status: p.status || 'open',
-      state: challengeState(p),
-      visibility: p.visibility || 'restricted',
-      sourceUrl: p.sourceUrl || null,
-      sourceLicence: p.sourceLicence || null,
-      submissionCount: countMap[p._id.toString()] || 0,
-      isDbProblem: false,
-      createdAt: p.createdAt,
-    })),
-    ...dbProblems.map((p) => ({
-      id: p._id.toString(),
-      title: p.title,
-      description: p.description,
-      format: p.dbType === 'sql' ? 'sql' : 'mongodb',
-      gradingMode: null,
-      language: p.dbType,
-      difficulty: p.difficulty || 'Medium',
-      status: p.status || 'open',
-      state: challengeState(p),
-      visibility: p.visibility || 'restricted',
-      sourceUrl: p.sourceUrl || null,
-      sourceLicence: p.sourceLicence || null,
-      submissionCount: countMap[p._id.toString()] || 0,
-      isDbProblem: true,
-      createdAt: p.createdAt,
-    })),
-  ];
-
-  // Sort newest first
-  items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-  return NextResponse.json({
-    success: true,
-    problems: items,
-  });
+  return NextResponse.json({ success: true, ...await listOwnedChallenges(session, paging.page, paging.pageSize) });
 }

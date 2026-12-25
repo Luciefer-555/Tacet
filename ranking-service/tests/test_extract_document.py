@@ -1,7 +1,9 @@
 """Reading an uploaded answer: what the student is told when there is little text in it."""
 import io
 import os
+import shutil
 import threading
+from pathlib import Path
 
 if os.environ.get("NODE_ENV") != "test":
     raise RuntimeError("Ranking test fixtures are available only when NODE_ENV=test.")
@@ -152,6 +154,24 @@ def test_the_vision_model_has_a_default_that_is_not_the_retired_one(monkeypatch,
         monkeypatch.setenv("NIM_VISION_MODEL", value)
     assert sand_flea.vision_model() == sand_flea.DEFAULT_VISION_MODEL
     assert sand_flea.DEFAULT_VISION_MODEL != "meta/llama-3.2-11b-vision-instruct"
+
+
+def test_tesseract_comes_from_the_path_unless_the_environment_names_it(monkeypatch):
+    monkeypatch.setenv("TESSERACT_CMD", "/opt/ocr/tesseract")
+    assert sand_flea.tesseract_command() == "/opt/ocr/tesseract"
+    for value in (None, "", "  "):
+        monkeypatch.delenv("TESSERACT_CMD", raising=False)
+        if value is not None:
+            monkeypatch.setenv("TESSERACT_CMD", value)
+        assert sand_flea.tesseract_command() == "tesseract"
+    source = Path(sand_flea.__file__).read_text(encoding="utf-8")
+    assert "Program Files" not in source and "tesseract.exe" not in source
+
+
+@pytest.mark.skipif(shutil.which(sand_flea.pytesseract.pytesseract.tesseract_cmd) is None, reason="Tesseract is not installed here")
+def test_the_installed_tesseract_reads_a_picture():
+    fixture = Path(__file__).resolve().parents[2] / "scripts" / "fixtures" / "test-ocr-text.png"
+    assert sand_flea.is_sufficient(sand_flea.run_tesseract(Image.open(fixture)), min_words=3)
 
 
 def test_what_a_student_wrote_is_not_logged(monkeypatch, capsys):

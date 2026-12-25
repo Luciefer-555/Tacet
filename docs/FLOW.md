@@ -19,7 +19,8 @@ flowchart LR
   D -- all pass --> E[Seashell ranks]
   C -- no --> E
   E --> F[Hiring team sees top solutions]
-  F --> G[Shortlist / invite <br/>PLANNED]
+  F --> G[Shortlist: name, email and college appear]
+  G --> H[Invite <br/>PLANNED]
 ```
 
 ## A2. Signup and login
@@ -134,11 +135,11 @@ The share link is the student access grant for a restricted mentor challenge. Me
 
 ## A9. Planned flows
 
-### Company shortlist (PLANNED)
+### After the shortlist (PLANNED)
 
 ```mermaid
 flowchart LR
-  R[Ranked list] --> S[Shortlist student]
+  R[Ranked list] --> S[Shortlist student <br/>built]
   S --> I[Invite / message]
   S --> E[Export top 5 as PDF]
   I --> N[Student notified]

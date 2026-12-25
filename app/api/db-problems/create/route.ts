@@ -69,7 +69,6 @@ export async function POST(req: Request) {
     schemaDefinition,
     referenceQuery,
     resultComparisonMode = 'unordered',
-    problemType = 'company',
   } = body;
 
   const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt, closesAt: body.closesAt });
@@ -170,7 +169,7 @@ export async function POST(req: Request) {
     visibility: 'restricted',
     postedBy: session.userId,
     postedByRole: session.role,
-    problemType: session.role === 'mentor' ? 'mentor_challenge' : problemType,
+    problemType: session.role === 'mentor' ? 'mentor_challenge' : 'company',
     companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
     collegeIds: session.role === 'hiring_manager' ? collegeIds : undefined,
     collegeId: session.role === 'mentor' ? session.collegeId : null,

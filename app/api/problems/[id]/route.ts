@@ -14,6 +14,7 @@ import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { aiRoundActive } from '@/lib/aiRound';
+import { aiAssistedAllowed } from '@/lib/problemTemplates';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { loadStudentVariantProblem, variantOpenFailure } from '@/lib/variantInstanceStore';
 
@@ -126,6 +127,7 @@ export async function GET(
           opensAt: p.opensAt ?? null,
           closesAt: p.closesAt ?? null,
           functionTestCases: p.functionTestCases ?? [],
+          aiAssistantPermitted: aiAssistedAllowed(p),
         } : {}),
       },
     });

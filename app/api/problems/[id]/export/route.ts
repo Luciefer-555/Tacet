@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 
 import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
+import { exportDbRows, findOwnedDbProblem } from '@/lib/dbReviewSubmissions';
 import { exportRankedRows, findOwnedProblem } from '@/lib/reviewSubmissions';
 import { rankedListCsv } from '@/lib/rankedExport';
 
@@ -10,6 +11,7 @@ import { rankedListCsv } from '@/lib/rankedExport';
  * GET: the owner's ranked list as CSV (rank, name, USN or email, pass %, attempts
  * used, AI score, flags, last submitted). Owner-scoped via lib/scope; no code and
  * no test data. Users have no USN field yet, so the column holds the email.
+ * A SQL or MongoDB challenge exports the same columns.
  */
 export async function GET(
   _req: Request,
@@ -30,11 +32,12 @@ export async function GET(
 
   try {
     await connectToDatabase();
-    const problem = await findOwnedProblem(session, id);
-    if (!problem) {
+    const coding = await findOwnedProblem(session, id);
+    const database = coding ? null : await findOwnedDbProblem(session, id);
+    if (!coding && !database) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
     }
-    const csv = rankedListCsv(await exportRankedRows(problem as any, session.role));
+    const csv = rankedListCsv(database ? await exportDbRows(database, session.role) : await exportRankedRows(coding as any, session.role));
     return new Response(csv, {
       status: 200,
       headers: {

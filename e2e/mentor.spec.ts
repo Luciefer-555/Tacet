@@ -571,7 +571,7 @@ test.describe('mentor journeys', () => {
       await expect(page.getByText('Problem Created & Published!', { exact: true })).toBeVisible();
     };
 
-    // MongoDB, open to all: a query challenge has no link, so every college is named.
+    // MongoDB, open to all: no college is named, and students open it with the link.
     const mongoTitle = 'E2E Company MongoDB ' + randomUUID().slice(0, 6);
     await form.getByLabel('Title', { exact: true }).fill(mongoTitle);
     await expect(form.getByRole('radio', { name: /^MongoDB query/ })).toBeChecked();
@@ -579,11 +579,17 @@ test.describe('mentor journeys', () => {
     await form.getByLabel('The data students query').fill('[{"_id": 1, "role": "engineer"}, {"_id": 2, "role": "manager"}]');
     await form.getByLabel('The query that gives the right answer').fill('{"role": "engineer"}');
     await goToReview(form);
-    await expect(form.getByRole('list', { name: 'Summary' })).toContainText('Students of every college on TACET can take part.');
+    await expect(form.getByRole('list', { name: 'Summary' })).toContainText('Any student with your link can take part.');
     await publish('/api/db-problems/create');
     const mongoProblem = await testConnection.collection('dbproblems').findOne({ title: mongoTitle });
     assert.ok(mongoProblem);
-    expect(mongoProblem.collegeIds.length).toBeGreaterThan(0);
+    expect(mongoProblem.collegeIds ?? []).toEqual([]);
+    // Nobody touched the closing date, so it is two weeks away.
+    expect(Math.abs((mongoProblem.closesAt.getTime() - Date.now()) / 86_400_000 - 14)).toBeLessThan(0.1);
+    const mongoCard = page.getByTestId('mentor-problem-card').filter({ hasText: mongoTitle });
+    await mongoCard.getByRole('button', { name: 'Share Link', exact: true }).click();
+    await expect(mongoCard.locator('code').filter({ hasText: /^[A-Z2-9]{8}$/ })).toBeVisible();
+    await shot(page, 'mentor', 'company-database-share-link');
     await page.getByRole('button', { name: '+ Post Another Problem', exact: true }).click();
 
     // Coding, for one college.
@@ -593,6 +599,9 @@ test.describe('mentor journeys', () => {
     await fillTest(form, 1, '1 2', '3');
     await verifyReferenceSolution(form);
     await form.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(form.getByLabel('Closes', { exact: true })).not.toHaveValue('');
+    await form.getByRole('button', { name: 'No closing date', exact: true }).click();
+    await expect(form.getByLabel('Closes', { exact: true })).toHaveValue('');
     await form.getByLabel('Only the colleges I choose').check();
     await form.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(form.getByRole('alert')).toContainText('Choose at least one college');
@@ -603,6 +612,7 @@ test.describe('mentor journeys', () => {
     const codingProblem = await testConnection.collection('problems').findOne({ title: codingTitle });
     assert.ok(codingProblem);
     expect(codingProblem.collegeIds).toHaveLength(1);
+    expect(codingProblem.closesAt ?? null).toBeNull();
     expect(codingProblem.templateKind).toBe('algorithm');
     expect(codingProblem.aiRound).toEqual({ enabled: false });
   });
@@ -656,7 +666,8 @@ test.describe('mentor journeys', () => {
     await profile.getByLabel('Logo', { exact: true }).setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: PNG });
     await shot(page, 'mentor', 'company-profile-editor');
     await profile.getByRole('button', { name: 'Save profile' }).click();
-    await expect(page.getByRole('heading', { name: 'Acme Robotics', exact: true })).toBeVisible();
+    await expect(page.getByText('The new name “Acme Robotics” is waiting for approval.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Acme Robotics', exact: true })).toHaveCount(0);
     const logo = page.locator('img[src^="/api/company/images/"]');
     await expect(logo).toHaveCount(1);
     expect(await logo.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(1);
@@ -681,20 +692,100 @@ test.describe('mentor journeys', () => {
       await page.getByRole('button', { name: 'Hide details', exact: true }).click();
     }
 
-    // The student sees the name and the logo beside the challenge.
+    // The student sees the logo beside the challenge, and the new name only once an admin approves it.
     const studentContext = await browser.newContext();
+    const adminContext = await browser.newContext();
     try {
       const studentPage = await studentContext.newPage();
       const signedIn = await studentContext.request.post(new URL('/api/user/login', appOrigin).toString(), { data: { profileId: e2eProfiles.student, password: e2ePassword } });
       expect(signedIn.status()).toBe(200);
       await studentPage.goto(new URL('/problem-statements', appOrigin).toString());
       const row = studentPage.getByRole('button', { name: new RegExp(title) });
+      await expect(row).toBeVisible();
+      await expect(row).not.toContainText('Acme Robotics');
+
+      const adminPage = await adminContext.newPage();
+      const adminIn = await adminContext.request.post(new URL('/api/user/login', appOrigin).toString(), { data: { profileId: e2eProfiles.admin, password: e2ePassword } });
+      expect(adminIn.status()).toBe(200);
+      await adminPage.goto(new URL('/admin', appOrigin).toString());
+      const waiting = adminPage.getByTestId('pending-name').filter({ hasText: 'Acme Robotics' });
+      await shot(adminPage, 'mentor', 'admin-company-name');
+      await waiting.getByRole('button', { name: 'Approve', exact: true }).click();
+      await expect(waiting).toHaveCount(0);
+
+      await studentPage.reload();
       await expect(row).toContainText('Acme Robotics');
       await expect(row.locator('img[src^="/api/company/images/"]')).toBeVisible();
       await shot(studentPage, 'mentor', 'student-sees-company');
     } finally {
+      await adminContext.close();
       await studentContext.close();
     }
+  });
+
+  test('a company shortlists a query from the second page and keeps its place in the list', async ({ page }) => {
+    assert.ok(testConnection);
+    const db = testConnection;
+    const title = 'E2E Long Query List';
+    const problemId = new mongoose.Types.ObjectId();
+    const owner = await db.collection('users').findOne({ profileId: e2eProfiles.hiringManager });
+    const student = await db.collection('users').findOne({ profileId: e2eProfiles.student });
+    await db.collection('dbproblems').insertOne({
+      _id: problemId, title, description: 'Return the names.', difficulty: 'Easy', dbType: 'sql', schemaDefinition: 'CREATE TABLE t (name TEXT);',
+      status: 'open', visibility: 'restricted', problemType: 'company', companyId: 'COMP_E2E_TEST', postedBy: owner!._id, postedByRole: 'hiring_manager', createdAt: new Date(),
+    });
+    const start = Date.now() - 3_600_000;
+    const right = (minute: number, studentId: mongoose.Types.ObjectId) => ({
+      problemId, studentId, query: `SELECT ${minute}`, actualResult: [], passed: true, error: null, status: 'scored', submittedAt: new Date(start + minute * 1000), shortlistedAt: null,
+    });
+    // 52 right answers: the student we can name is the last one.
+    await db.collection('dbsubmissions').insertMany([
+      ...Array.from({ length: 51 }, (_, index) => right(index + 1, new mongoose.Types.ObjectId())), right(60, student!._id as mongoose.Types.ObjectId),
+    ]);
+
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    await page.getByTestId('mentor-problem-card').filter({ hasText: title }).getByRole('button', { name: /Inspect Submissions/ }).click();
+    const rows = page.getByTestId('db-submission');
+    await expect(rows).toHaveCount(50);
+
+    // An answer that arrived meanwhile moves the last row of this page onto the next one.
+    await db.collection('dbsubmissions').insertOne(right(0, new mongoose.Types.ObjectId()));
+    const more = page.getByRole('button', { name: /^Load more/ });
+    await page.route('**/api/db-submissions/for-problem/**', (route) => route.fulfill({ status: 429, json: { error: 'Failed to load database submissions.' } }), { times: 1 });
+    await more.click();
+    await expect(page.getByText('Failed to load database submissions.')).toBeVisible();
+    await expect(rows, 'a failed page leaves the others').toHaveCount(50);
+    await more.click();
+    await expect(rows, 'no row twice').toHaveCount(52);
+
+    const last = rows.last();
+    await expect(last).toContainText('Candidate #53');
+    await last.getByRole('button', { name: 'Shortlist', exact: true }).click();
+    await expect(last).toContainText(String(student!.username));
+    await expect(last).toContainText(String(student!.email));
+    await expect(rows).toHaveCount(52);
+    await last.getByRole('button', { name: 'Shortlisted · Remove', exact: true }).click();
+    await expect(last).toContainText('Candidate #53');
+    await expect(last).not.toContainText(String(student!.email));
+    await expect(rows).toHaveCount(52);
+  });
+
+  test("a company's database challenge is a company challenge, whatever the request says", async ({ page }) => {
+    assert.ok(testConnection);
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    const title = 'E2E Claimed Mentor Challenge';
+    const response = await page.request.post(new URL('/api/db-problems/create', appOrigin).toString(), {
+      headers: { Origin: appOrigin },
+      data: {
+        title, description: 'Return everything.', dbType: 'mongodb', schemaDefinition: JSON.stringify([{ name: 'A', score: 1 }]),
+        referenceQuery: JSON.stringify([{ $project: { _id: 0, name: 1 } }]), collegeIds: ['E2E_TEST_COLLEGE'], problemType: 'mentor_challenge',
+      },
+    });
+    expect(response.status(), await response.text()).toBe(201);
+    const stored = await testConnection.collection('dbproblems').findOne({ title });
+    // The limit to the chosen colleges hangs on this (lib/access canSubmitToProblem).
+    expect(stored?.problemType).toBe('company');
+    expect(stored?.collegeIds).toEqual(['E2E_TEST_COLLEGE']);
   });
 
   test('PILOT_MODE leaves mentors only create, share, and the ranked list', async ({ page }) => {
@@ -745,6 +836,40 @@ test.describe('mentor journeys', () => {
     await expect(page.getByRole('button', { name: 'Rank submissions', exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: /Database Submissions/ })).toHaveCount(0);
     await shot(page, 'mentor', 'pilot-mode-ranked-list');
+  });
+
+  test('the edit panel has an AI assistant switch only where the kind of challenge permits it', async ({ page }) => {
+    assert.ok(testConnection);
+    const db = testConnection;
+    const owner = await db.collection('users').findOne({ profileId: e2eProfiles.hiringManager });
+    const titles = { debugging: 'E2E Assistant Debugging', algorithm: 'E2E Assistant Algorithm' };
+    for (const [templateKind, title] of Object.entries(titles)) {
+      await db.collection('problems').insertOne({
+        title, templateKind, description: 'Fix it.', difficulty: 'Easy', status: 'open', visibility: 'restricted',
+        companyId: 'COMP_E2E_TEST', collegeIds: [], problemType: 'company', problemFormat: 'coding', gradingMode: 'stdin_stdout',
+        language: 'python', enabledLanguages: ['python'], testCases: [{ input: 'a', expectedOutput: 'a', hidden: false }],
+        postedBy: owner!._id, postedByRole: 'hiring_manager', requiredSkills: [], variants: [], createdAt: new Date(),
+      });
+    }
+    await loginThroughForm(page, e2eProfiles.hiringManager, 'hiring_manager');
+    const panel = page.getByRole('region', { name: 'Edit challenge' });
+    const assistant = panel.getByRole('checkbox', { name: 'Let students use an AI assistant' });
+    const edit = (title: string) => page.getByTestId('mentor-problem-card').filter({ hasText: title }).getByRole('button', { name: 'Edit', exact: true }).click();
+    const stored = async () => (await db.collection('problems').findOne({ title: titles.debugging }))?.aiRound?.enabled;
+
+    await edit(titles.algorithm);
+    await expect(panel.getByLabel('Title')).toHaveValue(titles.algorithm);
+    await expect(assistant).toHaveCount(0);
+    await edit(titles.debugging);
+    await expect(panel.getByLabel('Title')).toHaveValue(titles.debugging);
+    await expect(assistant).not.toBeChecked();
+    for (const on of [true, false]) {
+      await assistant.setChecked(on);
+      await panel.getByRole('button', { name: 'Save changes', exact: true }).click();
+      await expect(panel.getByRole('status')).toHaveText('Saved.');
+      expect(await stored()).toBe(on);
+      if (on) await shot(page, 'mentor', 'edit-panel-ai-assistant');
+    }
   });
 
   test('mentor edits a published challenge and re-grades after changing tests', async ({ page }) => {

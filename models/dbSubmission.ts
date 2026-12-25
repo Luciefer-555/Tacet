@@ -1,4 +1,5 @@
-import mongoose, { Schema, model } from 'mongoose';
+// `model` comes from the default export: see the note in models/dbProblem.ts.
+import mongoose, { Schema } from 'mongoose';
 
 export interface IDbSubmission {
   _id: mongoose.Types.ObjectId;
@@ -11,6 +12,9 @@ export interface IDbSubmission {
   error?: string | null;
   status: 'submitted' | 'scored' | 'failed_gate';
   submittedAt: Date;
+  /** Until the challenge's owner sets it, a company sees the query and not the student (lib/blindReview). */
+  shortlistedAt?: Date | null;
+  shortlistedBy?: mongoose.Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -60,6 +64,15 @@ const DbSubmissionSchema = new Schema<IDbSubmission>(
       type: Date,
       default: Date.now,
     },
+    shortlistedAt: {
+      type: Date,
+      default: null,
+    },
+    shortlistedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -67,5 +80,7 @@ const DbSubmissionSchema = new Schema<IDbSubmission>(
 );
 
 DbSubmissionSchema.index({ problemId: 1, studentId: 1 }, { unique: true });
+// The order of the owner's ranked list (lib/dbReviewSubmissions).
+DbSubmissionSchema.index({ problemId: 1, passed: -1, submittedAt: 1, _id: 1 });
 
-export default mongoose.models.DbSubmission || model<IDbSubmission>('DbSubmission', DbSubmissionSchema);
+export default mongoose.models.DbSubmission || mongoose.model<IDbSubmission>('DbSubmission', DbSubmissionSchema);

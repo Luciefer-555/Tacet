@@ -59,7 +59,7 @@ export function PostProblemForm({ onCreated, onInspectProblem, isMentor = false 
   }, [isMentor])
 
   const template = templates.find((option) => option.kind === draft.kind) ?? templates[0]
-  const poster: PosterContext = { isMentor, allCollegeIds: colleges.map((college) => college.id) }
+  const poster: PosterContext = { isMentor }
   const signature = verifySignature(draft)
   const verified = signature !== null && signature === verifiedSignature
 
@@ -121,7 +121,7 @@ export function PostProblemForm({ onCreated, onInspectProblem, isMentor = false 
     return (
       <div role="status" className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
         <p className="text-base font-semibold text-emerald-800">{noun} Created &amp; Published!</p>
-        <p className="text-xs text-[#78716C]">{template.family === "coding" || isMentor ? `Use Share Link on the ${noun.toLowerCase()} below to invite students.` : "Students find it in their list of problems."} This is its ID, if you ever need to refer to it.</p>
+        <p className="text-xs text-[#78716C]">Use Share Link on the {noun.toLowerCase()} below to invite students. This is its ID, if you ever need to refer to it.</p>
         <div className="flex flex-wrap items-center gap-3">
           <code className="select-all rounded-lg border border-[#E8E2D9] bg-white px-3 py-2 font-mono text-sm text-[#1A1A1A]">{createdId}</code>
           <Button type="button" size="sm" variant="outline" className="rounded-full border-[#E8E2D9] bg-white text-xs text-[#1A1A1A] hover:bg-[#F5F2EC] hover:text-[#1A1A1A]" onClick={() => { void navigator.clipboard.writeText(createdId).then(() => setCopied(true)) }}>{copied ? "Copied!" : "Copy ID"}</Button>
@@ -258,7 +258,7 @@ function AudienceStep({ draft, template, update, colleges, isMentor }: StepProps
               ))}
             </div>
           )}
-          <p className="text-[11px] text-[#78716C]">{isCoding ? "Either way, students open it with your link. You get the link after you publish." : "Students find it in their list of problems."}</p>
+          <p className="text-[11px] text-[#78716C]">{isCoding ? "Either way, students open it with your link. You get the link after you publish." : "Students open it with your link. You get the link after you publish. Students of the colleges you choose also find it in their list of problems."}</p>
         </fieldset>
       )}
 
@@ -266,8 +266,9 @@ function AudienceStep({ draft, template, update, colleges, isMentor }: StepProps
         <Field id="posting-opens" label="Opens" help="Leave it empty to open as soon as you publish.">
           <input id="posting-opens" type="datetime-local" value={draft.opensAt} onChange={(event) => update({ opensAt: event.target.value })} className={INPUT_CLASS} />
         </Field>
-        <Field id="posting-closes" label="Closes" help="Leave it empty for no closing date. Nobody can submit after this time.">
+        <Field id="posting-closes" label="Closes" help="Two weeks from now unless you change it. Nobody can submit after this time.">
           <input id="posting-closes" type="datetime-local" value={draft.closesAt} onChange={(event) => update({ closesAt: event.target.value })} className={INPUT_CLASS} />
+          {draft.closesAt && <button type="button" onClick={() => update({ closesAt: "" })} className="text-xs text-[#3F3FF3] underline">No closing date</button>}
         </Field>
       </div>
 

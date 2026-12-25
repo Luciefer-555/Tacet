@@ -720,23 +720,34 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **The shortlist is the reviewer's.** No student reply has `shortlistedAt` or `shortlistedBy`, before or after release.
 - **Left as it is:** a student's own name inside an AI prompt log is not masked when the student wrote it into the prompt.
 
+## D-72 — The company loop closes for database challenges, and a name or a file no longer says more than it should
+
+- **Context:** the leftovers D-70 and D-71 listed.
+- **One set of blind rules.** SQL and MongoDB submissions are shortlisted, listed and exported through the same functions of `lib/blindReview.ts` as coding ones (`lib/dbReviewSubmissions.ts`). A right answer's rank is its place in the list, right answers first and then the earliest. A wrong answer has no rank and is "Candidate".
+- **One link for every challenge.** A company's SQL or MongoDB challenge has the share code coding challenges have. "Open to all" now means any student with the link, for these too. Before, the form named every college at that moment, and a college that joined later was left out. A student opens one because their college is chosen or because they used the current code; choosing colleges keeps the others out even with the code.
+- **Lists are paged in the database.** The owner's challenge list merges both collections with `$unionWith` and returns 50 rows by default, 100 at most, as the submission lists do.
+- **A new company name waits.** The admin approved the company under its old name, so `pendingName` is kept beside it, and students and the brand keep the old one. The admin approves exactly the name they were shown, or gets a 409. Description, website and pictures change at once. The company is not emailed about the decision; its dashboard shows the state.
+- **Pictures keep only the picture.** `lib/imageMetadata.ts` walks a PNG or JPEG and copies a short list of parts, without compressing again and without a dependency. The colour profile and a photo's orientation stay. A file that cannot be walked to its end is refused.
+- **Old answer files.** Their stored name holds the student's id. A reviewer gets `/uploads/answers/<submission id>`, and a company that asks by such a name gets the 404. `npm run answers:rename` also takes the names out of the records: a dry run unless `--apply` is passed, and it deletes nothing.
+- **Signing up without an email sender.** Outside production, and only when no sender is configured, the server log shows the verification link and the Profile ID. Two checks guard it, and the one at the call site lets the build remove the code from a production bundle; a test reads that bundle.
+- **The signup email** no longer says that a phone number is in use. It says that the account was not created and what to do. A person who controls the mailbox can still tell that no link came.
+- **A new challenge closes after two weeks** unless the poster changes or clears the date in step 2. A database challenge cannot be edited after it is published, so its date is final.
+
 **Not done yet:**
 
-- Logo and visual polish across the app, and a default closing date (suggest two weeks).
+- Logo and visual polish across the app.
 - "Invite shortlisted candidate" flow for a second round (coding, voice, aptitude): after the pilot.
 - Explanation rating for ordinary prose (today most come out "not rated").
 - Quiz for languages other than Python; the whole quiz in the running app with real E2B and the real model.
 - Debugging and code review templates, and the AI assistant, on real E2B with the real model.
-- AI assistant switch in the edit panel; share link for company SQL and Mongo challenges.
 - Live database check; real email check with the live sender.
 - Gnani voice fix, deployment, pilot terms line about E2B being a third party.
 - Templates for MCQ, written answers, project task, data science and DevOps.
-- **Added by this work:** the live email check now blocks every new account. The sender (Resend) has never sent a real message, and nobody can log in without the Profile ID it carries.
-- **Added by this work:** a vision model that answers pictures. None did on 2026-12-25 (D-71).
-- **Added by this work:** Tesseract in the ranking service image. It is not installed there, and `sand_flea.py` names a Windows path for it, so a scan depends on the vision model alone.
-- **Added by this work:** someone who controls a work mailbox can learn from the email they get that a phone number is already in use.
-- **Added by this work:** a company can rename itself after approval, and no admin is asked again.
-- **Added by this work:** picture metadata is not stripped, so a photo keeps what the camera wrote in it.
-- **Added by this work:** logos uploaded before this change are not shown, because their address held the uploader's id. Those companies upload again. Answers uploaded as files before this change also keep an address with the student's id in it, which a company can read.
-- **Added by this work:** a company's list of challenges is not paginated.
-- **Added by this work:** a SQL or MongoDB challenge has no shortlist, so its candidates stay unnamed for good.
+- The live email check blocks every new account. The sender (Resend) has never sent a real message, and nobody can log in without the Profile ID it carries.
+- A vision model that answers pictures. None did on 2026-12-25 (D-71).
+- Logos uploaded before D-70 are not shown, because their address held the uploader's id. Those companies upload again.
+- **Added by this work:** the ranking service image with Tesseract has not been built (D-72).
+- **Added by this work:** `npm run answers:rename` has only run against test data. Where old uploads exist, somebody runs it on the server that holds them.
+- **Added by this work:** a published SQL or MongoDB challenge cannot be edited, so its closing date cannot be moved.
+- **Added by this work:** the coding submission list goes back to its first page after a shortlist, as the database list did.
+- **Added by this work:** company pictures stored before D-72 keep their metadata until they are uploaded again.

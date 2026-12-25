@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer as createTcpServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, unlink } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2295,6 +2295,88 @@ async function run() {
       }
     });
 
+    await probe('a company shortlists a database submission under the same blind rules', async () => {
+      const problemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      const { insertedId } = await seedConnection.db.collection('dbsubmissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(student.me.userId), dbType: 'mongodb',
+        query: '[{"$match":{}}]', actualResult: [], passed: true, status: 'scored', submittedAt: new Date(),
+      });
+      const row = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(student.me.userId) });
+      const get = async (path, cookie = hmOne.cookie) => fetch(apiOrigin + path, { headers: { Cookie: cookie } });
+      const listUrl = `/api/db-submissions/for-problem/${problemId}`;
+      const csvUrl = `/api/problems/${problemId}/export`;
+      const save = (shortlisted, cookie = hmOne.cookie) =>
+        jsonRequest(`/api/submissions/for-problem/${problemId}/${insertedId}/shortlist`, { shortlisted }, { cookie, method: 'PATCH' });
+      const assertBlind = async (when) => {
+        for (const path of [listUrl, csvUrl]) {
+          const response = await get(path);
+          assert.equal(response.status, 200, path);
+          const text = await response.text();
+          assert.ok(text.includes('Candidate #1'), `${path} does not number the candidate ${when}`);
+          for (const needle of [row.username, row.email, row.collegeName, student.me.userId]) assert.ok(!text.includes(needle), `${path} shows ${needle} ${when}`);
+        }
+      };
+      await assertBlind('before shortlisting');
+
+      assert.equal((await save(true, hmTwo.cookie)).status, 404, 'another company');
+      assert.equal((await save(true, mentorCookie)).status, 404, 'a mentor');
+      assert.equal((await save(true, student.cookie)).status, 403, 'a student');
+      assert.equal((await save('yes')).status, 400);
+      assert.equal((await get(csvUrl, hmTwo.cookie)).status, 404);
+      assert.equal((await get(listUrl, hmTwo.cookie)).status, 404);
+      await assertBlind('after the refused attempts');
+
+      assert.equal((await save(true)).status, 200);
+      const [shown] = (await (await get(listUrl)).json()).submissions;
+      assert.deepEqual([shown.name, shown.email, shown.collegeName, shown.shortlisted], [row.username, row.email, row.collegeName, true]);
+      assert.ok(!JSON.stringify(shown).includes(student.me.userId), 'the student id is never sent');
+      assert.ok((await (await get(csvUrl)).text()).includes(row.email));
+
+      // The student is not told: that is the company's decision.
+      const mine = await (await get('/api/db-submissions/mine', student.cookie)).text();
+      assert.ok(mine.includes(String(insertedId)));
+      assert.doesNotMatch(mine, /shortlist/i);
+
+      assert.equal((await save(false)).status, 200);
+      await assertBlind('after removing the shortlist');
+    });
+
+    await probe('the owner is told whether the kind of challenge permits the AI assistant, and only then can switch it on', async () => {
+      for (const [templateKind, shareCode, permitted] of [['debugging', 'ASSTNTA2', true], ['algorithm', 'ASSTNTA3', false]]) {
+        const id = await insertCodingChallenge({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode, templateKind });
+        const read = async (cookie) => (await (await fetch(`${apiOrigin}/api/problems/${id}`, { headers: { Cookie: cookie } })).json()).problem;
+        const owned = await read(hmOne.cookie);
+        assert.deepEqual([owned.aiAssistantPermitted, owned.aiAssistant], [permitted, false], templateKind);
+        const on = await jsonRequest(`/api/problems/${id}`, { aiRound: { enabled: true } }, { cookie: hmOne.cookie, method: 'PATCH' });
+        assert.equal(on.status, permitted ? 200 : 400, templateKind);
+        assert.equal((await read(hmOne.cookie)).aiAssistant, permitted);
+        assert.equal((await jsonRequest(`/api/problems/${id}`, { aiRound: { enabled: false } }, { cookie: hmTwo.cookie, method: 'PATCH' })).status, 404);
+        assert.equal((await fetch(`${apiOrigin}/api/challenges/${shareCode}`, { headers: { Cookie: verifiedStudentCookie } })).status, 200);
+        assert.equal('aiAssistantPermitted' in await read(verifiedStudentCookie), false, 'a student sees only whether it is on');
+      }
+    });
+
+    await probe('a company reads its challenges and its database submissions one page at a time', async () => {
+      const problemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      await insertCodingChallenge({ postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId, title: 'Paged list', shareCode: 'PAGEDLS2' });
+      await seedConnection.db.collection('dbsubmissions').insertMany([1, 2, 3].map((index) => ({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(), dbType: 'mongodb', query: `Q${index}`, passed: true, status: 'scored', submittedAt: new Date(index),
+      })));
+      for (const [path, key] of [['/api/problems', 'problems'], [`/api/db-submissions/for-problem/${problemId}`, 'submissions']]) {
+        const page = async (query) => {
+          const response = await fetch(`${apiOrigin}${path}${query}`, { headers: { Cookie: hmOne.cookie } });
+          return { status: response.status, body: await response.json() };
+        };
+        const [first, second] = [await page('?page=1&pageSize=1'), await page('?page=2&pageSize=1')];
+        assert.deepEqual([first.body[key].length, second.body[key].length, first.body.hasMore], [1, 1, true], path);
+        assert.notEqual(first.body[key][0].id, second.body[key][0].id, `${path} repeats a row`);
+        const all = await page('');
+        assert.equal(all.body.pageSize, 50, path);
+        assert.equal(first.body.total, all.body.total, path);
+        for (const bad of ['?page=0', '?page=x', '?pageSize=101', '?pageSize=0']) assert.equal((await page(bad)).status, 400, path + bad);
+      }
+    });
+
     await probe('a student is given feedback from the tier and never an AI score', async () => {
       const response = await fetch(`${apiOrigin}/api/submissions/mine`, { headers: { Cookie: attemptsStudent.cookie } });
       assert.equal(response.status, 200);
@@ -2605,7 +2687,7 @@ async function run() {
       assert.equal((await login(labStudent.password, '198.51.100.79')).status, 200, 'the same account still works from another IP');
     });
 
-    await probe('M1: database problems use college targeting, not share codes', async () => {
+    await probe('M1: a database problem for chosen colleges needs no share code there, and is closed elsewhere', async () => {
       const targeted = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_TEST'] });
       const otherCollege = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_OTHER'] });
       const seed = await fetch(apiOrigin + '/api/db-problems/' + targeted + '/seed', { headers: { Cookie: student.cookie } });
@@ -2629,9 +2711,42 @@ async function run() {
       assert.notEqual(regenerated.shareCode, info.shareCode);
       const revoked = await (await jsonRequest('/api/problems/' + dbId + '/share', { action: 'revoke' }, { method: 'PATCH', cookie: mentorCookie })).json();
       assert.ok(revoked.revokedAt, 'revoke should set revokedAt');
-      // Hiring-manager database problems keep college targeting and get no share code.
-      const hmDb = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
-      assert.equal((await fetch(apiOrigin + '/api/problems/' + hmDb + '/share', { headers: { Cookie: hmOne.cookie } })).status, 404);
+    });
+
+    await probe('a company shares a database challenge by code, and stays blind to who opened it', async () => {
+      const problemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: null });
+      const shareUrl = apiOrigin + '/api/problems/' + problemId + '/share';
+      const solver = await freshStudent('company-db-link', 94);
+      const submit = () => jsonRequest('/api/db-submissions/create', { problemId, query: JSON.stringify([{ $match: { score: { $gt: 0 } } }, { $project: { _id: 0, name: 1 } }]) }, { cookie: solver.cookie });
+      const open = (code, cookie = solver.cookie) => fetch(apiOrigin + '/api/challenges/' + code, { headers: { Cookie: cookie } });
+
+      assert.equal((await submit()).status, 404, 'nobody has the link yet');
+      assert.equal((await fetch(shareUrl, { headers: { Cookie: hmTwo.cookie } })).status, 404, 'another company');
+      const { shareCode } = await (await fetch(shareUrl, { headers: { Cookie: hmOne.cookie } })).json();
+      assert.match(shareCode, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      assert.equal((await open(shareCode, hmTwo.cookie)).status, 404, 'another company with the code');
+
+      const opened = await open(shareCode);
+      assert.equal(opened.status, 200);
+      const text = await opened.text();
+      assert.match(text, /schemaDefinition/);
+      assert.doesNotMatch(text, /referenceQuery|expectedResult/);
+      const graded = await submit();
+      assert.equal(graded.status, 201, 'submit after opening the link returned HTTP ' + graded.status);
+
+      const list = await (await fetch(apiOrigin + '/api/db-submissions/for-problem/' + problemId, { headers: { Cookie: hmOne.cookie } })).text();
+      assert.match(list, /Candidate #1/);
+      for (const needle of [solver.me.userId, solver.me.username, solver.me.email].filter(Boolean)) assert.ok(!list.includes(needle), 'the list shows ' + needle);
+
+      // A new code ends the old one, for a student who had already opened it too.
+      const { shareCode: next } = await (await jsonRequest('/api/problems/' + problemId + '/share', { action: 'regenerate' }, { method: 'PATCH', cookie: hmOne.cookie })).json();
+      assert.equal((await open(shareCode)).status, 404);
+      assert.equal((await submit()).status, 404);
+      assert.equal((await open(next)).status, 200);
+
+      // Chosen colleges stay a limit when somebody passes the link on.
+      await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(problemId) }, { $set: { collegeIds: ['COLLEGE_OTHER'] } });
+      assert.equal((await open(next)).status, 404);
     });
 
     await probe('SQL reference execution publishes the expected rows and submit forwards them to grading', async () => {
@@ -2772,8 +2887,8 @@ async function run() {
       const ownerView = await (await open(mentorCookie)).json();
       assert.equal(ownerView.preview?.mode, 'owner');
       assert.equal((await open(otherMentorCookie)).status, 404);
-      // Hiring-manager database problems are never opened by code, even with one stored.
-      await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode: 'DBHMQK23' });
+      // A company's database challenge opens by code too, but only for the colleges it chose.
+      await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, collegeIds: ['COLLEGE_OTHER'], shareCode: 'DBHMQK23' });
       assert.equal((await fetch(apiOrigin + '/api/challenges/DBHMQK23', { headers: { Cookie: opener.cookie } })).status, 404);
       await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(dbId) }, { $set: { shareRevokedAt: new Date() } });
       assert.equal((await open(opener.cookie)).status, 404, 'revoked code');
@@ -4186,7 +4301,7 @@ async function run() {
       // Only the address itself is told.
       assert.ok(linkToken(await mailTo(known)));
       assert.match((await mailTo(known, 1)).text, /already has an account/);
-      assert.match((await mailTo(`uniform-phone-${runId}@acme.test`)).text, /different phone number/);
+      assert.match((await mailTo(`uniform-phone-${runId}@acme.test`)).text, /could not finish creating/);
       assert.equal(await seedConnection.db.collection('users').countDocuments({ email: known }), 1);
     });
 
@@ -4222,7 +4337,7 @@ async function run() {
         assert.equal(stored.role, role);
         assert.equal(stored.emailVerified, false);
         assert.match((await mailTo(known, 1)).text, /already has an account/);
-        assert.match((await mailTo(samePhone)).text, /different phone number/);
+        assert.match((await mailTo(samePhone)).text, /could not finish creating/);
         assert.equal(await seedConnection.db.collection('users').countDocuments({ email: { $in: [known, samePhone] } }), 1);
         // Opening the link gives the Profile ID, as it does for a company.
         const verified = await jsonRequest('/api/user/verify-email', { token: linkToken(welcome) }, { ip: '203.0.113.62' });
@@ -4343,7 +4458,9 @@ async function run() {
     });
 
     await probe('a company saves its own profile, and only a real PNG or JPEG becomes a picture', async () => {
-      const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('png-body')]);
+      const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+      const PLACE = 'GPS 12.9N 79.7E';
+      const NOT_A_PICTURE = Buffer.concat([PNG.subarray(0, 8), Buffer.from('png-body')]);
       const SVG = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
       const save = (cookie, fields) => {
         const data = new FormData();
@@ -4360,6 +4477,7 @@ async function run() {
         [[SVG, 'image/svg+xml', 'logo.svg'], 400, 'an SVG'],
         [[SVG, 'image/png', 'logo.png'], 400, 'an SVG named as a PNG'],
         [[PNG, 'image/jpeg', 'logo.jpg'], 400, 'a PNG named as a JPEG'],
+        [[NOT_A_PICTURE, 'image/png', 'logo.png'], 400, 'only the first bytes of a PNG'],
         [[Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]), 'image/png', 'logo.png'], 413, 'too large'],
         [[Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)]), 'image/png', 'logo.png'], 413, 'far too large'],
       ]) {
@@ -4370,19 +4488,19 @@ async function run() {
       assert.equal(await seedConnection.db.collection('companyimages').countDocuments({}), 0, 'a refused picture is not stored');
 
       // A company id in the form is ignored: the session decides whose profile this is.
-      const saved = await save(hmOne.cookie, { companyId: hmTwo.me.companyId, logo: [PNG, 'image/png', 'logo.png'] });
+      const saved = await save(hmOne.cookie, { companyId: hmTwo.me.companyId, logo: [Buffer.concat([PNG, Buffer.from(PLACE)]), 'image/png', 'logo.png'] });
       assert.equal(saved.status, 200);
       const company = await profile(hmOne.cookie);
       assert.deepEqual((await saved.json()).company, company);
-      assert.deepEqual(Object.keys(company).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'website']);
-      assert.equal(company.name, 'Acme Robotics');
+      assert.deepEqual(Object.keys(company).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'pendingName', 'website']);
+      assert.deepEqual([company.name, company.pendingName], ['Test Company', 'Acme Robotics'], 'a new name waits for an admin');
       assert.equal(company.bannerUrl, null);
       assert.deepEqual(await profile(hmTwo.cookie), otherBefore, 'the other company is unchanged');
 
       // Any signed-in person may load it, nobody else, and it can only be a picture.
       const image = await fetch(apiOrigin + company.logoUrl, { headers: { Cookie: student.cookie } });
       assert.equal(image.status, 200);
-      assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG);
+      assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG, 'the picture is served without what was hidden in the file');
       assert.equal(image.headers.get('content-type'), 'image/png');
       assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
       assert.match(image.headers.get('content-security-policy') ?? '', /sandbox/);
@@ -4395,10 +4513,26 @@ async function run() {
       assert.equal(opened.status, 200);
       const listed = (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: verifiedStudentCookie } })).json()).problems;
       for (const seen of [(await opened.json()).problem, listed.find((problem) => problem.id === String(brandedId))]) {
-        assert.equal(seen.companyName, 'Acme Robotics');
+        assert.equal(seen.companyName, 'Test Company');
         assert.equal(seen.companyLogoUrl, company.logoUrl);
-        assert.doesNotMatch(JSON.stringify(seen), /COMP_|We build robots/);
+        assert.doesNotMatch(JSON.stringify(seen), /COMP_|We build robots|Acme Robotics/);
       }
+
+      // Only an admin decides on the new name, and only on the one that is waiting.
+      const namePath = `/api/admin/company-names/${hmOne.me.companyId}`;
+      const approval = { decision: 'approve', name: 'Acme Robotics' };
+      for (const cookie of [hmOne.cookie, hmTwo.cookie, student.cookie, mentorCookie]) {
+        assert.equal((await jsonRequest(namePath, approval, { cookie, method: 'PATCH' })).status, 403);
+      }
+      assert.equal((await jsonRequest(namePath, approval, { method: 'PATCH' })).status, 401);
+      const queue = await (await fetch(`${apiOrigin}/api/admin/companies`, { headers: { Cookie: adminCookie } })).json();
+      assert.deepEqual(queue.names, [{ companyId: hmOne.me.companyId, name: 'Test Company', pendingName: 'Acme Robotics' }]);
+      for (const [body, status] of [[{ decision: 'maybe', name: 'Acme Robotics' }, 400], [{ decision: 'approve' }, 400], [{ ...approval, name: 'Google' }, 409], [approval, 200], [approval, 409]]) {
+        assert.equal((await jsonRequest(namePath, body, { cookie: adminCookie, method: 'PATCH' })).status, status, JSON.stringify(body));
+      }
+      const renamed = await (await fetch(`${apiOrigin}/api/challenges/BRANDED2`, { headers: { Cookie: verifiedStudentCookie } })).json();
+      assert.equal(renamed.problem.companyName, 'Acme Robotics');
+      assert.equal((await profile(hmOne.cookie)).pendingName, null);
       assert.equal((await fetch(`${apiOrigin}/api/company/images/${'0'.repeat(24)}`, { headers: { Cookie: student.cookie } })).status, 404);
 
       for (const cookie of [student.cookie, mentorCookie]) assert.equal((await save(cookie, {})).status, 403);
@@ -4808,6 +4942,26 @@ async function run() {
         const stored = accepted.body.submission.fileUrl.split('/').pop();
         assert.equal((await upload('READABLE')).status, 409);
         assert.deepEqual((await kept()).filter((name) => !before.includes(name)), [stored], 'only the accepted file is kept');
+
+        // A file from before the names were random: a reviewer opens it by submission, and nothing names the student.
+        const oldName = `${uploader.me.userId}_1700000000000.pdf`;
+        await writeFile(path.join(directory, oldName), '%PDF-1.4 OLD ANSWER');
+        const submissionId = accepted.body.submission._id ?? accepted.body.submission.id;
+        await seedConnection.db.collection('submissions').updateOne({ _id: new mongoose.Types.ObjectId(submissionId) }, { $set: { fileUrl: `/uploads/submissions/${oldName}` } });
+        const detail = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}/${submissionId}`, { headers: { Cookie: hmOne.cookie } })).text();
+        assert.ok(detail.includes(`/uploads/answers/${submissionId}`), detail.slice(0, 200));
+        assert.ok(!detail.includes(uploader.me.userId), 'the detail names the student');
+        const openFile = (address, cookie) => fetch(apiOrigin + address, cookie ? { headers: { Cookie: cookie } } : {});
+        const opened = await openFile(`/uploads/answers/${submissionId}`, hmOne.cookie);
+        assert.equal(opened.status, 200);
+        assert.equal(await opened.text(), '%PDF-1.4 OLD ANSWER');
+        assert.ok(!JSON.stringify([...opened.headers]).includes(uploader.me.userId), 'a header names the student');
+        assert.equal((await openFile(`/uploads/answers/${submissionId}`, uploader.cookie)).status, 200);
+        assert.equal((await openFile(`/uploads/submissions/${oldName}`, uploader.cookie)).status, 200);
+        assert.equal((await openFile(`/uploads/submissions/${oldName}`, hmOne.cookie)).status, 404, 'a guess by student id confirms nothing');
+        for (const cookie of [hmTwo.cookie, student.cookie]) assert.equal((await openFile(`/uploads/answers/${submissionId}`, cookie)).status, 404);
+        assert.equal((await openFile(`/uploads/answers/${submissionId}`)).status, 401);
+        assert.equal((await openFile('/uploads/answers/not-an-id', hmOne.cookie)).status, 404);
       } finally {
         for (const name of await kept()) if (!before.includes(name)) await unlink(path.join(directory, name));
       }
@@ -4948,6 +5102,18 @@ async function run() {
         assert.equal(await attempt('203.0.113.51', { 'X-Forwarded-For': '192.0.2.200' }), 429, `${route} let X-Forwarded-For escape the limit`);
         assert.equal(await attempt('203.0.113.52'), 400, `${route} put a second X-Real-IP in the same bucket`);
       }
+    });
+
+    if (apiMode === 'prod') await probe('a production build contains no code that prints a verification link', async () => {
+      const built = path.join(root, '.next-api', 'server');
+      const files = (await readdir(built, { recursive: true })).filter((file) => file.endsWith('.js'));
+      let withSignupEmail = 0;
+      for (const file of files) {
+        const code = await readFile(path.join(built, file), 'utf8');
+        if (code.includes('Open this link to confirm')) withSignupEmail++;
+        assert.ok(!code.includes('this verification was printed'), file);
+      }
+      assert.ok(withSignupEmail > 0, 'the scan did not reach the signup email');
     });
 
     await probe('recovery code locks after six failed attempts', async () => {

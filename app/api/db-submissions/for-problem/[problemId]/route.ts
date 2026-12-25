@@ -2,17 +2,15 @@ import { NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 
 import { connectToDatabase } from '@/lib/mongodb';
-import DbSubmission from '@/models/dbSubmission';
-import DbProblem from '@/models/dbProblem';
-import '@/models/user';
-import { integrityByStudent } from '@/lib/integrityStore';
-import { blindCandidateLabel, blindStudentFields } from '@/lib/blindReview';
+import { findOwnedDbProblem, listDbSubmissions } from '@/lib/dbReviewSubmissions';
 import { requireAuth, AuthError } from '@/lib/auth';
+import { parseReviewPage } from '@/lib/reviewPaging';
 
 export const runtime = 'nodejs';
 
+/** GET ?page=&pageSize=: one page of the owner's ranked list of queries. A company does not learn who wrote one until it shortlists them. */
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ problemId: string }> }
 ) {
   let session;
@@ -29,48 +27,18 @@ export async function GET(
     return NextResponse.json({ success: false, error: 'Invalid problemId format.' }, { status: 400 });
   }
 
+  const paging = parseReviewPage(new URL(req.url).searchParams);
+  if (!paging) {
+    return NextResponse.json({ success: false, error: 'page must be 1 or more and pageSize from 1 to 100.' }, { status: 400 });
+  }
+
   try {
     await connectToDatabase();
-
-    if ((session.role === 'hiring_manager' && !session.companyId) ||
-        (session.role === 'mentor' && !session.collegeId)) {
-      return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
-    }
-    const ownerScope = session.role === 'hiring_manager'
-      ? { companyId: session.companyId }
-      : { postedBy: new Types.ObjectId(session.userId), postedByRole: 'mentor', collegeId: session.collegeId };
-    const problem = (await DbProblem.findOne({ _id: problemId, ...ownerScope }).lean()) as any;
+    const problem = await findOwnedDbProblem(session, problemId);
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Database problem not found.' }, { status: 404 });
     }
-
-    // Database challenges have no shortlist, so a company never reads who wrote a query.
-    const studentFields = blindStudentFields(session.role);
-    const blind = studentFields === '_id';
-    const rawSubmissions = await DbSubmission.find({ problemId: problem._id })
-      .populate('studentId', studentFields)
-      .sort({ submittedAt: -1 })
-      .lean();
-
-    const integrity = await integrityByStudent(
-      problem._id,
-      (rawSubmissions as Array<{ studentId?: { _id?: unknown } }>).map((row) => String(row.studentId?._id ?? '')),
-    );
-    const submissions = rawSubmissions.map((s: any) => ({
-      _id: s._id,
-      id: s._id.toString(),
-      studentName: blind ? blindCandidateLabel(null) : s.studentId?.username ?? 'Anonymous',
-      studentCollege: s.studentId?.collegeName ?? '',
-      query: s.query,
-      actualResult: s.actualResult,
-      passed: s.passed,
-      error: s.error ?? null,
-      status: s.status,
-      submittedAt: s.submittedAt,
-      integrity: integrity.get(String(s.studentId?._id ?? '')) ?? null,
-    }));
-
-    return NextResponse.json({ success: true, submissions });
+    return NextResponse.json({ success: true, ...await listDbSubmissions(problem, session.role, paging.page, paging.pageSize) });
   } catch (error) {
     console.error('Error fetching DB submissions for problem:', error);
     return NextResponse.json({ success: false, error: 'Failed to fetch DB submissions.' }, { status: 500 });

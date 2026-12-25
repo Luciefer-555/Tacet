@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { AlertCircle, CheckCircle2, ShieldCheck } from "lucide-react"
+import type { PendingCompanyName } from "@/lib/companyProfileStore"
 
 type Kind = "mentor" | "company"
 
@@ -43,6 +44,7 @@ export default function AdminApprovalsPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [mentors, setMentors] = useState<PendingRow[]>([])
   const [companies, setCompanies] = useState<PendingRow[]>([])
+  const [names, setNames] = useState<PendingCompanyName[]>([])
   const [busyId, setBusyId] = useState<string | null>(null)
   const [rejecting, setRejecting] = useState<{ kind: Kind; id: string } | null>(null)
   const [reason, setReason] = useState("")
@@ -62,6 +64,7 @@ export default function AdminApprovalsPage() {
       }
       setMentors(mentorData.mentors ?? [])
       setCompanies(companyData.companies ?? [])
+      setNames(companyData.names ?? [])
     } catch {
       setError("Could not load the approval queue.")
     } finally {
@@ -102,6 +105,31 @@ export default function AdminApprovalsPage() {
       else setCompanies(remove)
       setRejecting(null)
       setReason("")
+    } catch {
+      setError("The decision was not saved.")
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function decideName(row: PendingCompanyName, decision: "approve" | "reject") {
+    setBusyId(row.companyId)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await fetch(`/api/admin/company-names/${encodeURIComponent(row.companyId)}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, name: row.pendingName }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.success) {
+        setError(data.error || "The decision was not saved.")
+        return
+      }
+      setNotice(decision === "approve" ? `${row.name} is now shown as ${row.pendingName}.` : `${row.name} keeps its name.`)
+      setNames((rows) => rows.filter((item) => item.companyId !== row.companyId))
     } catch {
       setError("The decision was not saved.")
     } finally {
@@ -241,6 +269,30 @@ export default function AdminApprovalsPage() {
 
       {section("mentor", "Mentors", mentors)}
       {section("company", "Companies", companies)}
+
+      <Card className="space-y-4 p-6">
+        <h2 className="text-lg font-semibold">
+          New company names <span className="text-sm font-normal text-muted-foreground">({names.length})</span>
+        </h2>
+        {names.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No company is waiting for a new name.</p>
+        ) : (
+          <ul className="divide-y">
+            {names.map((row) => (
+              <li key={row.companyId} className="flex flex-wrap items-start justify-between gap-3 py-4" data-testid="pending-name">
+                <div className="min-w-0">
+                  <p className="break-words font-medium">{row.pendingName}</p>
+                  <p className="break-words text-sm text-muted-foreground">Students see “{row.name}” until you approve this.</p>
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" disabled={busyId === row.companyId} onClick={() => void decideName(row, "approve")}>Approve</Button>
+                  <Button size="sm" variant="outline" disabled={busyId === row.companyId} onClick={() => void decideName(row, "reject")}>Keep the old name</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
     </main>
   )
 }

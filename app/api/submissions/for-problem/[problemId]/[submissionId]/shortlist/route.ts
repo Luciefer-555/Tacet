@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { readJson } from '@/lib/http';
 import { connectToDatabase } from '@/lib/mongodb';
 import { requireAuth, AuthError } from '@/lib/auth';
-import { findOwnedProblem, setSubmissionShortlisted } from '@/lib/reviewSubmissions';
+import { shortlistOwnedSubmission } from '@/lib/dbReviewSubmissions';
 
 export const runtime = 'nodejs';
 
@@ -17,9 +17,10 @@ const bodySchema = z.object({ shortlisted: z.boolean() }).strict();
  * Shortlist a candidate, or take them off the shortlist (Phase A step 8).
  *
  * Shortlisting is what reveals the student to the company: until then the
- * company sees the work and a candidate number.
+ * company sees the work and a candidate number. The challenge may be a coding
+ * one or a SQL or MongoDB one; both follow the same rules.
  *
- * Owner only, through `findOwnedProblem` (`lib/scope`), so a company cannot
+ * Owner only, through `ownedProblemFilter` (`lib/scope`), so a company cannot
  * shortlist on another company's problem — and the refusal is the same generic
  * 404 whether the problem belongs to someone else or does not exist.
  */
@@ -51,15 +52,7 @@ export async function PATCH(
   }
 
   await connectToDatabase();
-  const problem = await findOwnedProblem(session, problemId);
-  if (!problem) return notFound();
-
-  const submission = await setSubmissionShortlisted(
-    problem as { _id: unknown },
-    submissionId,
-    session.userId,
-    parsed.data.shortlisted,
-  );
+  const submission = await shortlistOwnedSubmission(session, problemId, submissionId, parsed.data.shortlisted);
   if (!submission) return notFound();
 
   return NextResponse.json({ success: true, submission });

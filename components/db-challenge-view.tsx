@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { CompanyByline } from "@/components/company-logo"
 import { DbProblemEditor } from "@/components/db-problem-editor"
 import { Button } from "@/components/ui/button"
 import { CHALLENGE_UNAVAILABLE_MESSAGE } from "@/lib/challengeCopy"
@@ -17,12 +18,14 @@ export type DbChallenge = {
   opensAt?: string | null
   closesAt?: string | null
   closed?: boolean
+  companyName?: string | null
+  companyLogoUrl?: string | null
 }
 
 type Status = { kind: "success" | "warning" | "error" | "info"; message: string } | null
 
 /**
- * A mentor SQL/Mongo challenge opened from its share link. Run previews the query
+ * A SQL/Mongo challenge opened from its share link. Run previews the query
  * (SQL in the browser, Mongo on the server sandbox); Submit grades it once on the server.
  */
 export function DbChallengeView({ problem, preview }: { problem: DbChallenge; preview: boolean }) {
@@ -89,6 +92,7 @@ export function DbChallengeView({ problem, preview }: { problem: DbChallenge; pr
     {problem.closed && !preview && <p role="status" className="border-b border-amber-500/40 bg-amber-50 px-5 py-2 text-sm text-amber-900">This challenge closed{problem.closesAt ? ` at ${new Date(problem.closesAt).toLocaleString()}` : ""}. Run and Submit are no longer available.</p>}
     <div className="mx-auto max-w-5xl space-y-6 px-5 py-8">
       <section>
+        <CompanyByline name={problem.companyName} url={problem.companyLogoUrl} className="mb-2 text-sm text-[#78716C]" />
         <h1 className="font-serif text-3xl font-bold italic">{problem.title}</h1>
         <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#44403C]">{problem.description}</p>
       </section>

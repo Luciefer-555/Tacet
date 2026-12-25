@@ -991,6 +991,8 @@ function MyProblemsList({
   studentMode?: boolean
 }) {
   const [problems, setProblems] = useState<ProblemListItem[]>([])
+  // An owner's list comes one page at a time. A student's comes whole, without a total.
+  const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false, error: "" })
   const [loading, setLoading] = useState(true)
   const { pilotMode } = useAuth()
   const pilotMentor = Boolean(isMentor && pilotMode)
@@ -1055,6 +1057,7 @@ function MyProblemsList({
           const json = await res.json()
           if (json.success && Array.isArray(json.problems)) {
             setProblems(json.problems)
+            setPaging({ page: 1, total: json.total ?? json.problems.length, hasMore: Boolean(json.hasMore), loadingMore: false, error: "" })
           }
         }
       } catch (err) {
@@ -1065,6 +1068,20 @@ function MyProblemsList({
     }
     loadProblems()
   }, [refreshKey])
+
+  async function loadMore() {
+    setPaging((current) => ({ ...current, loadingMore: true, error: "" }))
+    try {
+      const res = await fetch(`/api/problems?page=${paging.page + 1}`)
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? "Could not load more challenges.")
+      // A challenge posted meanwhile pushes one already shown onto this page.
+      setProblems((current) => [...current, ...(json.problems as ProblemListItem[]).filter((next) => !current.some((shown) => shown.id === next.id))])
+      setPaging({ page: json.page, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false, error: "" })
+    } catch (err) {
+      setPaging((current) => ({ ...current, loadingMore: false, error: err instanceof Error ? err.message : "Could not load more challenges." }))
+    }
+  }
 
   const copyId = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -1112,7 +1129,7 @@ function MyProblemsList({
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-[#78716C] px-1">
         <span>
-          Showing {problems.length} {studentMode ? "problem(s)" : "challenge(s)"}
+          Showing {problems.length}{paging.hasMore ? ` of ${paging.total}` : ""} {studentMode ? "problem(s)" : "challenge(s)"}
         </span>
       </div>
 
@@ -1210,7 +1227,7 @@ function MyProblemsList({
 
               <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
                 {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => setEditPanelId(editPanelId === prob.id ? null : prob.id)} className="text-xs">{editPanelId === prob.id ? "Close Edit" : "Edit"}</Button>}
-                {(isMentor || prob.format === "coding") && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
+                {(isMentor || prob.format !== "open_ended") && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
                 <Button
                   size="sm"
                   onClick={() => onSelectProblem(prob.id, Boolean(prob.isDbProblem))}
@@ -1242,6 +1259,12 @@ function MyProblemsList({
           )
         })}
       </div>
+      {paging.error && <StatusBanner kind="error">{paging.error}</StatusBanner>}
+      {paging.hasMore && (
+        <Button type="button" variant="outline" size="sm" disabled={paging.loadingMore} onClick={() => void loadMore()} className="w-full text-xs">
+          {paging.loadingMore ? "Loading…" : `Load more (${problems.length} of ${paging.total})`}
+        </Button>
+      )}
       <Dialog open={pendingShareAction !== null} onOpenChange={(open) => { if (!open) setPendingShareAction(null) }}>
         <DialogContent
           showCloseButton={false}
@@ -1566,6 +1589,17 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
 // HIRING MANAGER — Submissions panel for a single problem (P2)
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** Shortlisting is what reveals a candidate to a company (lib/blindReview). */
+async function saveShortlist(problemId: string, submissionId: string, shortlisted: boolean) {
+  const res = await fetch(`/api/submissions/for-problem/${problemId}/${submissionId}/shortlist`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shortlisted }),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json.error ?? "Could not update the shortlist.")
+}
+
 function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [loading, setLoading] = useState(true)
@@ -1729,17 +1763,10 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     }
   }
 
-  // Shortlisting is what reveals a candidate to a company (lib/blindReview).
   async function handleShortlist(sub: Submission) {
     setShortlisting(sub._id)
     try {
-      const res = await fetch(`/api/submissions/for-problem/${problemId}/${sub._id}/shortlist`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shortlisted: !sub.shortlisted }),
-      })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(json.error ?? "Could not update the shortlist.")
+      await saveShortlist(problemId, sub._id, !sub.shortlisted)
       await loadSubmissions()
     } catch (err) {
       setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Could not update the shortlist." })
@@ -2038,9 +2065,13 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
 
 interface DbSubmissionItem {
   id: string
-  _id?: string
-  studentName: string
-  studentCollege?: string
+  rank: number | null
+  candidateLabel: string
+  shortlisted: boolean
+  /** Missing until a company shortlists the candidate. */
+  name?: string
+  email?: string
+  collegeName?: string
   query: string
   actualResult: any
   passed: boolean
@@ -2050,31 +2081,73 @@ interface DbSubmissionItem {
   integrity?: IntegritySummary | null
 }
 
+const DB_SUBMISSIONS_PER_PAGE = 50
+
 function DbSubmissionsPanel({ problemId }: { problemId: string }) {
   const [submissions, setSubmissions] = useState<DbSubmissionItem[]>([])
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState<string | null>(null)
+  const [shortlisting, setShortlisting] = useState<string | null>(null)
+  // Said above the list, which stays.
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
 
   useEffect(() => {
     loadSubmissions()
   // Intentionally keyed on problemId only: re-running on the callbacks would refetch on every render.
   }, [problemId])
 
+  async function handleShortlist(sub: DbSubmissionItem) {
+    setShortlisting(sub.id)
+    setActionError(null)
+    try {
+      await saveShortlist(problemId, sub.id, !sub.shortlisted)
+      // The server decides what this row shows now. The rest of the loaded list keeps its place.
+      const index = submissions.findIndex((row) => row.id === sub.id)
+      const json = await fetchPage(Math.floor(index / DB_SUBMISSIONS_PER_PAGE) + 1)
+      const saved = json.submissions.find((row) => row.id === sub.id)
+      if (saved) setSubmissions((current) => current.map((row) => (row.id === sub.id ? saved : row)))
+      // Answers that came in meanwhile moved it to another page.
+      else await loadSubmissions()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not update the shortlist.")
+    } finally {
+      setShortlisting(null)
+    }
+  }
+
+  async function fetchPage(page: number) {
+    const res = await fetch(`/api/db-submissions/for-problem/${problemId}?page=${page}&pageSize=${DB_SUBMISSIONS_PER_PAGE}`)
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(json.error ?? "Failed to load database submissions.")
+    return json as { submissions: DbSubmissionItem[]; page: number; total: number; hasMore: boolean }
+  }
+
   async function loadSubmissions() {
     setLoading(true)
     setFetchError(null)
     try {
-      const res = await fetch(`/api/db-submissions/for-problem/${problemId}`)
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}))
-        throw new Error(json.error ?? "Failed to load database submissions.")
-      }
-      const json = await res.json()
+      const json = await fetchPage(1)
       setSubmissions(json.submissions ?? [])
+      setPaging({ page: 1, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : "Unknown error")
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function loadMore() {
+    setPaging((current) => ({ ...current, loadingMore: true }))
+    setActionError(null)
+    try {
+      const json = await fetchPage(paging.page + 1)
+      // An answer sent meanwhile pushes one already shown onto this page.
+      setSubmissions((current) => [...current, ...json.submissions.filter((next) => !current.some((shown) => shown.id === next.id))])
+      setPaging({ page: json.page, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not load more submissions.")
+      setPaging((current) => ({ ...current, loadingMore: false }))
     }
   }
 
@@ -2092,8 +2165,19 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
   return (
     <div className="pt-3 space-y-4">
+      {actionError && <StatusBanner kind="error">{actionError}</StatusBanner>}
       <div className="flex items-center justify-between">
-        <p className="text-xs text-[#78716C] font-sans">{submissions.length} database submission(s)</p>
+        <p className="text-xs text-[#78716C] font-sans">{paging.total} database submission(s)</p>
+        <div className="flex items-center gap-2">
+        {submissions.length > 0 && (
+          <a
+            href={`/api/problems/${problemId}/export`}
+            download
+            className="rounded-full border border-[#E8E2D9] bg-white px-4 py-1.5 text-xs font-medium text-[#1A1A1A] hover:bg-[#F5F2EC]"
+          >
+            Download CSV
+          </a>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -2103,6 +2187,7 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
           <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
           Refresh
         </Button>
+        </div>
       </div>
 
       {submissions.length === 0 ? (
@@ -2116,7 +2201,8 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
             const gateFailed = !sub.passed || sub.status === "failed_gate"
             return (
               <div
-                key={sub.id || sub._id}
+                key={sub.id}
+                data-testid="db-submission"
                 className={`rounded-2xl border p-4 space-y-3 transition-colors shadow-xs ${
                   gateFailed
                     ? "border-red-200 bg-red-50/30 opacity-80"
@@ -2126,11 +2212,13 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="text-sm font-medium text-[#1A1A1A] font-sans truncate">{sub.studentName}</p>
-                      {sub.studentCollege && (
-                        <span className="text-xs text-[#78716C] font-sans font-mono">({sub.studentCollege})</span>
+                      {sub.rank != null && <span className="text-xs text-[#78716C] font-sans font-bold">#{sub.rank}</span>}
+                      <p className="text-sm font-medium text-[#1A1A1A] font-sans truncate">{sub.name ?? sub.candidateLabel}</p>
+                      {sub.collegeName && (
+                        <span className="text-xs text-[#78716C] font-sans font-mono">({sub.collegeName})</span>
                       )}
                     </div>
+                    {sub.email && <p className="text-xs text-[#78716C] font-sans">{sub.email}</p>}
                   </div>
                   <Badge
                     className={`text-xs font-sans border shrink-0 ${
@@ -2172,12 +2260,28 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
                 <IntegrityNote integrity={sub.integrity} />
 
-                <div className="text-[11px] text-[#78716C] font-mono">
-                  Submitted at: {new Date(sub.submittedAt).toLocaleString()}
+                <div className="flex items-center justify-between gap-3 text-[11px] text-[#78716C] font-mono">
+                  <span>Submitted at: {new Date(sub.submittedAt).toLocaleString()}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-pressed={sub.shortlisted}
+                    disabled={shortlisting === sub.id}
+                    onClick={() => void handleShortlist(sub)}
+                    className="text-xs"
+                  >
+                    {shortlisting === sub.id ? "Saving…" : sub.shortlisted ? "Shortlisted · Remove" : "Shortlist"}
+                  </Button>
                 </div>
               </div>
             )
           })}
+          {paging.hasMore && (
+            <Button type="button" variant="outline" size="sm" disabled={paging.loadingMore} onClick={() => void loadMore()} className="w-full text-xs">
+              {paging.loadingMore ? "Loading…" : `Load more (${submissions.length} of ${paging.total})`}
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -2276,6 +2380,9 @@ function HiringManagerView({ role }: { role?: string }) {
                 {isMentor ? "CAMPUS VERIFIED" : "APPROVED"}
               </Badge>
             </div>
+            {company?.pendingName && (
+              <p role="status" className="mt-0.5 text-xs text-[#78716C]">The new name “{company.pendingName}” is waiting for approval.</p>
+            )}
             <div className="flex items-center gap-3 text-xs text-[#78716C] mt-0.5">
               {company?.website && (
                 <a

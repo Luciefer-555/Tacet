@@ -62,7 +62,7 @@ test('only an image this platform stored is a usable address', () => {
 
 test('a saved profile reads back with its images, and replacing one keeps a single copy', async () => {
   const saved = await save('COMP_A', { logo: png(), banner: { contentType: 'image/jpeg', bytes: JPEG } });
-  assert.deepEqual(Object.keys(saved).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'website']);
+  assert.deepEqual(Object.keys(saved).sort(), ['bannerUrl', 'description', 'logoUrl', 'name', 'pendingName', 'website']);
   assert.ok(companyImageUrl(saved.logoUrl) && companyImageUrl(saved.bannerUrl));
   assert.deepEqual(await store.loadCompanyProfile('COMP_A'), saved);
 

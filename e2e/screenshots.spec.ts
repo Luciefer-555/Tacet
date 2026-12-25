@@ -78,7 +78,7 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
 
   // The fixture is reset for this spec, so these share actions never touch a real problem.
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  const shareButton = page.getByRole('button', { name: 'Share Link', exact: true }).first();
+  const shareButton = page.getByTestId('mentor-problem-card').filter({ hasText: 'E2E Add Two Numbers' }).getByRole('button', { name: 'Share Link', exact: true });
   await expect(shareButton).toBeVisible();
   const shareResponse = page.waitForResponse((response) => response.url().endsWith(`/api/problems/${e2eIds.mentorProblem}/share`) && response.request().method() === 'GET');
   await shareButton.click();

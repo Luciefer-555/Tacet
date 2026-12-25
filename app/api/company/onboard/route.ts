@@ -5,6 +5,7 @@ import { requireAuth, AuthError } from '@/lib/auth';
 import { COMPANY_DESCRIPTION_MAX, COMPANY_IMAGE_MAX_BYTES, COMPANY_NAME_MAX, companyImageType } from '@/lib/companyImages';
 import { saveCompanyProfile, type CompanyPicture } from '@/lib/companyProfileStore';
 import { readBoundedBody } from '@/lib/http';
+import { stripImageMetadata } from '@/lib/imageMetadata';
 
 export const runtime = 'nodejs';
 
@@ -68,7 +69,9 @@ async function pictureFrom(form: FormData, kind: 'logo' | 'banner'): Promise<Com
   const bytes = Buffer.from(await file.arrayBuffer());
   const contentType = companyImageType(bytes, file.type, file.name);
   if (!contentType) return refuse(400, `The ${kind} must be a PNG or JPEG picture.`);
-  return { contentType, bytes };
+  const clean = stripImageMetadata(bytes, contentType);
+  if (!clean) return refuse(400, `The ${kind} could not be read. Save it again as a PNG or JPEG.`);
+  return { contentType, bytes: clean };
 }
 
 /** Save the signed-in company's own profile. The company comes from the session, never from the form. */

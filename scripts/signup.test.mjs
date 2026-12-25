@@ -107,7 +107,7 @@ test('a phone number in use creates nothing and the caller cannot tell', async (
   const input = signup();
   await run(input);
   const second = signup({ phone: input.phone });
-  assert.deepEqual(await run(second), [{ kind: 'details_in_use', to: second.email }]);
+  assert.deepEqual(await run(second), [{ kind: 'not_created', to: second.email }]);
   assert.equal(await collection('users').countDocuments({ email: second.email }), 0);
 });
 
@@ -142,7 +142,7 @@ for (const role of ['student', 'mentor']) {
     await run(input);
     assert.deepEqual(await run(person({ email: input.email })), [{ kind: 'existing_account', to: input.email }]);
     const second = person({ phone: input.phone });
-    assert.deepEqual(await run(second), [{ kind: 'details_in_use', to: second.email }]);
+    assert.deepEqual(await run(second), [{ kind: 'not_created', to: second.email }]);
     assert.equal(await collection('users').countDocuments({ email: { $in: [input.email, second.email] } }), 1);
   });
 }

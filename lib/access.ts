@@ -384,9 +384,10 @@ export async function canUseWithoutShareCode(
 /**
  * Database (SQL/Mongo) problems. A mentor's database challenge is opened like a coding
  * challenge: a student needs an unlock from its current, unrevoked share code
- * (canSubmitToProblem). Hiring-manager database problems, and every
- * non-student caller, keep the college-targeting rule (canUseWithoutShareCode).
- * Denials are a generic 404.
+ * (canSubmitToProblem). A hiring manager's database challenge is open to the colleges
+ * it names, and to a student with an unlock from its current code; naming colleges
+ * keeps other colleges out even with the code. Every non-student caller keeps the
+ * college-targeting rule (canUseWithoutShareCode). Denials are a generic 404.
  */
 export async function canUseDbProblem(
   user: AccessUser,
@@ -396,5 +397,7 @@ export async function canUseDbProblem(
   if (user.role === 'student' && problem.postedByRole === 'mentor') {
     return canSubmitToProblem(user, problem, checkShareUnlock);
   }
-  return canUseWithoutShareCode(user, problem, checkShareUnlock);
+  const targeted = await canUseWithoutShareCode(user, problem, checkShareUnlock);
+  if (targeted.allowed || user.role !== 'student' || !problem.shareCode) return targeted;
+  return canSubmitToProblem(user, problem, checkShareUnlock);
 }

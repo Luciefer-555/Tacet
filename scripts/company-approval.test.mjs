@@ -96,7 +96,7 @@ test('getSession re-reads a company\'s verified email, so the gate never trusts 
 });
 
 test('the admin company routes exist and are admin-only', async () => {
-  for (const path of ['../app/api/admin/companies/route.ts', '../app/api/admin/companies/[hiringManagerId]/route.ts']) {
+  for (const path of ['../app/api/admin/companies/route.ts', '../app/api/admin/companies/[hiringManagerId]/route.ts', '../app/api/admin/company-names/[companyId]/route.ts']) {
     const source = await readFile(new URL(path, import.meta.url), 'utf8');
     assert.match(source, /requireAuth\(\[['"]admin['"]\]\)/, `${path} is not admin-only`);
   }
