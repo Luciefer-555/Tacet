@@ -1566,6 +1566,17 @@ function VariantGeneratorForm({ onCreated, isMentor }: { onCreated: () => void; 
 // HIRING MANAGER — Submissions panel for a single problem (P2)
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** Shortlisting is what reveals a candidate to a company (lib/blindReview). */
+async function saveShortlist(problemId: string, submissionId: string, shortlisted: boolean) {
+  const res = await fetch(`/api/submissions/for-problem/${problemId}/${submissionId}/shortlist`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shortlisted }),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json.error ?? "Could not update the shortlist.")
+}
+
 function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [loading, setLoading] = useState(true)
@@ -1729,17 +1740,10 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     }
   }
 
-  // Shortlisting is what reveals a candidate to a company (lib/blindReview).
   async function handleShortlist(sub: Submission) {
     setShortlisting(sub._id)
     try {
-      const res = await fetch(`/api/submissions/for-problem/${problemId}/${sub._id}/shortlist`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shortlisted: !sub.shortlisted }),
-      })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(json.error ?? "Could not update the shortlist.")
+      await saveShortlist(problemId, sub._id, !sub.shortlisted)
       await loadSubmissions()
     } catch (err) {
       setRankStatus({ kind: "error", message: err instanceof Error ? err.message : "Could not update the shortlist." })
@@ -2038,9 +2042,13 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
 
 interface DbSubmissionItem {
   id: string
-  _id?: string
-  studentName: string
-  studentCollege?: string
+  rank: number | null
+  candidateLabel: string
+  shortlisted: boolean
+  /** Missing until a company shortlists the candidate. */
+  name?: string
+  email?: string
+  collegeName?: string
   query: string
   actualResult: any
   passed: boolean
@@ -2054,11 +2062,26 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
   const [submissions, setSubmissions] = useState<DbSubmissionItem[]>([])
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState<string | null>(null)
+  const [shortlisting, setShortlisting] = useState<string | null>(null)
+  const [shortlistError, setShortlistError] = useState<string | null>(null)
 
   useEffect(() => {
     loadSubmissions()
   // Intentionally keyed on problemId only: re-running on the callbacks would refetch on every render.
   }, [problemId])
+
+  async function handleShortlist(sub: DbSubmissionItem) {
+    setShortlisting(sub.id)
+    setShortlistError(null)
+    try {
+      await saveShortlist(problemId, sub.id, !sub.shortlisted)
+      await loadSubmissions()
+    } catch (err) {
+      setShortlistError(err instanceof Error ? err.message : "Could not update the shortlist.")
+    } finally {
+      setShortlisting(null)
+    }
+  }
 
   async function loadSubmissions() {
     setLoading(true)
@@ -2092,8 +2115,19 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
   return (
     <div className="pt-3 space-y-4">
+      {shortlistError && <StatusBanner kind="error">{shortlistError}</StatusBanner>}
       <div className="flex items-center justify-between">
         <p className="text-xs text-[#78716C] font-sans">{submissions.length} database submission(s)</p>
+        <div className="flex items-center gap-2">
+        {submissions.length > 0 && (
+          <a
+            href={`/api/problems/${problemId}/export`}
+            download
+            className="rounded-full border border-[#E8E2D9] bg-white px-4 py-1.5 text-xs font-medium text-[#1A1A1A] hover:bg-[#F5F2EC]"
+          >
+            Download CSV
+          </a>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -2103,6 +2137,7 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
           <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
           Refresh
         </Button>
+        </div>
       </div>
 
       {submissions.length === 0 ? (
@@ -2116,7 +2151,8 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
             const gateFailed = !sub.passed || sub.status === "failed_gate"
             return (
               <div
-                key={sub.id || sub._id}
+                key={sub.id}
+                data-testid="db-submission"
                 className={`rounded-2xl border p-4 space-y-3 transition-colors shadow-xs ${
                   gateFailed
                     ? "border-red-200 bg-red-50/30 opacity-80"
@@ -2126,11 +2162,13 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="text-sm font-medium text-[#1A1A1A] font-sans truncate">{sub.studentName}</p>
-                      {sub.studentCollege && (
-                        <span className="text-xs text-[#78716C] font-sans font-mono">({sub.studentCollege})</span>
+                      {sub.rank != null && <span className="text-xs text-[#78716C] font-sans font-bold">#{sub.rank}</span>}
+                      <p className="text-sm font-medium text-[#1A1A1A] font-sans truncate">{sub.name ?? sub.candidateLabel}</p>
+                      {sub.collegeName && (
+                        <span className="text-xs text-[#78716C] font-sans font-mono">({sub.collegeName})</span>
                       )}
                     </div>
+                    {sub.email && <p className="text-xs text-[#78716C] font-sans">{sub.email}</p>}
                   </div>
                   <Badge
                     className={`text-xs font-sans border shrink-0 ${
@@ -2172,8 +2210,19 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
 
                 <IntegrityNote integrity={sub.integrity} />
 
-                <div className="text-[11px] text-[#78716C] font-mono">
-                  Submitted at: {new Date(sub.submittedAt).toLocaleString()}
+                <div className="flex items-center justify-between gap-3 text-[11px] text-[#78716C] font-mono">
+                  <span>Submitted at: {new Date(sub.submittedAt).toLocaleString()}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-pressed={sub.shortlisted}
+                    disabled={shortlisting === sub.id}
+                    onClick={() => void handleShortlist(sub)}
+                    className="text-xs"
+                  >
+                    {shortlisting === sub.id ? "Saving…" : sub.shortlisted ? "Shortlisted · Remove" : "Shortlist"}
+                  </Button>
                 </div>
               </div>
             )

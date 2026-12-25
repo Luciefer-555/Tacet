@@ -2295,6 +2295,52 @@ async function run() {
       }
     });
 
+    await probe('a company shortlists a database submission under the same blind rules', async () => {
+      const problemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      const { insertedId } = await seedConnection.db.collection('dbsubmissions').insertOne({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(student.me.userId), dbType: 'mongodb',
+        query: '[{"$match":{}}]', actualResult: [], passed: true, status: 'scored', submittedAt: new Date(),
+      });
+      const row = await seedConnection.db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(student.me.userId) });
+      const get = async (path, cookie = hmOne.cookie) => fetch(apiOrigin + path, { headers: { Cookie: cookie } });
+      const listUrl = `/api/db-submissions/for-problem/${problemId}`;
+      const csvUrl = `/api/problems/${problemId}/export`;
+      const save = (shortlisted, cookie = hmOne.cookie) =>
+        jsonRequest(`/api/submissions/for-problem/${problemId}/${insertedId}/shortlist`, { shortlisted }, { cookie, method: 'PATCH' });
+      const assertBlind = async (when) => {
+        for (const path of [listUrl, csvUrl]) {
+          const response = await get(path);
+          assert.equal(response.status, 200, path);
+          const text = await response.text();
+          assert.ok(text.includes('Candidate #1'), `${path} does not number the candidate ${when}`);
+          for (const needle of [row.username, row.email, row.collegeName, student.me.userId]) assert.ok(!text.includes(needle), `${path} shows ${needle} ${when}`);
+        }
+      };
+      await assertBlind('before shortlisting');
+
+      assert.equal((await save(true, hmTwo.cookie)).status, 404, 'another company');
+      assert.equal((await save(true, mentorCookie)).status, 404, 'a mentor');
+      assert.equal((await save(true, student.cookie)).status, 403, 'a student');
+      assert.equal((await save('yes')).status, 400);
+      assert.equal((await get(csvUrl, hmTwo.cookie)).status, 404);
+      assert.equal((await get(listUrl, hmTwo.cookie)).status, 404);
+      await assertBlind('after the refused attempts');
+
+      assert.equal((await save(true)).status, 200);
+      const [shown] = (await (await get(listUrl)).json()).submissions;
+      assert.deepEqual([shown.name, shown.email, shown.collegeName, shown.shortlisted], [row.username, row.email, row.collegeName, true]);
+      assert.ok(!JSON.stringify(shown).includes(student.me.userId), 'the student id is never sent');
+      assert.ok((await (await get(csvUrl)).text()).includes(row.email));
+
+      // The student is not told: that is the company's decision.
+      const mine = await (await get('/api/db-submissions/mine', student.cookie)).text();
+      assert.ok(mine.includes(String(insertedId)));
+      assert.doesNotMatch(mine, /shortlist/i);
+
+      assert.equal((await save(false)).status, 200);
+      await assertBlind('after removing the shortlist');
+    });
+
     await probe('a student is given feedback from the tier and never an AI score', async () => {
       const response = await fetch(`${apiOrigin}/api/submissions/mine`, { headers: { Cookie: attemptsStudent.cookie } });
       assert.equal(response.status, 200);

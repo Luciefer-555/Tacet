@@ -22,7 +22,9 @@ export async function GET() {
     // dummy check to register
   }
 
+  // Hearing about a shortlist is the company's decision (lib/submissionAttempts studentSafeSubmission).
   const submissions = await DbSubmission.find({ studentId: session.userId })
+    .select('-shortlistedAt -shortlistedBy')
     .populate('problemId', 'title difficulty dbType status')
     .sort({ submittedAt: -1 })
     .lean();

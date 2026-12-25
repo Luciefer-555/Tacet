@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import Problem from '@/models/problem';
 import Submission from '@/models/submission';
+import type DbSubmission from '@/models/dbSubmission';
 import User from '@/models/user';
 import { ownedProblemFilter } from '@/lib/scope';
 import type { AccessUser } from '@/lib/access';
@@ -55,7 +56,7 @@ async function rankedPage(
  * shortlisted ones, whose identity the company is entitled to, and this is the
  * one query that fetches them: one round trip for the page, not one per row.
  */
-async function attachShortlistedIdentities(
+export async function attachShortlistedIdentities(
   rows: Array<Record<string, unknown>>,
   viewerRole?: string,
 ): Promise<Array<Record<string, unknown>>> {
@@ -196,12 +197,14 @@ function studentIdOf(row: Record<string, unknown>): string {
  * them again on the next request, because every reviewer response is built
  * from `shortlistedAt` rather than from anything cached. Returns null when the
  * submission is not on this problem, so the route answers its generic 404.
+ * `model` is DbSubmission for a SQL or MongoDB challenge.
  */
 export async function setSubmissionShortlisted(
   problem: { _id: unknown },
   submissionId: string,
   reviewerId: string,
   shortlisted: boolean,
+  model: typeof Submission | typeof DbSubmission = Submission,
 ): Promise<{ id: string; shortlisted: boolean; shortlistedAt: Date | null } | null> {
   if (!Types.ObjectId.isValid(submissionId)) return null;
 
@@ -209,7 +212,8 @@ export async function setSubmissionShortlisted(
     ? { $set: { shortlistedAt: new Date(), shortlistedBy: new Types.ObjectId(reviewerId) } }
     : { $set: { shortlistedAt: null, shortlistedBy: null } };
 
-  const row = await Submission.findOneAndUpdate(
+  // Both models have the same shortlist fields; narrow to one type for the call.
+  const row = await (model as typeof Submission).findOneAndUpdate(
     { _id: submissionId, problemId: problem._id },
     update,
     { new: true },
@@ -220,7 +224,7 @@ export async function setSubmissionShortlisted(
 }
 
 /** Most rows one export returns (a pilot cohort is far smaller). */
-const MAX_EXPORT_ROWS = 5000;
+export const MAX_EXPORT_ROWS = 5000;
 
 /**
  * The full ranked list for a CSV export: rank, name, contact, pass %, attempts used,
