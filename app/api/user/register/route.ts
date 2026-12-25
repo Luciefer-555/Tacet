@@ -1,26 +1,26 @@
 import { after, NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
-import bcrypt from 'bcryptjs';
 
 import { connectToDatabase } from '@/lib/mongodb';
-import User from '@/models/user';
-import CollegeCommunity from '@/models/collegeCommunity';
 import { syncStudentNode } from '@/lib/graphSync';
-import { createSession, setSessionCookie } from '@/lib/auth';
-import { sendVerification } from '@/lib/emailVerificationStore';
 import { allowRegistrationAttempt } from '@/lib/recoveryRateLimit';
 import { registerSchema } from '@/lib/registrationSecurity';
-import { signUpCompany } from '@/lib/companySignupStore';
-import { adultVerification, ageGateRefusal } from '@/lib/ageGate';
-import { generateUniqueProfileId } from '@/lib/uniqueProfileId';
+import { signUp } from '@/lib/signupStore';
+import { ageGateRefusal } from '@/lib/ageGate';
 
 export const runtime = 'nodejs';
 
-/** The one answer to every company signup, whether or not the email or phone already has an account. */
-const COMPANY_SIGNUP_ANSWER = {
-  success: true,
-  checkEmail: true,
-  message: 'Check your inbox. If this address can be used, we have sent it a link that works once and expires in 24 hours. After you open it, a person at Tacet reviews your company by hand before you can post.',
+const CHECK_INBOX = 'Check your inbox. If this address can be used, we have sent it a link that works once and expires in 24 hours.';
+
+/**
+ * The one answer to a signup for each role, whether or not the email or phone
+ * already has an account. No session and no Profile ID: either would say that
+ * the account is new.
+ */
+const SIGNUP_ANSWERS = {
+  student: CHECK_INBOX,
+  mentor: `${CHECK_INBOX} A person at Tacet approves each mentor by hand before they can post.`,
+  hiring_manager: `${CHECK_INBOX} After you open it, a person at Tacet reviews your company by hand before you can post.`,
 };
 
 export async function POST(request: Request) {
@@ -80,100 +80,20 @@ export async function POST(request: Request) {
       );
     }
 
-    if (role === 'hiring_manager') {
-      after(async () => {
-        try {
-          const sendMail = await signUpCompany({ username, companyName: collegeName, email: normalizedEmail, phone, password, skills });
-          await sendMail();
-        } catch {
-          // The error may quote the email or phone, so it is not logged.
-          console.error('A company signup could not be completed, or its email could not be delivered.');
+    after(async () => {
+      try {
+        const { created, sendMail } = await signUp({ username, role, collegeId, collegeName, email: normalizedEmail, phone, password, skills });
+        if (created?.role === 'student') {
+          // Write-through: sync student to Neo4j graph (best-effort)
+          syncStudentNode(created).catch(() => console.error('Neo4j graph sync failed for a new student.'));
         }
-      });
-      return NextResponse.json(COMPANY_SIGNUP_ANSWER);
-    }
-
-    const existingUser = await User.findOne({ $or: [{ email: normalizedEmail }, { phone }] });
-    if (existingUser) {
-      return NextResponse.json({ success: false, error: 'An account with that email or phone already exists.' }, { status: 409 });
-    }
-
-    const profileId = await generateUniqueProfileId();
-
-    const passwordHash = await bcrypt.hash(password, 12);
-
-    const user = await User.create({
-      username,
-      profileId,
-      collegeId,
-      collegeName,
-      email: normalizedEmail,
-      phone,
-      ...adultVerification(),
-      skills,
-      role,
-      emailVerified: false,
-      ...(role === 'mentor' ? { mentorApprovalStatus: 'pending' as const } : {}),
-      passwordHash,
+        await sendMail();
+      } catch {
+        // The error may quote the email or phone, so it is not logged.
+        console.error('A signup could not be completed, or its email could not be delivered.');
+      }
     });
-
-    try {
-      await sendVerification(user);
-    } catch {
-      console.error('Signup verification email could not be delivered.');
-    }
-
-    if ((user.role === 'student' || user.role === 'mentor') && collegeId) {
-      await CollegeCommunity.findOneAndUpdate(
-        { collegeId },
-        {
-          $setOnInsert: { posts: [] },
-          $addToSet: { members: profileId },
-          $set: { collegeName },
-        },
-        { new: true, upsert: true }
-      );
-    }
-
-    // Write-through: sync student to Neo4j graph (best-effort)
-    if (role === 'student') {
-      syncStudentNode(user as any).catch((err) => {
-        console.error('Neo4j graph sync failed for student:', err);
-      });
-    }
-
-    let sessionMessage: string | undefined;
-    try {
-      const sessionToken = await createSession({
-        userId: String((user as any)._id),
-        profileId: user.profileId,
-        username: user.username,
-        role: user.role as any,
-        emailVerified: Boolean(user.emailVerified),
-        collegeId: user.collegeId ?? undefined,
-      });
-      await setSessionCookie(sessionToken);
-    } catch {
-      console.error('Registration succeeded, but the signup session could not be established.');
-      sessionMessage = 'Account created, but automatic sign-in failed. Please log in with your Profile ID.';
-    }
-
-    return NextResponse.json({
-      success: true,
-      ...(sessionMessage ? { message: sessionMessage } : {}),
-      user: {
-        username: user.username,
-        profileId: user.profileId,
-        collegeId: user.collegeId,
-        collegeName: user.collegeName,
-        skills: user.skills,
-        role: user.role,
-        ...(user.role === 'student' ? { emailVerified: Boolean(user.emailVerified) } : {}),
-        ...(user.role === 'mentor' ? { mentorApprovalStatus: user.mentorApprovalStatus } : {}),
-        joinedAt: user.joinedAt,
-        email: user.email,
-      },
-    });
+    return NextResponse.json({ success: true, checkEmail: true, message: SIGNUP_ANSWERS[role] });
   } catch {
     // A database error can quote the email or phone it clashed on: neither log nor return it.
     console.error('Registration could not be completed.');

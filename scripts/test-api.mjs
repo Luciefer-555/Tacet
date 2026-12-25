@@ -472,32 +472,24 @@ async function registerAndLogin({ role, email, phone, companyId, dateOfBirth = A
     collegeName: 'Test College',
     ...(companyId ? { companyId } : {}),
   });
-  const registrationBody = await registration.json();
   assert.equal(registration.status, 200, 'registration should succeed');
-  assert.equal(registrationBody.user.role, role);
+  assert.equal(registration.headers.get('set-cookie'), null, 'a signup gives no session');
 
-  const registrationCookie = registration.headers.get('set-cookie')?.split(';')[0];
-  assert.ok(registrationCookie, 'registration should set a session cookie');
-  const registrationMeResponse = await fetch(`${apiOrigin}/api/user/me`, { headers: { Cookie: registrationCookie } });
-  assert.equal(registrationMeResponse.status, 200, 'registration session should access /api/user/me');
-  const registrationMe = (await registrationMeResponse.json()).user;
-  assert.equal(registrationMe.role, role, 'registration session should preserve the registered role');
+  // The Profile ID is only in the email. The address stays unverified: its link is not opened here.
+  const profileId = (await mailTo(email)).text.match(/Your Profile ID is (\S+)\. /)?.[1];
+  assert.ok(profileId, 'the signup email should carry the Profile ID');
+  const account = await logIn(profileId, password);
+  assert.equal(account.me.role, role, 'the session should have the registered role');
   if (role === 'mentor') {
-    assert.equal(registrationMe.mentorApprovalStatus, 'pending');
+    assert.equal(account.me.mentorApprovalStatus, 'pending');
     const createResponse = await jsonRequest('/api/problems/create', {
       title: 'Pending mentor challenge', description: 'Must remain blocked until approval.', difficulty: 'Easy',
-    }, { cookie: registrationCookie });
-    assert.equal(createResponse.status, 403, 'pending mentor registration session should not publish challenges');
+    }, { cookie: account.cookie });
+    assert.equal(createResponse.status, 403, 'a pending mentor should not publish challenges');
     assert.equal((await createResponse.json()).code, 'MENTOR_APPROVAL_PENDING');
   }
 
-  return {
-    ...await logIn(registrationBody.user.profileId, password),
-    email,
-    password,
-    profileId: registrationBody.user.profileId,
-    mentorApprovalStatus: registrationBody.user.mentorApprovalStatus,
-  };
+  return { ...account, email, password, profileId, mentorApprovalStatus: account.me.mentorApprovalStatus };
 }
 
 async function logIn(profileId, password) {
@@ -2113,6 +2105,7 @@ async function run() {
         dateOfBirth: '1999-03-14',
       });
       assert.equal(adult.status, 200);
+      await mailTo(adultEmail); // the account is made after the answer
       const stored = await seedConnection.db.collection('users').findOne({ email: adultEmail });
       assert.ok(stored.adultVerifiedAt instanceof Date, 'the result of the check was not recorded');
       assert.ok(!JSON.stringify(stored).includes('1999-03-14'), 'the date of birth was stored');
@@ -4169,6 +4162,59 @@ async function run() {
       assert.match((await mailTo(known, 1)).text, /already has an account/);
       assert.match((await mailTo(`uniform-phone-${runId}@acme.test`)).text, /different phone number/);
       assert.equal(await seedConnection.db.collection('users').countDocuments({ email: known }), 1);
+    });
+
+    await probe('student and mentor signup never says whether an email or phone already has an account', async () => {
+      for (const [role, domain, index] of [['student', 'student.example.edu', 61], ['mentor', 'example.test', 71]]) {
+        const post = (change) => jsonRequest('/api/user/register', {
+          username: 'Uniform signup', password: 'test-password-123', role, dateOfBirth: ADULT_DOB,
+          collegeId: 'COLLEGE_TEST', collegeName: 'Test College', ...change,
+        });
+        const known = `uniform-${role}-${runId}@${domain}`;
+        const samePhone = `uniform-phone-${role}-${runId}@${domain}`;
+        const phone = randomPhone(index);
+        const seen = new Set();
+        for (const details of [
+          { email: known, phone },
+          { email: known, phone: randomPhone(index + 1) },
+          { email: samePhone, phone },
+          { email: student.email, phone: randomPhone(index + 2) },
+        ]) {
+          const response = await post(details);
+          if (seen.size === 0) await mailTo(known); // the account is made after the answer
+          assert.equal(response.headers.get('set-cookie'), null, `${role}: a session says the account is new`);
+          seen.add(`${response.status} ${await response.text()}`);
+        }
+        assert.equal(seen.size, 1, `${role}: the answers differ`);
+        assert.match([...seen][0], /^200 /);
+        assert.doesNotMatch([...seen][0], /tacet@|already/);
+        // Only the address itself is told.
+        const welcome = await mailTo(known);
+        assert.ok(linkToken(welcome), `${role}: no verification link`);
+        const stored = await seedConnection.db.collection('users').findOne({ email: known });
+        assert.ok(welcome.text.includes(`Your Profile ID is ${stored.profileId}.`), `${role}: the email does not carry the Profile ID`);
+        assert.equal(stored.role, role);
+        assert.equal(stored.emailVerified, false);
+        assert.match((await mailTo(known, 1)).text, /already has an account/);
+        assert.match((await mailTo(samePhone)).text, /different phone number/);
+        assert.equal(await seedConnection.db.collection('users').countDocuments({ email: { $in: [known, samePhone] } }), 1);
+        // Opening the link gives the Profile ID, as it does for a company.
+        const verified = await jsonRequest('/api/user/verify-email', { token: linkToken(welcome) }, { ip: '203.0.113.62' });
+        assert.equal((await verified.json()).profileId, stored.profileId);
+
+        // Mistakes in the form are still named.
+        for (const [change, reason] of [[{ password: 'short' }, /password/i], [{ phone: 'none' }, /phone/i], [{ email: 'nobody' }, /email/i], [{ username: 'A' }, /username/i]]) {
+          const response = await post({ email: `mistake-${role}-${runId}@${domain}`, phone: randomPhone(index + 3), ...change });
+          assert.equal(response.status, 400);
+          assert.match((await response.json()).error, reason);
+        }
+      }
+      const personal = await jsonRequest('/api/user/register', {
+        username: 'Uniform signup', password: 'test-password-123', role: 'student', dateOfBirth: ADULT_DOB,
+        collegeId: 'COLLEGE_TEST', collegeName: 'Test College', email: `personal-${runId}@example.test`, phone: randomPhone(65),
+      });
+      assert.equal(personal.status, 400);
+      assert.match((await personal.json()).error, /college email/);
     });
 
     await probe('a verification link is hashed at rest, works once, expires, and every bad one gets the same answer', async () => {

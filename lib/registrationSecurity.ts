@@ -8,9 +8,9 @@ import { isWorkEmail, WORK_EMAIL_REQUIRED } from '@/lib/workEmail';
 const DEFAULT_CAMPUS = 'Default Campus';
 
 export const registerSchema = z.object({
-  username: z.string().min(2, 'Username must be at least 2 characters long'),
-  collegeId: z.string().trim().optional().default('CAMPUS_DEFAULT'),
-  collegeName: z.string().trim().optional().default(DEFAULT_CAMPUS),
+  username: z.string().trim().min(2, 'Username must be at least 2 characters long'),
+  collegeId: z.string().trim().min(1, 'College ID is required.').optional().default('CAMPUS_DEFAULT'),
+  collegeName: z.string().trim().min(1, 'Enter your college name or company name.').optional().default(DEFAULT_CAMPUS),
   email: z.string().email('Invalid email address'),
   phone: z
     .string()

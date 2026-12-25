@@ -36,18 +36,17 @@ test.describe('student journeys', () => {
     await writeFindings('student');
   });
 
-  test('student signup logs in and lands on the dashboard', async ({ page }) => {
+  test('student signup asks for the email, then the student logs in and lands on the dashboard', async ({ page }) => {
     await page.goto('/signup');
     await shot(page, 'student', 'signup-page-arrival');
 
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
-    const password = 'student-journey-password-123';
     await page.locator('#fullName').fill(`Student Journey ${suffix}`);
     await page.locator('#email').fill(`student-journey-${suffix}@university.edu`);
     await page.locator('#phone').fill(`+1 555 123-${Math.floor(1000 + Math.random() * 9000)}`);
     await page.locator('#dateOfBirth').fill('2000-01-01');
-    await page.locator('#password').fill(password);
-    await page.locator('#confirmPassword').fill(password);
+    await page.locator('#password').fill(e2ePassword);
+    await page.locator('#confirmPassword').fill(e2ePassword);
     await page.locator('#collegeName').fill('E2E Test College');
     await page.locator('#collegeId').fill('E2E_TEST_COLLEGE');
     await shot(page, 'student', 'signup-form-before-submit');
@@ -67,21 +66,17 @@ test.describe('student journeys', () => {
       });
     }
     expect(response.status()).toBe(200);
-    const registrationBody = await response.json();
-    const profileId = registrationBody.user.profileId as string;
+    // The answer is the same for an address that already has an account, so it names nothing.
+    expect(await response.text()).not.toMatch(/tacet@/);
+    await expect(page.getByRole('heading', { name: 'Check your email', exact: true })).toBeVisible();
+    await shot(page, 'student', 'signup-check-your-email');
+    expect((await page.context().request.get(`${appOrigin}/api/user/me`)).status()).toBe(401);
 
-    await expect(page.getByRole('heading', { name: 'Account created', exact: true })).toBeVisible();
-    expect(profileId).toMatch(/^tacet@[A-Z]{3}\d{3}$/);
-    await expect(page.getByText(profileId, { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
-    await expect(page.getByText('You’ll need this Profile ID to log in.', { exact: true })).toBeVisible();
-    await shot(page, 'student', 'signup-account-created-profile-id');
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(page).toHaveURL(new URL('/', appOrigin).toString());
-    await expect(page.getByRole('button', { name: 'skip', exact: true })).toBeVisible();
-    await shot(page, 'student', 'signup-result-home-splash');
-    await page.getByRole('button', { name: 'skip', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+    // The Profile ID is in the email. No email leaves a test, so it is read from the test database.
+    const users = testConnection!.collection('users');
+    const email = `student-journey-${suffix}@university.edu`;
+    await expect.poll(async () => (await users.findOne({ email }))?.profileId).toMatch(/^tacet@[A-Z]{3}\d{3}$/);
+    await loginThroughForm(page, (await users.findOne({ email }))!.profileId as string);
     await shot(page, 'student', 'signup-result-dashboard');
     const verificationBanner = page.getByRole('region', { name: 'Email verification' });
     await expect(verificationBanner.getByText('Verify your email', { exact: true })).toBeVisible();

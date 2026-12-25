@@ -169,25 +169,23 @@ test.describe('mentor journeys', () => {
       await action(page, 'signup-submit-clicked', () => page.getByRole('button', { name: 'Create Account', exact: true }).click());
       const response = await registration;
       expect(response.status()).toBe(200);
-      const body = await response.json();
-      expect(body.user.role).toBe('mentor');
-      expect(body.user.mentorApprovalStatus).toBe('pending');
-      mentorProfileId = body.user.profileId;
-      expect(mentorProfileId).toMatch(/^tacet@[A-Z]{3}\d{3}$/);
+      expect(await response.text()).not.toMatch(/tacet@/);
+      await expect(page.getByRole('heading', { name: 'Check your email', exact: true })).toBeVisible();
+      await shot(page, 'mentor', 'signup-check-your-email');
+
+      // The Profile ID is in the email. No email leaves a test, so it is read from the test database.
+      const users = testConnection!.collection('users');
+      await expect.poll(async () => (await users.findOne({ email: mentorEmail }))?.profileId).toMatch(/^tacet@[A-Z]{3}\d{3}$/);
+      mentorProfileId = (await users.findOne({ email: mentorEmail }))!.profileId as string;
+      const login = await api(page.context().request, 'POST', '/api/user/login', { profileId: mentorProfileId, password: e2ePassword });
+      expect(login.status()).toBe(200);
       const registrationMe = await api(page.context().request, 'GET', '/api/user/me');
       expect(registrationMe.status()).toBe(200);
       const registeredUser = (await registrationMe.json()).user;
       expect(registeredUser.role).toBe('mentor');
       expect(registeredUser.mentorApprovalStatus).toBe('pending');
 
-      await expect(page.getByRole('heading', { name: 'Account created', exact: true })).toBeVisible();
-      await expect(page.getByText(mentorProfileId, { exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
-      await expect(page.getByText('You’ll need this Profile ID to log in.', { exact: true })).toBeVisible();
-      await expect(page.getByText('Your mentor account is awaiting approval.', { exact: true })).toBeVisible();
-      await shot(page, 'mentor', 'signup-account-created-profile-id');
-      await action(page, 'signup-continue-clicked', () => page.getByRole('button', { name: 'Continue', exact: true }).click());
-      await expect(page).toHaveURL(new URL('/', appOrigin).toString());
+      await action(page, 'home-opened', () => page.goto('/'));
       await expect(page.getByRole('heading', { name: 'Awaiting approval', exact: true })).toBeVisible();
       await shot(page, 'mentor', 'pending-approval-screen');
       await action(page, 'pending-signup-page-reloaded', () => page.reload());
