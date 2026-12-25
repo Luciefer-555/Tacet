@@ -231,7 +231,10 @@ for the full reply.
 108. **`rankingFinished` (`lib/rankingResultPolicy.ts`) opens the quiz.** A better resubmission goes back to waiting.
 109. **The ranking agent over-reads.** Asked to list statements, it attached claims to variables the sentence never named. `groundedClaims` keeps one only if the quote names the thing and says it. Check any new model output against the text it cites in the same way.
 110. **A company account needs `emailVerified` and `companyApprovalStatus: 'approved'`** (D-70). Both are re-read in `getSession` and checked in `requireAuth`. A test that seeds a hiring manager must set both.
-111. **Company signup answers the same whatever happened** (D-70). Do the lookup and the writes in `after()`, never before the answer, and tell the address by email. A test waits for that email.
+111. **Signup answers the same whatever happened, for every role** (D-70, D-71). Do the lookup and the writes in `after()`, never before the answer, and tell the address by email. A test waits for that email.
 112. **Any new screen that names a candidate must go through `lib/candidateNames.ts`** (or `blindStudentFields` for a list). Six places read the student directly and broke blind review. `scripts/company-blindness.test.mjs` covers them.
 113. **Under `NODE_ENV=test` email is sent only when `RESEND_BASE_URL` is 127.0.0.1**, which is how the API tests read real links.
 114. **`TEST_API_MODE=prod npm run test:api` tests a production build.** On a laptop the default dev mode can time out while it compiles routes.
+115. **A grader throws when it has no verdict** (D-71): `RunnerError` for code, `GraderUnavailableError` for SQL and MongoDB. Never turn a caught error into `passed: false`. `/grade-sql` answers 200 only with a verdict on the student's query.
+116. **Signup returns no session and no Profile ID.** A test reads the ID from the email, or from the test database in a browser test, and then logs in.
+117. **The model provider retires models without warning,** and a listed model may still not answer. The one for pictures is `NIM_VISION_MODEL`. Try a real picture before you trust a new value.

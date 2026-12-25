@@ -32,8 +32,9 @@ sequenceDiagram
   participant DB as MongoDB
   U->>W: Fill signup (role, college or company, skills...)
   W->>A: POST /api/user/register
+  A-->>W: "check your inbox" (same answer if the account exists)
   A->>DB: create User (tacet@ID, hashed password)
-  A-->>W: created
+  A-->>U: email with the Profile ID and a verification link
   U->>W: Log in
   W->>A: POST /api/user/login
   A-->>W: Set-Cookie tacet_session + {username, role}
@@ -81,6 +82,7 @@ flowchart LR
   U[Student uploads PDF/PPTX/DOCX/image] --> T[Try direct text extraction]
   T -- empty or garbled --> O[Tesseract OCR]
   O -- weak --> V[Vision model for diagrams]
+  V -- too little text --> X[422, nothing stored]
   T & O & V --> C[Extracted text becomes effective content]
   C --> S[Seashell ranks]
 ```
