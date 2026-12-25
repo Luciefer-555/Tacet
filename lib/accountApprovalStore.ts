@@ -58,8 +58,9 @@ export type DecideApprovalResult =
 
 /** The real email path: lib/email.ts, which sends through Resend or the dev transport. */
 export async function sendApprovalDecisionEmail(notice: ApprovalNotice): Promise<void> {
-  const { subject, body } = approvalEmail({ ...notice, appBaseUrl: getAppBaseUrl() });
-  await sendEmail({ to: notice.email, subject, body });
+  const appBaseUrl = getAppBaseUrl();
+  const { subject, body } = approvalEmail({ ...notice, appBaseUrl });
+  await sendEmail({ to: notice.email, subject, body, links: [{ url: `${appBaseUrl}/login`, label: 'Sign in' }] });
 }
 
 const SUBJECT_FIELDS = 'username email companyId mentorApprovalStatus companyApprovalStatus approvedBy approvedAt approvalReason';

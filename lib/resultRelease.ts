@@ -67,8 +67,10 @@ export type RankNoticeKind = 'ready' | 'failed';
  */
 export function rankNoticeEmail({ kind, title, appBaseUrl }: { kind: RankNoticeKind; title: string; appBaseUrl: string }) {
   const url = `${appBaseUrl}/problem-statements`;
+  const links = [{ url }];
   if (kind === 'ready') {
     return {
+      links,
       subject: `"${title}" is ready to review`,
       body: [
         `The challenge "${title}" has closed and ranking has finished. It is ready to review.`,
@@ -80,6 +82,7 @@ export function rankNoticeEmail({ kind, title, appBaseUrl }: { kind: RankNoticeK
     };
   }
   return {
+    links,
     subject: `Ranking for "${title}" could not finish`,
     body: [
       `The challenge "${title}" has closed, but ranking could not finish after several tries.`,
