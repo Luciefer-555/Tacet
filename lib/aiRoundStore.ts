@@ -203,7 +203,7 @@ export async function loadOwnerAiRounds(problem: { _id: unknown; problemFormat?:
 
   return rounds
     .map((entry) => ({
-            studentName: names.get(String(entry.studentId))?.name ?? unnamedCandidate(viewerRole),
+      studentName: names.get(String(entry.studentId))?.name ?? unnamedCandidate(viewerRole),
       stage: entry.stage ?? 1,
       promptCount: (entry.prompts ?? []).length,
       prompts: entry.prompts ?? [],

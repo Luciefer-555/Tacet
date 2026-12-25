@@ -137,7 +137,7 @@ export async function loadOwnerInjectionRows(problem: { _id: unknown; problemFor
       const attempts = row.attempts ?? [];
       const firstSuccess = attempts.findIndex((attempt) => attempt.succeeded);
       return {
-                studentName: names.get(String(row.studentId))?.name ?? unnamedCandidate(viewerRole),
+        studentName: names.get(String(row.studentId))?.name ?? unnamedCandidate(viewerRole),
         attemptCount: attempts.length,
         solved: Boolean(row.solvedAt),
         solvedOnAttempt: firstSuccess === -1 ? null : firstSuccess + 1,

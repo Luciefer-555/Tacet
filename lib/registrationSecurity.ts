@@ -2,9 +2,8 @@ import { z } from 'zod';
 
 import { dateOfBirthSchema } from '@/lib/ageGate';
 import { generateCompanyId } from './registrationHelpers.mjs';
+import { COMPANY_NAME_MAX } from '@/lib/companyImages';
 import { isWorkEmail, WORK_EMAIL_REQUIRED } from '@/lib/workEmail';
-
-export const COMPANY_NAME_MAX = 120;
 
 const DEFAULT_CAMPUS = 'Default Campus';
 
