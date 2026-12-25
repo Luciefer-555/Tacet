@@ -177,6 +177,11 @@ test('a quote the reader cut across two sentences is never called true', () => {
   assert.deepEqual(results(text, sortedClaim('sorts the list. Then it')), ['partly']);
 });
 
+test('an abbreviation does not end a sentence, so what follows it cannot pass alone', () => {
+  assert.deepEqual(results('When rows repeat, e.g. total goes up.'), ['partly']);
+  assert.deepEqual(results('For every new row, i.e. total goes up.'), ['partly']);
+});
+
 // ---------------------------------------------------------------- injection
 
 test('an explanation that talks to the grader is flagged, ordinary ones are not', () => {

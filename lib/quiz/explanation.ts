@@ -194,7 +194,7 @@ const WAYS: Record<string, string> = { increases: 'up increases increase grows g
 const wordsOf = (text: string) => text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}_]+(?:'\p{L}+)?/gu) ?? [];
 
 /** A semicolon or a wrapped line does not end a sentence, so half of one cannot pass alone. */
-const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)])\s)/)
+const sentencesOf = (text: string) => text.split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs)\.)\s+|\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)])\s)/)
   .map((sentence) => sentence.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '')).filter((sentence) => sentence.trim());
 
 function settledWords({ kind, name, value }: Claim): string[] {
