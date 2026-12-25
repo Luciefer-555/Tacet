@@ -1,3 +1,5 @@
+import { EMAIL_LOGO } from './emailLogo';
+
 /**
  * The one look every TACET email has (lib/email.ts). The plain-text body is the
  * source of the wording: the HTML is built from it, so the two cannot disagree.
@@ -12,8 +14,6 @@ export interface EmailLink {
   /** With a label, a paragraph that is only this address becomes a button. */
   label?: string;
 }
-
-import { EMAIL_LOGO } from './emailLogo';
 
 const NAVY = '#0c1222';
 const GOLD = '#c8a74c';
