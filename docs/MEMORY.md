@@ -241,3 +241,5 @@ for the full reply.
 118. **`models/` imports in a route, a new `any`, and a new reader of integrity signals each fail a guard test** (`ratchet-guard-*`, `integrity`). Run those three after moving code between a route and `lib/`.
 119. **An uploaded answer has two addresses.** Give a reviewer only `/uploads/answers/<submission id>`; the stored `fileUrl` of an old file names the student (D-72).
 120. **Tesseract is found on the PATH or through `TESSERACT_CMD`.** The test that reads a real picture is skipped where it is not installed, so look for the skip.
+121. **The API suite's stand-in runner echoes its input for `PASS_ALL` code**, and the quiz never asks what can be copied. A probe that needs a quiz uses `SUMS_INPUT` (D-73).
+122. **A rate limit that must not count refused calls uses `takeFromWindow`, not `consume`** (`lib/recoveryRateLimit.ts`): `consume` counts blocked calls and locks out.
