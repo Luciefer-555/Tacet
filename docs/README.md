@@ -46,3 +46,8 @@ Start here. One line per doc, plus when to read it.
 - To sign up on your own computer without a Resend key, read the verification link and the Profile ID in the server log. A production build does not contain the code that prints them.
 - `APP_BASE_URL` has a localhost fallback only in development. It is never inferred from the request Host header.
 - Registration, and asking for a new verification link by email address, are limited by email and IP. Optional `REGISTER_RATE_LIMIT_EMAIL_MAX`, `REGISTER_RATE_LIMIT_IP_MAX`, `REGISTER_RATE_LIMIT_WINDOW_MS`, `RESEND_VERIFICATION_RATE_LIMIT_IP_MAX`, and `RESEND_VERIFICATION_RATE_LIMIT_WINDOW_MS` settings override the defaults (5 per email, 20 per IP per 15 minutes). Using a password-reset token and confirming an email are limited per IP too (100 and 300 per 15 minutes; `RESET_PASSWORD_RATE_LIMIT_*` and `VERIFY_EMAIL_RATE_LIMIT_*`). These limits are bypassed in `NODE_ENV=test` so isolated test runs can create multiple accounts.
+
+
+## Local demo
+
+`npm run demo:local` starts the whole app on this machine with demo data. See [LOCAL-DEMO.md](LOCAL-DEMO.md).

@@ -767,3 +767,11 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - Questions about values inside a Java or C++ program.
 - The hung-sandbox limits have only run against a stand-in, not real E2B.
 - The ranking service's own E2B calls keep their old limits.
+
+## D-74 — The local demo runs the production build in test mode
+
+- **One command, `npm run demo:local`** (`scripts/demo/`, `docs/LOCAL-DEMO.md`). It builds, starts a MongoDB kept under `.tacet-demo/`, the ranking service and the app, and seeds through the app's own routes.
+- **The server runs with `NODE_ENV=test`**, as the browser tests do. Production mode needs HTTPS, a real mail sender and Neo4j, none of which a laptop demo has. Rate limits are switched back on by name.
+- **Mail goes to a stand-in on `127.0.0.1`** that prints links and keeps the last twenty messages in a git-ignored file. It refuses to start in production, and a production server now refuses a mail sender that is not HTTPS.
+- **E2B and model calls pass through a counting proxy** with a cap per run. The ranking service is started through `scripts/demo/ranking.py`, which counts its model calls without changing the service.
+- **Env files are read for named keys only**, and every other name they define is set blank, so `@next/env` cannot load a real database address into the demo.
