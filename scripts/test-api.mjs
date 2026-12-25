@@ -2341,6 +2341,27 @@ async function run() {
       await assertBlind('after removing the shortlist');
     });
 
+    await probe('a company reads its challenges and its database submissions one page at a time', async () => {
+      const problemId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      await insertCodingChallenge({ postedBy: hmOne.me.userId, postedByRole: 'hiring_manager', companyId: hmOne.me.companyId, title: 'Paged list', shareCode: 'PAGEDLS2' });
+      await seedConnection.db.collection('dbsubmissions').insertMany([1, 2, 3].map((index) => ({
+        problemId: new mongoose.Types.ObjectId(problemId), studentId: new mongoose.Types.ObjectId(), dbType: 'mongodb', query: `Q${index}`, passed: true, status: 'scored', submittedAt: new Date(index),
+      })));
+      for (const [path, key] of [['/api/problems', 'problems'], [`/api/db-submissions/for-problem/${problemId}`, 'submissions']]) {
+        const page = async (query) => {
+          const response = await fetch(`${apiOrigin}${path}${query}`, { headers: { Cookie: hmOne.cookie } });
+          return { status: response.status, body: await response.json() };
+        };
+        const [first, second] = [await page('?page=1&pageSize=1'), await page('?page=2&pageSize=1')];
+        assert.deepEqual([first.body[key].length, second.body[key].length, first.body.hasMore], [1, 1, true], path);
+        assert.notEqual(first.body[key][0].id, second.body[key][0].id, `${path} repeats a row`);
+        const all = await page('');
+        assert.equal(all.body.pageSize, 50, path);
+        assert.equal(first.body.total, all.body.total, path);
+        for (const bad of ['?page=0', '?page=x', '?pageSize=101', '?pageSize=0']) assert.equal((await page(bad)).status, 400, path + bad);
+      }
+    });
+
     await probe('a student is given feedback from the tier and never an AI score', async () => {
       const response = await fetch(`${apiOrigin}/api/submissions/mine`, { headers: { Cookie: attemptsStudent.cookie } });
       assert.equal(response.status, 200);

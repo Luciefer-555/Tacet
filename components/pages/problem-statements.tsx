@@ -991,6 +991,8 @@ function MyProblemsList({
   studentMode?: boolean
 }) {
   const [problems, setProblems] = useState<ProblemListItem[]>([])
+  // An owner's list comes one page at a time. A student's comes whole, without a total.
+  const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false, error: "" })
   const [loading, setLoading] = useState(true)
   const { pilotMode } = useAuth()
   const pilotMentor = Boolean(isMentor && pilotMode)
@@ -1055,6 +1057,7 @@ function MyProblemsList({
           const json = await res.json()
           if (json.success && Array.isArray(json.problems)) {
             setProblems(json.problems)
+            setPaging({ page: 1, total: json.total ?? json.problems.length, hasMore: Boolean(json.hasMore), loadingMore: false, error: "" })
           }
         }
       } catch (err) {
@@ -1065,6 +1068,20 @@ function MyProblemsList({
     }
     loadProblems()
   }, [refreshKey])
+
+  async function loadMore() {
+    setPaging((current) => ({ ...current, loadingMore: true, error: "" }))
+    try {
+      const res = await fetch(`/api/problems?page=${paging.page + 1}`)
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error ?? "Could not load more challenges.")
+      // A challenge posted meanwhile pushes one already shown onto this page.
+      setProblems((current) => [...current, ...(json.problems as ProblemListItem[]).filter((next) => !current.some((shown) => shown.id === next.id))])
+      setPaging({ page: json.page, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false, error: "" })
+    } catch (err) {
+      setPaging((current) => ({ ...current, loadingMore: false, error: err instanceof Error ? err.message : "Could not load more challenges." }))
+    }
+  }
 
   const copyId = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -1112,7 +1129,7 @@ function MyProblemsList({
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-[#78716C] px-1">
         <span>
-          Showing {problems.length} {studentMode ? "problem(s)" : "challenge(s)"}
+          Showing {problems.length}{paging.hasMore ? ` of ${paging.total}` : ""} {studentMode ? "problem(s)" : "challenge(s)"}
         </span>
       </div>
 
@@ -1242,6 +1259,12 @@ function MyProblemsList({
           )
         })}
       </div>
+      {paging.error && <StatusBanner kind="error">{paging.error}</StatusBanner>}
+      {paging.hasMore && (
+        <Button type="button" variant="outline" size="sm" disabled={paging.loadingMore} onClick={() => void loadMore()} className="w-full text-xs">
+          {paging.loadingMore ? "Loading…" : `Load more (${problems.length} of ${paging.total})`}
+        </Button>
+      )}
       <Dialog open={pendingShareAction !== null} onOpenChange={(open) => { if (!open) setPendingShareAction(null) }}>
         <DialogContent
           showCloseButton={false}
@@ -2064,6 +2087,7 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [shortlisting, setShortlisting] = useState<string | null>(null)
   const [shortlistError, setShortlistError] = useState<string | null>(null)
+  const [paging, setPaging] = useState({ page: 1, total: 0, hasMore: false, loadingMore: false })
 
   useEffect(() => {
     loadSubmissions()
@@ -2083,21 +2107,36 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
     }
   }
 
+  async function fetchPage(page: number) {
+    const res = await fetch(`/api/db-submissions/for-problem/${problemId}?page=${page}`)
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(json.error ?? "Failed to load database submissions.")
+    return json as { submissions: DbSubmissionItem[]; page: number; total: number; hasMore: boolean }
+  }
+
   async function loadSubmissions() {
     setLoading(true)
     setFetchError(null)
     try {
-      const res = await fetch(`/api/db-submissions/for-problem/${problemId}`)
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}))
-        throw new Error(json.error ?? "Failed to load database submissions.")
-      }
-      const json = await res.json()
+      const json = await fetchPage(1)
       setSubmissions(json.submissions ?? [])
+      setPaging({ page: 1, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : "Unknown error")
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function loadMore() {
+    setPaging((current) => ({ ...current, loadingMore: true }))
+    try {
+      const json = await fetchPage(paging.page + 1)
+      setSubmissions((current) => [...current, ...(json.submissions ?? [])])
+      setPaging({ page: json.page, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : "Unknown error")
+      setPaging((current) => ({ ...current, loadingMore: false }))
     }
   }
 
@@ -2117,7 +2156,7 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
     <div className="pt-3 space-y-4">
       {shortlistError && <StatusBanner kind="error">{shortlistError}</StatusBanner>}
       <div className="flex items-center justify-between">
-        <p className="text-xs text-[#78716C] font-sans">{submissions.length} database submission(s)</p>
+        <p className="text-xs text-[#78716C] font-sans">{paging.total} database submission(s)</p>
         <div className="flex items-center gap-2">
         {submissions.length > 0 && (
           <a
@@ -2227,6 +2266,11 @@ function DbSubmissionsPanel({ problemId }: { problemId: string }) {
               </div>
             )
           })}
+          {paging.hasMore && (
+            <Button type="button" variant="outline" size="sm" disabled={paging.loadingMore} onClick={() => void loadMore()} className="w-full text-xs">
+              {paging.loadingMore ? "Loading…" : `Load more (${submissions.length} of ${paging.total})`}
+            </Button>
+          )}
         </div>
       )}
     </div>

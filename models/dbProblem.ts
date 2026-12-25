@@ -140,5 +140,8 @@ const DbProblemSchema = new Schema<IDbProblem>(
   }
 );
 DbProblemSchema.index({ shareCode: 1 }, { unique: true, sparse: true });
+// The owner's list (lib/challengeList): a company's challenges, and a mentor's.
+DbProblemSchema.index({ companyId: 1, createdAt: -1 });
+DbProblemSchema.index({ postedBy: 1, createdAt: -1 });
 
 export default mongoose.models.DbProblem || mongoose.model<IDbProblem>('DbProblem', DbProblemSchema);

@@ -25,6 +25,7 @@ interface RankedRow extends Record<string, unknown> {
   rank: number | null;
   passed: boolean;
   submittedAt?: Date | null;
+  shortlistedAt?: Date | null;
   studentId?: { _id?: unknown; username?: string; email?: string } | null;
 }
 

@@ -23,7 +23,7 @@ const BASELINE = {
   'app/api/problems/[id]/route.ts': 3,
   'app/api/problems/create-with-variants/route.ts': 1,
   'app/api/problems/create/route.ts': 8,
-  'app/api/problems/route.ts': 4,
+  'app/api/problems/route.ts': 1,
   'app/api/stats/mentor/route.ts': 3,
   'app/api/stats/student/route.ts': 4,
   'app/api/submissions/create/route.ts': 19,
