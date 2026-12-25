@@ -127,27 +127,35 @@ export const COPYABLE = 'the answer can be copied from the input or the code';
 const PYTHON_TOKENS = /#[^\n]*|"""([\s\S]*?)"""|'''([\s\S]*?)'''|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:True|False|None)\b)/g;
 const OTHER_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:true|false|null)\b)/g;
 
-/** Every value written into the code, as it could be given for an answer. */
-export function codeConstants(code: string, language: string): Set<string> {
-  const found = new Set<string>();
-  for (const match of code.matchAll(language === 'python' ? PYTHON_TOKENS : OTHER_TOKENS)) {
+/** What the code has written in it: each single value, and the text with its comments taken out. */
+export interface Written { values: Set<string>; text: string }
+
+/** Spacing, commas, quote style and outer brackets do not stop a value being read off a line. */
+const flat = (text: string) => text.replace(/"/g, "'").replace(/\s*:\s*/g, ':').replace(/[\s,]+/g, ' ').trim();
+
+export function codeConstants(code: string, language: string): Written {
+  const tokens = language === 'python' ? PYTHON_TOKENS : OTHER_TOKENS;
+  const values = new Set<string>();
+  for (const match of code.matchAll(tokens)) {
     const value = match.slice(1).find((group) => group !== undefined);
-    if (value !== undefined) found.add(value.trim());
+    if (value !== undefined) values.add(value.trim());
   }
-  return found;
+  // A comment is the only token that begins with the marker it is matched by.
+  const comment = language === 'python' ? /^#/ : /^\/[/*]/;
+  return { values, text: flat(code.replace(tokens, (token) => (comment.test(token) ? ' ' : token))) };
 }
 
-/** Spacing, commas and outer brackets do not stop a value being read off a line. */
-const flat = (text: string) => text.replace(/[\s,]+/g, ' ').trim();
 const unwrapped = (text: string) => text.replace(/^\[([\s\S]*)\]$|^\(([\s\S]*)\)$/, '$1$2').replace(/^(['"])([^'"]*)\1$/, '$2').trim();
 
-/** Whether the whole answer sits, as written, in the input shown or among the constants of the code. */
-export function copyable(answer: string, input: string, constants: Set<string>): boolean {
+/** Whether the whole answer sits, as written, in the input shown or in the code. */
+export function copyable(answer: string, input: string, written: Written): boolean {
   const value = unwrapped(answer.trim());
   if (!value) return false;
-  if (constants.has(value)) return true;
+  if (written.values.has(value)) return true;
   const escaped = flat(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\w.-])${escaped}(?![\\w.])`).test(flat(input));
+  const whole = new RegExp(`(?<![\\w.-])${escaped}(?![\\w.])`);
+  // Only several values together are looked for in the code's text: one alone has to be a constant.
+  return whole.test(flat(input)) || (value.includes(',') && whole.test(written.text));
 }
 
 const cleanRun = (result: RunResult) => !result.compileError && !result.timedOut && !result.outputLimited && result.exitCode === 0;
@@ -233,7 +241,7 @@ function aboutCandidate({ kind, subject }: Candidate): string {
   return kind === 'loop' ? `the loop on ${subject}` : `the condition on ${subject}`;
 }
 
-function outputQuestions(cases: QuizCase[], plain: RunResult[][], constants: Set<string>, add: Add, drop: Drop): void {
+function outputQuestions(cases: QuizCase[], plain: RunResult[][], constants: Written, add: Add, drop: Drop): void {
   const known = cases.flatMap((entry, index) => (entry.changed ? [] : [plain[index][0].stdout.trimEnd()]));
   let number = 0;
   let failure: string | null = null;

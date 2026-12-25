@@ -134,8 +134,19 @@ test('an output that is only a word written in the code is not asked about', asy
   assert.ok(evidence.dropped.some((entry) => entry.about === 'what the program prints on changed input 1' && entry.reason === COPY), JSON.stringify(evidence.dropped));
 });
 
+test('a list, tuple or dict written in the code is copyable as a whole', () => {
+  const written = codeConstants('primes = [2, 3, 5]\npair = ("ink", "pen")\nprices = {"a": 1, "b": 2}\ngrid = [[7, 8], [9, 4]]\n# [6, 6]\n', 'python');
+  assert.equal(copyable('2, 3, 5', '9\n', written), true, 'the values a loop over the list gave');
+  assert.equal(copyable('[2, 3, 5]', '9\n', written), true);
+  assert.equal(copyable("('ink', 'pen')", '9\n', written), true, 'quote style hides nothing');
+  assert.equal(copyable("{'a': 1, 'b': 2}", '9\n', written), true);
+  assert.equal(copyable('[[7, 8], [9, 4]]', '9\n', written), true);
+  assert.equal(copyable('3, 2, 5', '9\n', written), false, 'another order has to be worked out');
+  assert.equal(copyable('6, 6', '9\n', written), false, 'a comment is not a constant');
+});
+
 test('copying means the whole value as written, not a part of a longer one', () => {
-  const none = new Set();
+  const none = codeConstants('', 'python');
   assert.equal(copyable('3', '3\na b c\n', none), true);
   assert.equal(copyable('3', '30 13 3.5 -3\n', none), false);
   assert.equal(copyable("'pen'", 'pen 3\n', none), true, 'quotes around a text value hide nothing');
