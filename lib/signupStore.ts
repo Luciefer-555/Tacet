@@ -30,7 +30,7 @@ interface SignupMail {
 async function conflict(email: string, phone: string): Promise<SignupNotice | null> {
   const existing = await User.find({ $or: [{ email }, { phone }] }).select('email').limit(2).lean();
   if (existing.length === 0) return null;
-  return existing.some((user) => user.email === email) ? 'existing_account' : 'details_in_use';
+  return existing.some((user) => user.email === email) ? 'existing_account' : 'not_created';
 }
 
 /** Add a new student or mentor to their college. The account exists by now, so a failure must not stop its email. */

@@ -4186,7 +4186,7 @@ async function run() {
       // Only the address itself is told.
       assert.ok(linkToken(await mailTo(known)));
       assert.match((await mailTo(known, 1)).text, /already has an account/);
-      assert.match((await mailTo(`uniform-phone-${runId}@acme.test`)).text, /different phone number/);
+      assert.match((await mailTo(`uniform-phone-${runId}@acme.test`)).text, /could not finish creating/);
       assert.equal(await seedConnection.db.collection('users').countDocuments({ email: known }), 1);
     });
 
@@ -4222,7 +4222,7 @@ async function run() {
         assert.equal(stored.role, role);
         assert.equal(stored.emailVerified, false);
         assert.match((await mailTo(known, 1)).text, /already has an account/);
-        assert.match((await mailTo(samePhone)).text, /different phone number/);
+        assert.match((await mailTo(samePhone)).text, /could not finish creating/);
         assert.equal(await seedConnection.db.collection('users').countDocuments({ email: { $in: [known, samePhone] } }), 1);
         // Opening the link gives the Profile ID, as it does for a company.
         const verified = await jsonRequest('/api/user/verify-email', { token: linkToken(welcome) }, { ip: '203.0.113.62' });

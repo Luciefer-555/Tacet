@@ -90,11 +90,12 @@ export async function sendCredentialRecoveryEmail(email: string, code: string): 
   });
 }
 
-export type SignupNotice = 'existing_account' | 'details_in_use';
+export type SignupNotice = 'existing_account' | 'not_created';
 
 /**
  * What the signup form could not say: whether an account exists is told only to
- * the address itself.
+ * the address itself. A phone number belongs to somebody else as far as this
+ * mailbox knows, so `not_created` names no reason and does not point at it.
  */
 export async function sendSignupNoticeEmail(email: string, notice: SignupNotice): Promise<void> {
   const base = getAppBaseUrl();
@@ -103,7 +104,7 @@ export async function sendSignupNoticeEmail(email: string, notice: SignupNotice)
     subject: 'Your Tacet signup',
     body: notice === 'existing_account'
       ? `Someone tried to create a Tacet account with this email address, but it already has an account. Nothing was changed.\n\nLog in: ${base}/login\nGet a new verification link: ${base}/verify-email\n\nIf this was not you, ignore this email.`
-      : `We could not create a Tacet account with the details you gave. Please sign up again with a different phone number: ${base}/signup\n\nIf this was not you, ignore this email.`,
+      : `We could not finish creating a Tacet account with this email address, and nothing was saved.\n\nIf you already have an account, log in: ${base}/login\nOtherwise check your details and sign up again: ${base}/signup\n\nIf this was not you, ignore this email.`,
   });
 }
 
