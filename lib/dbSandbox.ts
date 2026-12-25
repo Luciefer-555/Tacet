@@ -6,9 +6,12 @@ import type { Connection } from 'mongoose';
 import initSqlJs from 'sql.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { rankingServiceHeaders } from './rankingService';
 
 const RANKING_SERVICE_URL = (process.env.RANKING_SERVICE_URL || 'http://127.0.0.1:8001').replace('localhost', '127.0.0.1');
+/** Longer than the service's own limit on a query, so a slow query is graded and only a stuck service is given up on. */
+const SQL_SERVICE_TIMEOUT_MS = 15_000;
 const MAX_MONGO_RESULT_COUNT = 500;
 const MONGO_MAX_TIME_MS = 5_000;
 const MAX_MONGO_FIXTURE_COUNT = 5_000;
@@ -32,6 +35,35 @@ const ALLOWED_MONGO_OPERATORS = new Set([
   '$minute', '$second', '$millisecond', '$dateAdd', '$dateSubtract', '$dateDiff', '$dateTrunc', '$dateToParts',
   '$dateFromParts', '$cmp', '$literal', '$let', '$meta', '$sum', '$avg', '$min', '$max', '$push', '$addToSet',
 ]);
+
+/**
+ * The sandbox behind a grader failed, so there is no grade: the caller records
+ * nothing and answers 503. The message is fixed and safe to show; the cause is
+ * logged by class name only, because a driver's text can hold a hostname.
+ */
+export class GraderUnavailableError extends Error {
+  constructor(stage: string, cause: unknown) {
+    super('The database grader is unavailable right now. Nothing was graded; try again in a minute.');
+    this.name = 'GraderUnavailableError';
+    console.error(`[db-grader] ${stage} failed: ${cause instanceof Error ? cause.name : 'unknown error'}`);
+  }
+}
+
+/** Server error codes that mean the sandbox is down, changing over, out of space or refusing us. */
+const MONGO_OUTAGE_CODES = new Set([
+  6, 7, 13, 18, 43, 89, 91, 112, 134, 189, 237, 262, 8000, 9001, 10107, 11600, 11601, 11602, 13435, 13436, 14031,
+]);
+
+/**
+ * Whether a failed query is the student's own doing. Only an answer from a
+ * working server, or an argument the driver refuses, counts as that. Anything
+ * unrecognised is an outage, so a doubt never costs a student their attempt.
+ */
+function isStudentQueryError(error: unknown): boolean {
+  const { MongoInvalidArgumentError, MongoServerError } = mongoose.mongo;
+  if (error instanceof MongoInvalidArgumentError) return true;
+  return error instanceof MongoServerError && !MONGO_OUTAGE_CODES.has(Number(error.code));
+}
 
 let sandboxConnectionPromise: Promise<Connection> | null = null;
 
@@ -107,12 +139,14 @@ export function validateMongoPipeline(pipeline: unknown): string | null {
   return validateMongoOperators(pipeline);
 }
 
-export interface SqlGradeResponse {
-  passed: boolean;
-  actualResult: any[];
-  expectedResult?: any[];
-  error?: string | null;
-}
+const sqlGradeSchema = z.object({
+  passed: z.boolean(),
+  actualResult: z.array(z.any()),
+  expectedResult: z.any().optional(),
+  error: z.string().nullish(),
+});
+
+export type SqlGradeResponse = z.infer<typeof sqlGradeSchema>;
 
 export interface MongoGradeResponse {
   passed: boolean;
@@ -139,7 +173,8 @@ export function normalizeDocs(docs: any[]): string[] {
 }
 
 /**
- * Evaluates a student's SQL query using the ranking-service SQLite sandbox
+ * Evaluates a student's SQL query using the ranking-service SQLite sandbox.
+ * Throws GraderUnavailableError when the service gives no verdict.
  */
 export async function gradeSqlQuery(params: {
   schemaDefinition: string;
@@ -148,23 +183,24 @@ export async function gradeSqlQuery(params: {
   expectedResult?: any;
   comparisonMode?: 'ordered' | 'unordered';
 }): Promise<SqlGradeResponse> {
-  const res = await fetch(`${RANKING_SERVICE_URL}/grade-sql`, {
-    method: 'POST',
-    headers: rankingServiceHeaders('application/json'),
-    body: JSON.stringify({
-      schemaDefinition: params.schemaDefinition,
-      studentQuery: params.studentQuery,
-      referenceQuery: params.referenceQuery,
-      expectedResult: params.expectedResult,
-      comparisonMode: params.comparisonMode || 'unordered',
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`SQL grading service returned status ${res.status}`);
+  try {
+    const res = await fetch(`${RANKING_SERVICE_URL}/grade-sql`, {
+      method: 'POST',
+      headers: rankingServiceHeaders('application/json'),
+      body: JSON.stringify({
+        schemaDefinition: params.schemaDefinition,
+        studentQuery: params.studentQuery,
+        referenceQuery: params.referenceQuery,
+        expectedResult: params.expectedResult,
+        comparisonMode: params.comparisonMode || 'unordered',
+      }),
+      signal: AbortSignal.timeout(SQL_SERVICE_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return sqlGradeSchema.parse(await res.json());
+  } catch (error) {
+    throw new GraderUnavailableError('SQL service', error);
   }
-
-  return await res.json();
 }
 
 /**
@@ -198,7 +234,9 @@ export async function executeSqlQuery(params: {
 }
 
 /**
- * Evaluates a MongoDB query safely inside an ephemeral collection without eval()
+ * Evaluates a MongoDB query safely inside an ephemeral collection without eval().
+ * Throws, rather than returning a failed grade, when the sandbox fails or the
+ * challenge's own fixtures are unusable: neither is the student's answer.
  */
 export async function gradeMongoQuery(params: {
   schemaDefinition: string; // JSON string of document fixtures
@@ -207,24 +245,15 @@ export async function gradeMongoQuery(params: {
   referenceQuery?: string;
   comparisonMode?: 'ordered' | 'unordered';
 }): Promise<MongoGradeResponse> {
-  const connection = await getSandboxConnection();
-  const db = connection.db;
-  if (!db) {
-    throw new Error('Sandbox database connection is not available');
-  }
-
   // 1. Validate fixtures
   let fixtures: any[];
   try {
     const parsed = JSON.parse(params.schemaDefinition);
     fixtures = Array.isArray(parsed) ? parsed : [parsed];
   } catch {
-    return {
-      passed: false,
-      actualResult: [],
-      error: 'Invalid schemaDefinition JSON fixtures.',
-    };
+    throw new Error('Invalid schemaDefinition JSON fixtures.');
   }
+  if (fixtures.length > MAX_MONGO_FIXTURE_COUNT) throw new Error('Fixture document limit exceeded.');
 
   // 2. Validate student query format (Strict JSON only, no eval)
   let queryData: any;
@@ -250,9 +279,8 @@ export async function gradeMongoQuery(params: {
     return { passed: false, actualResult: [], error: `Security validation failed: ${validationError}` };
   }
 
-  if (fixtures.length > MAX_MONGO_FIXTURE_COUNT) {
-    return { passed: false, actualResult: [], error: 'Fixture document limit exceeded.' };
-  }
+  const { db } = await getSandboxConnection().catch((error) => { throw new GraderUnavailableError('Mongo sandbox connection', error); });
+  if (!db) throw new GraderUnavailableError('Mongo sandbox connection', null);
 
   // Generate ephemeral isolated collection
   const ephemeralColName = `tmp_eval_${randomUUID().replaceAll('-', '')}`;
@@ -261,7 +289,9 @@ export async function gradeMongoQuery(params: {
   try {
     // Seed fixtures
     if (fixtures.length > 0) {
-      await tmpCol.insertMany(fixtures.map((doc) => ({ ...doc })));
+      // The student's query has not run yet, so no failure here is theirs.
+      await tmpCol.insertMany(fixtures.map((doc) => ({ ...doc })))
+        .catch((error) => { throw new GraderUnavailableError('Mongo fixtures', error); });
     }
 
     // Execute student query
@@ -330,7 +360,9 @@ export async function gradeMongoQuery(params: {
       expectedResult: expected,
       error: null,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof GraderUnavailableError) throw error;
+    if (!isStudentQueryError(error)) throw new GraderUnavailableError('Mongo query', error);
     return {
       passed: false,
       actualResult: [],

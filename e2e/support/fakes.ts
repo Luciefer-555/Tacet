@@ -179,7 +179,7 @@ export function startFakeRankingService(secret: string): Promise<LocalService> {
     }
 
     if (url.pathname === '/grade-sql') {
-      json(response, 200, { success: true, results: [], passed: true, error: null });
+      json(response, 200, { passed: true, actualResult: [], expectedResult: [], error: null });
       return;
     }
 

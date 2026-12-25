@@ -60,6 +60,8 @@ const sentEmails = [];
 const fakeRankJobs = new Map();
 const runnerLoad = { inFlight: 0, peak: 0 };
 const FAKE_RUNNER_OUTPUTS = { 'visible input': 'visible output', 'hidden input': 'hidden output' };
+/** How the stand-in SQL service fails: 'drop', 'status' or 'garbage'. Null is healthy. */
+let sqlServiceFault = null;
 const sqlExecutionFixture = {
   query: 'SELECT score FROM results',
   schema: 'CREATE TABLE results (score INTEGER); INSERT INTO results VALUES (7);',
@@ -82,6 +84,12 @@ async function startFakeServices() {
       return;
     }
     if (request.method === 'POST' && request.url === '/grade-sql') {
+      if (sqlServiceFault === 'drop') { request.socket.destroy(); return; }
+      if (sqlServiceFault) {
+        response.writeHead(sqlServiceFault === 'status' ? 500 : 200, { 'content-type': 'text/html' });
+        response.end('<html>gateway error</html>');
+        return;
+      }
       const passed = request.headers['x-ranking-service-secret'] === 'test-only-ranking-secret'
         && body.studentQuery === sqlExecutionFixture.query
         && body.schemaDefinition === sqlExecutionFixture.schema
@@ -570,7 +578,7 @@ async function submitMongoQuery(studentCookie, hm, query) {
 async function run() {
   try {
     await assertApiPortFree();
-    mongo = await MongoMemoryServer.create({ binary: { version: '7.0.14' }, instance: { dbName: 'tacet_test_app' } });
+    mongo = await MongoMemoryServer.create({ binary: { version: '7.0.14' }, instance: { dbName: 'tacet_test_app', args: ['--setParameter', 'enableTestCommands=1'] } });
     const baseUri = mongo.getUri();
     const TEST_MONGODB_URI = asDatabaseUri(baseUri, 'tacet_test_app');
     const SANDBOX_MONGODB_URI = asDatabaseUri(TEST_MONGODB_URI, 'tacet_test_sandbox');
@@ -2648,6 +2656,56 @@ async function run() {
       const submission = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
       assert.equal(submission.status, 201);
       assert.equal((await submission.json()).submission.passed, true);
+    });
+
+    await probe('an outage of the SQL or Mongo grader answers 503, records nothing and leaves the attempt to retry', async () => {
+      const solver = await freshStudent('db-outage', 94);
+      const stored = async (problemId) => {
+        const match = { problemId: new mongoose.Types.ObjectId(problemId) };
+        const [submissions, grades] = await Promise.all(['dbsubmissions', 'gradingaudits'].map((name) => seedConnection.db.collection(name).countDocuments(match)));
+        return { submissions, grades };
+      };
+      const refused = async (problemId, query, name) => {
+        const response = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
+        const body = await response.json();
+        assert.equal(response.status, 503, name + ' returned HTTP ' + response.status);
+        assert.equal(body.code, 'RUNNER_UNAVAILABLE', name);
+        assert.doesNotMatch(body.error, /fetch|HTTP \d|mongodb:|127\.0\.0\.1/, name + ' shows internal text');
+        assert.deepEqual(await stored(problemId), { submissions: 0, grades: 0 }, name + ' recorded something');
+      };
+      const passes = async (problemId, query, name) => {
+        const response = await jsonRequest('/api/db-submissions/create', { problemId, query }, { cookie: solver.cookie });
+        assert.equal(response.status, 201, name + ': the retry returned HTTP ' + response.status);
+        assert.equal((await response.json()).submission.passed, true, name);
+        assert.deepEqual(await stored(problemId), { submissions: 1, grades: 1 }, name);
+      };
+
+      const { query, schema, rows } = sqlExecutionFixture;
+      const sqlId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      await seedConnection.db.collection('dbproblems').updateOne({ _id: new mongoose.Types.ObjectId(sqlId) }, {
+        $set: { dbType: 'sql', schemaDefinition: schema, referenceQuery: query, expectedResult: rows },
+      });
+      try {
+        for (const fault of ['drop', 'status', 'garbage']) {
+          sqlServiceFault = fault;
+          await refused(sqlId, query, 'SQL ' + fault);
+        }
+      } finally {
+        sqlServiceFault = null;
+      }
+      await passes(sqlId, query, 'SQL');
+
+      const mongoQuery = JSON.stringify([{ $match: { score: { $gt: 0 } } }, { $project: { _id: 0, name: 1 } }]);
+      const mongoId = await insertDbProblem({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId });
+      const failPoint = (options) => seedConnection.db.admin().command({ configureFailPoint: 'failCommand', ...options });
+      // The sandbox shares this server; a refused submit inserts nothing else.
+      await failPoint({ mode: 'alwaysOn', data: { failCommands: ['insert'], errorCode: 11600 } });
+      try {
+        await refused(mongoId, mongoQuery, 'Mongo shutting down');
+      } finally {
+        await failPoint({ mode: 'off' });
+      }
+      await passes(mongoId, mongoQuery, 'Mongo');
     });
 
     await probe('a Mongo preview spends the Run budget, and a database submit spends the Submit budget', async () => {
