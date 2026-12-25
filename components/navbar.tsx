@@ -16,6 +16,8 @@ export default function Navbar({ currentPage = "dashboard", onNavigate }: Navbar
   const { isLoggedIn, user, logout, pilotMode } = useAuth()
   // PILOT_MODE mentors have no dashboard; Problem Statements is their home page.
   const pilotMentor = pilotMode && user?.role === "mentor"
+  // A company's dashboard is its list of challenges, so it needs no second entry for them.
+  const company = user?.role === "hiring_manager"
   const router = useRouter()
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -66,14 +68,14 @@ export default function Navbar({ currentPage = "dashboard", onNavigate }: Navbar
                 type="button"
                 onClick={() => handleNavigate("dashboard")}
                 className={`text-sm tracking-wide font-medium transition-colors cursor-pointer py-1 ${
-                  currentPage === "dashboard" || currentPage === "wrapped"
+                  currentPage === "dashboard" || currentPage === "wrapped" || (company && currentPage === "problem-statements")
                     ? "text-[#1A1A1A] border-b-2 border-[#1A1A1A]"
                     : "text-[#78716C] hover:text-[#1A1A1A]"
                 }`}
               >
                 Dashboard
               </button>}
-              <button
+              {!company && <button
                 type="button"
                 onClick={() => handleNavigate("problem-statements")}
                 className={`text-sm tracking-wide font-medium transition-colors cursor-pointer py-1 ${
@@ -83,7 +85,7 @@ export default function Navbar({ currentPage = "dashboard", onNavigate }: Navbar
                 }`}
               >
                 Problem Statements
-              </button>
+              </button>}
             </nav>
           )}
         </div>

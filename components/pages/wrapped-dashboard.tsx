@@ -34,33 +34,17 @@ interface MentorStats {
   }
 }
 
-interface HiringManagerStats {
-  problemsPosted: number
-  totalSubmissionsReceived: number
-  submissionsRanked: number
-  submissionsPending: number
-  avgRankScore: number
-  topRankedSubmission: { score: number; candidateName: string; candidateProfileId: string; problemTitle: string } | null
-  domainProfile: {
-    label: string
-    description: string
-    isCalibrating: boolean
-  }
-}
-
 export default function WrappedDashboard() {
   const { user } = useAuth()
   const [loading, setLoading] = useState(true)
   const [studentStats, setStudentStats] = useState<StudentStats | null>(null)
   const [mentorStats, setMentorStats] = useState<MentorStats | null>(null)
-  const [hmStats, setHmStats] = useState<HiringManagerStats | null>(null)
 
   const role = user?.role || "student"
 
   useEffect(() => {
     let endpoint = "/api/stats/student"
     if (role === "mentor") endpoint = "/api/stats/mentor"
-    if (role === "hiring_manager") endpoint = "/api/stats/hiring-manager"
 
     async function fetchStats() {
       setLoading(true)
@@ -71,7 +55,6 @@ export default function WrappedDashboard() {
           if (data.success && data.stats) {
             if (role === "student") setStudentStats(data.stats)
             else if (role === "mentor") setMentorStats(data.stats)
-            else if (role === "hiring_manager") setHmStats(data.stats)
           }
         }
       } catch (e) {
@@ -164,12 +147,6 @@ export default function WrappedDashboard() {
       stat2Label = "Students Reached"
       stat2Val = String(mentorStats.uniqueStudentsReached)
       personaText = mentorStats.focusArea.label
-    } else if (role === "hiring_manager" && hmStats) {
-      stat1Label = "Problems Posted"
-      stat1Val = String(hmStats.problemsPosted)
-      stat2Label = "Ranked Submissions"
-      stat2Val = String(hmStats.submissionsRanked)
-      personaText = hmStats.domainProfile.label
     }
 
     // Box 1
@@ -476,65 +453,6 @@ export default function WrappedDashboard() {
           </div>
         )}
 
-        {/* ========================================================================= */}
-        {/* HIRING MANAGER ROLE DASHBOARD                                             */}
-        {/* ========================================================================= */}
-        {role === "hiring_manager" && hmStats && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="md:col-span-2 rounded-2xl border border-[#E8E2D9] bg-white p-6 sm:p-8 shadow-xs flex flex-col justify-between">
-              <div>
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#78716C]">
-                  Hiring Pipeline
-                </span>
-                <h2 className="font-serif italic text-2xl sm:text-3xl font-bold text-[#1A1A1A] mt-1">
-                  Candidate Pipeline
-                </h2>
-                <p className="text-xs sm:text-sm text-[#78716C] mt-1.5">
-                  Production-style problem submissions scored and ranked for your engineering team.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-3 gap-4 pt-6 mt-6 border-t border-[#F0EBE1]">
-                <div>
-                  <p className="text-xs text-[#78716C] uppercase font-semibold">Posted</p>
-                  <p className="font-mono text-2xl sm:text-3xl font-bold text-[#1A1A1A] mt-0.5">
-                    {hmStats.problemsPosted}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[#78716C] uppercase font-semibold">Ranked</p>
-                  <p className="font-mono text-2xl sm:text-3xl font-bold text-[#3F3FF3] mt-0.5">
-                    {hmStats.submissionsRanked}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[#78716C] uppercase font-semibold">Pending</p>
-                  <p className="font-mono text-2xl sm:text-3xl font-bold text-[#1A1A1A] mt-0.5">
-                    {hmStats.submissionsPending}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-[#E8E2D9] bg-white p-6 sm:p-8 shadow-xs flex flex-col justify-between">
-              <div>
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#78716C]">
-                  Domain Profile
-                </span>
-                <h3 className="text-xl font-bold text-[#1A1A1A] mt-3">{hmStats.domainProfile.label}</h3>
-                <p className="text-xs text-[#78716C] mt-2 leading-relaxed">
-                  {hmStats.domainProfile.description}
-                </p>
-              </div>
-
-              <div className="pt-4 border-t border-[#F0EBE1] mt-6">
-                <span className="text-xs font-medium text-[#78716C]">
-                  Average Candidate Score: <strong className="text-[#1A1A1A]">{hmStats.avgRankScore}/100</strong>
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )

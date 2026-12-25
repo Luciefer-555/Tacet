@@ -4236,9 +4236,9 @@ async function run() {
 
       // A student sees the name and the logo on the company's challenge and in the list, and nothing else of the company.
       const brandedId = await insertCodingChallenge({ postedBy: hmOne.me.userId, companyId: hmOne.me.companyId, shareCode: 'BRANDED2' });
-      const opened = await fetch(`${apiOrigin}/api/challenges/BRANDED2`, { headers: { Cookie: verifiedStudent.cookie } });
+      const opened = await fetch(`${apiOrigin}/api/challenges/BRANDED2`, { headers: { Cookie: verifiedStudentCookie } });
       assert.equal(opened.status, 200);
-      const listed = (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: verifiedStudent.cookie } })).json()).problems;
+      const listed = (await (await fetch(`${apiOrigin}/api/problems`, { headers: { Cookie: verifiedStudentCookie } })).json()).problems;
       for (const seen of [(await opened.json()).problem, listed.find((problem) => problem.id === String(brandedId))]) {
         assert.equal(seen.companyName, 'Acme Robotics');
         assert.equal(seen.companyLogoUrl, company.logoUrl);

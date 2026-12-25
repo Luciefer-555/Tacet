@@ -6,6 +6,7 @@ import DbProblem from '@/models/dbProblem';
 import Submission from '@/models/submission';
 import DbSubmission from '@/models/dbSubmission';
 import { requireAuth, AuthError } from '@/lib/auth';
+import { challengeState } from '@/lib/challengeSchedule';
 import { brandOf, companyBrands } from '@/lib/companyProfileStore';
 import { getStudentProblemScope } from '@/lib/studentProblemVisibility';
 
@@ -69,7 +70,7 @@ export async function GET() {
     filter = { collegeId: session.collegeId, postedBy: new Types.ObjectId(session.userId) };
   }
 
-  const LISTED = 'title description difficulty status visibility sourceUrl sourceLicence createdAt';
+  const LISTED = 'title description difficulty status visibility sourceUrl sourceLicence opensAt closesAt createdAt';
   // Fetch standard and database problems in parallel
   const [stdProblems, dbProblems] = (await Promise.all([
     Problem.find(session.role === 'mentor' ? { ...filter, postedByRole: 'mentor' } : filter)
@@ -115,6 +116,7 @@ export async function GET() {
       language: p.language || null,
       difficulty: p.difficulty || 'Medium',
       status: p.status || 'open',
+      state: challengeState(p),
       visibility: p.visibility || 'restricted',
       sourceUrl: p.sourceUrl || null,
       sourceLicence: p.sourceLicence || null,
@@ -131,6 +133,7 @@ export async function GET() {
       language: p.dbType,
       difficulty: p.difficulty || 'Medium',
       status: p.status || 'open',
+      state: challengeState(p),
       visibility: p.visibility || 'restricted',
       sourceUrl: p.sourceUrl || null,
       sourceLicence: p.sourceLicence || null,

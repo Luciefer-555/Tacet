@@ -14,8 +14,8 @@ import { useState } from "react"
 
 export default function Page() {
   const { isLoggedIn, user, pilotMode } = useAuth()
-  // In PILOT_MODE mentors only create, share, and rank: their home is Problem Statements.
-  const pilotMentor = pilotMode && user?.role === "mentor"
+  // Companies, and mentors in PILOT_MODE, only create, share, and rank: their home is their challenges.
+  const challengesHome = user?.role === "hiring_manager" || (pilotMode && user?.role === "mentor")
   const [currentPage, setCurrentPage] = useState("dashboard")
   const [heroDone, setHeroDone] = useState(false)
 
@@ -51,7 +51,7 @@ export default function Page() {
     switch (currentPage) {
       case "dashboard":
       case "wrapped":
-        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
+        return challengesHome ? <ProblemStatements /> : <WrappedDashboard />
       case "problem-statements":
         return <ProblemStatements />
       case "profile":
@@ -59,7 +59,7 @@ export default function Page() {
       case "about":
         return <AboutTacet />
       default:
-        return pilotMentor ? <ProblemStatements /> : <WrappedDashboard />
+        return challengesHome ? <ProblemStatements /> : <WrappedDashboard />
     }
   }
 

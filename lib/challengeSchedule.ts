@@ -17,6 +17,14 @@ export function scheduleState(problem: Scheduled, nowMs = Date.now(), graceMs = 
   return 'open';
 }
 
+export type ChallengeState = ScheduleState | 'draft';
+
+/** What a dashboard shows: the window above, unless the owner closed the challenge or never published it. */
+export function challengeState(problem: Scheduled & { status?: string | null }, nowMs = Date.now()): ChallengeState {
+  if (problem.status === 'draft' || problem.status === 'closed') return problem.status;
+  return scheduleState(problem, nowMs);
+}
+
 /** 403 body when Run/Submit fall outside the window, else null. Run gets no grace. */
 export function scheduleRefusal(problem: Scheduled, action: 'run' | 'submit', nowMs = Date.now()) {
   const state = scheduleState(problem, nowMs, action === 'submit' ? SUBMIT_GRACE_MS : 0);
