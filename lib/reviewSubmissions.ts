@@ -168,8 +168,10 @@ export async function getProblemSubmission(problem: StudentAccessibleProblem, su
     ? companyTranscriptView(transcript, { viewerRole, rank: null })
     : null;
 
+  // The stored name of an older file holds the student's id, so a reviewer opens it by submission (lib/uploadedAnswers).
+  const fileUrl = (row as { fileUrl?: string | null }).fileUrl ? `/uploads/answers/${submissionId}` : null;
   // Counts and times only, and only here: the ranked list and the export never carry them.
-  return { ...blinded, pacmanJudge, pacmanTranscript, integrity: signals?.get(studentId) ?? null, quiz };
+  return { ...blinded, fileUrl, pacmanJudge, pacmanTranscript, integrity: signals?.get(studentId) ?? null, quiz };
 }
 
 /**

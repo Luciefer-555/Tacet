@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer as createTcpServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, unlink } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -4927,6 +4927,26 @@ async function run() {
         const stored = accepted.body.submission.fileUrl.split('/').pop();
         assert.equal((await upload('READABLE')).status, 409);
         assert.deepEqual((await kept()).filter((name) => !before.includes(name)), [stored], 'only the accepted file is kept');
+
+        // A file from before the names were random: a reviewer opens it by submission, and nothing names the student.
+        const oldName = `${uploader.me.userId}_1700000000000.pdf`;
+        await writeFile(path.join(directory, oldName), '%PDF-1.4 OLD ANSWER');
+        const submissionId = accepted.body.submission._id ?? accepted.body.submission.id;
+        await seedConnection.db.collection('submissions').updateOne({ _id: new mongoose.Types.ObjectId(submissionId) }, { $set: { fileUrl: `/uploads/submissions/${oldName}` } });
+        const detail = await (await fetch(`${apiOrigin}/api/submissions/for-problem/${problemId}/${submissionId}`, { headers: { Cookie: hmOne.cookie } })).text();
+        assert.ok(detail.includes(`/uploads/answers/${submissionId}`), detail.slice(0, 200));
+        assert.ok(!detail.includes(uploader.me.userId), 'the detail names the student');
+        const openFile = (address, cookie) => fetch(apiOrigin + address, cookie ? { headers: { Cookie: cookie } } : {});
+        const opened = await openFile(`/uploads/answers/${submissionId}`, hmOne.cookie);
+        assert.equal(opened.status, 200);
+        assert.equal(await opened.text(), '%PDF-1.4 OLD ANSWER');
+        assert.ok(!JSON.stringify([...opened.headers]).includes(uploader.me.userId), 'a header names the student');
+        assert.equal((await openFile(`/uploads/answers/${submissionId}`, uploader.cookie)).status, 200);
+        assert.equal((await openFile(`/uploads/submissions/${oldName}`, uploader.cookie)).status, 200);
+        assert.equal((await openFile(`/uploads/submissions/${oldName}`, hmOne.cookie)).status, 404, 'a guess by student id confirms nothing');
+        for (const cookie of [hmTwo.cookie, student.cookie]) assert.equal((await openFile(`/uploads/answers/${submissionId}`, cookie)).status, 404);
+        assert.equal((await openFile(`/uploads/answers/${submissionId}`)).status, 401);
+        assert.equal((await openFile('/uploads/answers/not-an-id', hmOne.cookie)).status, 404);
       } finally {
         for (const name of await kept()) if (!before.includes(name)) await unlink(path.join(directory, name));
       }
