@@ -313,6 +313,10 @@ export function createE2bRunner({
               for (const file of program.files) await write(sandbox, `${ROOT}/${dirs[index]}/${file.path}`, file.content);
               await write(sandbox, `${ROOT}/${dirs[index]}/${commands.file}`, program.code);
             }
+            // A case with its own files leaves nothing behind for the next one to read.
+            const removeFiles = async () => {
+              if (program.files) await runCommand(sandbox, `rm -rf ${ROOT}/${dirs[index]}`, RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
+            };
             let meta: { exitCode: number; stdout: string };
             try {
               meta = await runCommand(sandbox, `bash ${ROOT}/case.sh ${dirs[index]} ${index}`, limitMs + RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
@@ -322,6 +326,7 @@ export function createE2bRunner({
               if ((error as { name?: unknown })?.name === 'TimeoutError') {
                 await runCommand(sandbox, 'true', RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
                 results.push({ stdout: '', stderr: '', exitCode: null, runtimeMs: null, timedOut: true, outputLimited: false, compileError: false });
+                await removeFiles();
                 continue;
               }
               throw error;
@@ -339,7 +344,7 @@ export function createE2bRunner({
             // 153 is SIGXFSZ: the program hit the output file-size limit.
             const outputLimited = exitCode === 153 || out.over || err.over;
             results.push({ stdout: out.text, stderr: err.text, exitCode, runtimeMs, timedOut, outputLimited, compileError: false });
-            if (program.files) await runCommand(sandbox, `rm -rf ${ROOT}/${dirs[index]}`, RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
+            await removeFiles();
           }
           return results;
         } catch (error) {

@@ -91,6 +91,17 @@ export async function gradeCodeAgainstProblem(
   const isFunctionSignature = problem.gradingMode === 'function_signature';
   let testResults: GradedCase[];
 
+  // Every case of a submission shares one sandbox, so a program can keep what it
+  // reads in one case and print it in a later one. Only visible cases' output
+  // reaches the student, so they all run before any hidden case is on disk.
+  const runVisibleFirst = async (request: Parameters<RunTestsFn>[0], cases: Array<{ hidden?: boolean }>) => {
+    const order = cases.map((_, index) => index).sort((a, b) => Number(Boolean(cases[a].hidden)) - Number(Boolean(cases[b].hidden)));
+    const ran = await run({ ...request, programs: order.map((index) => request.programs[index]) });
+    const results: typeof ran = [];
+    order.forEach((index, position) => { results[index] = ran[position]; });
+    return results;
+  };
+
   if (isFunctionSignature) {
     const cases: any[] = problem.functionTestCases || [];
     const programs = cases.map((tc) => ({
@@ -103,7 +114,7 @@ export async function gradeCodeAgainstProblem(
       }),
       stdin: '',
     }));
-    const runs = programs.length ? await run({ language: 'java', programs }) : [];
+    const runs = programs.length ? await runVisibleFirst({ language: 'java', programs }, cases) : [];
     testResults = cases.map((tc, index) => {
       const result = runs[index];
       const verdict = runVerdict(result, compareFunctionOutput(problem.returnType, result.stdout.trimEnd(), tc.expectedOutput));
@@ -124,7 +135,7 @@ export async function gradeCodeAgainstProblem(
     const plan = isWorkspaceKind(problem.templateKind)
       ? workspaceRun(problem, code, language, cases)
       : { language, programs: cases.map((tc) => ({ code, stdin: tc.input ?? '' })) };
-    const runs = plan && cases.length ? await run(plan) : [];
+    const runs = plan && cases.length ? await runVisibleFirst(plan, cases) : [];
     testResults = cases.map((tc, index) => {
       const result = runs[index];
       const verdict: Verdict = result ? runVerdict(result, outputsMatch(result.stdout, tc.expectedOutput)) : 'compilation_error';

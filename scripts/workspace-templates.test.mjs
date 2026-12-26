@@ -166,3 +166,17 @@ test('data science needs a dataset, and one empty input is a case of its own', a
   assert.equal(detailsProblem(ready, true), null);
   assert.deepEqual(buildCreateRequest(ready, { isMentor: false }).body.testCases, [{ input: '', expectedOutput: '', hidden: true }]);
 });
+
+test('hidden checks run after the visible ones, and the results keep the company order', async () => {
+  const problem = { ...project, testCases: [{ input: 'HIDDEN', expectedOutput: '2', hidden: true }, { input: 'SHOWN', expectedOutput: '1', hidden: false }] };
+  const ran = [];
+  const run = async (request) => {
+    ran.push(...request.programs.map((program) => program.code));
+    return request.programs.map((program) => ({
+      stdout: program.code === 'SHOWN' ? '1' : '2', stderr: '', exitCode: 0, runtimeMs: 1, timedOut: false, outputLimited: false, compileError: false,
+    }));
+  };
+  const graded = await gradeCodeAgainstProblem(problem, solved, 'python', { run });
+  assert.deepEqual(ran, ['SHOWN', 'HIDDEN']);
+  assert.deepEqual(graded.testResults.map((row) => [row.input, row.passed]), [['HIDDEN', true], ['SHOWN', true]]);
+});
