@@ -9,6 +9,7 @@ import { QueryAdvancedFields, QueryFields } from "@/components/posting/query-fie
 import { QuizFields } from "@/components/posting/quiz-fields"
 import { RubricField } from "@/components/posting/rubric-field"
 import { StudentPreview } from "@/components/posting/student-preview"
+import { WorkspaceFields } from "@/components/posting/workspace-fields"
 import { Button } from "@/components/ui/button"
 import {
   buildCreateRequest,
@@ -23,7 +24,8 @@ import {
   type PosterContext,
   type PostingDraft,
 } from "@/lib/postingForm"
-import { availableTemplates, type ProblemTemplate, type TemplateKind } from "@/lib/problemTemplates"
+import { availableTemplates, UNAVAILABLE_OPTIONS, type ProblemTemplate, type TemplateKind } from "@/lib/problemTemplates"
+import { isWorkspaceKind } from "@/lib/workspace"
 import { MAX_ATTEMPTS_CEILING } from "@/lib/submissionAttempts"
 
 const STEPS = ["The problem", "Who and when", "Review"] as const
@@ -186,6 +188,7 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
   onVerified: (signature: string | null) => void
 }) {
   const isCoding = template.family === "coding"
+  const isWorkspace = isWorkspaceKind(draft.kind)
   return (
     <div className="space-y-6">
       <Field id="posting-title" label="Title" help="The first thing students read. Say what they will do.">
@@ -203,6 +206,12 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
               <span className="mt-1 block text-[11px] leading-snug text-[#78716C]">{option.summary}</span>
             </label>
           ))}
+          {UNAVAILABLE_OPTIONS.map((option) => (
+            <div key={option.label} className="rounded-xl border border-dashed border-[#E8E2D9] bg-[#FAF7F2] p-3.5">
+              <span className="block text-sm font-medium text-[#78716C]">{option.label} (not available)</span>
+              <span className="mt-1 block text-[11px] leading-snug text-[#78716C]">{option.reason}</span>
+            </div>
+          ))}
         </div>
       </fieldset>
 
@@ -217,7 +226,9 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
       </Field>
 
       {/* Keyed by kind: results and files from another kind of problem do not carry over. */}
-      {isCoding
+      {isWorkspace
+        ? <WorkspaceFields key={draft.kind} draft={draft} template={template} update={update} verified={verified} onVerified={onVerified} />
+        : isCoding
         ? <CodingFields key={draft.kind} draft={draft} template={template} update={update} verified={verified} onVerified={onVerified} />
         : template.family === "quiz"
           ? <QuizFields questions={draft.questions} onChange={(questions) => update({ questions })} />
@@ -235,7 +246,7 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
         </div>
       )}
 
-      {(isCoding || template.family === "sql" || template.family === "mongodb") && <details className="rounded-xl border border-[#E8E2D9] bg-white p-4">
+      {!isWorkspace && (isCoding || template.family === "sql" || template.family === "mongodb") && <details className="rounded-xl border border-[#E8E2D9] bg-white p-4">
         <summary className="cursor-pointer text-sm font-medium text-[#1A1A1A]">Advanced</summary>
         <p className="mb-4 mt-1 text-[11px] text-[#78716C]">{isCoding ? "The language and how we run the tests. The defaults work for most problems." : "How we compare results. The default works for most problems."}</p>
         {isCoding ? <CodingAdvancedFields draft={draft} template={template} update={update} /> : <QueryAdvancedFields draft={draft} update={update} />}

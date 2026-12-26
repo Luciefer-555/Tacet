@@ -12,9 +12,11 @@ import { RunnerError, runnerErrorBody } from '@/lib/runner/index';
 import { SLOT_LEASE_MS } from '@/lib/executionSlotPolicy';
 import { bestAttemptOf, MAX_ATTEMPTS_CEILING, statusForPassRate } from '@/lib/submissionAttempts';
 import { expectsSomeOutput, functionTestCasesSchema, NO_EXPECTED_OUTPUT_ERROR, stdinTestCasesSchema } from '@/lib/problemSchemas';
-import { REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { REFERENCE_FAILED, REFERENCE_REQUIRED, recordExpectedOutputs, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { verifySeededVariants } from '@/lib/publishGate';
 import { AI_ROUND_NOT_ALLOWED, aiAssistedAllowed, startingCodeProblem, STARTING_CODE_PASSES, templateOf } from '@/lib/problemTemplates';
+import { isWorkspaceKind } from '@/lib/workspace';
+import { workspaceCases, type WorkspaceCase } from '@/lib/workspaceChallenge';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import {
   seededVariantsEditSchema,
@@ -87,6 +89,14 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   // Only a template that offers the AI assistant may have it on (lib/problemTemplates.ts).
   if (edit.aiRound?.enabled && !aiAssistedAllowed(problem)) return { refused: true, status: 400, body: AI_ROUND_NOT_ALLOWED } as EditRefusal;
   const template = templateOf(problem);
+  // A multi-file challenge (D-77) records its expected outputs from a run, so nothing that supplies its own applies.
+  const workspace = isWorkspaceKind(problem.templateKind);
+  if (workspace && (edit.stages || edit.promptInjection?.enabled)) return { refused: true, status: 400, body: { success: false, error: 'This kind of challenge is checked by what its run prints, with no stages or injection tests.' } } as EditRefusal;
+  if (workspace && edit.testCases) {
+    const cases = workspaceCases(problem.templateKind, edit.testCases);
+    if (typeof cases === 'string') return { refused: true, status: 400, body: { success: false, error: cases } } as EditRefusal;
+    edit.testCases = cases;
+  }
   if (edit.seededVariants?.enabled && !template?.seededVariants) return { refused: true, status: 400, body: { success: false, error: 'This kind of challenge gives every student the same numbers.' } } as EditRefusal;
   if (edit.stages && template?.startsFromCode) return { refused: true, status: 400, body: { success: false, error: 'This kind of challenge cannot have stages.' } } as EditRefusal;
   if ((problem.stages?.length || edit.stages) && edit.promptInjection?.enabled) return { refused: true, status: 400, body: { success: false, error: 'Prompt-injection challenges use their own tests and cannot have ordered coding stages.' } } as EditRefusal;
@@ -136,7 +146,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
   // the reference against them would always fail. Sample variants are built by
   // running it instead, and each student's own variant when they open it.
   const seeded = skipsReferenceVerification(problem, edit);
-  if (edit.testCases && !seeded && !expectsSomeOutput(edit.testCases)) return { refused: true, status: 400, body: { success: false, error: NO_EXPECTED_OUTPUT_ERROR } } as EditRefusal;
+  if (edit.testCases && !seeded && !workspace && !expectsSomeOutput(edit.testCases)) return { refused: true, status: 400, body: { success: false, error: NO_EXPECTED_OUTPUT_ERROR } } as EditRefusal;
   if (seeded && !edit.stages && (edit.seededVariants || edit.testCases || edit.description !== undefined)) {
     const variants = await verifySeededVariants({ ...problem, ...edit });
     if (!variants.ok) {
@@ -151,11 +161,14 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     }
   }
   if ((edit.testCases || edit.functionTestCases) && !seeded) {
-    const verification = await verifyReferenceSolution(
-      { ...problem, ...(edit.testCases ? { testCases: edit.testCases } : {}), ...(edit.functionTestCases ? { functionTestCases: edit.functionTestCases } : {}) },
-      problem.referenceSolution,
-      problem.referenceLanguage || problem.language || 'python',
-    );
+    const referenceLanguage = problem.referenceLanguage || problem.language || 'python';
+    const verification = workspace
+      ? await recordExpectedOutputs({ ...problem, testCases: edit.testCases! }, problem.referenceSolution, referenceLanguage)
+      : await verifyReferenceSolution(
+        { ...problem, ...(edit.testCases ? { testCases: edit.testCases } : {}), ...(edit.functionTestCases ? { functionTestCases: edit.functionTestCases } : {}) },
+        problem.referenceSolution,
+        referenceLanguage,
+      );
     if (verification.busy) {
       return { refused: true, status: 503, body: { success: false, code: 'EXECUTION_BUSY', error: 'The code runner is busy. Try again in a few seconds.' } } as EditRefusal;
     }
@@ -166,6 +179,7 @@ export async function applyChallengeEdit(problem: any, edit: ChallengeEdit) {
     if (!verification.allPassed) {
       return { refused: true, status: 400, body: { success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results } } as EditRefusal;
     }
+    if (workspace && 'testCases' in verification) edit.testCases = verification.testCases as WorkspaceCase[];
     // The new tests must still leave something to fix.
     if (edit.testCases && template?.startsFromCode) {
       const language = problem.enabledLanguages[0];

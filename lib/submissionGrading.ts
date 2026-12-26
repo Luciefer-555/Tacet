@@ -12,6 +12,7 @@ import type { Verdict } from '@/lib/judgeVerdict';
 import { buildJavaHarness } from '@/lib/function-grading/java-harness-template';
 import { compareFunctionOutput } from '@/lib/function-grading/compare-output';
 import { syncSubmission } from '@/lib/graphSync';
+import { isWorkspaceKind, workspaceRun, WRONG_FILES } from '@/lib/workspace';
 import { recordGrade } from '@/lib/gradingAudit';
 import { loadStudentStageProblem, saveStageAttempt, type StageProblem } from '@/lib/stageStore';
 import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
@@ -119,19 +120,21 @@ export async function gradeCodeAgainstProblem(
     });
   } else {
     const cases: any[] = problem.testCases || [];
-    const runs = cases.length
-      ? await run({ language, programs: cases.map((tc) => ({ code, stdin: tc.input ?? '' })) })
-      : [];
+    // Null only for a workspace challenge whose files were not sent: nothing runs.
+    const plan = isWorkspaceKind(problem.templateKind)
+      ? workspaceRun(problem, code, language, cases)
+      : { language, programs: cases.map((tc) => ({ code, stdin: tc.input ?? '' })) };
+    const runs = plan && cases.length ? await run(plan) : [];
     testResults = cases.map((tc, index) => {
       const result = runs[index];
-      const verdict = runVerdict(result, outputsMatch(result.stdout, tc.expectedOutput));
+      const verdict: Verdict = result ? runVerdict(result, outputsMatch(result.stdout, tc.expectedOutput)) : 'compilation_error';
       return {
         input: tc.input,
         expectedOutput: tc.expectedOutput,
-        actualOutput: shownOutput(result),
+        actualOutput: result ? shownOutput(result) : WRONG_FILES,
         passed: verdict === 'passed',
         hidden: tc.hidden ?? false,
-        time: seconds(result),
+        time: result ? seconds(result) : null,
         memory: null,
         verdict,
       };

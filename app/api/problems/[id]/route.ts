@@ -116,6 +116,7 @@ export async function GET(
         language: p.language ?? null,
         enabledLanguages: p.problemFormat === 'coding' ? enabledLanguagesFor(p) : undefined,
         starterCode: p.problemFormat === 'coding' ? forStudent.starterCode ?? {} : undefined,
+        dataFiles: p.problemFormat === 'coding' ? (p.dataFiles ?? []).map(({ path, content }: { path: string; content: string }) => ({ path, content })) : undefined,
         gradingMode: p.gradingMode,
         aiAssistant: aiRoundActive(p),
         functionName: p.functionName,

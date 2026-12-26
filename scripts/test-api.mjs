@@ -170,17 +170,21 @@ async function startFakeServices() {
       runnerLoad.inFlight -= 1;
       const programs = Array.isArray(body.programs) ? body.programs : [];
       // RUNNER_DOWN answers like an E2B outage.
-      if (programs.some((program) => String(program.code ?? '').includes('RUNNER_DOWN'))) {
+      const sourceOf = (program) => [program.code, ...(program.files ?? []).map((file) => file.content)].join('\n');
+      if (programs.some((program) => sourceOf(program).includes('RUNNER_DOWN'))) {
         response.writeHead(503, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: 'unavailable' }));
         return;
       }
       const results = programs.map((program) => {
-        const source = String(program.code ?? '');
+        const source = sourceOf(program);
         const stdin = String(program.stdin ?? '');
         // REFERENCE_EDIT is the author's own solution to the edited tests below.
         // SUMS_INPUT adds up the numbers given, so its output is not a copy of its input.
-        const stdout = source.includes('SUMS_INPUT') ? String(stdin.trim().split(/\s+/).reduce((sum, word) => sum + Number(word), 0))
+        // A multi-file case (D-77): the right answer is printed only when FIXED is in what runs.
+        const workspaceOutput = program.files && (source.includes('FIXED') ? (body.language === 'python_data' ? 'total 42' : `checked ${String(program.code).length}`) : 'broken');
+        const stdout = workspaceOutput ? workspaceOutput
+          : source.includes('SUMS_INPUT') ? String(stdin.trim().split(/\s+/).reduce((sum, word) => sum + Number(word), 0))
           : source.includes('REFERENCE_EDIT') && stdin === 'new hidden input' ? 'new expected output'
           : source.includes('PASS_ALL') ? (FAKE_RUNNER_OUTPUTS[stdin] ?? (stdin.startsWith('LEAK_STAGE_') ? stdin.replace('_INPUT_', '_OUTPUT_') : stdin))
           : source.includes('PASS_VISIBLE') && stdin === 'visible input' ? 'visible output' : 'wrong';
@@ -3580,10 +3584,6 @@ async function run() {
       const sql = { title: 'SQL', description: 'Select.', dbType: 'sql', schemaDefinition: sqlExecutionFixture.schema, referenceQuery: sqlExecutionFixture.query };
       await refusal(await create({ ...sql, ...aiOn }, '/api/db-problems/create'), 'AI_ROUND_NOT_ALLOWED', 'sql');
       await refusal(await create({ title: 'Mongo', description: 'Find.', dbType: 'mongodb', schemaDefinition: '[{"a":1}]', referenceQuery: '{"a":1}', templateKind: 'mongo', ...aiOn }, '/api/db-problems/create'), 'AI_ROUND_NOT_ALLOWED', 'mongo');
-      for (const templateKind of ['project_task', 'data_science', 'devops']) {
-        await refusal(await create({ templateKind }), 'TEMPLATE_UNAVAILABLE', templateKind);
-      }
-
       const plain = await stored(await create({}));
       assert.equal(plain.templateKind, 'algorithm');
       assert.deepEqual(plain.aiRound, { enabled: false });
@@ -3698,6 +3698,120 @@ async function run() {
       assert.equal((await edit({ questions: [{ prompt: 'x', options: ['a', 'b'], correct: 0 }] })).status, 400);
       assert.equal((await edit({ rubric: 'Names two trade-offs.' })).status, 200);
       assert.equal(await submissions.countDocuments({ problemId, advisoryNote: { $exists: true } }), 0);
+    });
+
+    await probe('DevOps: expected outputs come from the reference run, the starter must fail, and the company check grades', async () => {
+      const bundle = (files) => files.map(([path, content]) => `//// tacet-file: ${path}\n${content}`).join('\n');
+      const broken = bundle([['deploy.sh', 'echo broken']]);
+      const fixed = bundle([['deploy.sh', 'echo FIXED']]);
+      const check = 'bash deploy.sh # SECRET-CHECK\n';
+      const body = {
+        templateKind: 'devops', problemFormat: 'coding', title: 'Repair the deploy script ' + runId, description: 'Make deploy.sh work.',
+        language: 'shell', enabledLanguages: ['shell'], gradingMode: 'stdin_stdout',
+        testCases: [{ input: check, expectedOutput: 'CLIENT-GUESS', hidden: true }],
+        starterCode: { shell: broken }, dataFiles: [{ path: 'config.ini', content: 'port=80' }],
+        referenceSolution: fixed, referenceLanguage: 'shell',
+      };
+      const refuse = async (change, code) => {
+        const refused = await jsonRequest('/api/problems/create', { ...body, ...change }, { cookie: verifiedHmCookie });
+        assert.equal(refused.status, 400, JSON.stringify(change));
+        if (code) assert.equal((await refused.json()).code, code);
+      };
+      await refuse({ starterCode: { shell: fixed } }, 'STARTING_CODE_PASSES');
+      await refuse({ referenceSolution: bundle([['deploy.sh', 'echo FIXED VERDICT_CRASH']]) }, 'REFERENCE_FAILED');
+      await refuse({ referenceSolution: bundle([['other.sh', 'echo FIXED']]) });
+      await refuse({ dataFiles: [{ path: '../etc/passwd', content: '' }] });
+      await refuse({ templateKind: 'algorithm', dataFiles: undefined });
+
+      const { id, createdText, shareCode } = await postAndShare(body);
+      assert.doesNotMatch(createdText, /referenceSolution/);
+      const problems = seedConnection.db.collection('problems');
+      const stored = await problems.findOne({ _id: new mongoose.Types.ObjectId(id) });
+      assert.deepEqual(stored.testCases.map((entry) => [entry.expectedOutput, entry.hidden]), [[`checked ${check.length}`, true]], 'recorded from the run, never the typed guess');
+      const last = runnerRequests.at(-1);
+      assert.equal(last.language, 'shell_check');
+      assert.deepEqual(last.programs[0].files.map((file) => file.path), ['deploy.sh', 'config.ini']);
+
+      const student = await freshStudent('devops', 190);
+      const seen = await getText('/api/challenges/' + shareCode, student.cookie);
+      assert.doesNotMatch(seen, /SECRET-CHECK|FIXED|checked \d+|CLIENT-GUESS/);
+      assert.deepEqual(JSON.parse(seen).problem.dataFiles, body.dataFiles);
+      const send = (code) => jsonRequest('/api/submissions/create', { problemId: id, code, language: 'shell' }, { cookie: student.cookie });
+      const attempts = () => seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(id) });
+      assert.equal((await send('echo checked')).status, 400, 'the files must be the files of the challenge');
+      assert.equal((await send(bundle([['deploy.sh', 'echo RUNNER_DOWN']]))).status, 503);
+      assert.equal(await attempts(), null, 'nothing was used up');
+      const first = await send(broken);
+      assert.equal(first.status, 201);
+      assert.equal((await first.json()).correctnessScore, 0);
+      const secondText = await (await send(fixed)).text();
+      assert.equal(JSON.parse(secondText).correctnessScore, 1);
+      assert.doesNotMatch(secondText, /SECRET-CHECK|checked \d+/);
+
+      const edit = await jsonRequest('/api/problems/' + id, { testCases: [{ input: check + 'echo again\n', expectedOutput: '', hidden: true }] }, { cookie: verifiedHmCookie, method: 'PATCH' });
+      assert.equal(edit.status, 200, await edit.clone().text());
+      const edited = await problems.findOne({ _id: new mongoose.Types.ObjectId(id) });
+      assert.equal(edited.testCases[0].expectedOutput, `checked ${check.length + 'echo again\n'.length}`, 'an edit records the outputs again');
+    });
+
+    await probe('project task: the checks run beside the edited files, and only the files of the challenge are accepted', async () => {
+      const bundle = (files) => files.map(([path, content]) => `//// tacet-file: ${path}\n${content}`).join('\n');
+      const broken = bundle([['pricing.py', 'broken'], ['receipt.py', 'same']]);
+      const fixed = bundle([['pricing.py', 'FIXED'], ['receipt.py', 'same']]);
+      const body = {
+        templateKind: 'project_task', problemFormat: 'coding', title: 'Repair the receipt ' + runId, description: 'Fix both files.',
+        language: 'python', enabledLanguages: ['python'], gradingMode: 'stdin_stdout',
+        testCases: [{ input: 'print("visible")', expectedOutput: '', hidden: false }, { input: 'print("SECRET-CHECK")', expectedOutput: '', hidden: true }],
+        starterCode: { python: broken }, referenceSolution: fixed, referenceLanguage: 'python',
+      };
+      const passes = await jsonRequest('/api/problems/create', { ...body, starterCode: { python: fixed } }, { cookie: verifiedHmCookie });
+      assert.equal((await passes.json()).code, 'STARTING_CODE_PASSES');
+      const unpublished = await jsonRequest('/api/problems/create', { ...body, referenceSolution: undefined }, { cookie: verifiedHmCookie });
+      assert.equal(unpublished.status, 400, 'nothing publishes without a reference solution that ran');
+
+      const { id, shareCode } = await postAndShare(body);
+      const student = await freshStudent('project', 191);
+      const seen = await getText('/api/challenges/' + shareCode, student.cookie);
+      assert.doesNotMatch(seen, /SECRET-CHECK|FIXED/);
+      assert.equal(JSON.parse(seen).problem.templateKind, 'project_task');
+      const run = await jsonRequest('/api/submissions/run', { problemId: id, code: fixed, language: 'python', customInput: 'print(open("pricing.py").read())' }, { cookie: student.cookie });
+      assert.equal(run.status, 200);
+      assert.ok(runnerRequests.at(-1).programs.every((program) => program.code === 'print("visible")'), 'a student cannot choose what the check runs');
+      const send = (code, language = 'python') => jsonRequest('/api/submissions/create', { problemId: id, code, language }, { cookie: student.cookie });
+      assert.equal((await send(bundle([['pricing.py', 'FIXED'], ['receipt.py', 'x'], ['tacet_check.py', 'y']]))).status, 400);
+      assert.equal((await send(fixed, 'shell')).status, 400);
+      assert.equal((await send(bundle([['pricing.py', 'RUNNER_DOWN'], ['receipt.py', 'same']]))).status, 503);
+      assert.equal((await (await send(broken)).json()).correctnessScore, 0);
+      assert.equal((await (await send(fixed)).json()).correctnessScore, 1);
+    });
+
+    await probe('data science: the dataset has a size limit, and the result of the reference run is the key', async () => {
+      const dataset = [{ path: 'sales.csv', content: 'x\n1\n' }];
+      const body = {
+        templateKind: 'data_science', problemFormat: 'coding', title: 'Total the sales ' + runId, description: 'Sum column x.',
+        language: 'python', enabledLanguages: ['python'], gradingMode: 'stdin_stdout',
+        testCases: [{ input: '', expectedOutput: 'total 0', hidden: false }],
+        dataFiles: dataset, referenceSolution: '# FIXED SECRET-SOLUTION', referenceLanguage: 'python',
+      };
+      for (const dataFiles of [[], [{ path: 'big.csv', content: 'x'.repeat(256 * 1024 + 1) }], [{ path: 'solution.py', content: '' }]]) {
+        const refused = await jsonRequest('/api/problems/create', { ...body, dataFiles }, { cookie: verifiedHmCookie });
+        assert.equal(refused.status, 400, dataFiles.map((file) => file.path).join() || 'no dataset');
+      }
+      const { id, shareCode } = await postAndShare(body);
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(id) });
+      assert.deepEqual(stored.testCases.map((entry) => [entry.expectedOutput, entry.hidden]), [['total 42', true]], 'recorded from the run and hidden, whatever was sent');
+
+      const student = await freshStudent('data', 192);
+      const seen = await getText('/api/challenges/' + shareCode, student.cookie);
+      assert.doesNotMatch(seen, /total 42|total 0|SECRET-SOLUTION/);
+      assert.deepEqual(JSON.parse(seen).problem.dataFiles, dataset);
+      const send = (code) => jsonRequest('/api/submissions/create', { problemId: id, code, language: 'python' }, { cookie: student.cookie });
+      assert.equal((await send('# RUNNER_DOWN')).status, 503);
+      assert.equal(await seedConnection.db.collection('submissions').findOne({ problemId: new mongoose.Types.ObjectId(id) }), null, 'nothing was used up');
+      assert.equal((await (await send('print(0)')).json()).correctnessScore, 0);
+      const right = await (await send('# FIXED')).text();
+      assert.equal(JSON.parse(right).correctnessScore, 1);
+      assert.doesNotMatch(right, /total 42/);
     });
 
     await probe('multiple choice: graded by the marked options, the key never leaves the server, and no model is asked', async () => {

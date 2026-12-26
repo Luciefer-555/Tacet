@@ -40,9 +40,52 @@ export const DEMO_CHALLENGES = [
     intro: 'How would you expire entries in a small cache? Say what your choice costs.',
     rubric: 'Describes one way to expire entries and names at least one thing it costs.',
   },
+  {
+    key: 'project_task', kind: 'project_task', language: 'python',
+    title: 'Project: a receipt that adds up',
+    intro: 'The total of a receipt comes out wrong. Fix both files so that each line counts price times quantity, the last line included.',
+    files: [
+      { path: 'pricing.py', content: 'def line_total(price, count):\n    return price\n', solution: 'def line_total(price, count):\n    return price * count\n' },
+      { path: 'receipt.py', content: 'from pricing import line_total\n\n\ndef total(lines):\n    return sum(line_total(price, count) for price, count in lines[:-1])\n', solution: 'from pricing import line_total\n\n\ndef total(lines):\n    return sum(line_total(price, count) for price, count in lines)\n' },
+    ],
+    checks: [
+      { input: 'from receipt import total\nprint(total([(5, 2), (3, 1)]))\n', hidden: false },
+      { input: 'from receipt import total\nprint(total([]), total([(4, 3)]))\n', hidden: true },
+    ],
+  },
+  {
+    key: 'devops', kind: 'devops', language: 'shell',
+    title: 'DevOps: which servers listen on a port',
+    intro: 'deploy.sh is given a port and has to print the name of every server in servers.txt that listens on exactly that port, one name per line.',
+    files: [
+      { path: 'deploy.sh', content: '#!/usr/bin/env bash\ncat servers.txt | grep $1\n', solution: '#!/usr/bin/env bash\nwhile IFS=: read -r name port; do\n  if [ "$port" = "$1" ]; then\n    echo "$name"\n  fi\ndone < servers.txt\n' },
+    ],
+    dataFiles: [{ path: 'servers.txt', content: 'web-1:8080\nweb-2:80\ndb-1:5432\nweb-3:80\n' }],
+    checks: [
+      { input: 'bash deploy.sh 80\n', hidden: false },
+      { input: 'bash deploy.sh 5432\n', hidden: true },
+    ],
+  },
+  {
+    key: 'data_science', kind: 'data_science', language: 'python',
+    title: 'Data: the region with the most revenue',
+    intro: 'sales.csv has one sale per row. Print the region with the highest revenue and that revenue with two decimals, for example: east 12.50',
+    dataFiles: [{ path: 'sales.csv', content: 'region,units,price\nnorth,10,2.5\nsouth,4,3.0\nnorth,6,2.5\nsouth,8,3.0\n' }],
+    starter: 'import pandas as pd\n\nsales = pd.read_csv("sales.csv")\nprint(sales.head())\n',
+    solution: 'import pandas as pd\n\nsales = pd.read_csv("sales.csv")\nrevenue = (sales.units * sales.price).groupby(sales.region).sum()\nprint(f"{revenue.idxmax()} {revenue.max():.2f}")\n',
+    checks: [{ input: '', hidden: true }],
+  },
 ];
 
-function draftFor(root, { kind, problem, title, intro, mistake, questions, rubric }) {
+function draftFor(root, { kind, problem, title, intro, mistake, questions, rubric, language, files, dataFiles, checks, starter, solution }) {
+  if (checks) {
+    const blank = newDraft();
+    return {
+      ...blank, kind, title, description: intro, closesAt: '', language, referenceLanguage: language,
+      files: files ?? blank.files, dataFiles: dataFiles ?? [], starterCode: starter ?? '', referenceSolution: solution ?? '',
+      tests: checks.map(({ input, hidden }) => ({ input, expectedOutput: '', hidden })),
+    };
+  }
   if (questions) return { ...newDraft(), kind, title, description: intro, closesAt: '', questions };
   if (rubric) return { ...newDraft(), kind, title, description: intro, closesAt: '', rubric };
   const source = JSON.parse(readFileSync(path.join(root, 'problems', 'pilot', `${problem}.json`), 'utf8'));

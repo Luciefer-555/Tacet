@@ -128,6 +128,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description,
     locked, opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null, closed: schedule === 'closed',
     difficulty: problem.difficulty, problemFormat: 'coding', gradingMode: problem.gradingMode ?? 'stdin_stdout',
+    templateKind: problem.templateKind ?? undefined,
     visibility: problem.visibility ?? 'restricted',
     sourceUrl: problem.sourceUrl ?? null,
     sourceLicence: problem.sourceLicence ?? null,
@@ -138,6 +139,8 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
     starterCode: locked ? {} : problem.starterCode ?? {},
+    // Read-only files of a multi-file challenge (D-77): part of the task, not of the answer.
+    dataFiles: locked ? [] : (problem.dataFiles ?? []).map(({ path, content }: { path: string; content: string }) => ({ path, content })),
     testCases: locked ? [] : (problem.testCases ?? []).filter((tc: any) => !tc.hidden).map(({ input, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { input, hidden } : ({ input, expectedOutput, hidden })),
     functionTestCases: locked ? [] : (problem.functionTestCases ?? []).filter((tc: any) => !tc.hidden).map(({ inputs, expectedOutput: _expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { inputs, hidden } : ({ inputs, hidden })),
   };

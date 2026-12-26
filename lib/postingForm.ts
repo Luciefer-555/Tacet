@@ -6,7 +6,8 @@
  * Pure: safe to import from a client component.
  */
 
-import { CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage } from './challengeLanguages';
+import { CHALLENGE_LANGUAGE_LABELS, type SubmissionLanguage } from './challengeLanguages';
+import { bundleFiles, editsFiles, isWorkspaceKind, workspaceFilesError, type WorkspaceFile } from './workspace';
 import { toLocalInput } from './challengeSchedule';
 import { quizDraftSchema, type QuizQuestion } from './multipleChoice';
 import { rubricSchema } from './writtenAnswer';
@@ -16,6 +17,9 @@ import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from './submissionAttempts
 export interface DraftTest { input: string; expectedOutput: string; hidden: boolean }
 export interface DraftFunctionTest { inputsJson: string; expectedOutput: string; hidden: boolean }
 
+/** A file students edit: what they start with, and what it holds in the poster's solution. */
+export interface DraftFile { path: string; content: string; solution: string }
+
 /** `correct` is -1 until the poster marks an option. */
 export interface DraftQuestion { prompt: string; options: string[]; correct: number }
 
@@ -24,9 +28,9 @@ export interface PostingDraft {
   description: string;
   difficulty: 'Easy' | 'Medium' | 'Hard';
   kind: TemplateKind;
-  language: ChallengeLanguage;
+  language: SubmissionLanguage;
   /** Languages allowed besides `language`. */
-  otherLanguages: ChallengeLanguage[];
+  otherLanguages: SubmissionLanguage[];
   starterCode: string;
   tests: DraftTest[];
   referenceSolution: string;
@@ -44,6 +48,10 @@ export interface PostingDraft {
   questions: DraftQuestion[];
   /** Written answer only: what the company reviews answers against. Never shown to students. */
   rubric: string;
+  /** Project task and DevOps only. */
+  files: DraftFile[];
+  /** Project task, DevOps and data science: files students only read, a dataset among them. */
+  dataFiles: WorkspaceFile[];
   aiAssistant: boolean;
   audience: 'open' | 'colleges';
   collegeIds: string[];
@@ -77,6 +85,7 @@ export function newDraft(now = new Date()): PostingDraft {
     functionGrading: false, functionName: 'solve', returnType: 'int', parameters: [{ name: 'n', type: 'int' }],
     functionTests: [{ inputsJson: '{"n": 1}', expectedOutput: '1', hidden: false }],
     schemaDefinition: '', referenceQuery: '', rowOrderMatters: false, questions: [newQuestion()], rubric: '',
+    files: [{ path: '', content: '', solution: '' }], dataFiles: [],
     aiAssistant: false, audience: 'open', collegeIds: [], opensAt: '', closesAt: toLocalInput(closes),
     attempts: String(DEFAULT_MAX_ATTEMPTS), timeLimit: '',
   };
@@ -101,9 +110,12 @@ export function suggestTemplate(title: string, templates: ProblemTemplate[]): Te
 export function chooseTemplate(draft: PostingDraft, kind: TemplateKind): PostingDraft {
   if (draft.kind === kind) return draft;
   const template = PROBLEM_TEMPLATES[kind];
+  // A template with its own languages starts in one of them.
+  const keeps = template.family !== 'coding' || template.languages.includes(draft.language);
   return {
     ...draft,
     kind,
+    ...(keeps ? {} : { language: template.languages[0], referenceLanguage: template.languages[0], otherLanguages: [] }),
     // Off by default, for every template, every time.
     aiAssistant: false,
     schemaDefinition: '',
@@ -121,13 +133,14 @@ export function retitle(draft: PostingDraft, title: string, templates: ProblemTe
   const started = [draft.schemaDefinition, draft.referenceQuery, draft.referenceSolution, draft.starterCode]
     .concat(draft.tests.flatMap((testCase) => [testCase.input, testCase.expectedOutput]))
     .concat(draft.questions.flatMap((question) => [question.prompt, ...question.options]), draft.rubric)
+    .concat(draft.files.flatMap((file) => [file.path, file.content, file.solution]), draft.dataFiles.flatMap((file) => [file.path, file.content]))
     .some((text) => text.trim() !== '');
   if (started) return { ...draft, title };
   // No match goes back to the plain coding problem: "Fix" may become "Fixture".
   return { ...chooseTemplate(draft, suggestTemplate(title, templates) ?? 'algorithm'), title };
 }
 
-export function draftLanguages(draft: PostingDraft): ChallengeLanguage[] {
+export function draftLanguages(draft: PostingDraft): SubmissionLanguage[] {
   if (draft.functionGrading) return ['java'];
   return [draft.language, ...draft.otherLanguages.filter((language) => language !== draft.language)];
 }
@@ -168,16 +181,56 @@ export function buildTests(draft: PostingDraft): Record<string, unknown> {
       functionTestCases: draft.functionTests.map(parseFunctionTest),
     };
   }
+  if (isWorkspaceKind(draft.kind)) {
+    // What a case prints is recorded from the solution, so none is typed. Data
+    // science may need no input at all, so its first case always counts.
+    const cases = draft.tests.filter((testCase, index) => testCase.input.trim() || (draft.kind === 'data_science' && index === 0))
+      .map(({ input, hidden }) => ({ input, expectedOutput: '', hidden: draft.kind === 'data_science' || hidden }));
+    if (cases.length === 0) throw new Error('Add at least one check.');
+    return { gradingMode: 'stdin_stdout', testCases: cases };
+  }
   const testCases = draft.tests.filter((testCase) => testCase.input.trim() || testCase.expectedOutput.trim());
   if (testCases.length === 0) throw new Error('Add at least one test.');
   return { gradingMode: 'stdin_stdout', testCases };
+}
+
+const namedFiles = (draft: PostingDraft) => draft.files.filter((file) => file.path.trim());
+
+/** The poster's solution: one program, or for a multi-file task every edited file. */
+export function solutionOf(draft: PostingDraft): string {
+  return editsFiles(draft.kind)
+    ? bundleFiles(namedFiles(draft).map((file) => ({ path: file.path.trim(), content: file.solution })))
+    : draft.referenceSolution;
+}
+
+const readOnlyFiles = (draft: PostingDraft): WorkspaceFile[] => draft.dataFiles.filter((file) => file.path.trim()).map((file) => ({ path: file.path.trim(), content: file.content }));
+
+/** The request that checks the solution without publishing. */
+export function buildVerifyRequest(draft: PostingDraft): Record<string, unknown> {
+  return {
+    ...buildTests(draft),
+    referenceSolution: solutionOf(draft),
+    referenceLanguage: draftReferenceLanguage(draft),
+    ...(isWorkspaceKind(draft.kind) ? { templateKind: draft.kind, starterCode: starterCodeOf(draft) ?? {}, dataFiles: readOnlyFiles(draft) } : {}),
+  };
+}
+
+/** What is wrong with a multi-file draft's files, or null. */
+function filesProblem(draft: PostingDraft): string | null {
+  if (!isWorkspaceKind(draft.kind)) return null;
+  const readOnly = readOnlyFiles(draft);
+  if (!editsFiles(draft.kind)) return readOnly.length ? workspaceFilesError(readOnly) : 'Add the dataset students analyse.';
+  const edited = namedFiles(draft).map((file) => ({ path: file.path.trim(), content: file.content }));
+  if (!edited.length) return 'Name the files students edit.';
+  if (readOnly.some((file) => edited.some((other) => other.path === file.path))) return 'A file cannot be both edited by students and read only.';
+  return workspaceFilesError(edited) ?? workspaceFilesError(readOnly);
 }
 
 /** What the reference solution was checked against. A change to any of it needs a new check. */
 export function verifySignature(draft: PostingDraft): string | null {
   if (PROBLEM_TEMPLATES[draft.kind].family !== 'coding') return null;
   try {
-    return JSON.stringify([buildTests(draft), draft.referenceSolution, draftReferenceLanguage(draft)]);
+    return JSON.stringify(buildVerifyRequest(draft));
   } catch {
     return null;
   }
@@ -187,6 +240,10 @@ function starterCodeOf(draft: PostingDraft): Record<string, string> | undefined 
   if (draft.functionGrading) {
     const parameters = draft.parameters.map(({ name, type }) => `${type} ${name.trim()}`).join(', ');
     return { java: `class Solution {\n    public ${draft.returnType} ${draft.functionName.trim()}(${parameters}) {\n        // Write your solution here\n    }\n}\n` };
+  }
+  if (editsFiles(draft.kind)) {
+    const files = namedFiles(draft).map((file) => ({ path: file.path.trim(), content: file.content }));
+    return files.length ? { [draft.language]: bundleFiles(files) } : undefined;
   }
   return draft.starterCode.trim() ? { [draft.language]: draft.starterCode } : undefined;
 }
@@ -208,6 +265,8 @@ export function detailsProblem(draft: PostingDraft, verified: boolean): string |
     if (!draft.schemaDefinition.trim()) return 'Add the data students will query.';
     return draft.referenceQuery.trim() ? null : 'Add the query that gives the right answer.';
   }
+  const files = filesProblem(draft);
+  if (files) return files;
   let tests;
   try {
     tests = buildTests(draft);
@@ -284,8 +343,9 @@ export function buildCreateRequest(draft: PostingDraft, poster: PosterContext): 
       enabledLanguages: languages,
       maxAttempts: Number(draft.attempts),
       ...buildTests(draft),
-      referenceSolution: draft.referenceSolution,
+      referenceSolution: solutionOf(draft),
       referenceLanguage: draftReferenceLanguage(draft),
+      ...(isWorkspaceKind(draft.kind) ? { dataFiles: readOnlyFiles(draft) } : {}),
       ...(starterCode ? { starterCode } : {}),
       ...(poster.isMentor && draft.timeLimit.trim() ? { timeLimit: Number(draft.timeLimit) } : {}),
       ...(template.aiAssistedOption && draft.aiAssistant ? { aiRound: { enabled: true } } : {}),
@@ -294,7 +354,7 @@ export function buildCreateRequest(draft: PostingDraft, poster: PosterContext): 
 }
 
 /** "Python 3.8+" is a version. A summary says "Python". */
-const plainLanguage = (language: ChallengeLanguage) => CHALLENGE_LANGUAGE_LABELS[language].split(' ')[0];
+const plainLanguage = (language: SubmissionLanguage) => CHALLENGE_LANGUAGE_LABELS[language].split(' ')[0];
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
@@ -312,7 +372,15 @@ export function summaryLines(draft: PostingDraft, poster: PosterContext): string
     const work = draft.kind === 'debugging' ? `fix your ${languages} program`
       : draft.kind === 'code_review' ? `review your ${languages} program and hand back a corrected version`
         : `write ${languages}`;
-    lines.push(`Students ${work}, we run your ${plural(tests.length, 'test')}${hidden ? ` (${hidden} hidden)` : ''}, AI ranks the results.`);
+    if (draft.kind === 'data_science') {
+      lines.push('Students analyse your dataset in Python, we compare what they print with what your solution printed, AI ranks the results.');
+    } else if (editsFiles(draft.kind)) {
+      const count = draft.tests.filter((testCase) => testCase.input.trim()).length;
+      const secret = draft.tests.filter((testCase) => testCase.input.trim() && testCase.hidden).length;
+      lines.push(`Students change your ${languages} files, we run your ${plural(count, 'check')}${secret ? ` (${secret} hidden)` : ''}, AI ranks the results.`);
+    } else {
+      lines.push(`Students ${work}, we run your ${plural(tests.length, 'test')}${hidden ? ` (${hidden} hidden)` : ''}, AI ranks the results.`);
+    }
   } else if (template.family === 'quiz') {
     lines.push(`Students answer ${plural(draft.questions.length, 'question')}, and we mark them against the options you chose.`);
   } else if (template.family === 'written') {
@@ -345,8 +413,12 @@ export interface StudentPreviewData {
   title: string;
   description: string;
   difficulty: string;
-  languages: ChallengeLanguage[];
+  languages: SubmissionLanguage[];
   starterCode: Record<string, string>;
+  /** The files of a project or DevOps task, as students start with them. */
+  files: WorkspaceFile[];
+  /** Read-only files and datasets. */
+  dataFiles: WorkspaceFile[];
   testCases: Array<{ input: string; expectedOutput: string }>;
   dbType: 'sql' | 'mongodb' | null;
   schemaDefinition: string;
@@ -367,10 +439,13 @@ export function previewOf(draft: PostingDraft): StudentPreviewData {
     difficulty: draft.difficulty,
     languages: isCoding ? draftLanguages(draft) : [],
     starterCode: (isCoding && starterCodeOf(draft)) || {},
-    testCases: isCoding && !draft.functionGrading
+    files: editsFiles(draft.kind) ? namedFiles(draft).map((file) => ({ path: file.path.trim(), content: file.content })) : [],
+    dataFiles: isWorkspaceKind(draft.kind) ? readOnlyFiles(draft) : [],
+    testCases: isCoding && !draft.functionGrading && draft.kind !== 'data_science'
       ? draft.tests
+        // A check's expected output is not known until it has run.
         .filter((testCase) => !testCase.hidden && (testCase.input.trim() || testCase.expectedOutput.trim()))
-        .map(({ input, expectedOutput }) => ({ input, expectedOutput }))
+        .map(({ input, expectedOutput }) => ({ input, expectedOutput: isWorkspaceKind(draft.kind) ? '' : expectedOutput }))
       : [],
     dbType: template.family === 'sql' || template.family === 'mongodb' ? template.family : null,
     schemaDefinition: template.family === 'sql' || template.family === 'mongodb' ? draft.schemaDefinition : '',

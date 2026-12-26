@@ -12,7 +12,7 @@
 
 import { z } from 'zod';
 
-import { CHALLENGE_LANGUAGES, type ChallengeLanguage } from './challengeLanguages';
+import { CHALLENGE_LANGUAGES, type SubmissionLanguage } from './challengeLanguages';
 import { DEFAULT_MAX_ATTEMPTS } from './submissionAttempts';
 
 export const TEMPLATE_KINDS = [
@@ -33,7 +33,7 @@ export interface ProblemTemplate {
   label: string;
   /** One plain sentence shown on the template's card. */
   summary: string;
-  languages: ChallengeLanguage[];
+  languages: SubmissionLanguage[];
   grading: TemplateGrading;
   defaultAttempts: number;
   /** Whether a company may switch the AI assistant on. It is always off by default. */
@@ -46,7 +46,7 @@ export interface ProblemTemplate {
   disabledReason: string | null;
 }
 
-const ALL_LANGUAGES: ChallengeLanguage[] = [...CHALLENGE_LANGUAGES];
+const ALL_LANGUAGES: SubmissionLanguage[] = [...CHALLENGE_LANGUAGES];
 
 export const PROBLEM_TEMPLATES: Record<TemplateKind, ProblemTemplate> = {
   algorithm: {
@@ -81,24 +81,21 @@ export const PROBLEM_TEMPLATES: Record<TemplateKind, ProblemTemplate> = {
   },
   project_task: {
     kind: 'project_task', family: 'coding', label: 'Project task',
-    summary: 'Students make a change in a small project with several files.',
-    languages: ALL_LANGUAGES, grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
-    aiAssistedOption: true, seededVariants: false, startsFromCode: true, enabled: false,
-    disabledReason: 'The sandbox runs one source file per submission. A project needs a multi-file workspace.',
+    summary: 'Students change a small Python or Node project and your hidden checks run it.',
+    languages: ['python', 'javascript'], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
+    aiAssistedOption: true, seededVariants: false, startsFromCode: true, enabled: true, disabledReason: null,
   },
   data_science: {
     kind: 'data_science', family: 'coding', label: 'Data science',
-    summary: 'Students analyse a dataset and report a result.',
+    summary: 'Students analyse your dataset with pandas and print the result yours printed.',
     languages: ['python'], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
-    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: false,
-    disabledReason: 'The sandbox gives a program text input only. This needs dataset files and data libraries in the sandbox image.',
+    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
   },
   devops: {
     kind: 'devops', family: 'coding', label: 'DevOps',
-    summary: 'Students configure or repair a running system.',
-    languages: [], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
-    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: false,
-    disabledReason: 'Grading needs containers, services and a network, and the sandbox has none of them.',
+    summary: 'Students repair a shell script or config file and your check script runs it.',
+    languages: ['shell'], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
+    aiAssistedOption: false, seededVariants: false, startsFromCode: true, enabled: true, disabledReason: null,
   },
   multiple_choice: {
     kind: 'multiple_choice', family: 'quiz', label: 'Multiple choice',
@@ -113,6 +110,12 @@ export const PROBLEM_TEMPLATES: Record<TemplateKind, ProblemTemplate> = {
     aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
   },
 };
+
+/** Kinds of task the form names but cannot offer, and why. */
+export const UNAVAILABLE_OPTIONS = [{
+  label: 'Dockerfile and container builds',
+  reason: 'The sandbox has no Docker and no network, so an image cannot be built or run. Reading a Dockerfile is not running it, so it is not graded.',
+}] as const;
 
 /** The templates a student answers instead of running code. Stored as open-ended problems. */
 export type AnswerKind = 'multiple_choice' | 'written';

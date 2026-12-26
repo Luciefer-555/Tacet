@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { toLocalInput } from "@/lib/challengeSchedule"
+import { isWorkspaceKind } from "@/lib/workspace"
 
 type StdinCase = { input: string; expectedOutput: string; hidden: boolean }
 type FunctionCaseText = { inputs: string; expectedOutput: string; hidden: boolean }
@@ -18,6 +19,7 @@ type Loaded = {
   /** The kind of challenge decides this, not the owner. The server checks it again. */
   aiAssistantPermitted: boolean
   gradingMode: string
+  templateKind: string
   testCases: StdinCase[]
   functionCases: FunctionCaseText[]
 }
@@ -58,6 +60,7 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
         aiAssistant: Boolean(p.aiAssistant),
         aiAssistantPermitted: Boolean(p.aiAssistantPermitted),
         gradingMode: p.gradingMode ?? "stdin_stdout",
+        templateKind: p.templateKind ?? "",
         testCases: (p.testCases ?? []).map((tc: any) => ({ input: tc.input ?? "", expectedOutput: tc.expectedOutput ?? "", hidden: Boolean(tc.hidden) })),
         functionCases: (p.functionTestCases ?? []).map((tc: any) => ({ inputs: JSON.stringify(tc.inputs ?? {}), expectedOutput: JSON.stringify(tc.expectedOutput ?? null), hidden: Boolean(tc.hidden) })),
       }
@@ -70,6 +73,9 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
   if (error && !form) return <p role="alert" className="text-xs text-red-700">{error}</p>
   if (!form || !original) return <p className="text-xs text-[#78716C]">Loading challenge…</p>
   const isFunction = form.gradingMode === "function_signature"
+  // A project, DevOps or data science task records what each case prints from the stored solution.
+  const recorded = isWorkspaceKind(form.templateKind)
+  const caseName = !recorded ? "Input" : form.templateKind === "data_science" ? "Program input" : "Check script"
 
   async function save() {
     if (!form || !original) return
@@ -153,22 +159,23 @@ export function EditChallengePanel({ problemId, onSaved }: { problemId: string; 
       )}
 
       <fieldset className="space-y-2">
-        <legend className="font-medium">Test cases</legend>
+        <legend className="font-medium">{recorded ? "Checks" : "Test cases"}</legend>
+        {recorded && <p className="text-[11px] text-[#78716C]">Saving a changed check runs your stored solution again to record what it prints.</p>}
         {(isFunction ? form.functionCases : form.testCases).map((tc, index) => (
-          <div key={index} className="grid gap-2 rounded border border-[#E8E2D9] p-2 sm:grid-cols-[1fr_1fr_auto_auto]">
-            <label>{isFunction ? "Inputs (JSON)" : "Input"} {index + 1}
+          <div key={index} className={`grid gap-2 rounded border border-[#E8E2D9] p-2 ${recorded ? "sm:grid-cols-[1fr_auto_auto]" : "sm:grid-cols-[1fr_1fr_auto_auto]"}`}>
+            <label>{isFunction ? "Inputs (JSON)" : caseName} {index + 1}
               <textarea className={`${inputClass} font-mono`} value={isFunction ? (tc as FunctionCaseText).inputs : (tc as StdinCase).input}
                 onChange={(e) => isFunction
                   ? update({ functionCases: form.functionCases.map((c, i) => i === index ? { ...c, inputs: e.target.value } : c) })
                   : update({ testCases: form.testCases.map((c, i) => i === index ? { ...c, input: e.target.value } : c) })} />
             </label>
-            <label>Expected output {index + 1}
+            {!recorded && <label>Expected output {index + 1}
               <textarea className={`${inputClass} font-mono`} value={tc.expectedOutput}
                 onChange={(e) => isFunction
                   ? update({ functionCases: form.functionCases.map((c, i) => i === index ? { ...c, expectedOutput: e.target.value } : c) })
                   : update({ testCases: form.testCases.map((c, i) => i === index ? { ...c, expectedOutput: e.target.value } : c) })} />
-            </label>
-            <label className="flex items-center gap-1 self-center"><input type="checkbox" checked={tc.hidden}
+            </label>}
+            <label className="flex items-center gap-1 self-center"><input type="checkbox" checked={tc.hidden} disabled={form.templateKind === "data_science"}
               onChange={(e) => isFunction
                 ? update({ functionCases: form.functionCases.map((c, i) => i === index ? { ...c, hidden: e.target.checked } : c) })
                 : update({ testCases: form.testCases.map((c, i) => i === index ? { ...c, hidden: e.target.checked } : c) })} />Hidden</label>

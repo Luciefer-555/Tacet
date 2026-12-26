@@ -16,6 +16,14 @@ export const CHALLENGE_LANGUAGES = ['python', 'java', 'c', 'cpp', 'rust', 'javas
 
 export type ChallengeLanguage = (typeof CHALLENGE_LANGUAGES)[number];
 
+/**
+ * What a submission may be written in. Shell is only for DevOps challenges
+ * (D-77), so it is not among the languages a coding problem offers.
+ */
+export const SUBMISSION_LANGUAGES = [...CHALLENGE_LANGUAGES, 'shell'] as const;
+export type SubmissionLanguage = (typeof SUBMISSION_LANGUAGES)[number];
+export const SUBMISSION_LANGUAGE_VALUES: string[] = [...SUBMISSION_LANGUAGES];
+
 /** Mutable copy, for Mongoose `enum` options and anything else needing string[]. */
 export const CHALLENGE_LANGUAGE_VALUES: string[] = [...CHALLENGE_LANGUAGES];
 
@@ -23,7 +31,7 @@ export const CHALLENGE_LANGUAGE_VALUES: string[] = [...CHALLENGE_LANGUAGES];
 export const FUNCTION_GRADING_LANGUAGES = ['java'] as const;
 
 /** What a person sees. The version is part of the label because it changes grading. */
-export const CHALLENGE_LANGUAGE_LABELS: Record<ChallengeLanguage, string> = {
+export const CHALLENGE_LANGUAGE_LABELS: Record<SubmissionLanguage, string> = {
   python: 'Python 3.8+',
   java: 'Java (OpenJDK 13+)',
   c: 'C (GCC 9.2+)',
@@ -33,6 +41,7 @@ export const CHALLENGE_LANGUAGE_LABELS: Record<ChallengeLanguage, string> = {
   typescript: 'TypeScript 7.1',
   go: 'Go 1.27',
   csharp: 'C# (.NET 10)',
+  shell: 'Shell (bash)',
 };
 
 /** A language id where the app shows it in capitals. */
@@ -55,5 +64,5 @@ export function enabledLanguagesFor(problem: {
   const configured = Array.isArray(problem.enabledLanguages) && problem.enabledLanguages.length > 0
     ? problem.enabledLanguages
     : [legacyDefault];
-  return CHALLENGE_LANGUAGES.filter((language) => configured.includes(language));
+  return SUBMISSION_LANGUAGES.filter((language) => configured.includes(language));
 }

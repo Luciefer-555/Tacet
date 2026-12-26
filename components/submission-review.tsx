@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { parseBundle } from "@/lib/workspace"
 import { verdictLabel } from "@/lib/judgeVerdict"
 import { IntegrityNote } from "@/components/integrity-log"
 import { Button } from "@/components/ui/button"
@@ -179,9 +180,15 @@ function CodeReview({ submission }: { submission: ReviewSubmission }) {
 
       <div>
         <p className="mb-1 text-xs font-medium text-[#1A1A1A]">Code</p>
-        <pre className="max-h-72 overflow-auto rounded-lg border border-[#E8E2D9] bg-[#FAF7F2] p-3 font-mono text-xs text-[#1A1A1A]" aria-label={`Code for attempt ${current.attemptNo}`}>
-          {current.code || "(no code)"}
-        </pre>
+        {/* A project or DevOps submission is several files in one string. */}
+        {(parseBundle(current.code) ?? [{ path: "", content: current.code ?? "" }]).map((file) => (
+          <div key={file.path} className="mb-2">
+            {file.path && <p className="mb-1 font-mono text-[11px] text-[#57534E]">{file.path}</p>}
+            <pre className="max-h-72 overflow-auto rounded-lg border border-[#E8E2D9] bg-[#FAF7F2] p-3 font-mono text-xs text-[#1A1A1A]" aria-label={file.path ? `${file.path} for attempt ${current.attemptNo}` : `Code for attempt ${current.attemptNo}`}>
+              {file.content || "(no code)"}
+            </pre>
+          </div>
+        ))}
       </div>
 
       <QuizNote note={submission.quiz} />

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { readJson } from '@/lib/http';
 import { Types } from 'mongoose';
 import { z } from 'zod';
-import { CHALLENGE_LANGUAGES } from '@/lib/challengeLanguages';
+import { SUBMISSION_LANGUAGES } from '@/lib/challengeLanguages';
 import { connectToDatabase } from '@/lib/mongodb';
 import Problem from '@/models/problem';
 import TestSession from '@/models/testSession';
@@ -18,6 +18,7 @@ import { acquireRunnerSlot, executionBusyResponse, runnerErrorResponse } from '@
 import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { loadStudentStageProblem } from '@/lib/stageStore';
 import { StageUnavailableError } from '@/lib/stageGrading';
+import { editsFiles, isWorkspaceKind, submittedFilesError, workspaceRun, type WorkspaceProblem } from '@/lib/workspace';
 
 export const runtime = 'nodejs';
 
@@ -25,7 +26,7 @@ const runSchema = z.object({
   stageIndex: z.number().int().min(0).max(9).default(0),
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
-  language: z.enum(CHALLENGE_LANGUAGES).optional(),
+  language: z.enum(SUBMISSION_LANGUAGES).optional(),
   customInput: z.string().max(32 * 1024, 'Custom input exceeds the 32 KB limit.').optional(),
 });
 
@@ -188,23 +189,29 @@ export async function POST(req: Request) {
         totalCases: results.length,
       });
     } else {
-      // Standard stdin/stdout coding problem
-      const visibleCases = customInput !== undefined
-        ? [{ input: customInput, expectedOutput: '' }]
+      // Standard stdin/stdout coding problem, or a multi-file one (D-77). A
+      // project's case input is the company's check script, so it is never taken
+      // from the request.
+      const filesError = submittedFilesError(problem as WorkspaceProblem, code, language);
+      if (filesError) return NextResponse.json({ success: false, error: filesError }, { status: 400 });
+      const custom = editsFiles((problem as WorkspaceProblem).templateKind) ? undefined : customInput;
+      const visibleCases = custom !== undefined
+        ? [{ input: custom, expectedOutput: '' }]
         : (forStudent.testCases || []).filter((tc: any) => !tc.hidden);
-      const runs = visibleCases.length
-        ? await runTests({ language, programs: visibleCases.map((tc: any) => ({ code, stdin: tc.input ?? '' })) })
-        : [];
+      const plan = !visibleCases.length ? null : isWorkspaceKind((problem as WorkspaceProblem).templateKind)
+        ? workspaceRun(problem as WorkspaceProblem, code, language, visibleCases)
+        : { language, programs: visibleCases.map((tc: any) => ({ code, stdin: tc.input ?? '' })) };
+      const runs = plan ? await runTests(plan) : [];
       const results = visibleCases.map((tc: any, index: number) => {
         const run = runs[index];
         // Custom input has no expected output, so only the execution verdict matters.
-        const verdict = runVerdict(run, customInput !== undefined || outputsMatch(run.stdout, tc.expectedOutput));
+        const verdict = runVerdict(run, custom !== undefined || outputsMatch(run.stdout, tc.expectedOutput));
         return {
           input: tc.input,
           expectedOutput: tc.expectedOutput,
           actualOutput: shownOutput(run),
           stderr: run.compileError ? '' : run.stderr,
-          passed: customInput === undefined && verdict === 'passed',
+          passed: custom === undefined && verdict === 'passed',
           verdict,
           time: seconds(run),
           memory: null,

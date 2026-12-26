@@ -61,6 +61,8 @@ import CompanyProfileEditor from "@/components/company-profile-editor"
 import type { ChallengeState } from "@/lib/challengeSchedule"
 import type { CompanyProfile } from "@/lib/companyProfileStore"
 import { FALLBACK_STARTER } from "@/lib/starterCode"
+import { ReadOnlyFiles, WorkspaceEditor } from "@/components/workspace-editor"
+import { editsFiles, type WorkspaceFile } from "@/lib/workspace"
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -238,6 +240,7 @@ function StudentView() {
     starterCode?: Record<string, string>
     problemFormat: string
     templateKind?: string | null
+    dataFiles?: WorkspaceFile[]
     gradingMode?: 'stdin_stdout' | 'function_signature'
     functionName?: string
     parameters?: Array<{ name: string; type: string }>
@@ -278,7 +281,7 @@ function StudentView() {
             const lang = json.problem.language || "python"
             setCodeContent((prev) => {
               const isBoilerplate = !prev.trim() || Object.values(BOILERPLATES).some((b) => b.trim() === prev.trim())
-              return json.problem.stageSteps || isBoilerplate ? (json.problem.starterCode?.[lang] ?? BOILERPLATES[lang] ?? "") : prev
+              return json.problem.stageSteps || isBoilerplate || editsFiles(json.problem.templateKind) ? (json.problem.starterCode?.[lang] ?? BOILERPLATES[lang] ?? "") : prev
             })
           }
         } else {
@@ -682,17 +685,24 @@ function StudentView() {
                       : "⚠️ The public class must remain named Main for the judge runner to compile."}
                   </div>
                 )}
-                <CodeMirror
-                  value={codeContent}
-                  onChange={setCodeContent}
-                  extensions={[...editorLanguage(problemMeta?.language || "python"), integrity.extension]}
-                  theme="dark"
-                  height="300px"
-                  placeholder={BOILERPLATES[problemMeta?.language || "python"] || "// Write your code here…"}
-                  className="text-sm"
-                />
+                {editsFiles(problemMeta?.templateKind) ? (
+                  <div className="h-[340px]">
+                    <WorkspaceEditor value={codeContent} fallback={problemMeta?.starterCode?.[problemMeta?.language || "python"]} onChange={setCodeContent} dataFiles={problemMeta?.dataFiles} extensions={[integrity.extension]} />
+                  </div>
+                ) : (
+                  <CodeMirror
+                    value={codeContent}
+                    onChange={setCodeContent}
+                    extensions={[...editorLanguage(problemMeta?.language || "python"), integrity.extension]}
+                    theme="dark"
+                    height="300px"
+                    placeholder={BOILERPLATES[problemMeta?.language || "python"] || "// Write your code here…"}
+                    className="text-sm"
+                  />
+                )}
               </div>
               <FocusLossWarning show={integrity.warning} onDismiss={integrity.dismiss} />
+              {problemMeta?.templateKind === "data_science" && <ReadOnlyFiles files={problemMeta.dataFiles ?? []} />}
               {problemMeta?.aiAssistant && <AiRoundPanel key={problemId.trim()} problemId={problemId.trim()} code={codeContent} language={problemMeta.language ?? ""} />}
 
               {/* Sample test cases (non-hidden only) */}

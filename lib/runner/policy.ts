@@ -26,6 +26,9 @@ export const RUNNER_LIMITS = Object.freeze({
   maxCodeBytes: 64 * 1024,
   /** stdin a test case may send. */
   maxStdinBytes: 32 * 1024,
+  /** Files written beside one case (D-77): the student's and the read-only ones. */
+  maxFiles: 20,
+  maxFilesBytes: 512 * 1024,
   /** A sandbox's fixed allowance: start-up, writing files and compiling. */
   sandboxBaseMs: 60_000,
   /** Added to the sandbox allowance for every test case. */
@@ -107,8 +110,35 @@ export const LANGUAGE_COMMANDS: Readonly<Record<string, LanguageCommands>> = Obj
   sql: { file: 'main.sql', run: 'sqlite3 -batch -bail :memory: ".read main.sql"' },
 });
 
+/**
+ * How a multi-file challenge is run (D-77). The program is the company's check
+ * script, or for data science the student's one file, written beside the other
+ * files. Only the app runs these, never the ranking service.
+ */
+export const WORKSPACE_COMMANDS: Readonly<Record<string, LanguageCommands>> = Object.freeze({
+  python_project: { file: 'tacet_check.py', run: 'python3 -B -s tacet_check.py' },
+  javascript_project: { file: 'tacet_check.js', run: '/opt/tacet/node/bin/node --max-old-space-size=256 tacet_check.js' },
+  shell_check: { file: 'tacet_check.sh', run: 'bash tacet_check.sh' },
+  python_data: { file: 'solution.py', run: '/opt/tacet/datascience/bin/python -B -s solution.py' },
+});
+
+export function commandsFor(language: string): LanguageCommands | undefined {
+  return Object.hasOwn(LANGUAGE_COMMANDS, language) ? LANGUAGE_COMMANDS[language]
+    : Object.hasOwn(WORKSPACE_COMMANDS, language) ? WORKSPACE_COMMANDS[language] : undefined;
+}
+
 export function isRunnerLanguage(language: unknown): language is string {
-  return typeof language === 'string' && Object.hasOwn(LANGUAGE_COMMANDS, language);
+  return typeof language === 'string' && commandsFor(language) !== undefined;
+}
+
+/**
+ * A file name that can only land inside the case's own folder: relative, no
+ * part starting with a dot (so no "." or ".."), and none named like a checker.
+ */
+export function isWorkspacePath(path: unknown): boolean {
+  if (typeof path !== 'string') return false;
+  const parts = path.split('/');
+  return parts.length <= 4 && parts.every((part) => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(part) && !part.startsWith('tacet_'));
 }
 
 /** One test case's outcome. Every field is always present. */
@@ -128,6 +158,8 @@ export interface RunResult {
 export interface RunProgram {
   code: string;
   stdin: string;
+  /** Written beside the program for this case only. Workspace runners only. */
+  files?: Array<{ path: string; content: string }>;
 }
 
 export interface RunTestsRequest {

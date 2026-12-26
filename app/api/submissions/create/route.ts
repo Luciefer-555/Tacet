@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readJson, readBoundedBody } from '@/lib/http';
 import { z } from 'zod';
-import { CHALLENGE_LANGUAGES, LANGUAGE_ERROR } from '@/lib/challengeLanguages';
+import { SUBMISSION_LANGUAGES, LANGUAGE_ERROR } from '@/lib/challengeLanguages';
 import { Types } from 'mongoose';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -34,6 +34,7 @@ import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } f
 import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { submittedFilesError, type WorkspaceProblem } from '@/lib/workspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
 import { loadStudentVariantProblem, variantOpenFailure, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { checkShareUnlock } from '@/lib/accessUtils';
@@ -53,7 +54,7 @@ const codingSchema = z.object({
   stageIndex: z.number().int().min(0).max(9).default(0),
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
-  language: z.enum(CHALLENGE_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
+  language: z.enum(SUBMISSION_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
 });
 const answersSchema = z.object({
   problemId: z.string().min(1, 'problemId is required'),
@@ -341,6 +342,9 @@ export async function POST(req: Request) {
       if (!enabledLanguagesFor(problem!).includes(submittedLanguage)) {
         return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
       }
+      // A multi-file submission with other files is turned away before it costs an attempt.
+      const filesError = submittedFilesError(problem as WorkspaceProblem, submittedCode, submittedLanguage);
+      if (filesError) return NextResponse.json({ success: false, error: filesError }, { status: 400 });
 
       // Refuse before spending sandbox time once every attempt is used.
       const maxAttempts = maxAttemptsFor(problem as any);

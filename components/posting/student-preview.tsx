@@ -6,7 +6,10 @@ import CodeMirror from "@uiw/react-codemirror"
 import { ChallengeStatement, FALLBACK_STARTER, MarkdownDescription } from "@/components/challenge-statement"
 import { DbChallengeView } from "@/components/db-challenge-view"
 import { QuizQuestions } from "@/components/quiz-questions"
+import { ReadOnlyFiles, WorkspaceEditor } from "@/components/workspace-editor"
 import { editorLanguage } from "@/lib/editorLanguage"
+import { bundleFiles } from "@/lib/workspace"
+import { CHALLENGE_LANGUAGE_LABELS } from "@/lib/challengeLanguages"
 import type { StudentPreviewData } from "@/lib/postingForm"
 
 /**
@@ -55,17 +58,20 @@ export function StudentPreview({ preview }: { preview: StudentPreviewData }) {
       <div className="grid min-h-0 flex-1 overflow-auto md:grid-cols-[35fr_65fr] md:overflow-hidden">
         <div className="overflow-auto border-b border-zinc-800 p-5 md:border-b-0 md:border-r">
           <ChallengeStatement title={preview.title} description={preview.description} testCases={preview.testCases} />
+          {!preview.files.length && <ReadOnlyFiles files={preview.dataFiles} />}
         </div>
         <div className="flex min-h-0 min-w-0 flex-col">
           <div className="flex h-12 shrink-0 items-center border-b border-zinc-800 px-3">
             <label className="sr-only" htmlFor="preview-language">Preview language</label>
             <select id="preview-language" value={language} onChange={(event) => setLanguage(event.target.value)} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm">
-              {preview.languages.map((option) => <option key={option} value={option}>{option.toUpperCase()}</option>)}
+              {preview.languages.map((option) => <option key={option} value={option}>{CHALLENGE_LANGUAGE_LABELS[option]}</option>)}
             </select>
           </div>
           <div className="flex min-h-0 flex-1">
             <div className="challenge-editor min-h-40 min-w-0 flex-1 overflow-auto">
-              <CodeMirror value={preview.starterCode[language] ?? FALLBACK_STARTER[language] ?? ""} extensions={editorLanguage(language)} height="100%" theme="dark" readOnly aria-label="Preview code editor" />
+              {preview.files.length
+                ? <WorkspaceEditor value={bundleFiles(preview.files)} dataFiles={preview.dataFiles} />
+                : <CodeMirror value={preview.starterCode[language] ?? FALLBACK_STARTER[language] ?? ""} extensions={editorLanguage(language)} height="100%" theme="dark" readOnly aria-label="Preview code editor" />}
             </div>
             {preview.aiAssistant && (
               <aside aria-label="AI assistant" className="w-56 shrink-0 overflow-auto border-l border-zinc-800 p-3 text-xs text-zinc-400">

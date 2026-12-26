@@ -10,10 +10,12 @@ import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
 import { answeredTestCasesSchema, functionTestCasesSchema, NO_EXPECTED_OUTPUT_ERROR, problemFieldsError, TEST_CASES_ERROR } from '@/lib/problemSchemas';
-import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { recordExpectedOutputs, referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
+import { isWorkspaceKind, type WorkspaceFile } from '@/lib/workspace';
+import { workspaceDraft, type WorkspaceCase } from '@/lib/workspaceChallenge';
 import { executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
-import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '@/lib/challengeLanguages';
+import { CHALLENGE_LANGUAGES, LANGUAGE_ERROR } from '@/lib/challengeLanguages';
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import { verifyStageDefinitions } from '@/lib/stageAuthoring';
 import { pilotCreationRefusal } from '@/lib/pilotMode';
@@ -138,11 +140,15 @@ export async function POST(req: Request) {
   }
   let normalizedEnabledLanguages: string[] | undefined;
   let verifiedReference: { referenceSolution: string; referenceLanguage: string } | undefined;
+  // A multi-file challenge's cases and read-only files (D-77).
+  let workspaceFields: { testCases?: WorkspaceCase[]; dataFiles?: WorkspaceFile[] } = {};
   if (problemFormat === 'coding') {
-    if (!isChallengeLanguage(body.language)) {
+    // Each template names its own languages, so shell is offered to DevOps only.
+    const supportedLanguages: string[] = chosen.template?.languages ?? [...CHALLENGE_LANGUAGES];
+    if (typeof body.language !== 'string' || !supportedLanguages.includes(body.language)) {
       return NextResponse.json({ success: false, error: LANGUAGE_ERROR }, { status: 400 });
     }
-    const supportedLanguages = CHALLENGE_LANGUAGE_VALUES;
+    const workspace = isWorkspaceKind(chosen.template?.kind);
     if (body.enabledLanguages !== undefined && (!Array.isArray(body.enabledLanguages) || body.enabledLanguages.length === 0)) {
       return NextResponse.json({ success: false, error: 'Choose one or more supported coding languages.' }, { status: 400 });
     }
@@ -174,9 +180,11 @@ export async function POST(req: Request) {
     }
     // Bound grading work: every case is a runner execution on every Run/Submit,
     // and a request must finish within its sandbox's lifetime.
+    const drafted = workspace ? workspaceDraft(chosen.template!.kind, body.language, body) : null;
+    if (drafted && !drafted.ok) return NextResponse.json({ success: false, error: drafted.error }, { status: 400 });
     const casesResult = (isFunctionGrading ? functionTestCasesSchema : answeredTestCasesSchema)
       .safeParse(isFunctionGrading ? body.functionTestCases : body.testCases);
-    if (!casesResult.success) {
+    if (!drafted && !casesResult.success) {
       const nothingExpected = casesResult.error.issues[0]?.message === NO_EXPECTED_OUTPUT_ERROR;
       return NextResponse.json(
         { success: false, error: nothingExpected ? NO_EXPECTED_OUTPUT_ERROR : TEST_CASES_ERROR },
@@ -203,22 +211,27 @@ export async function POST(req: Request) {
     if (!await allowAuthoringAttempt(session.userId, req)) {
       return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
     }
-    const verification = await verifyReferenceSolution(
-      { gradingMode: body.gradingMode, testCases: body.testCases, functionTestCases: body.functionTestCases, functionName: body.functionName, parameters: body.parameters, returnType: body.returnType },
-      referenceResult.data.referenceSolution,
-      referenceResult.data.referenceLanguage,
-    );
+    const workspaceSpec = drafted ? { templateKind: chosen.template!.kind, starterCode: body.starterCode, dataFiles: drafted.dataFiles, testCases: drafted.testCases } : null;
+    const verification = workspaceSpec
+      ? await recordExpectedOutputs(workspaceSpec, referenceResult.data.referenceSolution, referenceResult.data.referenceLanguage)
+      : await verifyReferenceSolution(
+        { gradingMode: body.gradingMode, testCases: body.testCases, functionTestCases: body.functionTestCases, functionName: body.functionName, parameters: body.parameters, returnType: body.returnType },
+        referenceResult.data.referenceSolution,
+        referenceResult.data.referenceLanguage,
+      );
     if (verification.busy) return executionBusyResponse();
     if ('runnerError' in verification) return runnerErrorResponse(verification.runnerError);
     if (!verification.allPassed) {
       return NextResponse.json({ success: false, code: 'REFERENCE_FAILED', error: REFERENCE_FAILED, results: verification.results }, { status: 400 });
     }
     verifiedReference = referenceResult.data;
+    const recorded = 'testCases' in verification ? verification.testCases as WorkspaceCase[] : undefined;
+    if (drafted) workspaceFields = { testCases: recorded, dataFiles: drafted.dataFiles };
 
     // "Fix this" is only a task if the code students start from is broken: run
     // it the same way and require at least one test to fail.
     if (chosen.template?.startsFromCode) {
-      const starting = await verifyReferenceSolution({ gradingMode: body.gradingMode, testCases: body.testCases }, body.starterCode[enabledLanguages[0]], enabledLanguages[0]);
+      const starting = await verifyReferenceSolution(workspaceSpec ? { ...workspaceSpec, testCases: recorded } : { gradingMode: body.gradingMode, testCases: body.testCases }, body.starterCode[enabledLanguages[0]], enabledLanguages[0]);
       if (starting.busy) return executionBusyResponse();
       if ('runnerError' in starting) return runnerErrorResponse(starting.runnerError);
       if (starting.allPassed) {
@@ -256,7 +269,8 @@ export async function POST(req: Request) {
       language: problemFormat === 'coding' ? sanitized.language : undefined,
       enabledLanguages: problemFormat === 'coding' ? normalizedEnabledLanguages : undefined,
       starterCode: problemFormat === 'coding' && sanitized.starterCode && typeof sanitized.starterCode === 'object' ? sanitized.starterCode : undefined,
-      testCases: problemFormat === 'coding' ? (sanitized.testCases ?? []) : [],
+      testCases: problemFormat === 'coding' ? (workspaceFields.testCases ?? sanitized.testCases ?? []) : [],
+      dataFiles: workspaceFields.dataFiles,
       companyId: session.role === 'hiring_manager' ? session.companyId : undefined,
       collegeIds: session.role === 'hiring_manager' ? body.collegeIds : undefined,
       collegeId: session.role === 'mentor' ? session.collegeId : undefined,
