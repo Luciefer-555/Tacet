@@ -7,12 +7,14 @@
 import { tierOfPassRate } from '@/lib/correctnessTier';
 import { gradeAnswers, quizDraftSchema, splitQuiz, type QuizQuestion } from '@/lib/multipleChoice';
 import type { AnswerKind } from '@/lib/problemTemplates';
+import { rubricSchema } from '@/lib/writtenAnswer';
 import Problem from '@/models/problem';
 import Submission from '@/models/submission';
 
 export interface AnswerFields {
   quiz?: QuizQuestion[];
   quizKey?: number[];
+  rubric?: string;
 }
 
 export type StoredQuiz = { quiz?: QuizQuestion[]; quizKey?: number[]; testsVersion?: number };
@@ -21,11 +23,15 @@ const ONE_ATTEMPT = 'This kind of challenge has one attempt and no timer. Use op
 
 /** The fields to store for a new answer-based challenge, or why it cannot be published. */
 export function answerChallengeFields(
-  _kind: AnswerKind,
-  body: { questions?: unknown; timeLimit?: unknown; maxAttempts?: unknown },
+  kind: AnswerKind,
+  body: { questions?: unknown; rubric?: unknown; timeLimit?: unknown; maxAttempts?: unknown },
 ): { ok: true; fields: AnswerFields } | { ok: false; error: string } {
   if ((body.timeLimit ?? null) !== null || ((body.maxAttempts ?? null) !== null && body.maxAttempts !== 1)) {
     return { ok: false, error: ONE_ATTEMPT };
+  }
+  if (kind === 'written') {
+    const rubric = rubricSchema.safeParse(body.rubric);
+    return rubric.success ? { ok: true, fields: { rubric: rubric.data } } : { ok: false, error: rubric.error.issues[0]?.message ?? 'Add a rubric.' };
   }
   const parsed = quizDraftSchema.safeParse(body.questions);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Add at least one question.' };

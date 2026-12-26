@@ -3,17 +3,23 @@
 import { useEffect, useState } from "react"
 
 import { QuizFields } from "@/components/posting/quiz-fields"
+import { RubricField } from "@/components/posting/rubric-field"
 import { Button } from "@/components/ui/button"
 import { toLocalInput } from "@/lib/challengeSchedule"
 import type { DraftQuestion } from "@/lib/postingForm"
+import type { AnswerKind } from "@/lib/problemTemplates"
 
-type Loaded = { title: string; description: string; opensAt: string; closesAt: string; questions: DraftQuestion[] }
+type Loaded = { title: string; description: string; opensAt: string; closesAt: string; questions: DraftQuestion[]; rubric: string }
 
 const inputClass = "w-full rounded border border-[#E8E2D9] bg-[#FAF7F2] px-2 py-1.5 text-xs text-[#1A1A1A]"
 const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null)
 
-/** Owner edit form for a published multiple-choice challenge. A changed key re-marks every sheet on save. */
-export function EditQuizPanel({ problemId, locked, onSaved }: { problemId: string; locked: boolean; onSaved: (title: string) => void }) {
+/**
+ * Owner edit form for a challenge students answer (D-77). On multiple choice a
+ * changed key re-marks every sheet on save; on a written answer a changed rubric
+ * drops the advisory notes written against the old one.
+ */
+export function EditAnswerPanel({ problemId, kind, locked, onSaved }: { problemId: string; kind: AnswerKind; locked: boolean; onSaved: (title: string) => void }) {
   const [original, setOriginal] = useState<Loaded | null>(null)
   const [form, setForm] = useState<Loaded | null>(null)
   const [error, setError] = useState("")
@@ -33,6 +39,7 @@ export function EditQuizPanel({ problemId, locked, onSaved }: { problemId: strin
         opensAt: toLocalInput(json.problem.opensAt),
         closesAt: toLocalInput(json.problem.closesAt),
         questions: json.problem.questions ?? [],
+        rubric: json.problem.rubric ?? "",
       }
       setOriginal(loaded)
       setForm(loaded)
@@ -53,6 +60,7 @@ export function EditQuizPanel({ problemId, locked, onSaved }: { problemId: strin
     if (form.opensAt !== original.opensAt) body.opensAt = fromLocalInput(form.opensAt)
     if (form.closesAt !== original.closesAt) body.closesAt = fromLocalInput(form.closesAt)
     if (JSON.stringify(form.questions) !== JSON.stringify(original.questions)) body.questions = form.questions
+    if (form.rubric !== original.rubric) body.rubric = form.rubric
     if (Object.keys(body).length === 0) { setStatus("No changes to save."); return }
     setSaving(true); setError(""); setStatus("")
     try {
@@ -77,8 +85,12 @@ export function EditQuizPanel({ problemId, locked, onSaved }: { problemId: strin
         <label className="block">Opens at<input className={inputClass} type="datetime-local" value={form.opensAt} onChange={(e) => update({ opensAt: e.target.value })} /></label>
         <label className="block">Closes at<input className={inputClass} type="datetime-local" value={form.closesAt} onChange={(e) => update({ closesAt: e.target.value })} /></label>
       </div>
-      {locked && <p className="text-[#57534E]">Students have submitted, so you can correct wording and marks but not add or remove questions or options.</p>}
-      <QuizFields questions={form.questions} onChange={(questions) => update({ questions })} locked={locked} />
+      {kind === "written"
+        ? <RubricField rubric={form.rubric} onChange={(rubric) => update({ rubric })} />
+        : <>
+            {locked && <p className="text-[#57534E]">Students have submitted, so you can correct wording and marks but not add or remove questions or options.</p>}
+            <QuizFields questions={form.questions} onChange={(questions) => update({ questions })} locked={locked} />
+          </>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {status && <p role="status" className="text-[#57534E]">{status}</p>}
       <Button type="button" size="sm" disabled={saving} onClick={() => void save()} className="text-xs">{saving ? "Saving…" : "Save changes"}</Button>

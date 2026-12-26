@@ -17,7 +17,7 @@ import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import { verifyStageDefinitions } from '@/lib/stageAuthoring';
 import { pilotCreationRefusal } from '@/lib/pilotMode';
-import { answerKindOf, resolveCreateTemplate, startingCodeProblem, STARTING_CODE_PASSES } from '@/lib/problemTemplates';
+import { answerKindOf, PROBLEM_TEMPLATES, resolveCreateTemplate, startingCodeProblem, STARTING_CODE_PASSES } from '@/lib/problemTemplates';
 import { answerChallengeFields, type AnswerFields } from '@/lib/answerChallenge';
 
 export const runtime = 'nodejs';
@@ -86,7 +86,7 @@ export async function POST(req: Request) {
   const problemFormat = body.problemFormat ?? 'open_ended';
   // A challenge students answer (not run) is stored as open-ended, under its own template.
   const answerKind = problemFormat === 'open_ended' ? answerKindOf({ templateKind: body.templateKind }) : null;
-  const chosen = resolveCreateTemplate(body, problemFormat === 'coding' ? 'coding' : answerKind ? 'quiz' : 'open_ended');
+  const chosen = resolveCreateTemplate(body, problemFormat === 'coding' ? 'coding' : answerKind ? PROBLEM_TEMPLATES[answerKind].family : 'open_ended');
   if (!chosen.ok) return NextResponse.json(chosen.body, { status: 400 });
   let answerFields: AnswerFields = {};
   if (answerKind) {

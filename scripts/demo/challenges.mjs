@@ -34,10 +34,17 @@ export const DEMO_CHALLENGES = [
       { prompt: 'Binary search needs the list to be what?', options: ['Short', 'Sorted', 'Unique'], correct: 1 },
     ],
   },
+  {
+    key: 'written', kind: 'written',
+    title: 'In your own words: caching',
+    intro: 'How would you expire entries in a small cache? Say what your choice costs.',
+    rubric: 'Describes one way to expire entries and names at least one thing it costs.',
+  },
 ];
 
-function draftFor(root, { kind, problem, title, intro, mistake, questions }) {
+function draftFor(root, { kind, problem, title, intro, mistake, questions, rubric }) {
   if (questions) return { ...newDraft(), kind, title, description: intro, closesAt: '', questions };
+  if (rubric) return { ...newDraft(), kind, title, description: intro, closesAt: '', rubric };
   const source = JSON.parse(readFileSync(path.join(root, 'problems', 'pilot', `${problem}.json`), 'utf8'));
   const shared = {
     ...newDraft(),
@@ -82,6 +89,10 @@ export function demoDrafts(root) {
  */
 export const DEMO_SUBMISSIONS = {
   multiple_choice: [[1, 0, 1], [1, 1, 1]], // one all right, one with a slip
+  written: [
+    { content: 'Give every entry a time to live and drop it when it is next read. No timer is needed, but stale entries hold memory until then.' },
+    { content: 'Keep the least recently used order and evict the oldest when full. It bounds memory, at the cost of bookkeeping on every read.' },
+  ],
   algorithm: [
     null, // the pilot reference solution
     `import sys

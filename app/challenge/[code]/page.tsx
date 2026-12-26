@@ -14,6 +14,7 @@ import { FocusLossWarning, useIntegrityLog } from "@/components/integrity-log"
 import { InjectionAttackPanel } from "@/components/injection-attack-panel"
 import { MultipleChoiceForm } from "@/components/multiple-choice-form"
 import { QuizQuestions } from "@/components/quiz-questions"
+import { WrittenAnswerForm } from "@/components/written-answer-form"
 import type { QuizQuestion } from "@/lib/multipleChoice"
 import { HintBulb } from "@/components/hint-bulb"
 import { rankingProgressLabel } from "@/lib/rankingQueue"
@@ -32,7 +33,7 @@ type Problem = {
   _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null; closesAt?: string | null; closed?: boolean
   problemFormat?: 'coding' | 'open_ended'
   // Set for the templates a student answers instead of running code.
-  templateKind?: 'multiple_choice'; quiz?: QuizQuestion[]
+  templateKind?: 'multiple_choice' | 'written'; quiz?: QuizQuestion[]
   companyName?: string | null; companyLogoUrl?: string | null
   // True only when the company switched the AI assistant on for this challenge.
   aiAssistant?: boolean
@@ -253,6 +254,9 @@ export default function ChallengePage() {
         : problem.quiz?.length
           ? <MultipleChoiceForm problemId={problem._id} quiz={problem.quiz} closed={Boolean(problem.closed)} />
           : <p role="status" className="text-sm text-zinc-400">The questions appear when the challenge opens{problem.opensAt ? ` at ${new Date(problem.opensAt).toLocaleString()}` : ""}.</p>)}
+      {problem.templateKind === "written" && (preview
+        ? <p className="text-sm text-zinc-400">Students type their answer here.</p>
+        : <WrittenAnswerForm problemId={problem._id} closed={Boolean(problem.closed)} />)}
       {!preview && !problem.templateKind && <>
         <label className="block space-y-2 text-sm font-medium" htmlFor="written-challenge-response">Your response<textarea id="written-challenge-response" value={writtenResponse} onChange={(event) => setWrittenResponse(event.target.value)} className="min-h-56 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-4 text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" /></label>
         <button type="button" disabled={busy || problem.closed || !writtenResponse.trim()} onClick={() => void submitWrittenResponse()} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Submitting…" : "Submit response"}</button>

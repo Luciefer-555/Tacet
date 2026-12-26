@@ -12,8 +12,8 @@ import {
   templateOf,
 } from '../lib/problemTemplates.ts';
 
-test('the registry holds the nine kinds, each fully described', () => {
-  assert.deepEqual([...TEMPLATE_KINDS], ['algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops', 'multiple_choice']);
+test('the registry holds the ten kinds, each fully described', () => {
+  assert.deepEqual([...TEMPLATE_KINDS], ['algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops', 'multiple_choice', 'written']);
   for (const kind of TEMPLATE_KINDS) {
     const template = PROBLEM_TEMPLATES[kind];
     assert.equal(template.kind, kind);
@@ -26,7 +26,7 @@ test('the registry holds the nine kinds, each fully described', () => {
 });
 
 test('only templates the sandbox can grade today are offered', () => {
-  assert.deepEqual(availableTemplates().map((template) => template.kind), ['algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'multiple_choice']);
+  assert.deepEqual(availableTemplates().map((template) => template.kind), ['algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'multiple_choice', 'written']);
   for (const kind of ['project_task', 'data_science', 'devops']) {
     assert.equal(PROBLEM_TEMPLATES[kind].enabled, false);
     assert.ok(PROBLEM_TEMPLATES[kind].disabledReason.length > 20);

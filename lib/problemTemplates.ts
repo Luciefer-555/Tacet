@@ -17,15 +17,15 @@ import { DEFAULT_MAX_ATTEMPTS } from './submissionAttempts';
 
 export const TEMPLATE_KINDS = [
   'algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops',
-  'multiple_choice',
+  'multiple_choice', 'written',
 ] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 
-/** How a submission is graded: against tests, a query's rows, or the company's answer key. */
-export type TemplateGrading = 'code_tests' | 'query_result' | 'answer_key';
+/** How a submission is graded: against tests, a query's rows, the company's answer key, or by the company itself. */
+export type TemplateGrading = 'code_tests' | 'query_result' | 'answer_key' | 'company_review';
 
 /** The route and collection a template is stored through. */
-export type TemplateFamily = 'coding' | 'sql' | 'mongodb' | 'quiz';
+export type TemplateFamily = 'coding' | 'sql' | 'mongodb' | 'quiz' | 'written';
 
 export interface ProblemTemplate {
   kind: TemplateKind;
@@ -106,15 +106,21 @@ export const PROBLEM_TEMPLATES: Record<TemplateKind, ProblemTemplate> = {
     languages: [], grading: 'answer_key', defaultAttempts: 1,
     aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
   },
+  written: {
+    kind: 'written', family: 'written', label: 'Written answer',
+    summary: 'Students write in their own words and you review each answer yourself.',
+    languages: [], grading: 'company_review', defaultAttempts: 1,
+    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
+  },
 };
 
 /** The templates a student answers instead of running code. Stored as open-ended problems. */
-export type AnswerKind = 'multiple_choice';
+export type AnswerKind = 'multiple_choice' | 'written';
 
-export const ANSWER_KINDS: AnswerKind[] = ['multiple_choice'];
+export const ANSWER_KINDS: AnswerKind[] = ['multiple_choice', 'written'];
 
 export function answerKindOf(problem: { templateKind?: string | null } | null | undefined): AnswerKind | null {
-  return problem?.templateKind === 'multiple_choice' ? problem.templateKind : null;
+  return ANSWER_KINDS.find((kind) => kind === problem?.templateKind) ?? null;
 }
 
 /** The templates a poster may choose from. A disabled one is never in this list. */

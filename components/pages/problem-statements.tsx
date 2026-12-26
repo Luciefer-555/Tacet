@@ -49,7 +49,7 @@ import { HintBulb } from "@/components/hint-bulb"
 import { ExplainYourCodePanel } from "@/components/explain-your-code-panel"
 import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
 import { EditChallengePanel } from "@/components/edit-challenge-panel"
-import { EditQuizPanel } from "@/components/edit-quiz-panel"
+import { EditAnswerPanel } from "@/components/edit-answer-panel"
 import { answerKindOf, type AnswerKind } from "@/lib/problemTemplates"
 import { PostProblemForm } from "@/components/posting/post-problem-form"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
@@ -1177,6 +1177,8 @@ function MyProblemsList({
             formatBadgeText = "MONGO DB"
           } else if (prob.answerKind === "multiple_choice") {
             formatBadgeText = "MULTIPLE CHOICE"
+          } else if (prob.answerKind === "written") {
+            formatBadgeText = "WRITTEN ANSWER"
           }
 
           return (
@@ -1256,7 +1258,7 @@ function MyProblemsList({
               </div>
               </div>
               {editPanelId === prob.id && (prob.answerKind
-                ? <EditQuizPanel problemId={prob.id} locked={Boolean(prob.submissionCount)} onSaved={(title) => setProblems((current) => current.map((item) => item.id === prob.id ? { ...item, title } : item))} />
+                ? <EditAnswerPanel problemId={prob.id} kind={prob.answerKind} locked={Boolean(prob.submissionCount)} onSaved={(title) => setProblems((current) => current.map((item) => item.id === prob.id ? { ...item, title } : item))} />
                 : <EditChallengePanel problemId={prob.id} onSaved={(title) => setProblems((current) => current.map((item) => item.id === prob.id ? { ...item, title } : item))} />)}
               {sharePanelId === prob.id && <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm">
                 {shareError && <p role="alert" className="mb-2 text-red-700">{shareError}</p>}
@@ -2060,7 +2062,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                 </Button>
                 {expandedId === sub._id && (
                   details[sub._id]?.status === "ready" && details[sub._id].submission
-                    ? <SubmissionReview submission={details[sub._id].submission!} />
+                    ? <SubmissionReview submission={details[sub._id].submission!} adviceUrl={`/api/submissions/for-problem/${problemId}/${sub._id}/advice`} />
                     : details[sub._id]?.status === "error"
                       ? <p role="alert" className="mt-2 text-xs text-red-600 font-sans">Could not load this submission. Try again.</p>
                       : <p className="mt-2 text-xs text-[#78716C] font-sans">Loading submission…</p>

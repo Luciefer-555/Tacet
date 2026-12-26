@@ -59,7 +59,12 @@ export function useIntegrityLog(problemId: string | null) {
     }
   }, [problemId])
 
-  return { extension, warning, dismiss: () => setWarning(false) }
+  // The same signal for a plain textarea. The paste goes through untouched.
+  const onPaste = (event: { clipboardData: DataTransfer | null }) => {
+    if (problemId) send(problemId, pasteEventType(event.clipboardData?.getData("text/plain").length ?? 0))
+  }
+
+  return { extension, onPaste, warning, dismiss: () => setWarning(false) }
 }
 
 /** The short notice a student sees after coming back to the page. */

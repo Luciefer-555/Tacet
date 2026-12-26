@@ -11,6 +11,7 @@ import { recordGrades } from '@/lib/gradingAudit';
 import { gradeAnswers, quizDraftSchema, splitQuiz, type QuizQuestion } from '@/lib/multipleChoice';
 import { ANSWER_KINDS, type AnswerKind } from '@/lib/problemTemplates';
 import { ownedProblemFilter } from '@/lib/scope';
+import { rubricSchema } from '@/lib/writtenAnswer';
 import Problem from '@/models/problem';
 import Submission from '@/models/submission';
 
@@ -21,6 +22,7 @@ const SHAPE_LOCKED = 'Students have submitted, so the number of questions and op
 interface OwnedAnswerChallenge extends StoredQuiz {
   _id: Types.ObjectId;
   templateKind: AnswerKind;
+  rubric?: string;
   opensAt?: Date | null;
   closesAt?: Date | null;
 }
@@ -30,7 +32,7 @@ export async function findOwnedAnswerChallenge(user: Owner, problemId: string) {
   const owned = ownedProblemFilter(user);
   if (!owned || !Types.ObjectId.isValid(problemId)) return null;
   return Problem.findOne({ _id: problemId, templateKind: { $in: ANSWER_KINDS }, ...owned })
-    .select('_id templateKind quiz testsVersion opensAt closesAt +quizKey')
+    .select('_id templateKind quiz rubric testsVersion opensAt closesAt +quizKey')
     .lean<OwnedAnswerChallenge>();
 }
 
@@ -40,6 +42,7 @@ const answerEditSchema = z.object({
   opensAt: challengeEditSchema.shape.opensAt,
   closesAt: challengeEditSchema.shape.closesAt,
   questions: quizDraftSchema.optional(),
+  rubric: rubricSchema.optional(),
 }).strict().refine((edit) => Object.keys(edit).length > 0, 'Nothing to change.');
 
 const refusal = (status: number, error: string) => ({ status, body: { success: false, error } });
@@ -51,12 +54,14 @@ const sameShape = (before: QuizQuestion[], after: QuizQuestion[]) =>
 export async function editAnswerChallenge(problem: OwnedAnswerChallenge, payload: unknown, actor: { userId: string; role: string }) {
   const parsed = answerEditSchema.safeParse(payload);
   if (!parsed.success) return refusal(400, parsed.error.issues[0]?.message ?? 'Invalid edit.');
-  const { questions, opensAt, closesAt, ...text } = parsed.data;
+  const { questions, rubric, opensAt, closesAt, ...text } = parsed.data;
+  if (questions && problem.templateKind !== 'multiple_choice') return refusal(400, 'Only a multiple-choice challenge has questions.');
+  if (rubric !== undefined && problem.templateKind !== 'written') return refusal(400, 'Only a written-answer challenge has a rubric.');
 
   if (scheduleOutOfOrder(opensAt !== undefined ? opensAt : problem.opensAt, closesAt !== undefined ? closesAt : problem.closesAt)) {
     return refusal(400, SCHEDULE_ORDER_ERROR);
   }
-  const set: Record<string, unknown> = { ...text };
+  const set: Record<string, unknown> = { ...text, ...(rubric !== undefined ? { rubric } : {}) };
   if (opensAt !== undefined) set.opensAt = opensAt === null ? null : new Date(opensAt);
   if (closesAt !== undefined) set.closesAt = closesAt === null ? null : new Date(closesAt);
 
@@ -75,6 +80,10 @@ export async function editAnswerChallenge(problem: OwnedAnswerChallenge, payload
     { new: true },
   ).select('title quiz testsVersion +quizKey').lean<StoredQuiz & { title: string }>();
   if (!updated) return refusal(404, 'Problem not found.');
+  // A note was written against the old rubric, so it no longer says anything.
+  if (rubric !== undefined && rubric !== problem.rubric) {
+    await Submission.updateMany({ problemId: problem._id }, { $unset: { advisoryNote: '' } });
+  }
 
   const remarked = keyChanged ? await remarkAll(problem._id, updated, actor) : 0;
   return { status: 200, body: { success: true, problem: { _id: String(problem._id), title: updated.title }, testsChanged: false, staleSubmissions: 0, remarked } };

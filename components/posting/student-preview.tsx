@@ -17,6 +17,16 @@ import type { StudentPreviewData } from "@/lib/postingForm"
 export function StudentPreview({ preview }: { preview: StudentPreviewData }) {
   const [chosenLanguage, setLanguage] = useState<string>(preview.languages[0] ?? "python")
 
+  if (preview.written) {
+    return (
+      <section aria-label="Student preview" className="max-h-[36rem] space-y-5 overflow-auto rounded-xl bg-zinc-950 p-5 text-zinc-100">
+        <h4 className="text-xl font-semibold">{preview.title}</h4>
+        <MarkdownDescription text={preview.description} />
+        <textarea aria-label="Where students write their answer" disabled className="min-h-40 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-4" />
+      </section>
+    )
+  }
+
   if (preview.quiz.length) {
     return (
       <section aria-label="Student preview" className="max-h-[36rem] space-y-5 overflow-auto rounded-xl bg-zinc-950 p-5 text-zinc-100">

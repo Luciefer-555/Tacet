@@ -132,6 +132,7 @@ export async function GET(
           functionTestCases: p.functionTestCases ?? [],
           aiAssistantPermitted: aiAssistedAllowed(p),
           ...(answerKindOf(p) === 'multiple_choice' ? { questions: await ownerQuestions(p._id) } : {}),
+          ...(answerKindOf(p) === 'written' ? { rubric: p.rubric ?? '' } : {}),
         } : {}),
       },
     });

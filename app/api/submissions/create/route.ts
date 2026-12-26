@@ -45,6 +45,7 @@ import { isResultsReleased, withheldUntilRelease } from '@/lib/resultRelease';
 import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
 import { answerKindOf } from '@/lib/problemTemplates';
 import { gradeQuizSubmission, settleQuizMark } from '@/lib/answerChallenge';
+import { writtenAnswerSchema } from '@/lib/writtenAnswer';
 import { tierOfPassRate } from '@/lib/correctnessTier';
 import { recordGrade } from '@/lib/gradingAudit';
 
@@ -439,6 +440,7 @@ export async function POST(req: Request) {
           problemId,
           studentId: session.userId,
           answers: graded.answers,
+          answerKind: 'multiple_choice',
           correctnessScore: graded.score,
           correctnessTier: tierOfPassRate(graded.score),
           gradedTestsVersion: sheet.version,
@@ -470,6 +472,22 @@ export async function POST(req: Request) {
     }
     if (answersFromPayload) {
       return NextResponse.json({ success: false, error: 'This problem has no multiple-choice questions.' }, { status: 400 });
+    }
+
+    // ── Written answer: stored for the company to read; nothing grades it ──
+    if (answerKind === 'written') {
+      const written = writtenAnswerSchema.safeParse(upload ? undefined : content);
+      if (!written.success) {
+        return NextResponse.json({ success: false, error: written.error.issues[0]?.message ?? 'Write your answer as text.' }, { status: 400 });
+      }
+      let row;
+      try {
+        row = await Submission.create({ problemId, studentId: session.userId, content: written.data, answerKind: 'written' });
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) return NextResponse.json({ success: false, error: 'You have already submitted to this problem.' }, { status: 409 });
+        throw err;
+      }
+      return NextResponse.json({ success: true, submission: studentSafeSubmission(row.toObject()) }, { status: 201 });
     }
 
     // ── Open-ended submission path ─────────────────────────────────────

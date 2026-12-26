@@ -149,7 +149,9 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
     aiInjectionReason: _aiInjectionReason,
     rankingAttempts: _rankingAttempts, rankingRetryAt: _rankingRetryAt, judgeAttempts: _judgeAttempts,
     stageProgress: _stageProgress, stageRevision: _stageRevision,
-    shortlistedAt: _shortlistedAt, shortlistedBy: _shortlistedBy, ...rest
+    shortlistedAt: _shortlistedAt, shortlistedBy: _shortlistedBy,
+    // The panel's advisory note on a written answer is for the owner only (D-77).
+    advisoryNote: _advisoryNote, ...rest
   } = submission;
   // publicScoreView removes the raw panel score and leaves the tier and a band:
   // a student is told where their work stands, not handed a number to argue
@@ -160,8 +162,8 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
     ...publicScoreView({ ...rest, aiFlags: _aiFlags }),
     // Feedback generated from the correctness tier, which came from running
     // hidden tests. Never the panel's score: see lib/tierFeedback.
-    // The wording is about tests, so an answer sheet (D-77) gets none.
-    feedback: rest.answers?.length ? null : tierFeedback(
+    // The wording is about tests, so a submission that ran none (D-77) gets none.
+    feedback: rest.answerKind ? null : tierFeedback(
       typeof rest.correctnessTier === 'number' ? rest.correctnessTier : tierOfPassRate(rest.correctnessScore),
     ),
     testResults: studentSafeTestResults(testResults),
