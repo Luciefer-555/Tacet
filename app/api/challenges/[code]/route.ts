@@ -91,11 +91,12 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   if (problem.problemFormat !== 'coding') {
     const schedule = scheduleState(problem);
     const answerKind = answerKindOf(problem);
-    // Questions are withheld until the challenge opens. The key is select:false and never loaded here.
-    const questions = viewerMode === 'student' && schedule === 'not_open' ? [] : problem.quiz ?? [];
+    // The statement and questions are withheld until the challenge opens. The key is select:false and never loaded here.
+    const notOpen = viewerMode === 'student' && schedule === 'not_open';
+    const questions = notOpen ? [] : problem.quiz ?? [];
     return NextResponse.json({ success: true, problem: {
       ...(answerKind ? { ...brand, templateKind: answerKind, quiz: questions.map(({ prompt, options }: { prompt: string; options: string[] }) => ({ prompt, options })) } : {}),
-      _id: String(problem._id), title: problem.title, description: problem.description,
+      _id: String(problem._id), title: problem.title, description: answerKind && notOpen ? '' : problem.description,
       difficulty: problem.difficulty, problemFormat: 'open_ended',
       opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null,
       closed: schedule === 'closed', visibility: 'restricted',
