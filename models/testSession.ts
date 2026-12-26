@@ -1,5 +1,5 @@
 import mongoose, { Document, Model, Schema, Types } from 'mongoose';
-import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
+import { SUBMISSION_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
 
 export interface ITestSession extends Document {
   problemId: Types.ObjectId;
@@ -28,7 +28,7 @@ const TestSessionSchema = new Schema<ITestSession>(
     timeLimitMinutes: { type: Number, required: true },
     draftCode: { type: String, default: '' },
     draftStageIndex: { type: Number, default: 0 },
-    draftLanguage: { type: String, enum: [...CHALLENGE_LANGUAGE_VALUES, null], default: null },
+    draftLanguage: { type: String, enum: [...SUBMISSION_LANGUAGE_VALUES, null], default: null },
     lastDraftSavedAt: { type: Date },
     submittedAt: { type: Date },
     status: {

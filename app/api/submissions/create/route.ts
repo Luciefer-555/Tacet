@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readJson, readBoundedBody } from '@/lib/http';
 import { z } from 'zod';
-import { CHALLENGE_LANGUAGES, LANGUAGE_ERROR } from '@/lib/challengeLanguages';
+import { SUBMISSION_LANGUAGES, LANGUAGE_ERROR } from '@/lib/challengeLanguages';
 import { Types } from 'mongoose';
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -34,6 +34,7 @@ import { AttemptLimitError, closeTestSession, gradeAndCreateCodingSubmission } f
 import { scheduleRefusal, sessionDeadlineMs } from '@/lib/challengeSchedule';
 import { attemptsUsed, maxAttemptsFor, studentSafeSubmission, studentSafeTestResults } from '@/lib/submissionAttempts';
 import { enabledLanguagesFor, studentCanAccessProblem } from '@/lib/challengeWorkspace';
+import { submittedFilesError, type WorkspaceProblem } from '@/lib/workspace';
 import { canUseWithoutShareCode, toAccessProblem } from '@/lib/access';
 import { loadStudentVariantProblem, variantOpenFailure, type StudentVariantProblem } from '@/lib/variantInstanceStore';
 import { checkShareUnlock } from '@/lib/accessUtils';
@@ -43,13 +44,22 @@ import { RunnerError } from '@/lib/runner/index';
 import { loadStudentStageProblem, type StageProblem } from '@/lib/stageStore';
 import { isResultsReleased, withheldUntilRelease } from '@/lib/resultRelease';
 import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
+import { answerKindOf } from '@/lib/problemTemplates';
+import { gradeQuizSubmission, settleQuizMark } from '@/lib/answerChallenge';
+import { writtenAnswerSchema } from '@/lib/writtenAnswer';
+import { tierOfPassRate } from '@/lib/correctnessTier';
+import { recordGrade } from '@/lib/gradingAudit';
 
 const codingSchema = z.object({
   stageIndex: z.number().int().min(0).max(9).default(0),
   problemId: z.string().min(1, 'problemId is required'),
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
-  language: z.enum(CHALLENGE_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
+  language: z.enum(SUBMISSION_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
 });
+const answersSchema = z.object({
+  problemId: z.string().min(1, 'problemId is required'),
+  answers: z.array(z.number().int().min(0).max(7)).min(1).max(50),
+}).strict();
 const MAX_SUBMISSION_BODY_BYTES = 512 * 1024;
 const extractionSchema = z.object({ extractedText: z.string().trim().min(1) });
 
@@ -125,6 +135,7 @@ export async function POST(req: Request) {
   let upload: UploadedAnswer | null = null;
   let codeFromPayload: string | null = null;
   let languageFromPayload: string | null = null;
+  let answersFromPayload: number[] | null = null;
   let stageIndex = 0;
 
   try {
@@ -188,7 +199,13 @@ export async function POST(req: Request) {
       }
       problemId = payload.problemId;
 
-      if (payload.code !== undefined) {
+      if (payload.answers !== undefined) {
+        const parseResult = answersSchema.safeParse(payload);
+        if (!parseResult.success) {
+          return NextResponse.json({ success: false, error: 'Choose one option for every question.' }, { status: 400 });
+        }
+        answersFromPayload = parseResult.data.answers;
+      } else if (payload.code !== undefined) {
         // Coding submission path
         const parseResult = codingSchema.safeParse(payload);
         if (!parseResult.success) {
@@ -236,7 +253,8 @@ export async function POST(req: Request) {
     // closed) is never revealed. Coding challenges use the share-code rule; other
     // formats use company/college targeting or a mentor share unlock.
     const isCodingProblem = (problem as any).problemFormat === 'coding';
-    const allowed = isCodingProblem
+    const answerKind = answerKindOf(problem as { templateKind?: string });
+    const allowed = isCodingProblem || answerKind
       ? await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)
       : (await canUseWithoutShareCode(
           { userId: session.userId, role: 'student', collegeId: session.collegeId, emailVerified: session.emailVerified },
@@ -324,6 +342,9 @@ export async function POST(req: Request) {
       if (!enabledLanguagesFor(problem!).includes(submittedLanguage)) {
         return NextResponse.json({ success: false, code: 'LANGUAGE_NOT_ENABLED', error: 'This language is not enabled for the challenge.' }, { status: 400 });
       }
+      // A multi-file submission with other files is turned away before it costs an attempt.
+      const filesError = submittedFilesError(problem as WorkspaceProblem, submittedCode, submittedLanguage);
+      if (filesError) return NextResponse.json({ success: false, error: filesError }, { status: 400 });
 
       // Refuse before spending sandbox time once every attempt is used.
       const maxAttempts = maxAttemptsFor(problem as any);
@@ -408,6 +429,70 @@ export async function POST(req: Request) {
         maxAttempts: gradedResult.maxAttempts,
         improved,
       }, { status: 201 });
+    }
+
+    // ── Multiple choice: compared with the company's marks, no model ───
+    if (answerKind === 'multiple_choice') {
+      const sheet = answersFromPayload && !upload ? await gradeQuizSubmission(problem._id, answersFromPayload) : null;
+      let graded = sheet?.graded;
+      if (!sheet || !graded?.ok) {
+        return NextResponse.json({ success: false, error: graded && !graded.ok ? graded.error : 'Send your chosen option for every question.' }, { status: 400 });
+      }
+      let row;
+      try {
+        row = await Submission.create({
+          problemId,
+          studentId: session.userId,
+          answers: graded.answers,
+          answerKind: 'multiple_choice',
+          correctnessScore: graded.score,
+          correctnessTier: tierOfPassRate(graded.score),
+          gradedTestsVersion: sheet.version,
+          // Graded and ordered now: no ranking job ever picks these up.
+          status: 'scored',
+          rankingStatus: 'ranked',
+        });
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) return NextResponse.json({ success: false, error: 'You have already submitted to this problem.' }, { status: 409 });
+        throw err;
+      }
+      const settled = await settleQuizMark(problem._id, row._id, graded.answers, sheet.version);
+      if (settled) {
+        graded = settled;
+        row.correctnessScore = settled.score;
+        row.correctnessTier = tierOfPassRate(settled.score);
+      }
+      await recordGrade({
+        submissionId: row._id, submissionKind: 'multiple_choice', problemId, studentId: session.userId,
+        trigger: 'student_submit', triggeredBy: session.userId, triggeredByRole: 'student', attemptNo: 1,
+        passedCases: graded.correct, totalCases: graded.total, passRate: graded.score,
+      });
+      return NextResponse.json({
+        success: true,
+        submission: studentSafeSubmission(
+          withheldUntilRelease(row.toObject(), isResultsReleased(problem as { resultsReleasedAt?: unknown } | null)),
+        ),
+      }, { status: 201 });
+    }
+    if (answersFromPayload) {
+      return NextResponse.json({ success: false, error: 'This problem has no multiple-choice questions.' }, { status: 400 });
+    }
+
+    // ── Written answer: stored for the company to read; nothing grades it ──
+    if (answerKind === 'written') {
+      if (upload) return NextResponse.json({ success: false, error: 'Write your answer as text.' }, { status: 400 });
+      const written = writtenAnswerSchema.safeParse(content);
+      if (!written.success) {
+        return NextResponse.json({ success: false, error: written.error.issues[0]?.message ?? 'Write your answer as text.' }, { status: 400 });
+      }
+      let row;
+      try {
+        row = await Submission.create({ problemId, studentId: session.userId, content: written.data, answerKind: 'written' });
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) return NextResponse.json({ success: false, error: 'You have already submitted to this problem.' }, { status: 409 });
+        throw err;
+      }
+      return NextResponse.json({ success: true, submission: studentSafeSubmission(row.toObject()) }, { status: 201 });
     }
 
     // ── Open-ended submission path ─────────────────────────────────────

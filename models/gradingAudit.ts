@@ -27,7 +27,7 @@ export interface GradingAuditCase {
 
 export interface GradingAuditDocument extends mongoose.Document {
   submissionId: Types.ObjectId;
-  submissionKind: 'coding' | 'database';
+  submissionKind: 'coding' | 'database' | 'multiple_choice';
   problemId: Types.ObjectId;
   studentId: Types.ObjectId;
   trigger: GradingTrigger;
@@ -57,7 +57,7 @@ const GradingAuditCaseSchema = new Schema<GradingAuditCase>(
 const GradingAuditSchema = new Schema<GradingAuditDocument>(
   {
     submissionId: { type: Schema.Types.ObjectId, required: true },
-    submissionKind: { type: String, required: true, enum: ['coding', 'database'] },
+    submissionKind: { type: String, required: true, enum: ['coding', 'database', 'multiple_choice'] },
     problemId: { type: Schema.Types.ObjectId, required: true },
     studentId: { type: Schema.Types.ObjectId, required: true },
     trigger: { type: String, required: true, enum: GRADING_TRIGGERS },

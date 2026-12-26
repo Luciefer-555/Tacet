@@ -70,6 +70,28 @@ const SubmissionSchema = new Schema(
       type: String,
       default: null,
     },
+    // Multiple choice (D-77): the option chosen for each question, in order.
+    answers: {
+      type: [Number],
+      default: undefined,
+    },
+    // Set on a challenge the student answered rather than ran (D-77).
+    answerKind: {
+      type: String,
+      enum: ['multiple_choice', 'written'],
+      default: undefined,
+    },
+    // A written answer only: the panel's note against the company's rubric.
+    // Advisory, owner-only, and nothing that orders submissions reads it.
+    advisoryNote: {
+      type: new Schema({
+        text: { type: String, default: null, maxlength: 1500 },
+        injectionFlagged: { type: Boolean, default: false },
+        createdAt: { type: Date, required: true },
+      }, { _id: false }),
+      default: undefined,
+      select: false,
+    },
     functionInputs: {
       type: Schema.Types.Mixed,
       default: null,

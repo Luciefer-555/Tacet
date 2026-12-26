@@ -40,10 +40,10 @@ async function check(name, run) {
 }
 
 try {
-  await check('the company sees five challenges and ranked, released, unnamed candidates', async () => {
+  await check('the company sees eight challenges and ranked, released, unnamed candidates', async () => {
     const page = await as('company');
     await page.goto(`${demo.baseUrl}/problem-statements`);
-    await visible(page.getByText('Showing 5 challenge(s)'));
+    await visible(page.getByText('Showing 8 challenge(s)'));
     await visible(page.getByText('APPROVED', { exact: false }));
     await page.getByText('Which ranks survived every run?').last()
       .locator('xpath=ancestor::*[.//button[contains(., "Inspect Submissions")]][1]')

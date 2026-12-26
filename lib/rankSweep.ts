@@ -1,3 +1,4 @@
+import { answerKindOf } from '@/lib/problemTemplates';
 import { Types } from 'mongoose';
 
 import Problem from '@/models/problem';
@@ -68,7 +69,7 @@ export interface SweepResult {
   notified: number;
 }
 
-const PROBLEM_FIELDS = '_id title description requiredSkills problemFormat language postedBy resultsReleasedAt';
+const PROBLEM_FIELDS = '_id title description requiredSkills problemFormat templateKind language postedBy resultsReleasedAt';
 
 /** The fields a sweep reads from a claimed challenge (PROBLEM_FIELDS). */
 interface SweptProblem {
@@ -77,6 +78,7 @@ interface SweptProblem {
   description?: string;
   requiredSkills?: unknown[];
   problemFormat?: string;
+  templateKind?: string;
   language?: string | null;
   postedBy: Types.ObjectId;
   resultsReleasedAt?: Date | null;
@@ -148,6 +150,12 @@ export async function runRankSweep({
 async function advanceProblem(problem: SweptProblem, now: Date, notify: RankNoticeSender) {
   const problemId = problem._id;
   if (await RankJob.exists({ problemId, status: 'running' })) return { started: false, notified: false };
+
+  // Written answers are read by the company, never ranked (D-77): nothing to wait for.
+  if (answerKindOf(problem) === 'written') {
+    await Problem.updateOne({ _id: problemId }, { $set: { 'autoRank.doneAt': now } });
+    return { started: false, notified: false };
+  }
 
   // Not manual: wait out each back-off, and stop after the last retry.
   const job = await startRankJob(problem, String(problem.postedBy), { manual: false, now });

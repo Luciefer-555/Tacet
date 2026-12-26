@@ -5,7 +5,7 @@ import { useState } from "react"
 import { ReferenceVerifier, type VerifyCaseResult } from "@/components/reference-verifier"
 import { CODE_CLASS, Field, INPUT_CLASS, SMALL_BUTTON_CLASS } from "@/components/posting/field"
 import { CHALLENGE_LANGUAGE_LABELS, FUNCTION_GRADING_LANGUAGES, type ChallengeLanguage } from "@/lib/challengeLanguages"
-import { buildTests, draftLanguages, draftReferenceLanguage, verifySignature, type PostingDraft } from "@/lib/postingForm"
+import { buildVerifyRequest, draftLanguages, draftReferenceLanguage, verifySignature, type PostingDraft } from "@/lib/postingForm"
 import type { ProblemTemplate } from "@/lib/problemTemplates"
 
 type FieldsProps = {
@@ -19,11 +19,8 @@ const METHOD_TYPES = ["int", "int[]", "boolean", "String", "String[]", "double"]
 const replaceAt = <T,>(list: T[], index: number, change: Partial<T>) =>
   list.map((item, position) => (position === index ? { ...item, ...change } : item))
 
-/** Tests, starting code and the poster's own solution. */
-export function CodingFields({ draft, template, update, verified, onVerified }: FieldsProps & {
-  verified: boolean
-  onVerified: (signature: string | null) => void
-}) {
+/** Run the poster's solution against their tests, without publishing. */
+export function useReferenceCheck(draft: PostingDraft, onVerified: (signature: string | null) => void) {
   const [verifying, setVerifying] = useState(false)
   const [results, setResults] = useState<VerifyCaseResult[] | null>(null)
   const [error, setError] = useState("")
@@ -35,7 +32,7 @@ export function CodingFields({ draft, template, update, verified, onVerified }: 
       const response = await fetch("/api/problems/verify-tests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...buildTests(draft), referenceSolution: draft.referenceSolution, referenceLanguage: draftReferenceLanguage(draft) }),
+        body: JSON.stringify(buildVerifyRequest(draft)),
       })
       const json = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(json.error ?? "Could not check your solution. Try again.")
@@ -49,6 +46,16 @@ export function CodingFields({ draft, template, update, verified, onVerified }: 
       setVerifying(false)
     }
   }
+
+  return { verify, verifying, results, error }
+}
+
+/** Tests, starting code and the poster's own solution. */
+export function CodingFields({ draft, template, update, verified, onVerified }: FieldsProps & {
+  verified: boolean
+  onVerified: (signature: string | null) => void
+}) {
+  const { verify, verifying, results, error } = useReferenceCheck(draft, onVerified)
 
   return (
     <div className="space-y-6">

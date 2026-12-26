@@ -13,6 +13,7 @@ import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { maxAttemptsFor } from '@/lib/submissionAttempts';
 import { brandOf, companyBrands } from '@/lib/companyProfileStore';
 import { findDbChallengeByCode } from '@/lib/challengeSharing';
+import { ANSWER_KINDS, answerKindOf } from '@/lib/problemTemplates';
 import { z } from 'zod';
 import { loadStudentStageProblem, stagePublicFields } from '@/lib/stageStore';
 import { StageUnavailableError } from '@/lib/stageGrading';
@@ -31,11 +32,11 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const code = raw.trim().toUpperCase();
   if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) return challengeUnavailableResponse();
   // A code names a mentor challenge in either collection, or a hiring manager's
-  // coding or database challenge. Codes are unique across the two collections.
+  // coding, answer-based or database challenge. Codes are unique across the two collections.
   const standard = await Problem.findOne({
     shareCode: code,
     status: 'open',
-    $or: [{ problemFormat: 'coding' }, { postedByRole: 'mentor' }],
+    $or: [{ problemFormat: 'coding' }, { postedByRole: 'mentor' }, { templateKind: { $in: ANSWER_KINDS } }],
   }).lean() as any;
   const database = standard ? null : await findDbChallengeByCode(code) as any;
   let problem = standard ?? database;
@@ -89,8 +90,13 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   }
   if (problem.problemFormat !== 'coding') {
     const schedule = scheduleState(problem);
+    const answerKind = answerKindOf(problem);
+    // The statement and questions are withheld until the challenge opens. The key is select:false and never loaded here.
+    const notOpen = viewerMode === 'student' && schedule === 'not_open';
+    const questions = notOpen ? [] : problem.quiz ?? [];
     return NextResponse.json({ success: true, problem: {
-      _id: String(problem._id), title: problem.title, description: problem.description,
+      ...(answerKind ? { ...brand, templateKind: answerKind, quiz: questions.map(({ prompt, options }: { prompt: string; options: string[] }) => ({ prompt, options })) } : {}),
+      _id: String(problem._id), title: problem.title, description: answerKind && notOpen ? '' : problem.description,
       difficulty: problem.difficulty, problemFormat: 'open_ended',
       opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null,
       closed: schedule === 'closed', visibility: 'restricted',
@@ -123,6 +129,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     _id: String(problem._id), title: problem.title, description: locked ? '' : problem.description,
     locked, opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null, closed: schedule === 'closed',
     difficulty: problem.difficulty, problemFormat: 'coding', gradingMode: problem.gradingMode ?? 'stdin_stdout',
+    templateKind: problem.templateKind ?? undefined,
     visibility: problem.visibility ?? 'restricted',
     sourceUrl: problem.sourceUrl ?? null,
     sourceLicence: problem.sourceLicence ?? null,
@@ -133,6 +140,8 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
     functionName: problem.functionName, parameters: problem.parameters ?? [], returnType: problem.returnType,
     language: enabledLanguages[0] ?? problem.language ?? 'python', enabledLanguages,
     starterCode: locked ? {} : problem.starterCode ?? {},
+    // Read-only files of a multi-file challenge (D-77): part of the task, not of the answer.
+    dataFiles: locked ? [] : (problem.dataFiles ?? []).map(({ path, content }: { path: string; content: string }) => ({ path, content })),
     testCases: locked ? [] : (problem.testCases ?? []).filter((tc: any) => !tc.hidden).map(({ input, expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { input, hidden } : ({ input, expectedOutput, hidden })),
     functionTestCases: locked ? [] : (problem.functionTestCases ?? []).filter((tc: any) => !tc.hidden).map(({ inputs, expectedOutput: _expectedOutput, hidden }: any) => viewerMode === 'owner-preview' ? { inputs, hidden } : ({ inputs, hidden })),
   };

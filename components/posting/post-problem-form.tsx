@@ -6,7 +6,10 @@ import { useAuth } from "@/app/providers"
 import { CodingAdvancedFields, CodingFields } from "@/components/posting/coding-fields"
 import { Field, INPUT_CLASS } from "@/components/posting/field"
 import { QueryAdvancedFields, QueryFields } from "@/components/posting/query-fields"
+import { QuizFields } from "@/components/posting/quiz-fields"
+import { RubricField } from "@/components/posting/rubric-field"
 import { StudentPreview } from "@/components/posting/student-preview"
+import { WorkspaceFields } from "@/components/posting/workspace-fields"
 import { Button } from "@/components/ui/button"
 import {
   buildCreateRequest,
@@ -21,7 +24,8 @@ import {
   type PosterContext,
   type PostingDraft,
 } from "@/lib/postingForm"
-import { availableTemplates, type ProblemTemplate, type TemplateKind } from "@/lib/problemTemplates"
+import { availableTemplates, UNAVAILABLE_OPTIONS, type ProblemTemplate, type TemplateKind } from "@/lib/problemTemplates"
+import { isWorkspaceKind } from "@/lib/workspace"
 import { MAX_ATTEMPTS_CEILING } from "@/lib/submissionAttempts"
 
 const STEPS = ["The problem", "Who and when", "Review"] as const
@@ -155,7 +159,7 @@ export function PostProblemForm({ onCreated, onInspectProblem, isMentor = false 
           </ul>
           <div className="space-y-1.5">
             <p className="text-sm font-medium text-[#1A1A1A]">What a student sees</p>
-            <p className="text-[11px] text-[#78716C]">Hidden tests and your solution are not shown to students, so they are not here either.</p>
+            <p className="text-[11px] text-[#78716C]">{template.family === "quiz" ? "Your marked options are not shown to students, so they are not here either." : template.family === "written" ? "Your rubric is not shown to students, so it is not here either." : "Hidden tests and your solution are not shown to students, so they are not here either."}</p>
             <StudentPreview preview={previewOf(draft)} />
           </div>
         </div>
@@ -184,6 +188,7 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
   onVerified: (signature: string | null) => void
 }) {
   const isCoding = template.family === "coding"
+  const isWorkspace = isWorkspaceKind(draft.kind)
   return (
     <div className="space-y-6">
       <Field id="posting-title" label="Title" help="The first thing students read. Say what they will do.">
@@ -201,6 +206,12 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
               <span className="mt-1 block text-[11px] leading-snug text-[#78716C]">{option.summary}</span>
             </label>
           ))}
+          {templates.some((option) => option.kind === "devops") && UNAVAILABLE_OPTIONS.map((option) => (
+            <div key={option.label} className="rounded-xl border border-dashed border-[#E8E2D9] bg-[#FAF7F2] p-3.5">
+              <span className="block text-sm font-medium text-[#78716C]">{option.label} (not available)</span>
+              <span className="mt-1 block text-[11px] leading-snug text-[#78716C]">{option.reason}</span>
+            </div>
+          ))}
         </div>
       </fieldset>
 
@@ -215,9 +226,15 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
       </Field>
 
       {/* Keyed by kind: results and files from another kind of problem do not carry over. */}
-      {isCoding
+      {isWorkspace
+        ? <WorkspaceFields key={draft.kind} draft={draft} template={template} update={update} verified={verified} onVerified={onVerified} />
+        : isCoding
         ? <CodingFields key={draft.kind} draft={draft} template={template} update={update} verified={verified} onVerified={onVerified} />
-        : <QueryFields key={draft.kind} draft={draft} update={update} />}
+        : template.family === "quiz"
+          ? <QuizFields questions={draft.questions} onChange={(questions) => update({ questions })} />
+          : template.family === "written"
+            ? <RubricField rubric={draft.rubric} onChange={(rubric) => update({ rubric })} />
+            : <QueryFields key={draft.kind} draft={draft} update={update} />}
 
       {template.aiAssistedOption && (
         <div className="rounded-xl border border-[#E8E2D9] bg-white p-4">
@@ -229,11 +246,11 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
         </div>
       )}
 
-      <details className="rounded-xl border border-[#E8E2D9] bg-white p-4">
+      {!isWorkspace && (isCoding || template.family === "sql" || template.family === "mongodb") && <details className="rounded-xl border border-[#E8E2D9] bg-white p-4">
         <summary className="cursor-pointer text-sm font-medium text-[#1A1A1A]">Advanced</summary>
         <p className="mb-4 mt-1 text-[11px] text-[#78716C]">{isCoding ? "The language and how we run the tests. The defaults work for most problems." : "How we compare results. The default works for most problems."}</p>
         {isCoding ? <CodingAdvancedFields draft={draft} template={template} update={update} /> : <QueryAdvancedFields draft={draft} update={update} />}
-      </details>
+      </details>}
     </div>
   )
 }
@@ -258,7 +275,7 @@ function AudienceStep({ draft, template, update, colleges, isMentor }: StepProps
               ))}
             </div>
           )}
-          <p className="text-[11px] text-[#78716C]">{isCoding ? "Either way, students open it with your link. You get the link after you publish." : "Students open it with your link. You get the link after you publish. Students of the colleges you choose also find it in their list of problems."}</p>
+          <p className="text-[11px] text-[#78716C]">{isCoding || template.family === "quiz" || template.family === "written" ? "Either way, students open it with your link. You get the link after you publish." : "Students open it with your link. You get the link after you publish. Students of the colleges you choose also find it in their list of problems."}</p>
         </fieldset>
       )}
 
@@ -283,7 +300,7 @@ function AudienceStep({ draft, template, update, colleges, isMentor }: StepProps
             </Field>
           )}
         </div>
-      ) : <p className="text-sm text-[#1A1A1A]">Each student can submit one query. They can try it out as often as they like first.</p>}
+      ) : <p className="text-sm text-[#1A1A1A]">{template.family === "quiz" || template.family === "written" ? "Each student can submit once." : "Each student can submit one query. They can try it out as often as they like first."}</p>}
     </div>
   )
 }

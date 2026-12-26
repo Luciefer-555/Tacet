@@ -5,7 +5,9 @@ import { connectToDatabase } from '@/lib/mongodb';
 import { readJson } from '@/lib/http';
 import { allowRunAttempt } from '@/lib/recoveryRateLimit';
 import { executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
-import { verifyReferenceSolution, verifyTestsSchema } from '@/lib/referenceVerification';
+import { recordExpectedOutputs, verifyReferenceSolution, verifyTestsSchema } from '@/lib/referenceVerification';
+import { workspaceFilesError } from '@/lib/workspace';
+import { workspaceCases } from '@/lib/workspaceChallenge';
 
 /**
  * POST: run a draft challenge's reference solution against all its test cases and
@@ -34,7 +36,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Too many verification runs. Try again shortly.' }, { status: 429 });
     }
     const { referenceSolution, referenceLanguage, ...spec } = parsed.data;
-    const result = await verifyReferenceSolution(spec, referenceSolution, referenceLanguage);
+    let result;
+    if (spec.templateKind) {
+      const cases = workspaceCases(spec.templateKind, spec.testCases);
+      const filesError = workspaceFilesError(spec.dataFiles ?? []);
+      if (typeof cases === 'string' || filesError) return NextResponse.json({ success: false, error: typeof cases === 'string' ? cases : filesError }, { status: 400 });
+      result = await recordExpectedOutputs({ ...spec, testCases: cases }, referenceSolution, referenceLanguage);
+    } else {
+      result = await verifyReferenceSolution(spec, referenceSolution, referenceLanguage);
+    }
     if (result.busy) return executionBusyResponse();
     if ('runnerError' in result) return runnerErrorResponse(result.runnerError);
     return NextResponse.json({ success: true, allPassed: result.allPassed, results: result.results });

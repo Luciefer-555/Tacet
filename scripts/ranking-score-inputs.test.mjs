@@ -22,5 +22,5 @@ test('the rank job sends the security tag and never the quiz score', () => {
   const source = readFileSync(new URL('../lib/rankingJobs.ts', import.meta.url), 'utf8');
   assert.match(source, /securityTagged: rankingProblemSecurityTagged\(/);
   assert.doesNotMatch(source, /explainScore/);
-  assert.match(source, /\.select\('stages skillTags'\)/);
+  assert.match(source, /\.select\('stages skillTags templateKind'\)/);
 });

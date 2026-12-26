@@ -5,25 +5,28 @@
  * challenge, so what the form offers and what the server accepts cannot drift.
  * Pure: safe to import from a client component.
  *
- * A template is enabled only when the sandbox can already grade it by running a
- * real reference solution. Written answers and multiple choice are not here.
+ * A template is enabled only when it can be graded without a model: by running
+ * a real reference solution, by the company's own answer key, or (written
+ * answers) by the company's own review.
  */
 
 import { z } from 'zod';
 
-import { CHALLENGE_LANGUAGES, type ChallengeLanguage } from './challengeLanguages';
+import { CHALLENGE_LANGUAGES, type SubmissionLanguage } from './challengeLanguages';
 import { DEFAULT_MAX_ATTEMPTS } from './submissionAttempts';
+import { isWorkspaceKind } from './workspace';
 
 export const TEMPLATE_KINDS = [
   'algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops',
+  'multiple_choice', 'written',
 ] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 
-/** How a submission is graded: against tests, or by comparing a query's rows. */
-export type TemplateGrading = 'code_tests' | 'query_result';
+/** How a submission is graded: against tests, a query's rows, the company's answer key, or by the company itself. */
+export type TemplateGrading = 'code_tests' | 'query_result' | 'answer_key' | 'company_review';
 
 /** The route and collection a template is stored through. */
-export type TemplateFamily = 'coding' | 'sql' | 'mongodb';
+export type TemplateFamily = 'coding' | 'sql' | 'mongodb' | 'quiz' | 'written';
 
 export interface ProblemTemplate {
   kind: TemplateKind;
@@ -31,7 +34,7 @@ export interface ProblemTemplate {
   label: string;
   /** One plain sentence shown on the template's card. */
   summary: string;
-  languages: ChallengeLanguage[];
+  languages: SubmissionLanguage[];
   grading: TemplateGrading;
   defaultAttempts: number;
   /** Whether a company may switch the AI assistant on. It is always off by default. */
@@ -44,7 +47,7 @@ export interface ProblemTemplate {
   disabledReason: string | null;
 }
 
-const ALL_LANGUAGES: ChallengeLanguage[] = [...CHALLENGE_LANGUAGES];
+const ALL_LANGUAGES: SubmissionLanguage[] = [...CHALLENGE_LANGUAGES];
 
 export const PROBLEM_TEMPLATES: Record<TemplateKind, ProblemTemplate> = {
   algorithm: {
@@ -79,31 +82,58 @@ export const PROBLEM_TEMPLATES: Record<TemplateKind, ProblemTemplate> = {
   },
   project_task: {
     kind: 'project_task', family: 'coding', label: 'Project task',
-    summary: 'Students make a change in a small project with several files.',
-    languages: ALL_LANGUAGES, grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
-    aiAssistedOption: true, seededVariants: false, startsFromCode: true, enabled: false,
-    disabledReason: 'The sandbox runs one source file per submission. A project needs a multi-file workspace.',
+    summary: 'Students change a small Python or Node project and your hidden checks run it.',
+    languages: ['python', 'javascript'], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
+    aiAssistedOption: true, seededVariants: false, startsFromCode: true, enabled: true, disabledReason: null,
   },
   data_science: {
     kind: 'data_science', family: 'coding', label: 'Data science',
-    summary: 'Students analyse a dataset and report a result.',
+    summary: 'Students analyse your dataset with pandas and print the result yours printed.',
     languages: ['python'], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
-    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: false,
-    disabledReason: 'The sandbox gives a program text input only. This needs dataset files and data libraries in the sandbox image.',
+    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
   },
   devops: {
     kind: 'devops', family: 'coding', label: 'DevOps',
-    summary: 'Students configure or repair a running system.',
-    languages: [], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
-    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: false,
-    disabledReason: 'Grading needs containers, services and a network, and the sandbox has none of them.',
+    summary: 'Students repair a shell script or config file and your check script runs it.',
+    languages: ['shell'], grading: 'code_tests', defaultAttempts: DEFAULT_MAX_ATTEMPTS,
+    aiAssistedOption: false, seededVariants: false, startsFromCode: true, enabled: true, disabledReason: null,
+  },
+  multiple_choice: {
+    kind: 'multiple_choice', family: 'quiz', label: 'Multiple choice',
+    summary: 'Students pick one option per question and we compare it with the option you marked.',
+    languages: [], grading: 'answer_key', defaultAttempts: 1,
+    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
+  },
+  written: {
+    kind: 'written', family: 'written', label: 'Written answer',
+    summary: 'Students write in their own words and you review each answer yourself.',
+    languages: [], grading: 'company_review', defaultAttempts: 1,
+    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
   },
 };
 
-/** The templates a poster may choose from. A disabled one is never in this list. */
+/** Kinds of task the form names but cannot offer, and why. */
+export const UNAVAILABLE_OPTIONS = [{
+  label: 'Dockerfile and container builds',
+  reason: 'The sandbox has no Docker and no network, so an image cannot be built or run. Reading a Dockerfile is not running it, so it is not graded.',
+}] as const;
+
+/** The templates a student answers instead of running code. Stored as open-ended problems. */
+export type AnswerKind = 'multiple_choice' | 'written';
+
+export const ANSWER_KINDS: AnswerKind[] = ['multiple_choice', 'written'];
+
+export function answerKindOf(problem: { templateKind?: string | null } | null | undefined): AnswerKind | null {
+  return ANSWER_KINDS.find((kind) => kind === problem?.templateKind) ?? null;
+}
+
+/**
+ * The templates a poster may choose from. A disabled one is never in this list.
+ * `codingOnly` is the pilot's limit on mentors: the one-program coding kinds.
+ */
 export function availableTemplates({ codingOnly = false }: { codingOnly?: boolean } = {}): ProblemTemplate[] {
   return TEMPLATE_KINDS.map((kind) => PROBLEM_TEMPLATES[kind])
-    .filter((template) => template.enabled && (!codingOnly || template.family === 'coding'));
+    .filter((template) => template.enabled && (!codingOnly || (template.family === 'coding' && !isWorkspaceKind(template.kind))));
 }
 
 function isTemplateKind(value: unknown): value is TemplateKind {

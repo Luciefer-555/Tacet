@@ -16,6 +16,7 @@ export function ChallengeTestPanel({
   customInput,
   onCustomInputChange,
   idPrefix,
+  allowCustom = true,
 }: {
   cases: SampleCase[]
   useCustom: boolean
@@ -23,6 +24,8 @@ export function ChallengeTestPanel({
   customInput: string
   onCustomInputChange: (value: string) => void
   idPrefix: string
+  /** Off for a multi-file task, whose cases are the company's check scripts. */
+  allowCustom?: boolean
 }) {
   const [selected, setSelected] = useState(0)
   const current = cases[selected] ?? cases[0]
@@ -60,13 +63,13 @@ export function ChallengeTestPanel({
           )}
         </>
       ) : (
-        <p className="text-zinc-500">This challenge has no sample cases. Use custom input to try your code.</p>
+        <p className="text-zinc-500">{allowCustom ? "This challenge has no sample cases. Use custom input to try your code." : "Every check of this challenge is hidden. Submit to run them."}</p>
       )}
-      <label className="flex items-center gap-2 text-zinc-300">
+      {allowCustom && <label className="flex items-center gap-2 text-zinc-300">
         <input type="checkbox" checked={useCustom} onChange={(event) => onUseCustomChange(event.target.checked)} />
         Use custom input
-      </label>
-      {useCustom && (
+      </label>}
+      {allowCustom && useCustom && (
         <div>
           <label className="mb-1 block text-zinc-400" htmlFor={`${idPrefix}-custom-input`}>Custom input</label>
           <textarea
