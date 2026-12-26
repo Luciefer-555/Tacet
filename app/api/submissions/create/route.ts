@@ -480,7 +480,8 @@ export async function POST(req: Request) {
 
     // ── Written answer: stored for the company to read; nothing grades it ──
     if (answerKind === 'written') {
-      const written = writtenAnswerSchema.safeParse(upload ? undefined : content);
+      if (upload) return NextResponse.json({ success: false, error: 'Write your answer as text.' }, { status: 400 });
+      const written = writtenAnswerSchema.safeParse(content);
       if (!written.success) {
         return NextResponse.json({ success: false, error: written.error.issues[0]?.message ?? 'Write your answer as text.' }, { status: 400 });
       }
