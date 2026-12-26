@@ -246,3 +246,4 @@ for the full reply.
 
 123. **A challenge test may expect no output** (D-75). Mongoose's `required: true` refuses `''`, so test input and expected output use `models/testCaseText.ts`. A challenge where every output is empty is refused, except a seeded one, whose stored tests are templates.
 124. **The local demo is `npm run demo:local`**, its browser check `npm run demo:smoke` against the running demo. Reset by deleting `.tacet-demo/` (D-74).
+125. **The ranking service image builds and reads text** (checked 2026-12-26): Tesseract 5.3.0 inside the container, run as the `ranking` user with no network. This closes the unbuilt-image item of D-72. About 690 MB.
