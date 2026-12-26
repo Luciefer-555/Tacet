@@ -4477,7 +4477,12 @@ async function run() {
       await jsonRequest('/api/user/register', companyForm({ email, phone: randomPhone(55) }));
       const message = await mailTo(email);
       const token = linkToken(message);
-      const stored = await seedConnection.db.collection('users').findOne({ email });
+      // The app mails the link first and stores its hash after (lib/emailVerificationStore), so wait for it.
+      let stored = await seedConnection.db.collection('users').findOne({ email });
+      for (let tries = 0; tries < 100 && !stored?.emailVerificationTokenHash; tries += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        stored = await seedConnection.db.collection('users').findOne({ email });
+      }
       assert.equal(JSON.stringify(stored).includes(token), false, 'the token is stored in the clear');
       assert.equal(stored.emailVerificationTokenHash, hashResetToken(token));
       assert.match(message.text, new RegExp(stored.profileId), 'the Profile ID is in the email');
