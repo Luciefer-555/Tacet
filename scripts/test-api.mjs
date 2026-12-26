@@ -3119,6 +3119,40 @@ async function run() {
       language: 'python', enabledLanguages: ['python'], testCases: echoCases, ...extra,
     });
 
+    await probe('a challenge offered in all nine languages is stored as posted, and each new one reaches the runner as itself', async () => {
+      const nine = ['python', 'java', 'c', 'cpp', 'rust', 'javascript', 'typescript', 'go', 'csharp'];
+      const created = await jsonRequest('/api/problems/create',
+        codingDraft({ title: 'Nine languages', enabledLanguages: nine, maxAttempts: 5, referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }),
+        { cookie: mentorCookie });
+      assert.equal(created.status, 201, 'create returned HTTP ' + created.status);
+      const problems = seedConnection.db.collection('problems');
+      const stored = await problems.findOne({ title: 'Nine languages' });
+      assert.deepEqual(stored.enabledLanguages, nine);
+      await problems.updateOne({ _id: stored._id }, { $set: { shareCode: 'NNEWAYS2' } });
+
+      const solver = await registerAndLogin({ role: 'student', email: 'nine-' + runId + '@student.example.edu', phone: randomPhone(81) });
+      const opened = await fetch(`${apiOrigin}/api/challenges/NNEWAYS2`, { headers: { Cookie: solver.cookie } });
+      assert.equal(opened.status, 200, 'opening the link returned HTTP ' + opened.status);
+      const problemId = String(stored._id);
+      const attempts = async () => (await seedConnection.db.collection('submissions').findOne({ problemId: stored._id }))?.attempts?.length ?? 0;
+
+      for (const language of nine.slice(5)) {
+        const before = runnerRequests.length;
+        const used = await attempts();
+        const down = await jsonRequest('/api/submissions/create', { problemId, code: '// RUNNER_DOWN', language }, { cookie: solver.cookie });
+        assert.equal(down.status, 503, language + ' during an outage returned HTTP ' + down.status);
+        assert.equal(await attempts(), used, language + ' must not lose an attempt to an outage');
+        const submit = await jsonRequest('/api/submissions/create', { problemId, code: '// PASS_ALL', language }, { cookie: solver.cookie });
+        assert.equal(submit.status, 201, language + ' submit returned HTTP ' + submit.status);
+        assert.equal(runnerRequests[before]?.language, language, language + ' must reach the runner as ' + language);
+        assert.equal(await attempts(), used + 1);
+      }
+      const unknown = await jsonRequest('/api/problems/create',
+        codingDraft({ title: 'Ten languages', enabledLanguages: [...nine, 'kotlin'], referenceSolution: '# PASS_ALL', referenceLanguage: 'python' }),
+        { cookie: mentorCookie });
+      assert.equal(unknown.status, 400, 'a tenth language is refused');
+    });
+
     await probe('a challenge with a missing or unusable field is refused before anything runs, with no database text', async () => {
       const staged = { stages: [{ title: 'One', description: 'First', testCases: echoCases, referenceSolution: '# PASS_ALL' }, { title: 'Two', description: 'Second', testCases: echoCases, referenceSolution: '# PASS_ALL' }] };
       for (const [change, reason] of [

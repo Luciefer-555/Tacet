@@ -28,7 +28,7 @@ test('no environment runs code without its own E2B key; nothing falls back to an
 });
 
 test('an unmapped language is refused, never run as Python', () => {
-  for (const language of ['go', 'ruby', '', 'Python', 'python ', '__proto__', 'constructor', 'toString']) {
+  for (const language of ['kotlin', 'ruby', '', 'Python', 'python ', '__proto__', 'constructor', 'toString']) {
     assert.equal(isRunnerLanguage(language), false, `"${language}" was not refused`);
   }
   assert.ok(new RunnerError('unsupported_language').message);

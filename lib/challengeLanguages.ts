@@ -12,7 +12,7 @@
  * own, narrower list. Every other language is for stdin/stdout challenges.
  */
 
-export const CHALLENGE_LANGUAGES = ['python', 'java', 'c', 'cpp', 'rust'] as const;
+export const CHALLENGE_LANGUAGES = ['python', 'java', 'c', 'cpp', 'rust', 'javascript', 'typescript', 'go', 'csharp'] as const;
 
 export type ChallengeLanguage = (typeof CHALLENGE_LANGUAGES)[number];
 
@@ -29,7 +29,14 @@ export const CHALLENGE_LANGUAGE_LABELS: Record<ChallengeLanguage, string> = {
   c: 'C (GCC 9.2+)',
   cpp: 'C++ (GCC 9.2+)',
   rust: 'Rust 1.40+',
+  javascript: 'JavaScript (Node 26)',
+  typescript: 'TypeScript 7.1',
+  go: 'Go 1.27',
+  csharp: 'C# (.NET 10)',
 };
+
+/** A language id where the app shows it in capitals. */
+export const shortLanguageName = (language: string) => (language === 'csharp' ? 'C#' : language.toUpperCase());
 
 /** The message a route returns when a language is not one of these. */
 export const LANGUAGE_ERROR = `Language must be one of: ${CHALLENGE_LANGUAGES.join(', ')}.`;

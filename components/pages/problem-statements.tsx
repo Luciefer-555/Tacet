@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/app/providers"
-import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS } from "@/lib/challengeLanguages"
+import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS, shortLanguageName } from "@/lib/challengeLanguages"
 import { AiPromptLogPanel } from "@/components/pages/ai-prompt-log-panel"
 import { AiRoundPanel } from "@/components/ai-round-panel"
 import { FocusLossWarning, IntegrityNote, useIntegrityLog } from "@/components/integrity-log"
@@ -41,8 +41,7 @@ import {
   ChevronRight,
 } from "lucide-react"
 import CodeMirror from "@uiw/react-codemirror"
-import { python } from "@codemirror/lang-python"
-import { java } from "@codemirror/lang-java"
+import { editorLanguage } from "@/lib/editorLanguage"
 import { buildChallengeShareUrl, generateChallengeShareQr } from "@/lib/challengeQr"
 import { TimedTestController } from "@/components/timed-test-controller"
 import { StageStepper, type StageStep } from "@/components/stage-stepper"
@@ -59,6 +58,7 @@ import CompanyLogo, { CompanyByline } from "@/components/company-logo"
 import CompanyProfileEditor from "@/components/company-profile-editor"
 import type { ChallengeState } from "@/lib/challengeSchedule"
 import type { CompanyProfile } from "@/lib/companyProfileStore"
+import { FALLBACK_STARTER } from "@/lib/starterCode"
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -135,6 +135,7 @@ type Variant = {
 type SkillEntry = { name: string; weight: number }
 
 const BOILERPLATES: Record<string, string> = {
+  ...FALLBACK_STARTER,
   python: `# Read from stdin, write to stdout\nimport sys\n\n`,
   java: `// WARNING: Class must remain named 'Main' for the judge runner to compile\npublic class Main {\n    public static void main(String[] args) {\n        // your code here\n    }\n}\n`,
   c: `#include <stdio.h>\n#include <stdlib.h>\n\nint main() {\n    // your code here\n    return 0;\n}\n`,
@@ -640,7 +641,7 @@ function StudentView() {
             {isCodingProblem && (
               <p className="text-xs text-[#3F3FF3] font-sans font-medium flex items-center gap-1">
                 <Code className="h-3 w-3" />
-                Coding problem — {problemMeta?.language?.toUpperCase()}
+                Coding problem — {problemMeta?.language && shortLanguageName(problemMeta.language)}
               </p>
             )}
             {problemMeta?.problemFormat === "db_query" && (
@@ -679,7 +680,7 @@ function StudentView() {
                 <CodeMirror
                   value={codeContent}
                   onChange={setCodeContent}
-                  extensions={[problemMeta?.language === "python" ? python() : java(), integrity.extension]}
+                  extensions={[...editorLanguage(problemMeta?.language || "python"), integrity.extension]}
                   theme="dark"
                   height="300px"
                   placeholder={BOILERPLATES[problemMeta?.language || "python"] || "// Write your code here…"}
@@ -896,7 +897,7 @@ function StudentView() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#1A1A1A] font-sans truncate">{problemTitle(sub)}</p>
                     <p className="text-xs text-[#78716C] font-sans mt-0.5">
-                      {sub.code ? `Code (${sub.language?.toUpperCase() ?? "CODE"})` : sub.fileType ? `File upload (${sub.fileType.toUpperCase()})` : "Text submission"}
+                      {sub.code ? `Code (${sub.language ? shortLanguageName(sub.language) : "CODE"})` : sub.fileType ? `File upload (${sub.fileType.toUpperCase()})` : "Text submission"}
                       {" · "}
                       {new Date(sub.submittedAt).toLocaleDateString()}
                     </p>
@@ -1945,7 +1946,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                       )}
                       {sub.language && (
                         <Badge className="text-xs border border-[#E8E2D9] bg-[#FAF7F2] text-[#78716C]">
-                          {sub.language.toUpperCase()}
+                          {shortLanguageName(sub.language)}
                         </Badge>
                       )}
                     </div>

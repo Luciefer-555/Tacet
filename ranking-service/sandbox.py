@@ -44,6 +44,26 @@ LANGUAGE_COMMANDS = {
     "c": {"file": "main.c", "compile": "gcc -O2 -std=gnu17 -o main main.c -lm", "run": "./main"},
     "cpp": {"file": "main.cpp", "compile": "g++ -O2 -std=gnu++17 -o main main.cpp", "run": "./main"},
     "rust": {"file": "main.rs", "compile": "rustc -O --edition 2021 -o main main.rs", "run": "./main"},
+    "javascript": {
+        "file": "main.js",
+        "compile": "/opt/tacet/node/bin/node --check main.js",
+        "run": "/opt/tacet/node/bin/node --max-old-space-size=256 main.js",
+    },
+    "typescript": {
+        "file": "main.ts",
+        "compile": "/opt/tacet/node/bin/node /opt/tacet/ts/node_modules/typescript/bin/tsc --target es2024 --module commonjs --types node --typeRoots /opt/tacet/ts/node_modules/@types main.ts",
+        "run": "/opt/tacet/node/bin/node --max-old-space-size=256 main.js",
+    },
+    "go": {
+        "file": "main.go",
+        "compile": "env GOCACHE=/opt/tacet/gocache GOTOOLCHAIN=local GOPROXY=off CGO_ENABLED=0 /opt/tacet/go/bin/go build -o main main.go",
+        "run": "./main",
+    },
+    "csharp": {
+        "file": "Program.cs",
+        "compile": "bash /opt/tacet/csharp/build.sh",
+        "run": "env DOTNET_EnableWriteXorExecute=0 DOTNET_EnableDiagnostics=0 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 /opt/tacet/dotnet/dotnet out/main.dll",
+    },
     "sql": {"file": "main.sql", "run": 'sqlite3 -batch -bail :memory: ".read main.sql"'},
 }
 

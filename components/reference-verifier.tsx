@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button"
 import { verdictLabel } from "@/lib/judgeVerdict"
+import { shortLanguageName } from "@/lib/challengeLanguages"
 
 export type VerifyCaseResult = {
   index: number
@@ -49,7 +50,7 @@ export function ReferenceVerifier({
       {languages.length > 1 && <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="reference-language">Written in</label>
         <select id="reference-language" value={referenceLanguage} onChange={(e) => onChange(referenceSolution, e.target.value)} className="rounded border border-[#E8E2D9] bg-white px-2 py-1">
-          {languages.map((language) => <option key={language} value={language}>{language.toUpperCase()}</option>)}
+          {languages.map((language) => <option key={language} value={language}>{shortLanguageName(language)}</option>)}
         </select>
       </div>}
       <label className="block">Solution code

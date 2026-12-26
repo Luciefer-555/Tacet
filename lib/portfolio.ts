@@ -62,6 +62,10 @@ const LANGUAGE_FILES: Record<string, string> = {
   c: 'solution.c',
   cpp: 'solution.cpp',
   rust: 'solution.rs',
+  javascript: 'solution.js',
+  typescript: 'solution.ts',
+  go: 'solution.go',
+  csharp: 'Program.cs',
 };
 
 /** A graded coding attempt with code of its own is the only thing worth showing. */
