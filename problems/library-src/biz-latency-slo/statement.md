@@ -47,4 +47,4 @@ after <p95 after the fixes>
 @@EXAMPLE@@
 
 At most 12 stages, 100 traces and 8 fixes. Every fix takes at least one day. The
-stages never wait for each other in a circle. Use only the Python standard library.
+stages never wait for each other in a circle. Use only the standard library of your language.

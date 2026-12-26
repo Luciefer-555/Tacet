@@ -19,6 +19,12 @@ import {
   python38Problems,
 } from './checks.mjs';
 
+/** The problems also offered in the four ported languages (D-76). Every other one is Python only. */
+const PORTED = new Set([
+  'nlp-bag-of-words', 'nlp-ngram-counts', 'nlp-stopword-filter', 'nlp-suffix-stemmer', 'nlp-tokenize-punctuation',
+  'biz-retry-policy', 'biz-latency-slo', 'biz-cost-per-ticket',
+]);
+
 /**
  * `fixedShapeInput` marks a problem whose input is a few numbers: its large
  * case is large in its values and cannot reach 4 KiB.
@@ -30,7 +36,7 @@ export function defineLibrarySuite(expected) {
     test(`${spec.slug}: parses as a seed problem, and the seeder drops the library metadata`, () => {
       const { raw, parsed } = loadLibraryProblem(spec.slug);
       assert.equal(parsed.problemFormat, 'coding');
-      assert.deepEqual(Object.keys(parsed.starterCode), ['python']);
+      assert.deepEqual(Object.keys(parsed.starterCode), PORTED.has(spec.slug) ? ['python', 'javascript', 'typescript', 'go', 'csharp'] : ['python']);
       assert.equal(parsed.referenceLanguage, 'python');
       // The lazy fixtures and authoring notes live in the file, never in the database.
       assert.equal('library' in parsed, false);

@@ -24,4 +24,4 @@ separators).
 
 @@EXAMPLE@@
 
-Texts have at most 25,000 characters. Use only the Python standard library.
+Texts have at most 25,000 characters. Use only the standard library of your language.

@@ -23,4 +23,4 @@ per test document with its counts separated by single spaces.
 
 @@EXAMPLE@@
 
-At most 300 documents of 40 tokens each. Use only the Python standard library.
+At most 300 documents of 40 tokens each. Use only the standard library of your language.

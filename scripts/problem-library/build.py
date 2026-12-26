@@ -16,6 +16,10 @@ A single problem's folder holds:
     reference.py   the reference solution
     lazy.py        a plausible wrong solution the hidden cases must reject
     cases.py       cases() -> [{"input": obj-or-str, "hidden": bool, "tags": [...]}, ...]
+and, for a port to another language, reference.<ext> and starter.<ext> with ext
+js, ts, go or cs. A port is offered to students only when verified.json holds the
+hash of exactly that reference, starter and these cases, written by
+scripts/problem-library/verify-ports.mjs after running them in real E2B.
 
 A single problem may also vary per student (lib/seededVariants.ts). Its
 problem.json then has a "variant" block with the "slots" an owner would store
@@ -35,6 +39,7 @@ functions) and cases.py. Stage k's reference is header + solution.py of stages
 Stdlib only, and no third-party imports, so it runs anywhere the seeder does.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -57,6 +62,8 @@ MAX_INPUT_BYTES = 32 * 1024
 # Judge0 allows 2 s of CPU on Python 3.8, which is slower than a current CPython.
 # A case that takes longer than this locally, start-up included, is too slow.
 MAX_LOCAL_SECONDS = 0.6
+
+PORT_EXTENSIONS = {"javascript": "js", "typescript": "ts", "go": "go", "csharp": "cs"}
 
 UNVERIFIED = [
     "Not run on Judge0 or on a Python 3.8 interpreter: references ran on the local CPython in isolated mode, and Python 3.8 compatibility is a syntax and standard-library-name check only.",
@@ -195,6 +202,28 @@ def library_block(meta):
     return block
 
 
+def port_hash(reference, starter, cases):
+    """The digest verify-ports.mjs records (portHash)."""
+    joined = "\u0002".join("%s\u0001%s" % (case["input"], case["expectedOutput"]) for case in cases)
+    return hashlib.sha256("\u0000".join([reference, starter, joined]).encode("utf-8")).hexdigest()
+
+
+def verified_ports(folder, cases):
+    """Starter code for each port whose recorded run still matches its sources."""
+    record_path = os.path.join(folder, "verified.json")
+    record = json.loads(read(record_path)) if os.path.exists(record_path) else {}
+    starters = {}
+    for language, extension in PORT_EXTENSIONS.items():
+        reference_path = os.path.join(folder, "reference." + extension)
+        starter_path = os.path.join(folder, "starter." + extension)
+        if language not in record or not (os.path.exists(reference_path) and os.path.exists(starter_path)):
+            continue
+        starter = read(starter_path)
+        if record[language] == port_hash(read(reference_path), starter, cases):
+            starters[language] = starter
+    return starters
+
+
 def build_single(slug, folder, meta):
     reference = read(os.path.join(folder, "reference.py"))
     raw_cases = load_cases(os.path.join(folder, "cases.py"))
@@ -205,7 +234,7 @@ def build_single(slug, folder, meta):
     problem = source_block(slug, meta, statement)
     problem.update({
         "testCases": cases,
-        "starterCode": {"python": read(os.path.join(folder, "starter.py"))},
+        "starterCode": {"python": read(os.path.join(folder, "starter.py")), **verified_ports(folder, cases)},
         "referenceSolution": reference,
         "referenceLanguage": "python",
     })

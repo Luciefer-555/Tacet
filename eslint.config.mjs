@@ -5,7 +5,9 @@ import globals from "globals";
 
 export default tseslint.config(
   {
-    ignores: ["node_modules/**", ".next/**", ".next-e2e/**", ".next-api/**", "out/**"],
+    // problems/library-src holds problem content: reference and starter programs, where a
+    // starter's unused parameters are the point.
+    ignores: ["node_modules/**", ".next/**", ".next-e2e/**", ".next-api/**", "out/**", "problems/library-src/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
