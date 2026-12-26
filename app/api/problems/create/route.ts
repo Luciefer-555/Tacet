@@ -9,7 +9,7 @@ import { validateCollegeIds } from '@/lib/collegeTargeting';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { z } from 'zod';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from '@/lib/submissionAttempts';
-import { functionTestCasesSchema, problemFieldsError, stdinTestCasesSchema, TEST_CASES_ERROR } from '@/lib/problemSchemas';
+import { answeredTestCasesSchema, functionTestCasesSchema, NO_EXPECTED_OUTPUT_ERROR, problemFieldsError, TEST_CASES_ERROR } from '@/lib/problemSchemas';
 import { referenceFieldsSchema, REFERENCE_FAILED, REFERENCE_REQUIRED, verifyReferenceSolution } from '@/lib/referenceVerification';
 import { executionBusyResponse, runnerErrorResponse } from '@/lib/executionSlots';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
@@ -165,11 +165,12 @@ export async function POST(req: Request) {
     }
     // Bound grading work: every case is a runner execution on every Run/Submit,
     // and a request must finish within its sandbox's lifetime.
-    const casesResult = (isFunctionGrading ? functionTestCasesSchema : stdinTestCasesSchema)
+    const casesResult = (isFunctionGrading ? functionTestCasesSchema : answeredTestCasesSchema)
       .safeParse(isFunctionGrading ? body.functionTestCases : body.testCases);
     if (!casesResult.success) {
+      const nothingExpected = casesResult.error.issues[0]?.message === NO_EXPECTED_OUTPUT_ERROR;
       return NextResponse.json(
-        { success: false, error: TEST_CASES_ERROR },
+        { success: false, error: nothingExpected ? NO_EXPECTED_OUTPUT_ERROR : TEST_CASES_ERROR },
         { status: 400 }
       );
     }

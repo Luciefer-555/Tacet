@@ -55,9 +55,7 @@ function draftFor(root, { kind, problem, title, intro, mistake }) {
     ...shared,
     language: 'python',
     referenceLanguage: 'python',
-    // A test whose right answer is no output at all cannot be stored by the app, so it is left out.
-    tests: source.testCases.filter(({ expectedOutput }) => expectedOutput !== '')
-      .map(({ input, expectedOutput, hidden }) => ({ input, expectedOutput, hidden })),
+    tests: source.testCases.map(({ input, expectedOutput, hidden }) => ({ input, expectedOutput, hidden })),
     referenceSolution: source.referenceSolution,
     starterCode,
   };

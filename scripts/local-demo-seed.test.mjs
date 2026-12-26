@@ -27,9 +27,10 @@ describe('the demo challenges', () => {
     }
   });
 
-  test('have an expected output on every test, which storing a challenge needs', () => {
-    for (const draft of drafts.filter(({ kind }) => kind !== 'sql' && kind !== 'mongo')) {
-      assert.ok(draft.tests.every((testCase) => testCase.expectedOutput.length > 0), draft.title);
+  test('keep every test of their pilot problem, the one that expects no output included', () => {
+    const coding = drafts.filter(({ kind }) => kind !== 'sql' && kind !== 'mongo');
+    assert.ok(coding.some((draft) => draft.tests.some((testCase) => testCase.expectedOutput === '')));
+    for (const draft of coding) {
       assert.ok(draft.tests.some((testCase) => testCase.hidden), draft.title);
     }
   });

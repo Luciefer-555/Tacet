@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { gradeCodeAgainstProblem } from '@/lib/submissionGrading';
 import { acquireRunnerSlot } from '@/lib/executionSlots';
 import { RunnerError } from '@/lib/runner/index';
-import { functionTestCasesSchema, stdinTestCasesSchema } from '@/lib/problemSchemas';
+import { answeredTestCasesSchema, functionTestCasesSchema } from '@/lib/problemSchemas';
 import { CHALLENGE_LANGUAGES } from '@/lib/challengeLanguages';
 
 /** The mentor's reference solution. Stored select:false; never sent to students. */
@@ -14,7 +14,7 @@ export const referenceFieldsSchema = z.object({
 /** Body of POST /api/problems/verify-tests: the draft's tests and reference solution. */
 export const verifyTestsSchema = z.object({
   gradingMode: z.enum(['stdin_stdout', 'function_signature']).default('stdin_stdout'),
-  testCases: stdinTestCasesSchema.optional(),
+  testCases: answeredTestCasesSchema.optional(),
   functionTestCases: functionTestCasesSchema.optional(),
   functionName: z.string().max(100).optional(),
   parameters: z.array(z.object({ name: z.string().max(100), type: z.string().max(100) })).max(20).optional(),

@@ -4,11 +4,19 @@ import { z } from 'zod';
 export const MAX_TEST_CASES = 50;
 export const MAX_CASE_TEXT = 32 * 1024;
 
+export const NO_EXPECTED_OUTPUT_ERROR = 'At least one test must expect some output, or a program that prints nothing would pass.';
+
+/** A single test may expect no output. All of them expecting none would let an empty program pass. */
+export const expectsSomeOutput = (cases: Array<{ expectedOutput: string }>) => cases.some((testCase) => testCase.expectedOutput.trim() !== '');
+
 export const stdinTestCasesSchema = z.array(z.object({
   input: z.string().max(MAX_CASE_TEXT),
   expectedOutput: z.string().max(MAX_CASE_TEXT),
   hidden: z.boolean().optional(),
 }).strict()).min(1).max(MAX_TEST_CASES);
+
+/** Cases whose outputs are the answers. A seeded challenge's are templates, so it uses the schema above. */
+export const answeredTestCasesSchema = stdinTestCasesSchema.refine(expectsSomeOutput, NO_EXPECTED_OUTPUT_ERROR);
 
 export const functionTestCasesSchema = z.array(z.object({
   inputs: z.record(z.string(), z.unknown()),

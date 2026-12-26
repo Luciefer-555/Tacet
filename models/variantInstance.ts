@@ -11,11 +11,12 @@
  */
 
 import mongoose, { Schema } from 'mongoose';
+import { testCaseText } from '@/models/testCaseText';
 
 const VariantCaseSchema = new Schema(
   {
-    input: { type: String, required: true },
-    expectedOutput: { type: String, required: true },
+    input: testCaseText('input'),
+    expectedOutput: testCaseText('expectedOutput'),
     hidden: { type: Boolean, default: false },
   },
   { _id: false },

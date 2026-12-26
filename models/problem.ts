@@ -3,6 +3,7 @@ import { TAGGABLE_AXES } from '@/lib/skillProfile';
 import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
 import { TEMPLATE_KINDS, type TemplateKind } from '@/lib/problemTemplates';
 import { stagesSchema, type ProblemStage } from '@/lib/problemStages';
+import { testCaseText } from '@/models/testCaseText';
 
 export interface RequiredSkill {
   name: string;
@@ -204,8 +205,8 @@ const ProblemSchema = new Schema<ProblemDocument>(
       type: [
         new Schema<{ input: string; expectedOutput: string; hidden: boolean }>(
           {
-            input: { type: String, required: true },
-            expectedOutput: { type: String, required: true },
+            input: testCaseText('input'),
+            expectedOutput: testCaseText('expectedOutput'),
             hidden: { type: Boolean, default: false },
           },
           { _id: false }

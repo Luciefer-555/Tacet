@@ -107,9 +107,6 @@ The stand-in cannot run in production: it refuses to start when `NODE_ENV` is
 - **It is not quite production.** The build is the production build, but the
   server runs with `NODE_ENV=test`, because production mode needs HTTPS, a real
   mail sender and Neo4j. Rate limits are kept on.
-- **A test with empty expected output cannot be posted.** The app answers "The
-  challenge could not be created". This happens outside the demo too. The demo's
-  copy of the security problem leaves that one test out.
 - Not tried in this demo: Pac-Man, hints, the prompt-injection round, password
   reset and mentor challenges.
 
