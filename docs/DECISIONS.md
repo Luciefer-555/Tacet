@@ -848,3 +848,46 @@ Read: `lib/problemTemplates.ts`, `lib/postingForm.ts`, the create, run, submit, 
 | DevOps: Dockerfile or container build | **Stays disabled** | The image (`scripts/e2b-template/template.mjs`) has no Docker, no daemon and no network, so a Dockerfile cannot be built or run. Reading its text would not be "running it". |
 | Project task (Python, Node) | Build | The runner writes one file per program today. It needs to write several; grading then works as for DevOps. Exit code alone can be faked (`exit 0` at import), so a check passes only when its printed output equals the reference's. |
 | Data science | Build | numpy and pandas are in `/opt/tacet/datascience`. The dataset is one more file beside the program, and the expected answer is what the reference solution printed. Datasets are limited to 256 KiB in total. |
+
+### Decisions
+
+- **Keys come from the company or from a run.** Multiple choice is compared with the options the company marked. Project, DevOps and data science expected outputs are what the company's reference solution printed, recorded on publish and on every edit of a check. Anything the client sends as an expected output is thrown away.
+- **Model output never orders a written answer.** The advisory note is stored in its own field. `aiScore` is never written for this kind, and ranking jobs skip both answer templates.
+- **Limits.** A dataset or read-only set is at most 10 files and 256 KiB. The files a student edits are at most 10 files and 64 KiB together, because they travel as one submission. A challenge has at most 10 checks.
+- **The AI assistant** can be switched on for project tasks only among the new templates, and is off by default.
+- **Pilot mode** leaves mentors with coding problem, fix the bug and code review. The form does not offer the other templates and the create route refuses the multi-file ones.
+- **Visible checks run before hidden ones.** All cases of a submission share one sandbox, so a program could save a hidden check and print it in a later visible case.
+- **Nothing of a challenge is sent to a student before it opens**, on the share link or on `/api/problems/[id]`.
+
+### NOT DONE
+
+Stays disabled:
+
+- Dockerfile and container build tasks. The sandbox has no Docker and no network.
+
+Limits of what was built:
+
+- Student code and the company's check script run as the same user in one sandbox. Student code can read the check that is running against it. A check whose passing output is a constant such as `OK` can be faked by printing it and exiting, so checks should print computed values.
+- A check that prints something different on each run is not detected. Its output is recorded once.
+- The edit panel changes checks, but not the starting files, the dataset or the reference solution. Post a new challenge to change those.
+- Written answers have no results release and send no "results ready" email.
+- Multiple choice shows a student their own answers and score after submitting, never the key.
+
+Not proven:
+
+- The advisory note on a written answer has only run against a stand-in in the API tests and a mocked model in pytest. It has not run against the real model.
+- Project task and the AI assistant together have not run with the real model.
+- After the last code changes the real E2B smoke was rerun for project task (Python) and DevOps only. Node project, data science (including the 256 KiB dataset), multiple choice and written answer were last run on real E2B before the review fixes.
+- The Node project smoke has a passing and a starting-code case, not a separate wrong-answer case.
+- The browser walk-through of the new screens was done before the review fixes. A challenge that is not open yet was not looked at in a browser.
+- The local demo's browser smoke (`scripts/demo/smoke.mjs`) was not run.
+
+Seen and left as it was (all older than this change):
+
+- `/api/problems/[id]` sends a timed challenge's statement, starting code and dataset to a student who has not started the timer. The share link withholds them.
+- Java function-signature grading writes every case's harness, hidden inputs included, before the first case runs.
+- A student with a partly passing coding submission is shown `failed_gate` before results are released.
+
+### Real E2B smoke
+
+`scripts/templates-smoke.mjs` drives the real routes of a production build against a throwaway database. 40 sandboxes in total across four runs (cap 40). The requests that used them took about 320 s, about $0.01 at $0.0000325 per second.
