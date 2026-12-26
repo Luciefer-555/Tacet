@@ -79,6 +79,10 @@ export const e2bSmokeCases = [
   { name: 'cpp', language: 'cpp', code: '#include <iostream>\nint main() { std::cout << 6 * 7 << std::endl; }', check: printed('42') },
   { name: 'java', language: 'java', code: 'public class Main { public static void main(String[] a) { System.out.println(6 * 7); } }', check: printed('42') },
   { name: 'rust', language: 'rust', code: 'fn main() { println!("{}", 6 * 7); }', check: printed('42') },
+  { name: 'javascript', language: 'javascript', code: 'console.log(6 * 7)', check: printed('42') },
+  { name: 'typescript', language: 'typescript', code: 'const n: number = 6 * 7; console.log(n)', check: printed('42') },
+  { name: 'go', language: 'go', code: 'package main\nimport "fmt"\nfunc main() { fmt.Println(6 * 7) }', check: printed('42') },
+  { name: 'csharp', language: 'csharp', code: 'class Program { static void Main() { System.Console.WriteLine(6 * 7); } }', check: printed('42') },
   { name: 'sql', language: 'sql', code: 'CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (6), (7); SELECT n * 7 FROM t WHERE n = 6;', check: printed('42') },
 ];
 
@@ -87,7 +91,7 @@ const PILOT_PROBLEMS = ['ml-relu.json', 'rust-caret-range-pick.json', 'rust-fixe
 
 const TOOLCHAIN_PROBE = [
   'import shutil, subprocess',
-  'for name, args in [("python3", ["--version"]), ("gcc", ["--version"]), ("g++", ["--version"]), ("javac", ["-version"]), ("java", ["-version"]), ("rustc", ["--version"]), ("sqlite3", ["--version"])]:',
+  'for name, args in [("python3", ["--version"]), ("gcc", ["--version"]), ("g++", ["--version"]), ("javac", ["-version"]), ("java", ["-version"]), ("rustc", ["--version"]), ("sqlite3", ["--version"]), ("/opt/tacet/node/bin/node", ["--version"]), ("/opt/tacet/go/bin/go", ["version"]), ("/opt/tacet/dotnet/dotnet", ["--version"])]:',
   '    path = shutil.which(name)',
   '    if not path:',
   '        print(f"{name}: MISSING")',
