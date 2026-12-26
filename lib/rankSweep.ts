@@ -57,8 +57,8 @@ export type RankNoticeSender = (notice: RankNotice) => Promise<void>;
 
 /** The real sender: the owner's email through the existing mail path. Never carries a result. */
 export async function sendRankNotice(notice: RankNotice): Promise<void> {
-  const { subject, body } = rankNoticeEmail({ kind: notice.kind, title: notice.title, appBaseUrl: getAppBaseUrl() });
-  await sendEmail({ to: notice.email, subject, body });
+  const { subject, body, links } = rankNoticeEmail({ kind: notice.kind, title: notice.title, appBaseUrl: getAppBaseUrl() });
+  await sendEmail({ to: notice.email, subject, body, links });
 }
 
 export interface SweepResult {

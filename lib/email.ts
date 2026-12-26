@@ -1,4 +1,6 @@
 import { Resend } from 'resend';
+import { renderEmail, type EmailLink } from './emailLayout';
+import { EMAIL_LOGO } from './emailLogo';
 
 import { insecureEmailSender } from './env-runtime.mjs';
 
@@ -6,6 +8,8 @@ interface SendEmailParams {
   to: string;
   subject: string;
   body: string;
+  /** The addresses in the body that may be clickable. */
+  links?: EmailLink[];
 }
 
 export type EmailTransport = 'dev' | 'resend';
@@ -45,7 +49,7 @@ export async function deliverEmailOrRespond<T>(
   return response;
 }
 
-export async function sendEmail({ to, subject, body }: SendEmailParams): Promise<void> {
+export async function sendEmail({ to, subject, body, links }: SendEmailParams): Promise<void> {
   const env = process.env;
   if (env.NODE_ENV === 'production' && !env.RESEND_API_KEY) {
     console.error('Email delivery is unavailable: RESEND_API_KEY is not configured.');
@@ -72,7 +76,8 @@ export async function sendEmail({ to, subject, body }: SendEmailParams): Promise
       from: env.EMAIL_FROM,
       to,
       subject,
-      text: body,
+      ...renderEmail(body, links),
+      attachments: [EMAIL_LOGO],
     });
     if (error) throw new Error('Resend rejected the email.');
   } catch {
@@ -85,6 +90,7 @@ export async function sendPasswordResetEmail(email: string, resetLink: string): 
   await sendEmail({
     to: email,
     subject: 'Reset your Tacet password',
+    links: [{ url: resetLink, label: 'Reset password' }],
     body: `Use this link to reset your password:\n\n${resetLink}\n\nThis link expires in one hour.`,
   });
 }
@@ -109,6 +115,7 @@ export async function sendSignupNoticeEmail(email: string, notice: SignupNotice)
   await sendEmail({
     to: email,
     subject: 'Your Tacet signup',
+    links: [{ url: `${base}/login` }, { url: `${base}/verify-email` }, { url: `${base}/signup` }],
     body: notice === 'existing_account'
       ? `Someone tried to create a Tacet account with this email address, but it already has an account. Nothing was changed.\n\nLog in: ${base}/login\nGet a new verification link: ${base}/verify-email\n\nIf this was not you, ignore this email.`
       : `We could not finish creating a Tacet account with this email address, and nothing was saved.\n\nIf you already have an account, log in: ${base}/login\nOtherwise check your details and sign up again: ${base}/signup\n\nIf this was not you, ignore this email.`,
@@ -144,6 +151,7 @@ export async function sendVerificationEmail(email: string, verificationLink: str
   await sendEmail({
     to: email,
     subject: `Verify your Tacet ${ACCOUNT_LABEL[role] ?? 'student account'}`,
+    links: [{ url: verificationLink, label: 'Confirm email address' }],
     body: `Open this link to confirm that this email address is yours:\n\n${verificationLink}\n\nThe link works once and expires in 24 hours.\n\n${profileId ? `Your Profile ID is ${profileId}. You need it to log in.\n\n` : ''}${AFTER_VERIFYING[role] ?? ''}If you did not ask for this account, ignore this email.`,
   });
 }
