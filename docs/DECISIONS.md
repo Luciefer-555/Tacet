@@ -814,7 +814,7 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 
 **Deploy order.** Build the template before deploying code that offers the new languages.
 
-**Checked in real E2B (2026-12-26, after the rebuild).** 38 sandboxes: one to record the old versions, one for the new versions, the network block and all 64 port runs, and 36 for `scripts/language-smoke.mjs`, which submits through the app's own route on a throwaway database. All 36 submissions and the nine outage checks passed: right, wrong, endless loop, starter and compile error in each of the nine languages, and 503 with no attempt used. The slowest submission was C#, 23 s for eight cases. The slowest compile was C#, 8.8 s of the 30 s limit. Rust and Java passed with no false 503. Estimated cost under $0.10 (2 vCPU and 1 GiB at E2B's published rates; not read from a bill).
+**Checked in real E2B (2026-12-26, after the rebuild).** 38 sandboxes: one to record the old versions, one for the new versions, the network block and all 32 port runs, and 36 for `scripts/language-smoke.mjs`, which submits through the app's own route on a throwaway database. All 36 submissions and the nine outage checks passed: right, wrong, endless loop, starter and compile error in each of the nine languages, and 503 with no attempt used. The slowest submission was C#, 23 s for eight cases. The slowest compile was C#, 8.8 s of the 30 s limit. Rust and Java passed with no false 503. Estimated cost under $0.10 (2 vCPU and 1 GiB at E2B's published rates; not read from a bill).
 
 **Not done, or not proven:**
 
