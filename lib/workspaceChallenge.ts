@@ -5,7 +5,7 @@
 
 import { z } from 'zod';
 
-import { editsFiles, parseBundle, workspaceFilesError, workspaceRun, WORKSPACE_LIMITS, type WorkspaceFile } from './workspace';
+import { editedFilesError, editsFiles, parseBundle, workspaceFilesError, workspaceRun, WORKSPACE_LIMITS, type WorkspaceFile } from './workspace';
 import { MAX_CASE_TEXT } from './problemSchemas';
 
 /** Every case is a sandbox run with its own copy of the files. */
@@ -54,7 +54,7 @@ export function workspaceDraft(kind: string, language: string, body: Record<stri
   const starterCode = starterSchema.safeParse(body.starterCode);
   const editable = starterCode.success ? parseBundle(starterCode.data[language]) : null;
   if (!starterCode.success || !editable) return refuse('Add the files students will start from.');
-  const editableError = workspaceFilesError(editable);
+  const editableError = editedFilesError(editable);
   if (editableError) return refuse(editableError);
   if (dataFiles.some((file) => editable.some((other) => other.path === file.path))) return refuse('A file cannot be both edited by students and read only.');
   if (!workspaceRun({ templateKind: kind, starterCode: starterCode.data, dataFiles }, String(body.referenceSolution ?? ''), language, [])) {

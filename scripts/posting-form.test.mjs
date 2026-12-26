@@ -204,3 +204,8 @@ test('the form offers templates only through the list of available ones', () => 
   assert.doesNotMatch(form, /TEMPLATE_KINDS|disabledReason/);
   assert.match(form, /template\.aiAssistedOption &&/, 'the assistant switch is drawn only for a template that allows it');
 });
+
+test('a second language ticked on a coding draft does not follow it to data science', () => {
+  const coding = { ...chooseTemplate(newDraft(), 'algorithm'), language: 'python', otherLanguages: ['java'] };
+  assert.deepEqual(chooseTemplate(coding, 'data_science').otherLanguages, []);
+});

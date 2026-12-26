@@ -5,6 +5,7 @@ import { createE2bRunner } from '../lib/runner/e2b.ts';
 import { createSandboxGate } from '../lib/runner/gate.ts';
 import { RunnerError } from '../lib/runner/policy.ts';
 import { bundleFiles, parseBundle, workspaceFilesError, workspaceRun } from '../lib/workspace.ts';
+import { workspaceDraft } from '../lib/workspaceChallenge.ts';
 
 // lib/graphSync (imported by the grading module) reads these at import time; nothing connects.
 process.env.NEO4J_URI ??= 'bolt://127.0.0.1:1';
@@ -179,4 +180,15 @@ test('hidden checks run after the visible ones, and the results keep the company
   const graded = await gradeCodeAgainstProblem(problem, solved, 'python', { run });
   assert.deepEqual(ran, ['SHOWN', 'HIDDEN']);
   assert.deepEqual(graded.testResults.map((row) => [row.input, row.passed]), [['HIDDEN', true], ['SHOWN', true]]);
+});
+
+test('edited files too large to be sent as one submission are refused in those words', () => {
+  const content = 'x'.repeat(40 * 1024);
+  const drafted = workspaceDraft('project_task', 'python', {
+    testCases: [{ input: 'print(1)' }],
+    starterCode: { python: bundleFiles([{ path: 'a.py', content }, { path: 'b.py', content }]) },
+    referenceSolution: '',
+  });
+  assert.equal(drafted.ok, false);
+  assert.match(drafted.error, /64 KiB/);
 });

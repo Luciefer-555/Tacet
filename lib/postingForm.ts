@@ -7,7 +7,7 @@
  */
 
 import { CHALLENGE_LANGUAGE_LABELS, type SubmissionLanguage } from './challengeLanguages';
-import { bundleFiles, editsFiles, isWorkspaceKind, workspaceFilesError, type WorkspaceFile } from './workspace';
+import { bundleFiles, editedFilesError, editsFiles, isWorkspaceKind, workspaceFilesError, type WorkspaceFile } from './workspace';
 import { toLocalInput } from './challengeSchedule';
 import { quizDraftSchema, type QuizQuestion } from './multipleChoice';
 import { rubricSchema } from './writtenAnswer';
@@ -116,6 +116,8 @@ export function chooseTemplate(draft: PostingDraft, kind: TemplateKind): Posting
     ...draft,
     kind,
     ...(keeps ? {} : { language: template.languages[0], referenceLanguage: template.languages[0], otherLanguages: [] }),
+    // A ticked language the new template does not offer has no checkbox to untick.
+    ...(keeps && template.family === 'coding' ? { otherLanguages: draft.otherLanguages.filter((language) => template.languages.includes(language)) } : {}),
     // Off by default, for every template, every time.
     aiAssistant: false,
     schemaDefinition: '',
@@ -223,7 +225,7 @@ function filesProblem(draft: PostingDraft): string | null {
   const edited = namedFiles(draft).map((file) => ({ path: file.path.trim(), content: file.content }));
   if (!edited.length) return 'Name the files students edit.';
   if (readOnly.some((file) => edited.some((other) => other.path === file.path))) return 'A file cannot be both edited by students and read only.';
-  return workspaceFilesError(edited) ?? workspaceFilesError(readOnly);
+  return editedFilesError(edited) ?? workspaceFilesError(readOnly);
 }
 
 /** What the reference solution was checked against. A change to any of it needs a new check. */

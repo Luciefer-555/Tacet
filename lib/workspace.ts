@@ -6,7 +6,7 @@
  * Pure: safe to import from a client component.
  */
 
-import { isWorkspacePath, type RunTestsRequest } from './runner/policy';
+import { isWorkspacePath, RUNNER_LIMITS, type RunTestsRequest } from './runner/policy';
 
 export interface WorkspaceFile { path: string; content: string }
 
@@ -51,6 +51,15 @@ export function workspaceFilesError(files: WorkspaceFile[]): string | null {
   }
   if ([...paths].some((path) => [...paths].some((other) => other.startsWith(`${path}/`)))) return 'A name is used both as a file and as a folder.';
   return bytes > WORKSPACE_LIMITS.bytes ? `The files are larger than ${WORKSPACE_LIMITS.bytes / 1024} KiB together.` : null;
+}
+
+/** The same for the files a student edits, which also have to fit in one submission. */
+export function editedFilesError(files: WorkspaceFile[]): string | null {
+  const error = workspaceFilesError(files);
+  if (error) return error;
+  return new TextEncoder().encode(bundleFiles(files)).length > RUNNER_LIMITS.maxCodeBytes
+    ? `The files students edit are larger than ${RUNNER_LIMITS.maxCodeBytes / 1024} KiB together.`
+    : null;
 }
 
 export interface WorkspaceProblem {
