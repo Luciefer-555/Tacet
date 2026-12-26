@@ -30,7 +30,7 @@ test('every kind can now be posted (D-77)', () => {
 });
 
 test('a pilot mentor is offered the templates the pilot lets them create', () => {
-  assert.deepEqual(availableTemplates({ codingOnly: true }).map((template) => template.kind), ['algorithm', 'debugging', 'code_review', 'project_task', 'data_science', 'devops']);
+  assert.deepEqual(availableTemplates({ codingOnly: true }).map((template) => template.kind), ['algorithm', 'debugging', 'code_review']);
 });
 
 test('an algorithm challenge may use every sandbox language', () => {
