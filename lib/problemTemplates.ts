@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { CHALLENGE_LANGUAGES, type SubmissionLanguage } from './challengeLanguages';
 import { DEFAULT_MAX_ATTEMPTS } from './submissionAttempts';
+import { isWorkspaceKind } from './workspace';
 
 export const TEMPLATE_KINDS = [
   'algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops',
@@ -126,10 +127,13 @@ export function answerKindOf(problem: { templateKind?: string | null } | null | 
   return ANSWER_KINDS.find((kind) => kind === problem?.templateKind) ?? null;
 }
 
-/** The templates a poster may choose from. A disabled one is never in this list. */
+/**
+ * The templates a poster may choose from. A disabled one is never in this list.
+ * `codingOnly` is the pilot's limit on mentors: the one-program coding kinds.
+ */
 export function availableTemplates({ codingOnly = false }: { codingOnly?: boolean } = {}): ProblemTemplate[] {
   return TEMPLATE_KINDS.map((kind) => PROBLEM_TEMPLATES[kind])
-    .filter((template) => template.enabled && (!codingOnly || template.family === 'coding'));
+    .filter((template) => template.enabled && (!codingOnly || (template.family === 'coding' && !isWorkspaceKind(template.kind))));
 }
 
 function isTemplateKind(value: unknown): value is TemplateKind {

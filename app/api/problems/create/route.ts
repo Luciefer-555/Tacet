@@ -45,7 +45,7 @@ export async function POST(req: Request) {
 
     const body = await readJson(req); if (body instanceof Response) return body;
 
-    const pilotRefusal = pilotCreationRefusal(session.role, body?.problemFormat, process.env);
+    const pilotRefusal = pilotCreationRefusal(session.role, body?.problemFormat, process.env, body?.templateKind);
     if (pilotRefusal) return NextResponse.json(pilotRefusal.body, { status: pilotRefusal.status });
 
     // Validate problem creation input: reject visibility:open and open-problem-only fields from clients

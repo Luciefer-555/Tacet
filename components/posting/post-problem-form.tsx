@@ -206,7 +206,7 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
               <span className="mt-1 block text-[11px] leading-snug text-[#78716C]">{option.summary}</span>
             </label>
           ))}
-          {UNAVAILABLE_OPTIONS.map((option) => (
+          {templates.some((option) => option.kind === "devops") && UNAVAILABLE_OPTIONS.map((option) => (
             <div key={option.label} className="rounded-xl border border-dashed border-[#E8E2D9] bg-[#FAF7F2] p-3.5">
               <span className="block text-sm font-medium text-[#78716C]">{option.label} (not available)</span>
               <span className="mt-1 block text-[11px] leading-snug text-[#78716C]">{option.reason}</span>
