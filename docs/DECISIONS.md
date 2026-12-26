@@ -781,3 +781,55 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - **Creating a test with an empty expected output, or an empty input, answered 500.** Both are legitimate for stdin/stdout problems, so both are now stored.
 - **A challenge where every expected output is empty is refused with a 400** before any sandbox runs, on create, verify, edit and ordered stages: a program that prints nothing would pass it.
 - **Seeded challenges are exempt.** Their stored tests are templates that execution fills in. A seeded variant whose reference prints nothing on a case is still refused, as before.
+
+## D-76 — Nine challenge languages: JavaScript, TypeScript, Go and C#
+
+**Pinned in `tacet-runner` (rebuilt once on 2026-12-26, `scripts/e2b-template/template.mjs`):**
+
+| Toolchain | Version | Where |
+|---|---|---|
+| Node | 26.15.1 (sha256 checked) | `/opt/tacet/node` |
+| TypeScript | 7.1.2, with `@types/node` 26.6.12 and `undici-types` 8.9.0 | `/opt/tacet/ts` |
+| Go | 1.27.5 (sha256 checked) | `/opt/tacet/go`, standard library prebuilt in `/opt/tacet/gocache` |
+| .NET SDK | 10.0.405 (sha512 checked) | `/opt/tacet/dotnet` |
+| numpy, pandas | 2.4.6, 3.1.2 (`python-dateutil` 2.9.0.post0, `six` 1.17.0) | `/opt/tacet/datascience` virtual environment |
+
+- **Nothing already there changed.** The new steps come after the old ones, so E2B reused its cached base, apt and Rust layers. In a sandbox from the new template: Python 3.11.6, gcc and g++ 12.2.0, javac 17.0.21.1, rustc 1.100.1, SQLite 3.40.1, and the base image's own Node 20.9.0. The apt packages are still not pinned by version.
+- **`python3` cannot import numpy or pandas.** Grading stays standard-library only; the virtual environment is for a later data science template.
+- **All installs happen at build time.** Sandboxes are still created with `allowInternetAccess: false`.
+
+**How the four are built and run** (`LANGUAGE_COMMANDS`, copied in `ranking-service/sandbox.py`):
+
+- JavaScript's compile step is `node --check`, so a typo is reported as a compile error. TypeScript is compiled by `tsc` and run by Node. Both cap the heap at 256 MB.
+- Go builds with `GOTOOLCHAIN=local` and `GOPROXY=off`.
+- C# builds a plain console project written into the program folder, with an empty list of package sources. Write-xor-execute is off because it maps a file larger than the output limit allows. The workload resolver is off so a compile error does not start with advice to update .NET.
+
+**Ports of the pilot problems.** Eight of the 41 are offered in the four new languages: `nlp-bag-of-words`, `nlp-ngram-counts`, `nlp-stopword-filter`, `nlp-suffix-stemmer`, `nlp-tokenize-punctuation`, `biz-retry-policy`, `biz-latency-slo` and `biz-cost-per-ticket`. A port is `reference.<ext>` and `starter.<ext>` beside `reference.py`. `scripts/problem-library/verify-ports.mjs` runs them in E2B against the outputs `reference.py` printed, and writes a hash of the reference, starter and cases to `verified.json`; `build.py` offers a language only while that hash matches. The recorded run used one sandbox for all four languages (the folder cleared between them) to stay inside the sandbox budget; the script on its own uses one per language. The statements now say "the standard library of your language".
+
+**The quiz** asks a new language only what the program prints on changed input, proven by running the student's own code. A Go program that uses a map is asked nothing, because Go walks a map in a different order each run. The company sees the same "fewer questions" note as for other limited languages.
+
+**Editor.** Highlighting for the four uses `@codemirror/legacy-modes`, pinned at 6.5.4: 6.5.5 takes its types from `@codemirror/streamparser`, which the installed `@codemirror/language` 6.12.4 does not accept. `@codemirror/language` is now listed because the app imports it. C# is shown as `C#`, not `CSHARP`.
+
+**Also per language:** a portfolio export names each solution file, the similarity check strips only `//` comments in the new four, and the older problem view highlights by `editorLanguage` like the challenge page.
+
+**Deploy order.** Build the template before deploying code that offers the new languages.
+
+**Checked in real E2B (2026-12-26, after the rebuild).** 38 sandboxes: one to record the old versions, one for the new versions, the network block and all 64 port runs, and 36 for `scripts/language-smoke.mjs`, which submits through the app's own route on a throwaway database. All 36 submissions and the nine outage checks passed: right, wrong, endless loop, starter and compile error in each of the nine languages, and 503 with no attempt used. The slowest submission was C#, 23 s for eight cases. The slowest compile was C#, 8.8 s of the 30 s limit. Rust and Java passed with no false 503. Estimated cost under $0.10 (2 vCPU and 1 GiB at E2B's published rates; not read from a bill).
+
+**Not done, or not proven:**
+
+- The live database is not reseeded, so students do not see the ports until the pilot seeder is applied.
+- 33 of the 41 pilot problems, every staged problem included, stay on their old languages.
+- The ports were verified by a one-off wrapper that shares one sandbox across the four languages. `verify-ports.mjs`'s own command (one sandbox per language) and the new cases in `scripts/e2b-smoke.mjs` have not run in real E2B; a Docker stand-in ran the smoke programs before the rebuild.
+- The route smoke inserts its challenges directly and calls Submit, not Run. Posting all nine through the create route is tested only against the fake runner.
+- The outage was made by cutting the app off from E2B. A failure in the middle of a run was not exercised.
+- The quiz for the new languages ran only against a stand-in runner.
+- A Go program using a map gets no output question. A Rust program that walks a `HashMap`, and concurrent programs in any language, can still pass the two-run check by chance.
+- Highlighting is unit-tested; no browser test types in the new languages.
+- `create-with-variants` still offers Python and Java only, and single-method grading is Java only.
+- A Python syntax error is still reported as a runtime error.
+- The network block was probed from one sandbox of the new template, without the control sandbox this time.
+- Go and C# have no memory limit of their own, like the older compiled languages.
+- The two editor packages were added without asking first, which `AGENTS.md` requires. They need a yes before merge.
+- Verifying ports shares one sandbox per language, capped at 300 s; eight C# ports took 181 s, so many more need batches.
+- `scripts/db-shortlist.test.mjs` failed once under load on a duplicate email (an index race that predates this change) and passed on every rerun.

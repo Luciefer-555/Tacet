@@ -76,7 +76,7 @@ sudo docker run --rm hello-world
 
 ## 3. The E2B template
 
-Code runs in a custom E2B template, `tacet-runner`, with every toolchain the challenge languages need (Python 3, gcc, g++, a JDK, Rust 1.100.1 through rustup, and sqlite3). It is defined in `scripts/e2b-template/template.mjs`. **Build it once per E2B account before the first run, with `scripts/e2b-template/build.mjs`, and again whenever that file changes.** Until it exists every Run and Submit fails: the app logs `misconfigured` with the build command and does not retry. To upgrade Rust, change `RUST_VERSION` in that file, rebuild with the same command and run the check below. A rebuild replaces the template for every app that uses it. Build it from any machine with the repository and Node 22:
+Code runs in a custom E2B template, `tacet-runner`, with every toolchain the challenge languages need (Python 3, gcc, g++, a JDK, Rust 1.100.1 through rustup and sqlite3; then, under `/opt/tacet`, Node 26.15.1, TypeScript 7.1.2, Go 1.27.5 and the .NET SDK 10.0.405, with numpy and pandas in a separate virtual environment; all pinned, D-76). It is defined in `scripts/e2b-template/template.mjs`. **Build it once per E2B account before the first run, with `scripts/e2b-template/build.mjs`, and again whenever that file changes.** Until it exists every Run and Submit fails: the app logs `misconfigured` with the build command and does not retry. To upgrade a pinned toolchain, change its version (and checksum) in that file, rebuild with the same command and run the check below. A rebuild replaces the template for every app that uses it. Build it from any machine with the repository and Node 22:
 
 ```bash
 npm ci
@@ -90,6 +90,12 @@ node --env-file=.env --import ./scripts/register-loader.mjs --experimental-strip
 ```
 
 Every line must say `PASS`. The `network-blocked` check passes only when no bytes come back from a real request to an outside host, and `--network-control` creates one extra sandbox with internet access to prove the same probe can receive data; this is evidence of blocking, not proof. To see what E2B's default template has instead, add `--template base`. The host itself needs no kernel flags and no privileged containers.
+
+To check all nine languages through the app's own submit route, on a throwaway database on your machine (one billed sandbox per submission):
+
+```bash
+node --import ./scripts/register-loader.mjs --experimental-strip-types scripts/language-smoke.mjs --allow --keys .env
+```
 
 ## 4. The code
 
