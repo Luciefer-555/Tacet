@@ -4,13 +4,14 @@ import Problem from '@/models/problem';
 import Submission from '@/models/submission';
 import type { AccessUser } from '@/lib/access';
 import { challengeState } from '@/lib/challengeSchedule';
+import { answerKindOf } from '@/lib/problemTemplates';
 import { ownedProblemFilter } from '@/lib/scope';
 
 /** The challenges a company or a mentor owns, coding and database together, newest first, one page at a time. */
 
 const LISTED_FIELDS = [
   'title', 'description', 'difficulty', 'status', 'visibility', 'sourceUrl', 'sourceLicence', 'opensAt', 'closesAt', 'createdAt',
-  'problemFormat', 'gradingMode', 'language', 'dbType',
+  'problemFormat', 'gradingMode', 'language', 'dbType', 'templateKind',
 ];
 
 interface ListedRow {
@@ -30,6 +31,7 @@ interface ListedRow {
   gradingMode?: string;
   language?: string;
   dbType?: 'sql' | 'mongodb';
+  templateKind?: string;
 }
 
 export async function listOwnedChallenges(
@@ -78,6 +80,8 @@ export async function listOwnedChallenges(
       title: row.title,
       description: row.description,
       format: row.isDbProblem ? (row.dbType === 'sql' ? 'sql' : 'mongodb') : row.problemFormat || 'open_ended',
+      // Set for the challenges students answer instead of running code (D-77).
+      answerKind: answerKindOf(row),
       gradingMode: row.isDbProblem ? null : row.gradingMode || (row.problemFormat === 'coding' ? 'stdin_stdout' : null),
       language: (row.isDbProblem ? row.dbType : row.language) || null,
       difficulty: row.difficulty || 'Medium',

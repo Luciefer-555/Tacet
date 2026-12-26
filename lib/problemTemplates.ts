@@ -5,8 +5,9 @@
  * challenge, so what the form offers and what the server accepts cannot drift.
  * Pure: safe to import from a client component.
  *
- * A template is enabled only when the sandbox can already grade it by running a
- * real reference solution. Written answers and multiple choice are not here.
+ * A template is enabled only when it can be graded without a model: by running
+ * a real reference solution, by the company's own answer key, or (written
+ * answers) by the company's own review.
  */
 
 import { z } from 'zod';
@@ -16,14 +17,15 @@ import { DEFAULT_MAX_ATTEMPTS } from './submissionAttempts';
 
 export const TEMPLATE_KINDS = [
   'algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops',
+  'multiple_choice',
 ] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 
-/** How a submission is graded: against tests, or by comparing a query's rows. */
-export type TemplateGrading = 'code_tests' | 'query_result';
+/** How a submission is graded: against tests, a query's rows, or the company's answer key. */
+export type TemplateGrading = 'code_tests' | 'query_result' | 'answer_key';
 
 /** The route and collection a template is stored through. */
-export type TemplateFamily = 'coding' | 'sql' | 'mongodb';
+export type TemplateFamily = 'coding' | 'sql' | 'mongodb' | 'quiz';
 
 export interface ProblemTemplate {
   kind: TemplateKind;
@@ -98,7 +100,22 @@ export const PROBLEM_TEMPLATES: Record<TemplateKind, ProblemTemplate> = {
     aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: false,
     disabledReason: 'Grading needs containers, services and a network, and the sandbox has none of them.',
   },
+  multiple_choice: {
+    kind: 'multiple_choice', family: 'quiz', label: 'Multiple choice',
+    summary: 'Students pick one option per question and we compare it with the option you marked.',
+    languages: [], grading: 'answer_key', defaultAttempts: 1,
+    aiAssistedOption: false, seededVariants: false, startsFromCode: false, enabled: true, disabledReason: null,
+  },
 };
+
+/** The templates a student answers instead of running code. Stored as open-ended problems. */
+export type AnswerKind = 'multiple_choice';
+
+export const ANSWER_KINDS: AnswerKind[] = ['multiple_choice'];
+
+export function answerKindOf(problem: { templateKind?: string | null } | null | undefined): AnswerKind | null {
+  return problem?.templateKind === 'multiple_choice' ? problem.templateKind : null;
+}
 
 /** The templates a poster may choose from. A disabled one is never in this list. */
 export function availableTemplates({ codingOnly = false }: { codingOnly?: boolean } = {}): ProblemTemplate[] {

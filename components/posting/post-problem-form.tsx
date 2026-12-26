@@ -6,6 +6,7 @@ import { useAuth } from "@/app/providers"
 import { CodingAdvancedFields, CodingFields } from "@/components/posting/coding-fields"
 import { Field, INPUT_CLASS } from "@/components/posting/field"
 import { QueryAdvancedFields, QueryFields } from "@/components/posting/query-fields"
+import { QuizFields } from "@/components/posting/quiz-fields"
 import { StudentPreview } from "@/components/posting/student-preview"
 import { Button } from "@/components/ui/button"
 import {
@@ -155,7 +156,7 @@ export function PostProblemForm({ onCreated, onInspectProblem, isMentor = false 
           </ul>
           <div className="space-y-1.5">
             <p className="text-sm font-medium text-[#1A1A1A]">What a student sees</p>
-            <p className="text-[11px] text-[#78716C]">Hidden tests and your solution are not shown to students, so they are not here either.</p>
+            <p className="text-[11px] text-[#78716C]">{template.family === "quiz" ? "Your marked options are not shown to students, so they are not here either." : "Hidden tests and your solution are not shown to students, so they are not here either."}</p>
             <StudentPreview preview={previewOf(draft)} />
           </div>
         </div>
@@ -217,7 +218,9 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
       {/* Keyed by kind: results and files from another kind of problem do not carry over. */}
       {isCoding
         ? <CodingFields key={draft.kind} draft={draft} template={template} update={update} verified={verified} onVerified={onVerified} />
-        : <QueryFields key={draft.kind} draft={draft} update={update} />}
+        : template.family === "quiz"
+          ? <QuizFields questions={draft.questions} onChange={(questions) => update({ questions })} />
+          : <QueryFields key={draft.kind} draft={draft} update={update} />}
 
       {template.aiAssistedOption && (
         <div className="rounded-xl border border-[#E8E2D9] bg-white p-4">
@@ -229,11 +232,11 @@ function ProblemStep({ draft, template, templates, update, changeTitle, pickTemp
         </div>
       )}
 
-      <details className="rounded-xl border border-[#E8E2D9] bg-white p-4">
+      {(isCoding || template.family === "sql" || template.family === "mongodb") && <details className="rounded-xl border border-[#E8E2D9] bg-white p-4">
         <summary className="cursor-pointer text-sm font-medium text-[#1A1A1A]">Advanced</summary>
         <p className="mb-4 mt-1 text-[11px] text-[#78716C]">{isCoding ? "The language and how we run the tests. The defaults work for most problems." : "How we compare results. The default works for most problems."}</p>
         {isCoding ? <CodingAdvancedFields draft={draft} template={template} update={update} /> : <QueryAdvancedFields draft={draft} update={update} />}
-      </details>
+      </details>}
     </div>
   )
 }
@@ -258,7 +261,7 @@ function AudienceStep({ draft, template, update, colleges, isMentor }: StepProps
               ))}
             </div>
           )}
-          <p className="text-[11px] text-[#78716C]">{isCoding ? "Either way, students open it with your link. You get the link after you publish." : "Students open it with your link. You get the link after you publish. Students of the colleges you choose also find it in their list of problems."}</p>
+          <p className="text-[11px] text-[#78716C]">{isCoding || template.family === "quiz" ? "Either way, students open it with your link. You get the link after you publish." : "Students open it with your link. You get the link after you publish. Students of the colleges you choose also find it in their list of problems."}</p>
         </fieldset>
       )}
 
@@ -283,7 +286,7 @@ function AudienceStep({ draft, template, update, colleges, isMentor }: StepProps
             </Field>
           )}
         </div>
-      ) : <p className="text-sm text-[#1A1A1A]">Each student can submit one query. They can try it out as often as they like first.</p>}
+      ) : <p className="text-sm text-[#1A1A1A]">{template.family === "quiz" ? "Each student can submit once." : "Each student can submit one query. They can try it out as often as they like first."}</p>}
     </div>
   )
 }

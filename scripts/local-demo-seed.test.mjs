@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
-import { availableTemplates } from '../lib/problemTemplates.ts';
+import { availableTemplates, PROBLEM_TEMPLATES } from '../lib/problemTemplates.ts';
 import { buildCreateRequest, detailsProblem, scheduleProblem } from '../lib/postingForm.ts';
 import { DEMO_CHALLENGES, demoDrafts } from './demo/challenges.mjs';
 
@@ -28,7 +28,7 @@ describe('the demo challenges', () => {
   });
 
   test('keep every test of their pilot problem, the one that expects no output included', () => {
-    const coding = drafts.filter(({ kind }) => kind !== 'sql' && kind !== 'mongo');
+    const coding = drafts.filter(({ kind }) => PROBLEM_TEMPLATES[kind].family === 'coding');
     assert.ok(coding.some((draft) => draft.tests.some((testCase) => testCase.expectedOutput === '')));
     for (const draft of coding) {
       assert.ok(draft.tests.some((testCase) => testCase.hidden), draft.title);

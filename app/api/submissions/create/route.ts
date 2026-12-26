@@ -43,6 +43,10 @@ import { RunnerError } from '@/lib/runner/index';
 import { loadStudentStageProblem, type StageProblem } from '@/lib/stageStore';
 import { isResultsReleased, withheldUntilRelease } from '@/lib/resultRelease';
 import { StageAttemptsError, StageUnavailableError } from '@/lib/stageGrading';
+import { answerKindOf } from '@/lib/problemTemplates';
+import { gradeQuizSubmission, settleQuizMark } from '@/lib/answerChallenge';
+import { tierOfPassRate } from '@/lib/correctnessTier';
+import { recordGrade } from '@/lib/gradingAudit';
 
 const codingSchema = z.object({
   stageIndex: z.number().int().min(0).max(9).default(0),
@@ -50,6 +54,10 @@ const codingSchema = z.object({
   code: z.string().min(1, 'Code cannot be empty').max(64 * 1024, 'Code exceeds the 64 KB limit.'),
   language: z.enum(CHALLENGE_LANGUAGES, { error: LANGUAGE_ERROR }).optional(),
 });
+const answersSchema = z.object({
+  problemId: z.string().min(1, 'problemId is required'),
+  answers: z.array(z.number().int().min(0).max(7)).min(1).max(50),
+}).strict();
 const MAX_SUBMISSION_BODY_BYTES = 512 * 1024;
 const extractionSchema = z.object({ extractedText: z.string().trim().min(1) });
 
@@ -125,6 +133,7 @@ export async function POST(req: Request) {
   let upload: UploadedAnswer | null = null;
   let codeFromPayload: string | null = null;
   let languageFromPayload: string | null = null;
+  let answersFromPayload: number[] | null = null;
   let stageIndex = 0;
 
   try {
@@ -188,7 +197,13 @@ export async function POST(req: Request) {
       }
       problemId = payload.problemId;
 
-      if (payload.code !== undefined) {
+      if (payload.answers !== undefined) {
+        const parseResult = answersSchema.safeParse(payload);
+        if (!parseResult.success) {
+          return NextResponse.json({ success: false, error: 'Choose one option for every question.' }, { status: 400 });
+        }
+        answersFromPayload = parseResult.data.answers;
+      } else if (payload.code !== undefined) {
         // Coding submission path
         const parseResult = codingSchema.safeParse(payload);
         if (!parseResult.success) {
@@ -236,7 +251,8 @@ export async function POST(req: Request) {
     // closed) is never revealed. Coding challenges use the share-code rule; other
     // formats use company/college targeting or a mentor share unlock.
     const isCodingProblem = (problem as any).problemFormat === 'coding';
-    const allowed = isCodingProblem
+    const answerKind = answerKindOf(problem as { templateKind?: string });
+    const allowed = isCodingProblem || answerKind
       ? await studentCanAccessProblem(problem, session.userId, session.collegeId, session.emailVerified)
       : (await canUseWithoutShareCode(
           { userId: session.userId, role: 'student', collegeId: session.collegeId, emailVerified: session.emailVerified },
@@ -408,6 +424,52 @@ export async function POST(req: Request) {
         maxAttempts: gradedResult.maxAttempts,
         improved,
       }, { status: 201 });
+    }
+
+    // ── Multiple choice: compared with the company's marks, no model ───
+    if (answerKind === 'multiple_choice') {
+      const sheet = answersFromPayload && !upload ? await gradeQuizSubmission(problem._id, answersFromPayload) : null;
+      let graded = sheet?.graded;
+      if (!sheet || !graded?.ok) {
+        return NextResponse.json({ success: false, error: graded && !graded.ok ? graded.error : 'Send your chosen option for every question.' }, { status: 400 });
+      }
+      let row;
+      try {
+        row = await Submission.create({
+          problemId,
+          studentId: session.userId,
+          answers: graded.answers,
+          correctnessScore: graded.score,
+          correctnessTier: tierOfPassRate(graded.score),
+          gradedTestsVersion: sheet.version,
+          // Graded and ordered now: no ranking job ever picks these up.
+          status: 'scored',
+          rankingStatus: 'ranked',
+        });
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) return NextResponse.json({ success: false, error: 'You have already submitted to this problem.' }, { status: 409 });
+        throw err;
+      }
+      const settled = await settleQuizMark(problem._id, row._id, graded.answers, sheet.version);
+      if (settled) {
+        graded = settled;
+        row.correctnessScore = settled.score;
+        row.correctnessTier = tierOfPassRate(settled.score);
+      }
+      await recordGrade({
+        submissionId: row._id, submissionKind: 'multiple_choice', problemId, studentId: session.userId,
+        trigger: 'student_submit', triggeredBy: session.userId, triggeredByRole: 'student', attemptNo: 1,
+        passedCases: graded.correct, totalCases: graded.total, passRate: graded.score,
+      });
+      return NextResponse.json({
+        success: true,
+        submission: studentSafeSubmission(
+          withheldUntilRelease(row.toObject(), isResultsReleased(problem as { resultsReleasedAt?: unknown } | null)),
+        ),
+      }, { status: 201 });
+    }
+    if (answersFromPayload) {
+      return NextResponse.json({ success: false, error: 'This problem has no multiple-choice questions.' }, { status: 400 });
     }
 
     // ── Open-ended submission path ─────────────────────────────────────

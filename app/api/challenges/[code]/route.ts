@@ -13,6 +13,7 @@ import { studentEmailVerificationGate } from '@/lib/emailVerificationGate';
 import { maxAttemptsFor } from '@/lib/submissionAttempts';
 import { brandOf, companyBrands } from '@/lib/companyProfileStore';
 import { findDbChallengeByCode } from '@/lib/challengeSharing';
+import { ANSWER_KINDS, answerKindOf } from '@/lib/problemTemplates';
 import { z } from 'zod';
 import { loadStudentStageProblem, stagePublicFields } from '@/lib/stageStore';
 import { StageUnavailableError } from '@/lib/stageGrading';
@@ -31,11 +32,11 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const code = raw.trim().toUpperCase();
   if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) return challengeUnavailableResponse();
   // A code names a mentor challenge in either collection, or a hiring manager's
-  // coding or database challenge. Codes are unique across the two collections.
+  // coding, answer-based or database challenge. Codes are unique across the two collections.
   const standard = await Problem.findOne({
     shareCode: code,
     status: 'open',
-    $or: [{ problemFormat: 'coding' }, { postedByRole: 'mentor' }],
+    $or: [{ problemFormat: 'coding' }, { postedByRole: 'mentor' }, { templateKind: { $in: ANSWER_KINDS } }],
   }).lean() as any;
   const database = standard ? null : await findDbChallengeByCode(code) as any;
   let problem = standard ?? database;
@@ -89,7 +90,11 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   }
   if (problem.problemFormat !== 'coding') {
     const schedule = scheduleState(problem);
+    const answerKind = answerKindOf(problem);
+    // Questions are withheld until the challenge opens. The key is select:false and never loaded here.
+    const questions = viewerMode === 'student' && schedule === 'not_open' ? [] : problem.quiz ?? [];
     return NextResponse.json({ success: true, problem: {
+      ...(answerKind ? { ...brand, templateKind: answerKind, quiz: questions.map(({ prompt, options }: { prompt: string; options: string[] }) => ({ prompt, options })) } : {}),
       _id: String(problem._id), title: problem.title, description: problem.description,
       difficulty: problem.difficulty, problemFormat: 'open_ended',
       opensAt: problem.opensAt ?? null, closesAt: problem.closesAt ?? null,

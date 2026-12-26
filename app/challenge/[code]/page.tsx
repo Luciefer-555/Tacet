@@ -12,6 +12,9 @@ import { editorLanguage } from "@/lib/editorLanguage"
 import { shortLanguageName } from "@/lib/challengeLanguages"
 import { FocusLossWarning, useIntegrityLog } from "@/components/integrity-log"
 import { InjectionAttackPanel } from "@/components/injection-attack-panel"
+import { MultipleChoiceForm } from "@/components/multiple-choice-form"
+import { QuizQuestions } from "@/components/quiz-questions"
+import type { QuizQuestion } from "@/lib/multipleChoice"
 import { HintBulb } from "@/components/hint-bulb"
 import { rankingProgressLabel } from "@/lib/rankingQueue"
 import { TimedTestController } from "@/components/timed-test-controller"
@@ -28,6 +31,8 @@ type Problem = {
   stageIndex?: number; stageSteps?: StageStep[]; stagesCompleted?: number; stageAttemptsUsed?: number
   _id: string; title: string; description: string; difficulty: string; gradingMode?: string; timeLimit?: number | null; maxAttempts?: number; locked?: boolean; opensAt?: string | null; closesAt?: string | null; closed?: boolean
   problemFormat?: 'coding' | 'open_ended'
+  // Set for the templates a student answers instead of running code.
+  templateKind?: 'multiple_choice'; quiz?: QuizQuestion[]
   companyName?: string | null; companyLogoUrl?: string | null
   // True only when the company switched the AI assistant on for this challenge.
   aiAssistant?: boolean
@@ -243,7 +248,12 @@ export default function ChallengePage() {
       <h1 className="text-3xl font-semibold">{problem.title}</h1>
       <MarkdownDescription text={problem.description} />
       {problem.closed && !preview && <p role="status" className="rounded border border-amber-500/40 bg-amber-950/50 p-3 text-amber-100">This challenge is closed. Submissions are no longer available.</p>}
-      {!preview && <>
+      {problem.templateKind === "multiple_choice" && (preview
+        ? <QuizQuestions quiz={problem.quiz ?? []} answers={[]} disabled />
+        : problem.quiz?.length
+          ? <MultipleChoiceForm problemId={problem._id} quiz={problem.quiz} closed={Boolean(problem.closed)} />
+          : <p role="status" className="text-sm text-zinc-400">The questions appear when the challenge opens{problem.opensAt ? ` at ${new Date(problem.opensAt).toLocaleString()}` : ""}.</p>)}
+      {!preview && !problem.templateKind && <>
         <label className="block space-y-2 text-sm font-medium" htmlFor="written-challenge-response">Your response<textarea id="written-challenge-response" value={writtenResponse} onChange={(event) => setWrittenResponse(event.target.value)} className="min-h-56 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-4 text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400" /></label>
         <button type="button" disabled={busy || problem.closed || !writtenResponse.trim()} onClick={() => void submitWrittenResponse()} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Submitting…" : "Submit response"}</button>
         {message && <p role="alert" className="text-sm text-red-300">{message}</p>}

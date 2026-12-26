@@ -122,8 +122,9 @@ export async function seedDemo({ baseUrl, mongoUri, standIn, root, log = console
         const cookie = await logIn(student);
         // Opening the company's link is what gives a student the challenge.
         await call('GET', `/api/challenges/${codes[key]}`, { cookie });
+        const answer = Array.isArray(solutions[index]) ? { answers: solutions[index] } : { code: solutions[index] ?? reference, language: 'python' };
         await call('POST', '/api/submissions/create', {
-          body: { problemId: problemIds[key], code: solutions[index] ?? reference, language: 'python' },
+          body: { problemId: problemIds[key], ...answer },
           cookie,
         });
       }

@@ -160,7 +160,8 @@ export function studentSafeSubmission<T extends Record<string, any>>(submission:
     ...publicScoreView({ ...rest, aiFlags: _aiFlags }),
     // Feedback generated from the correctness tier, which came from running
     // hidden tests. Never the panel's score: see lib/tierFeedback.
-    feedback: tierFeedback(
+    // The wording is about tests, so an answer sheet (D-77) gets none.
+    feedback: rest.answers?.length ? null : tierFeedback(
       typeof rest.correctnessTier === 'number' ? rest.correctnessTier : tierOfPassRate(rest.correctnessScore),
     ),
     testResults: studentSafeTestResults(testResults),

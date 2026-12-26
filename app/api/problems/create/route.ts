@@ -17,7 +17,8 @@ import { CHALLENGE_LANGUAGE_VALUES, LANGUAGE_ERROR, isChallengeLanguage } from '
 import { SCHEDULE_ORDER_ERROR, scheduleFieldsSchema, scheduleOutOfOrder } from '@/lib/challengeSchedule';
 import { verifyStageDefinitions } from '@/lib/stageAuthoring';
 import { pilotCreationRefusal } from '@/lib/pilotMode';
-import { resolveCreateTemplate, startingCodeProblem, STARTING_CODE_PASSES } from '@/lib/problemTemplates';
+import { answerKindOf, resolveCreateTemplate, startingCodeProblem, STARTING_CODE_PASSES } from '@/lib/problemTemplates';
+import { answerChallengeFields, type AnswerFields } from '@/lib/answerChallenge';
 
 export const runtime = 'nodejs';
 
@@ -83,8 +84,16 @@ export async function POST(req: Request) {
 
   // Coding-problem validation
   const problemFormat = body.problemFormat ?? 'open_ended';
-  const chosen = resolveCreateTemplate(body, problemFormat === 'coding' ? 'coding' : 'open_ended');
+  // A challenge students answer (not run) is stored as open-ended, under its own template.
+  const answerKind = problemFormat === 'open_ended' ? answerKindOf({ templateKind: body.templateKind }) : null;
+  const chosen = resolveCreateTemplate(body, problemFormat === 'coding' ? 'coding' : answerKind ? 'quiz' : 'open_ended');
   if (!chosen.ok) return NextResponse.json(chosen.body, { status: 400 });
+  let answerFields: AnswerFields = {};
+  if (answerKind) {
+    const answered = answerChallengeFields(answerKind, body);
+    if (!answered.ok) return NextResponse.json({ success: false, error: answered.error }, { status: 400 });
+    answerFields = answered.fields;
+  }
   // Optional schedule: Run/Submit only between opensAt and closesAt.
   const scheduleResult = scheduleFieldsSchema.safeParse({ opensAt: body.opensAt ?? undefined, closesAt: body.closesAt ?? undefined });
   if (!scheduleResult.success || scheduleOutOfOrder(scheduleResult.data?.opensAt, scheduleResult.data?.closesAt)) {
@@ -237,6 +246,7 @@ export async function POST(req: Request) {
       requiredSkills: sanitized.requiredSkills ?? [],
       problemFormat,
       templateKind: chosen.template?.kind,
+      ...answerFields,
       aiRound: chosen.aiRound,
       gradingMode: sanitized.gradingMode ?? 'stdin_stdout',
       functionName: sanitized.functionName,
@@ -282,7 +292,7 @@ export async function POST(req: Request) {
     console.error('Neo4j graph sync failed for problem:', err);
   });
 
-    const { stages: _stages, referenceSolution: _reference, ...safeProblem } = (problem as any).toObject();
+    const { stages: _stages, referenceSolution: _reference, quizKey: _quizKey, ...safeProblem } = (problem as any).toObject();
     return NextResponse.json({ success: true, problem: safeProblem }, { status: 201 });
   } catch (error) {
     // The database's own words name fields and values: they go to the log, never to the caller.

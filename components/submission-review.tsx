@@ -36,6 +36,9 @@ export type ReviewSubmission = {
   attempts?: ReviewAttempt[]
   integrity?: IntegritySummary | null
   quiz?: QuizNoteData | null
+  // Multiple choice: the student's choices against the owner's marks.
+  answers?: number[] | null
+  questions?: Array<{ prompt: string; options: string[]; correct: number }>
 }
 
 const percent = (rate?: number | null) => `${Math.round((rate ?? 0) * 100)}%`
@@ -45,6 +48,35 @@ const percent = (rate?: number | null) => `${Math.round((rate ?? 0) * 100)}%`
  * and attempt history. The owner route already scopes who can load this data.
  */
 export function SubmissionReview({ submission }: { submission: ReviewSubmission }) {
+  return submission.questions
+    ? <AnswerSheetReview answers={submission.answers ?? []} questions={submission.questions} integrity={submission.integrity} />
+    : <CodeReview submission={submission} />
+}
+
+function AnswerSheetReview({ answers, questions, integrity }: { answers: number[]; questions: NonNullable<ReviewSubmission["questions"]>; integrity?: IntegritySummary | null }) {
+  return (
+    <div className="mt-3 space-y-3 border-t border-[#E8E2D9] pt-3">
+      <ol className="space-y-3 text-xs text-[#1A1A1A]">
+        {questions.map((question, index) => (
+          <li key={index}>
+            <p className="whitespace-pre-wrap font-medium">{index + 1}. {question.prompt}</p>
+            <ul className="mt-1 space-y-1">
+              {question.options.map((option, choice) => (
+                <li key={choice} className={`flex justify-between gap-3 rounded border px-2 py-1 ${choice === question.correct ? "border-emerald-300 bg-emerald-50" : "border-[#E8E2D9]"}`}>
+                  <span className="whitespace-pre-wrap">{option}</span>
+                  <span className="shrink-0 text-[#57534E]">{[answers[index] === choice ? "Chosen" : "", choice === question.correct ? "Your answer key" : ""].filter(Boolean).join(" · ")}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ol>
+      <IntegrityNote integrity={integrity} />
+    </div>
+  )
+}
+
+function CodeReview({ submission }: { submission: ReviewSubmission }) {
   // Legacy submissions have no attempts array; show their single result as attempt 1.
   const attempts: ReviewAttempt[] = submission.attempts?.length
     ? submission.attempts

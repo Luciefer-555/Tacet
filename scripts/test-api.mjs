@@ -3595,6 +3595,120 @@ async function run() {
       }
     });
 
+    // The answer-based templates share these steps: post, share, open by link.
+    const postAndShare = async (body) => {
+      const created = await jsonRequest('/api/problems/create', body, { cookie: verifiedHmCookie });
+      assert.equal(created.status, 201, 'create returned HTTP ' + created.status);
+      const createdText = await created.text();
+      const id = JSON.parse(createdText).problem._id;
+      const shared = await fetch(`${apiOrigin}/api/problems/${id}/share`, { headers: { Cookie: verifiedHmCookie } });
+      assert.equal(shared.status, 200, 'share returned HTTP ' + shared.status);
+      return { id, createdText, shareCode: (await shared.json()).shareCode };
+    };
+    const getText = async (route, cookie) => {
+      const response = await fetch(apiOrigin + route, { headers: { Cookie: cookie } });
+      assert.equal(response.status, 200, route + ' returned HTTP ' + response.status);
+      return response.text();
+    };
+
+    await probe('multiple choice: graded by the marked options, the key never leaves the server, and no model is asked', async () => {
+      const questions = [
+        { prompt: 'Pick b', options: ['a', 'b'], correct: 1 },
+        { prompt: 'Pick y', options: ['x', 'y', 'z'], correct: 1 },
+      ];
+      const draft = (extra) => ({ title: 'Quiz ' + runId, description: 'Answer both.', difficulty: 'Easy', problemFormat: 'open_ended', templateKind: 'multiple_choice', questions, ...extra });
+      const problems = seedConnection.db.collection('problems');
+      const before = await problems.countDocuments();
+      const { correct: _gone, ...unmarked } = questions[0];
+      for (const [label, extra] of [['no questions', { questions: undefined }], ['unmarked', { questions: [unmarked] }], ['timed', { timeLimit: 10 }]]) {
+        assert.equal((await jsonRequest('/api/problems/create', draft(extra), { cookie: verifiedHmCookie })).status, 400, label);
+      }
+      assert.equal(await problems.countDocuments(), before, 'nothing publishes without the key');
+
+      const { id, createdText, shareCode } = await postAndShare(draft({}));
+      assert.doesNotMatch(createdText, /quizKey|"correct"/);
+      const stored = await problems.findOne({ _id: new mongoose.Types.ObjectId(id) });
+      assert.deepEqual([stored.quizKey, stored.quiz.length, stored.templateKind, stored.problemFormat], [[1, 1], 2, 'multiple_choice', 'open_ended']);
+
+      const taker = await freshStudent('mcq-taker', 170);
+      const opened = await getText('/api/challenges/' + shareCode, taker.cookie);
+      assert.doesNotMatch(opened, /quizKey|"correct"/, 'the key never reaches the browser before submission');
+      assert.deepEqual(JSON.parse(opened).problem.quiz, questions.map(({ prompt, options }) => ({ prompt, options })));
+      assert.equal(JSON.parse(opened).problem.templateKind, 'multiple_choice');
+      assert.doesNotMatch(await getText('/api/problems/' + id, taker.cookie), /quizKey|"correct"/);
+
+      const submissions = seedConnection.db.collection('submissions');
+      const mine = { problemId: new mongoose.Types.ObjectId(id), studentId: new mongoose.Types.ObjectId(taker.me.userId) };
+      for (const bad of [{ answers: [1] }, { answers: [1, 9] }, { content: 'b and y' }]) {
+        assert.equal((await jsonRequest('/api/submissions/create', { problemId: id, ...bad }, { cookie: taker.cookie })).status, 400, JSON.stringify(bad));
+      }
+      assert.equal(await submissions.countDocuments(mine), 0, 'a refused answer sheet uses no attempt');
+
+      const sent = await jsonRequest('/api/submissions/create', { problemId: id, answers: [1, 0] }, { cookie: taker.cookie });
+      const sentText = await sent.text();
+      assert.equal(sent.status, 201, sentText);
+      assert.doesNotMatch(sentText, /quizKey|"correct"/);
+      assert.deepEqual(JSON.parse(sentText).submission.answers, [1, 0]);
+      assert.equal(JSON.parse(sentText).submission.status, 'submitted', 'a partly right sheet is not a failed one');
+      const row = await submissions.findOne(mine);
+      assert.deepEqual([row.correctnessScore, row.correctnessTier, row.status, row.rankingStatus, row.aiScore], [0.5, 2, 'scored', 'ranked', null]);
+      assert.equal((await jsonRequest('/api/submissions/create', { problemId: id, answers: [1, 1] }, { cookie: taker.cookie })).status, 409, 'one attempt');
+      assert.doesNotMatch(await getText('/api/submissions/mine', taker.cookie), /quizKey|"correct"/);
+
+      const better = await freshStudent('mcq-better', 171);
+      await getText('/api/challenges/' + shareCode, better.cookie);
+      assert.equal((await jsonRequest('/api/submissions/create', { problemId: id, answers: [1, 1] }, { cookie: better.cookie })).status, 201);
+
+      // The company sees candidate numbers, the full marks first, and no model was asked.
+      const rankBefore = rankingRequests.length;
+      const listedText = await getText('/api/submissions/for-problem/' + id, verifiedHmCookie);
+      const listed = JSON.parse(listedText);
+      assert.deepEqual(listed.submissions.map((s) => [s.rank, s.correctnessScore]), [[1, 1], [2, 0.5]]);
+      assert.equal(listed.answerKind, 'multiple_choice');
+      assert.equal(listedText.includes('mcq-taker'), false, 'blind until shortlisted');
+      const ranked = await jsonRequest('/api/submissions/rank/' + id, {}, { cookie: verifiedHmCookie });
+      assert.equal(ranked.status, 200);
+      assert.equal((await ranked.json()).job, null);
+      assert.equal(rankingRequests.length, rankBefore, 'multiple choice never goes to the ranking service');
+
+      const detail = JSON.parse(await getText(`/api/submissions/for-problem/${id}/${row._id}`, verifiedHmCookie)).submission;
+      assert.deepEqual(detail.answers, [1, 0]);
+      assert.deepEqual(detail.questions, questions.map(({ prompt, options, correct }) => ({ prompt, options, correct })), 'the owner reads the answers against the marks');
+
+      // Integrity counts are recorded for an answer form too.
+      assert.equal((await jsonRequest('/api/integrity/' + id, { type: 'focus_loss' }, { cookie: taker.cookie })).status, 200);
+
+      // The owner corrects a key: every sheet is re-marked by comparison, and the change is on record.
+      const owned = JSON.parse(await getText('/api/problems/' + id, verifiedHmCookie)).problem;
+      assert.deepEqual(owned.questions, questions);
+      const edit = (body, cookie = verifiedHmCookie) => jsonRequest('/api/problems/' + id, body, { method: 'PATCH', cookie });
+      assert.equal((await edit({ title: 'Mine now' }, mentorCookie)).status, 404);
+      assert.equal((await edit({ title: 'Mine now' }, taker.cookie)).status, 403);
+      // With sheets in, the shape is fixed (409); a bad edit is refused outright (400).
+      for (const [label, status, body] of [
+        ['fewer questions', 409, { questions: [questions[0]] }],
+        ['more options', 409, { questions: [{ ...questions[0], options: ['a', 'b', 'c'] }, questions[1]] }],
+        ['unmarked', 400, { questions: [{ prompt: 'Pick b', options: ['a', 'b'] }, questions[1]] }],
+        ['timer', 400, { timeLimit: 5 }],
+      ]) assert.equal((await edit(body)).status, status, label);
+      const corrected = [{ ...questions[0], correct: 0 }, { ...questions[1], correct: 0 }];
+      const fixed = await edit({ title: 'Quiz corrected', questions: corrected });
+      assert.equal(fixed.status, 200, 'edit returned HTTP ' + fixed.status);
+      assert.equal((await fixed.json()).remarked, 2);
+      const remarked = await submissions.find({ problemId: mine.problemId }).toArray();
+      assert.deepEqual(remarked.map((r) => [r.answers, r.correctnessScore]).sort(), [[[1, 0], 0.5], [[1, 1], 0]].sort(), 'the choices stay, the marks move');
+      const audit = await seedConnection.db.collection('gradingaudits').find({ problemId: mine.problemId, trigger: 'mentor_regrade' }).toArray();
+      assert.equal(audit.length, 2);
+      assert.equal((await problems.findOne({ _id: mine.problemId })).title, 'Quiz corrected');
+
+      // Releasing works like any other challenge, and still shows no key.
+      const release = await jsonRequest(`/api/submissions/rank/${id}/release`, {}, { cookie: verifiedHmCookie });
+      assert.equal(release.status, 200, 'release returned HTTP ' + release.status);
+      const afterRelease = await getText('/api/submissions/mine', taker.cookie);
+      assert.doesNotMatch(afterRelease, /quizKey|"correct"/);
+      assert.equal(JSON.parse(afterRelease).submissions[0].status, 'scored');
+    });
+
     await probe('the AI-assisted round logs every prompt, and stage 3 refuses the assistant at the route', async () => {
       // Spec 4. Three stages; the assistant exists only in stage 2, and that is
       // decided from the stored stage, not from the UI or the request.

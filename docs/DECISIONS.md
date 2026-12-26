@@ -833,3 +833,18 @@ A read-only audit found that the quiz asks false questions and grades by keyword
 - The two editor packages were added without asking first, which `AGENTS.md` requires. They need a yes before merge.
 - Verifying ports shares one sandbox per language, capped at 300 s; eight C# ports took 181 s, so many more need batches.
 - `scripts/db-shortlist.test.mjs` failed once under load on a duplicate email (an index race that predates this change) and passed on every rerun.
+
+## D-77: Five more templates (2026-12-26)
+
+### Step 0: what the code allows, written before any build
+
+Read: `lib/problemTemplates.ts`, `lib/postingForm.ts`, the create, run, submit, review, release and ranking code, `lib/runner`, and `scripts/e2b-template/template.mjs`.
+
+| Template | Decision | Reason from the code |
+|---|---|---|
+| Multiple choice | Build | Grading is a comparison with the company's marked options, so no model and no sandbox. `correctnessScore` and `correctnessTier` already order the list. A graded submission is stored as `scored`, so no ranking job ever picks it up. |
+| Written answer | Build | The one-submission text path exists. Ranking sorts on the AI band, so the advisory note must live in its own field and `aiScore` must never be written; ranking jobs must skip the kind. |
+| DevOps: shell script or config | Build | The sandbox has bash, python3 and no network. A company check script runs against the student's files; its expected output is recorded from running the reference solution and is never written into a sandbox. |
+| DevOps: Dockerfile or container build | **Stays disabled** | The image (`scripts/e2b-template/template.mjs`) has no Docker, no daemon and no network, so a Dockerfile cannot be built or run. Reading its text would not be "running it". |
+| Project task (Python, Node) | Build | The runner writes one file per program today. It needs to write several; grading then works as for DevOps. Exit code alone can be faked (`exit 0` at import), so a check passes only when its printed output equals the reference's. |
+| Data science | Build | numpy and pandas are in `/opt/tacet/datascience`. The dataset is one more file beside the program, and the expected answer is what the reference solution printed. Datasets are limited to 256 KiB in total. |

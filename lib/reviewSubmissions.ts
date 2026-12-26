@@ -16,6 +16,8 @@ import { companyTranscriptView } from '@/lib/pacman/transcript';
 import { transcriptForStudent } from '@/lib/pacmanTranscriptStore';
 import { integrityByStudent } from '@/lib/integrityStore';
 import { loadQuizNote, type StudentAccessibleProblem } from '@/lib/explainStore';
+import { ownerQuestions } from '@/lib/answerChallenge';
+import { answerKindOf } from '@/lib/problemTemplates';
 
 /**
  * One page of submissions in ranked order: correctness tier, then the panel's
@@ -103,7 +105,7 @@ export async function findOwnedProblem(user: Pick<AccessUser, 'userId' | 'role' 
  * never selects them, so there is nothing for a later caller to forget.
  */
 export async function listProblemSubmissions(
-  problem: { _id: unknown; problemFormat?: string },
+  problem: { _id: unknown; problemFormat?: string; templateKind?: string },
   page: number,
   pageSize: number,
   viewerRole?: string,
@@ -122,6 +124,7 @@ export async function listProblemSubmissions(
   const withIdentities = await attachShortlistedIdentities(ranked, viewerRole);
   return {
     submissions: withIdentities.map((row) => blindReviewRow(row, { viewerRole })),
+    answerKind: answerKindOf(problem),
     page,
     pageSize,
     total,
@@ -136,7 +139,7 @@ export async function listProblemSubmissions(
 export async function getProblemSubmission(problem: StudentAccessibleProblem, submissionId: string, viewerRole?: string) {
   if (!Types.ObjectId.isValid(submissionId)) return null;
   const row = await Submission.findOne({ _id: submissionId, problemId: problem._id })
-    .select('_id studentId code language content fileUrl fileType testResults correctnessScore correctnessTier stagesCompleted status rankingStatus submittedAt attempts shortlistedAt')
+    .select('_id studentId code language content answers fileUrl fileType testResults correctnessScore correctnessTier stagesCompleted status rankingStatus submittedAt attempts shortlistedAt')
     .populate('studentId', blindStudentFields(viewerRole))
     .lean();
   if (!row) return null;
@@ -171,7 +174,9 @@ export async function getProblemSubmission(problem: StudentAccessibleProblem, su
   // The stored name of an older file holds the student's id, so a reviewer opens it by submission (lib/uploadedAnswers).
   const fileUrl = (row as { fileUrl?: string | null }).fileUrl ? `/uploads/answers/${submissionId}` : null;
   // Counts and times only, and only here: the ranked list and the export never carry them.
-  return { ...blinded, fileUrl, pacmanJudge, pacmanTranscript, integrity: signals?.get(studentId) ?? null, quiz };
+  // The owner reads an answer sheet against their own marks.
+  const questions = answerKindOf(problem as { templateKind?: string }) === 'multiple_choice' ? await ownerQuestions(problem._id) : undefined;
+  return { ...blinded, ...(questions ? { questions } : {}), fileUrl, pacmanJudge, pacmanTranscript, integrity: signals?.get(studentId) ?? null, quiz };
 }
 
 /**

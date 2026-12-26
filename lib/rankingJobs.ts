@@ -6,6 +6,7 @@ import { rankingServiceHeaders } from '@/lib/rankingService';
 import { buildJudgeFailedWrites, buildRankWrites, filterDeferredIds, filterJudgeFailures, filterRankingResults, rankingEligibility, rankingProblemSecurityTagged, type RankSnapshotEntry } from '@/lib/rankingResultPolicy';
 export { publicRankJob } from '@/lib/rankingResultPolicy';
 import { syncSubmission } from '@/lib/graphSync';
+import { answerKindOf } from '@/lib/problemTemplates';
 import {
   rankingStatusWritesForJobEnd,
   rankingStatusWritesForJobStart,
@@ -109,7 +110,10 @@ export async function startRankJob(
   }
 
   const isCoding = problem.problemFormat === 'coding';
-  const stageDefinitions = await Problem.findById(problem._id).select('stages skillTags').lean();
+  const stageDefinitions = await Problem.findById(problem._id).select('stages skillTags templateKind').lean() as
+    { stages?: Array<{ title?: string; description?: string }>; skillTags?: unknown; templateKind?: string } | null;
+  // Answer-based challenges (D-77) are ordered by their key or reviewed by the company, never by a model.
+  if (answerKindOf(stageDefinitions)) return null;
   const candidates = await Submission.find({ problemId: problem._id, ...rankingEligibility(isCoding) })
     .select('_id content code language testResults submittedAt rankingStatus rankingRetryAt rankingAttempts deepestStageIndex stageTiers')
     .lean();

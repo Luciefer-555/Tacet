@@ -8,11 +8,15 @@
 
 import { CHALLENGE_LANGUAGE_LABELS, type ChallengeLanguage } from './challengeLanguages';
 import { toLocalInput } from './challengeSchedule';
+import { quizDraftSchema, type QuizQuestion } from './multipleChoice';
 import { PROBLEM_TEMPLATES, startingCodeProblem, type ProblemTemplate, type TemplateKind } from './problemTemplates';
 import { DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_CEILING } from './submissionAttempts';
 
 export interface DraftTest { input: string; expectedOutput: string; hidden: boolean }
 export interface DraftFunctionTest { inputsJson: string; expectedOutput: string; hidden: boolean }
+
+/** `correct` is -1 until the poster marks an option. */
+export interface DraftQuestion { prompt: string; options: string[]; correct: number }
 
 export interface PostingDraft {
   title: string;
@@ -35,6 +39,8 @@ export interface PostingDraft {
   schemaDefinition: string;
   referenceQuery: string;
   rowOrderMatters: boolean;
+  /** Multiple choice only. */
+  questions: DraftQuestion[];
   aiAssistant: boolean;
   audience: 'open' | 'colleges';
   collegeIds: string[];
@@ -51,6 +57,8 @@ export interface PosterContext {
   isMentor: boolean;
 }
 
+export const newQuestion = (): DraftQuestion => ({ prompt: '', options: ['', ''], correct: -1 });
+
 /** A challenge closes this long after it is started, unless the poster changes or clears the date. */
 const DEFAULT_OPEN_DAYS = 14;
 
@@ -65,7 +73,7 @@ export function newDraft(now = new Date()): PostingDraft {
     referenceSolution: '', referenceLanguage: 'python',
     functionGrading: false, functionName: 'solve', returnType: 'int', parameters: [{ name: 'n', type: 'int' }],
     functionTests: [{ inputsJson: '{"n": 1}', expectedOutput: '1', hidden: false }],
-    schemaDefinition: '', referenceQuery: '', rowOrderMatters: false,
+    schemaDefinition: '', referenceQuery: '', rowOrderMatters: false, questions: [newQuestion()],
     aiAssistant: false, audience: 'open', collegeIds: [], opensAt: '', closesAt: toLocalInput(closes),
     attempts: String(DEFAULT_MAX_ATTEMPTS), timeLimit: '',
   };
@@ -109,6 +117,7 @@ export function chooseTemplate(draft: PostingDraft, kind: TemplateKind): Posting
 export function retitle(draft: PostingDraft, title: string, templates: ProblemTemplate[]): PostingDraft {
   const started = [draft.schemaDefinition, draft.referenceQuery, draft.referenceSolution, draft.starterCode]
     .concat(draft.tests.flatMap((testCase) => [testCase.input, testCase.expectedOutput]))
+    .concat(draft.questions.flatMap((question) => [question.prompt, ...question.options]))
     .some((text) => text.trim() !== '');
   if (started) return { ...draft, title };
   // No match goes back to the plain coding problem: "Fix" may become "Fixture".
@@ -184,6 +193,10 @@ export function detailsProblem(draft: PostingDraft, verified: boolean): string |
   const template = PROBLEM_TEMPLATES[draft.kind];
   if (!draft.title.trim()) return 'Add a title.';
   if (!draft.description.trim()) return 'Add a description.';
+  if (template.family === 'quiz') {
+    const parsed = quizDraftSchema.safeParse(draft.questions);
+    return parsed.success ? null : parsed.error.issues[0]?.message ?? 'Check your questions.';
+  }
   if (template.family !== 'coding') {
     if (!draft.schemaDefinition.trim()) return 'Add the data students will query.';
     return draft.referenceQuery.trim() ? null : 'Add the query that gives the right answer.';
@@ -235,6 +248,9 @@ export function buildCreateRequest(draft: PostingDraft, poster: PosterContext): 
     ...(draft.opensAt ? { opensAt: new Date(draft.opensAt).toISOString() } : {}),
     ...(draft.closesAt ? { closesAt: new Date(draft.closesAt).toISOString() } : {}),
   };
+  if (template.family === 'quiz') {
+    return { url: '/api/problems/create', body: { ...shared, problemFormat: 'open_ended', questions: draft.questions } };
+  }
   if (template.family !== 'coding') {
     return {
       url: '/api/db-problems/create',
@@ -287,6 +303,8 @@ export function summaryLines(draft: PostingDraft, poster: PosterContext): string
       : draft.kind === 'code_review' ? `review your ${languages} program and hand back a corrected version`
         : `write ${languages}`;
     lines.push(`Students ${work}, we run your ${plural(tests.length, 'test')}${hidden ? ` (${hidden} hidden)` : ''}, AI ranks the results.`);
+  } else if (template.family === 'quiz') {
+    lines.push(`Students answer ${plural(draft.questions.length, 'question')}, and we mark them against the options you chose.`);
   } else {
     const what = draft.kind === 'sql' ? 'SQL query, we compare its rows' : 'MongoDB query, we compare its documents';
     lines.push(`Students write one ${what} with yours, and you see who got it right.`);
@@ -320,6 +338,8 @@ export interface StudentPreviewData {
   testCases: Array<{ input: string; expectedOutput: string }>;
   dbType: 'sql' | 'mongodb' | null;
   schemaDefinition: string;
+  /** Multiple choice: the questions without the marked options. */
+  quiz: QuizQuestion[];
   aiAssistant: boolean;
 }
 
@@ -338,8 +358,9 @@ export function previewOf(draft: PostingDraft): StudentPreviewData {
         .filter((testCase) => !testCase.hidden && (testCase.input.trim() || testCase.expectedOutput.trim()))
         .map(({ input, expectedOutput }) => ({ input, expectedOutput }))
       : [],
-    dbType: template.family === 'coding' ? null : template.family,
+    dbType: template.family === 'sql' || template.family === 'mongodb' ? template.family : null,
     schemaDefinition: isCoding ? '' : draft.schemaDefinition,
+    quiz: template.family === 'quiz' ? draft.questions.map(({ prompt, options }) => ({ prompt, options })) : [],
     aiAssistant: template.aiAssistedOption && draft.aiAssistant,
   };
 }

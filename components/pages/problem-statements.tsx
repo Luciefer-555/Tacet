@@ -49,6 +49,8 @@ import { HintBulb } from "@/components/hint-bulb"
 import { ExplainYourCodePanel } from "@/components/explain-your-code-panel"
 import { SubmissionReview, type ReviewAttempt } from "@/components/submission-review"
 import { EditChallengePanel } from "@/components/edit-challenge-panel"
+import { EditQuizPanel } from "@/components/edit-quiz-panel"
+import { answerKindOf, type AnswerKind } from "@/lib/problemTemplates"
 import { PostProblemForm } from "@/components/posting/post-problem-form"
 import { CHALLENGE_UNAVAILABLE_MESSAGE, isShareCodeFormat } from "@/lib/challengeCopy"
 import { retryGuidance } from "@/lib/retryGuidance"
@@ -235,6 +237,7 @@ function StudentView() {
     stageSteps?: StageStep[]
     starterCode?: Record<string, string>
     problemFormat: string
+    templateKind?: string | null
     gradingMode?: 'stdin_stdout' | 'function_signature'
     functionName?: string
     parameters?: Array<{ name: string; type: string }>
@@ -299,6 +302,8 @@ function StudentView() {
   }, [problemId])
 
   const isCodingProblem = problemMeta?.problemFormat === "coding"
+  // Answered on the challenge page, where the company's share link leads (D-77).
+  const isAnswerChallenge = Boolean(problemMeta && answerKindOf(problemMeta))
   const integrity = useIntegrityLog(isCodingProblem ? problemId.trim() : null)
   const stageDrafts = useRef(new Map<string, string>())
 
@@ -727,6 +732,10 @@ function StudentView() {
                 )
               )}
             </div>
+          ) : isAnswerChallenge ? (
+            <p role="status" className="rounded-xl border border-[#E8E2D9] bg-[#FAF7F2] px-4 py-3 text-sm text-[#1A1A1A] font-sans">
+              This challenge is answered on its own page. Open the challenge link the company gave you.
+            </p>
           ) : (
             <Tabs value={submitMode} onValueChange={(v) => setSubmitMode(v as "text" | "file")}>
               <TabsList className="bg-[#F5F2EC] border border-[#E8E2D9] mb-4 p-1 rounded-xl">
@@ -844,7 +853,7 @@ function StudentView() {
                 {running ? "Running…" : "Run Code (Visible Cases)"}
               </Button>
             )}
-            <Button
+            {!isAnswerChallenge && <Button
               type="submit"
               disabled={submitting || running}
               className="rounded-full bg-black text-white hover:bg-zinc-800 font-sans text-xs font-medium py-2 px-6 transition-colors disabled:opacity-60"
@@ -852,7 +861,7 @@ function StudentView() {
               {submitting
                 ? isCodingProblem ? "Submitting…" : submitMode === "file" ? "Reading your file…" : "Submitting…"
                 : "Submit Solution"}
-            </Button>
+            </Button>}
           </div>
         </form>
       </Card>
@@ -957,6 +966,7 @@ interface ProblemListItem {
   title: string
   description?: string
   format: string
+  answerKind?: AnswerKind | null
   companyName?: string | null
   companyLogoUrl?: string | null
   className?: string | null
@@ -1165,6 +1175,8 @@ function MyProblemsList({
             formatBadgeText = "SQL QUERY"
           } else if (prob.format === "mongodb") {
             formatBadgeText = "MONGO DB"
+          } else if (prob.answerKind === "multiple_choice") {
+            formatBadgeText = "MULTIPLE CHOICE"
           }
 
           return (
@@ -1227,8 +1239,8 @@ function MyProblemsList({
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                {prob.format === "coding" && <Button size="sm" variant="outline" onClick={() => setEditPanelId(editPanelId === prob.id ? null : prob.id)} className="text-xs">{editPanelId === prob.id ? "Close Edit" : "Edit"}</Button>}
-                {(isMentor || prob.format !== "open_ended") && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
+                {(prob.format === "coding" || prob.answerKind) && <Button size="sm" variant="outline" onClick={() => setEditPanelId(editPanelId === prob.id ? null : prob.id)} className="text-xs">{editPanelId === prob.id ? "Close Edit" : "Edit"}</Button>}
+                {(isMentor || prob.format !== "open_ended" || prob.answerKind) && <Button size="sm" variant="outline" onClick={() => sharePanelId === prob.id ? setSharePanelId(null) : void loadShare(prob.id)} className="text-xs">{sharePanelId === prob.id ? "Close Link" : "Share Link"}</Button>}
                 <Button
                   size="sm"
                   onClick={() => onSelectProblem(prob.id, Boolean(prob.isDbProblem))}
@@ -1243,7 +1255,9 @@ function MyProblemsList({
                 </Button>
               </div>
               </div>
-              {editPanelId === prob.id && <EditChallengePanel problemId={prob.id} onSaved={(title) => setProblems((current) => current.map((item) => item.id === prob.id ? { ...item, title } : item))} />}
+              {editPanelId === prob.id && (prob.answerKind
+                ? <EditQuizPanel problemId={prob.id} locked={Boolean(prob.submissionCount)} onSaved={(title) => setProblems((current) => current.map((item) => item.id === prob.id ? { ...item, title } : item))} />
+                : <EditChallengePanel problemId={prob.id} onSaved={(title) => setProblems((current) => current.map((item) => item.id === prob.id ? { ...item, title } : item))} />)}
               {sharePanelId === prob.id && <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-sm">
                 {shareError && <p role="alert" className="mb-2 text-red-700">{shareError}</p>}
                 {shareInfo[prob.id] ? <>
@@ -1620,6 +1634,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
   const [releasing, setReleasing] = useState(false)
   const [confirmUnavailable, setConfirmUnavailable] = useState<UnavailableRow[] | null>(null)
   const [shortlisting, setShortlisting] = useState<string | null>(null)
+  const [answerKind, setAnswerKind] = useState<AnswerKind | null>(null)
   const pollRef = useRef<{ cancelled: boolean } | null>(null)
 
   useEffect(() => {
@@ -1639,7 +1654,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
     const res = await fetch(`/api/submissions/for-problem/${problemId}?page=${page}&pageSize=50`)
     const json = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(json.error ?? "Failed to load submissions.")
-    return json as { submissions: Submission[]; page: number; total: number; hasMore: boolean; results?: RankingResults }
+    return json as { submissions: Submission[]; page: number; total: number; hasMore: boolean; results?: RankingResults; answerKind?: AnswerKind | null }
   }
 
   async function loadSubmissions() {
@@ -1650,6 +1665,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
       const json = await fetchPage(1)
       setSubmissions(json.submissions ?? [])
       setResults(json.results ?? null)
+      setAnswerKind(json.answerKind ?? null)
       setPaging({ page: 1, total: json.total ?? 0, hasMore: Boolean(json.hasMore), loadingMore: false })
       void loadSimilarityCounts()
     } catch (err) {
@@ -1899,7 +1915,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
             Download CSV
           </a>
         )}
-        <Button
+        {!answerKind && <Button
           size="sm"
           disabled={ranking || submissions.length === 0}
           onClick={handleRank}
@@ -1907,7 +1923,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
         >
           <Trophy className="h-3.5 w-3.5 mr-1.5" />
           {ranking ? "Ranking in background…" : "Rank submissions"}
-        </Button>
+        </Button>}
         </div>
       </div>
 
@@ -1968,6 +1984,9 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                       <Badge className="text-xs border bg-amber-50 text-amber-800 border-amber-200">Judge failed · needs retry</Badge>
                     )}
                     <SimilarityIndicator count={similarityCounts[sub._id]} />
+                    {answerKind === "multiple_choice" && sub.correctnessScore != null && (
+                      <Badge className="text-xs border border-[#E8E2D9] bg-[#FAF7F2] text-[#1A1A1A]">{Math.round(sub.correctnessScore * 100)}% correct</Badge>
+                    )}
                     {sub.correctnessGatePassed !== null && sub.correctnessGatePassed !== undefined && (
                       <Badge className={`text-xs border ${sub.correctnessGatePassed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-red-50 text-red-700 border-red-200"}`}>
                         {sub.correctnessScore !== undefined ? `${Math.round(sub.correctnessScore * 100)}% tests` : sub.correctnessGatePassed ? "✓ gate" : "✗ gate"}
@@ -2016,7 +2035,7 @@ function SubmissionsPanel({ problemId }: { problemId: string }) {
                     <SkillProfileRadar studentId={sub.studentId._id} />
                   </div>
                 )}
-                {sub.language != null && (
+                {(sub.language != null || answerKind) && (
                   <Button
                     type="button"
                     size="sm"

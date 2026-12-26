@@ -24,9 +24,20 @@ export const DEMO_CHALLENGES = [
     intro: 'A colleague wrote the program below. Review it and hand back a corrected version.',
     mistake: ['elif int(expiry) <= now:', 'elif int(expiry) < now:'],
   },
+  {
+    key: 'multiple_choice', kind: 'multiple_choice',
+    title: 'Quick check: HTTP and data structures',
+    intro: 'One answer per question. You can submit once.',
+    questions: [
+      { prompt: 'Which status code means the resource was not found?', options: ['403', '404', '500'], correct: 1 },
+      { prompt: 'Which structure gives back the most recently added item first?', options: ['Stack', 'Queue'], correct: 0 },
+      { prompt: 'Binary search needs the list to be what?', options: ['Short', 'Sorted', 'Unique'], correct: 1 },
+    ],
+  },
 ];
 
-function draftFor(root, { kind, problem, title, intro, mistake }) {
+function draftFor(root, { kind, problem, title, intro, mistake, questions }) {
+  if (questions) return { ...newDraft(), kind, title, description: intro, closesAt: '', questions };
   const source = JSON.parse(readFileSync(path.join(root, 'problems', 'pilot', `${problem}.json`), 'utf8'));
   const shared = {
     ...newDraft(),
@@ -70,6 +81,7 @@ export function demoDrafts(root) {
  * are correct and written differently, so ranking has something to compare.
  */
 export const DEMO_SUBMISSIONS = {
+  multiple_choice: [[1, 0, 1], [1, 1, 1]], // one all right, one with a slip
   algorithm: [
     null, // the pilot reference solution
     `import sys

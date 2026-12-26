@@ -3,8 +3,9 @@
 import { useState } from "react"
 import CodeMirror from "@uiw/react-codemirror"
 
-import { ChallengeStatement, FALLBACK_STARTER } from "@/components/challenge-statement"
+import { ChallengeStatement, FALLBACK_STARTER, MarkdownDescription } from "@/components/challenge-statement"
 import { DbChallengeView } from "@/components/db-challenge-view"
+import { QuizQuestions } from "@/components/quiz-questions"
 import { editorLanguage } from "@/lib/editorLanguage"
 import type { StudentPreviewData } from "@/lib/postingForm"
 
@@ -15,6 +16,16 @@ import type { StudentPreviewData } from "@/lib/postingForm"
  */
 export function StudentPreview({ preview }: { preview: StudentPreviewData }) {
   const [chosenLanguage, setLanguage] = useState<string>(preview.languages[0] ?? "python")
+
+  if (preview.quiz.length) {
+    return (
+      <section aria-label="Student preview" className="max-h-[36rem] space-y-5 overflow-auto rounded-xl bg-zinc-950 p-5 text-zinc-100">
+        <h4 className="text-xl font-semibold">{preview.title}</h4>
+        <MarkdownDescription text={preview.description} />
+        <QuizQuestions quiz={preview.quiz} answers={[]} disabled />
+      </section>
+    )
+  }
 
   if (preview.dbType) {
     return (

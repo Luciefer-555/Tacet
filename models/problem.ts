@@ -36,6 +36,8 @@ export interface ProblemDocument extends Document {
   timeLimit?: number;
   maxAttempts?: number;
   testsVersion?: number;
+  quiz?: Array<{ prompt: string; options: string[] }>;
+  quizKey?: number[];
   opensAt?: Date;
   closesAt?: Date | null;
   /** Ranked results are a draft until the owner releases them (D-53). */
@@ -161,6 +163,12 @@ const ProblemSchema = new Schema<ProblemDocument>(
     },
     // Set once, when the challenge is posted (lib/problemTemplates.ts).
     templateKind: { type: String, enum: [...TEMPLATE_KINDS], default: undefined },
+    // Multiple choice (D-77): what students see, and the company's marks apart from it.
+    quiz: {
+      type: [new Schema({ prompt: { type: String, required: true }, options: { type: [String], required: true } }, { _id: false })],
+      default: undefined,
+    },
+    quizKey: { type: [Number], default: undefined, select: false },
     gradingMode: {
       type: String,
       enum: ['stdin_stdout', 'function_signature'],

@@ -14,7 +14,9 @@ import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { aiRoundActive } from '@/lib/aiRound';
-import { aiAssistedAllowed } from '@/lib/problemTemplates';
+import { aiAssistedAllowed, answerKindOf } from '@/lib/problemTemplates';
+import { ownerQuestions } from '@/lib/answerChallenge';
+import { editAnswerChallenge, findOwnedAnswerChallenge } from '@/lib/answerEditing';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { loadStudentVariantProblem, variantOpenFailure } from '@/lib/variantInstanceStore';
 
@@ -110,6 +112,7 @@ export async function GET(
         sourceCompany: p.sourceCompany ?? null,
         hintsEnabled: Boolean(p.hintsEnabled),
         problemFormat: p.problemFormat ?? 'open_ended',
+        templateKind: p.templateKind ?? null,
         language: p.language ?? null,
         enabledLanguages: p.problemFormat === 'coding' ? enabledLanguagesFor(p) : undefined,
         starterCode: p.problemFormat === 'coding' ? forStudent.starterCode ?? {} : undefined,
@@ -128,6 +131,7 @@ export async function GET(
           closesAt: p.closesAt ?? null,
           functionTestCases: p.functionTestCases ?? [],
           aiAssistantPermitted: aiAssistedAllowed(p),
+          ...(answerKindOf(p) === 'multiple_choice' ? { questions: await ownerQuestions(p._id) } : {}),
         } : {}),
       },
     });
@@ -165,13 +169,18 @@ export async function PATCH(
   if (!guard.valid) {
     return NextResponse.json({ success: false, error: guard.error }, { status: 400 });
   }
-  const parsed = challengeEditSchema.safeParse(payload);
-  if (!parsed.success) {
-    return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid edit.' }, { status: 400 });
-  }
-
   try {
     await connectToDatabase();
+    // A challenge students answer (D-77) has its own fields and runs nothing.
+    const answered = await findOwnedAnswerChallenge(session, id);
+    if (answered) {
+      const outcome = await editAnswerChallenge(answered, payload, session);
+      return NextResponse.json(outcome.body, { status: outcome.status });
+    }
+    const parsed = challengeEditSchema.safeParse(payload);
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid edit.' }, { status: 400 });
+    }
     const problem = await findOwnedChallenge(session, id);
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });

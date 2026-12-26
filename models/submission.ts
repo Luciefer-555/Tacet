@@ -70,6 +70,11 @@ const SubmissionSchema = new Schema(
       type: String,
       default: null,
     },
+    // Multiple choice (D-77): the option chosen for each question, in order.
+    answers: {
+      type: [Number],
+      default: undefined,
+    },
     functionInputs: {
       type: Schema.Types.Mixed,
       default: null,
