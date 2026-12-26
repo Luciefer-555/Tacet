@@ -389,7 +389,8 @@ test('the tacet-runner template installs a toolchain for every runner language',
   const { TOOLCHAIN_PACKAGES, TEMPLATE_NAME } = await import('./e2b-template/template.mjs');
   const { runnerSettings } = await import('../lib/runner/index.ts');
   assert.equal(TEMPLATE_NAME, runnerSettings({}).template, 'the runner defaults to the template this repo builds');
-  const needs = { python: 'python3', c: 'gcc', cpp: 'g++', java: 'default-jdk-headless', rust: null, sql: 'sqlite3' };
+  // null: installed by its own template step, not by apt (scripts/more-languages.test.mjs).
+  const needs = { python: 'python3', c: 'gcc', cpp: 'g++', java: 'default-jdk-headless', rust: null, sql: 'sqlite3', javascript: null, typescript: null, go: null, csharp: null };
   const { LANGUAGE_COMMANDS } = await import('../lib/runner/policy.ts');
   for (const language of Object.keys(LANGUAGE_COMMANDS)) {
     assert.ok(language in needs, `${language} has no known toolchain package`);

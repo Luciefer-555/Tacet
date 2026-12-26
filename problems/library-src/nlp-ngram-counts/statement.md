@@ -20,4 +20,4 @@ Rules:
 
 @@EXAMPLE@@
 
-At most 4,000 tokens. Use only the Python standard library.
+At most 4,000 tokens. Use only the standard library of your language.

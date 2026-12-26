@@ -68,6 +68,9 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
   const form = page.locator('form').last();
   await expect(form.getByRole('heading', { name: 'Step 1: The problem', exact: true })).toBeVisible();
   await form.getByText('Advanced', { exact: true }).click();
+  // All nine challenge languages can be chosen.
+  await expect(form.getByLabel('Language', { exact: true }).locator('option')).toHaveText(Object.values(CHALLENGE_LANGUAGE_LABELS));
+  expect(Object.keys(CHALLENGE_LANGUAGE_LABELS)).toHaveLength(9);
   await form.getByLabel('Language', { exact: true }).selectOption({ label: CHALLENGE_LANGUAGE_LABELS.python });
   await form.getByLabel('Starting code (optional)').fill('import sys\n\n# Write a solution here');
 

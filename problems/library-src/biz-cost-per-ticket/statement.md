@@ -22,7 +22,7 @@ every unanswered ticket. Find the lowest possible total cost. If several booking
 reach it, use the one with the fewest shifts. The target is met when
 `total cost <= target * number of tickets`.
 
-Output: four lines. `per_ticket` in the starter code formats the second one.
+Output: four lines. The per-ticket helper in the starter code formats the second one.
 
 ```
 total <lowest total cost in rupees>
@@ -34,4 +34,4 @@ target <met or missed>
 @@EXAMPLE@@
 
 At most 168 hours and 300 shifts. Every shift covers at least one hour and ends
-within the hours given. Use only the Python standard library.
+within the hours given. Use only the standard library of your language.

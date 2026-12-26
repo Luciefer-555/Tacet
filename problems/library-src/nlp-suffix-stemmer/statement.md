@@ -25,4 +25,4 @@ Output: the stems as one JSON array, printed with `json.dumps(stems)`.
 
 @@EXAMPLE@@
 
-At most 3,000 words. Use only the Python standard library.
+At most 3,000 words. Use only the standard library of your language.

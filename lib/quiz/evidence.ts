@@ -121,11 +121,14 @@ function methodCases(problem: QuizProblem, code: string): QuizCase[] {
     .filter((entry): entry is QuizCase => entry !== null);
 }
 
+/** A map written in the code, or a package that hands one back (url.Values, http.Header and the like). */
+const GO_MAP = /\bmap\[|\bmaps\.|\bsync\.Map\b|"(?:mime|reflect|net\/(?:http|url|mail|textproto))"/;
+
 export const COPYABLE = 'the answer can be copied from the input or the code';
 
 /** Comments first, so that nothing inside one counts; then text literals, numbers and the three constants. */
 const PYTHON_TOKENS = /#[^\n]*|"""([\s\S]*?)"""|'''([\s\S]*?)'''|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:True|False|None)\b)/g;
-const OTHER_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:true|false|null)\b)/g;
+const OTHER_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`|((?<![\w.])-?\d+(?:\.\d+)?(?![\w.])|\b(?:true|false|null)\b)/g;
 
 /** What the code has written in it: each single value, and the text with its comments taken out. */
 export interface Written { values: Set<string>; text: string }
@@ -203,7 +206,10 @@ export async function gatherEvidence({ language, code, cases, run }: {
   };
 
   const plain = cases.map((_, index) => [results[index * 2], results[index * 2 + 1]]);
-  outputQuestions(cases, plain, constants, add, drop);
+  // Go walks a map in a new order on each run, often the same twice in a row, so two
+  // runs that agree do not prove what the program prints.
+  if (language === 'go' && GO_MAP.test(code)) drop('what the program prints on changed input', 'the program uses a map, which Go reads in a different order from run to run');
+  else outputQuestions(cases, plain, constants, add, drop);
 
   if (language === 'python' && !canFollow) drop('the values inside the program', 'the program is too large to follow');
   followed.forEach((entry, index) => {

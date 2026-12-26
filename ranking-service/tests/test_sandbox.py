@@ -166,7 +166,7 @@ def test_without_a_key_nothing_is_created_in_any_environment(monkeypatch):
 
 def test_an_unmapped_language_is_refused_and_never_run_as_python(monkeypatch):
     created = install_fake(monkeypatch)
-    for language in ("go", "ruby", "", "Python", None, "__class__"):
+    for language in ("kotlin", "ruby", "", "Python", None, "__class__"):
         result = agents.run_in_sandbox("print('ok')", language, "")
         assert result["status"] == "error", language
         assert "Unsupported language" in result["stderr"], language

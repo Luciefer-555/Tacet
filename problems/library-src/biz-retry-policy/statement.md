@@ -43,4 +43,4 @@ then `choose <number> cost <paise>`, or `choose none` if no policy is good enoug
 @@EXAMPLE@@
 
 At most 500 jobs and 5 policies. All times are whole seconds; `base`, `cap`,
-`attempts`, `limit` and `window` are at least 1. Use only the Python standard library.
+`attempts`, `limit` and `window` are at least 1. Use only the standard library of your language.

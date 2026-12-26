@@ -31,6 +31,10 @@ const LINE_COMMENT: Record<string, RegExp[]> = {
   c: [/\/\/.*$/gm],
   cpp: [/\/\/.*$/gm],
   rust: [/\/\/.*$/gm],
+  javascript: [/\/\/.*$/gm],
+  typescript: [/\/\/.*$/gm],
+  go: [/\/\/.*$/gm],
+  csharp: [/\/\/.*$/gm],
 };
 
 const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;

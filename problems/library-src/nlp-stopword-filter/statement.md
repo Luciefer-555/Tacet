@@ -17,4 +17,4 @@ Output: two lines. First the remaining tokens as one JSON array, printed with
 
 @@EXAMPLE@@
 
-At most 4,000 tokens and 500 stopwords. Use only the Python standard library.
+At most 4,000 tokens and 500 stopwords. Use only the standard library of your language.
