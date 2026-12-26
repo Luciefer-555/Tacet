@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { appOrigin } from './env';
 import { e2eIds, e2ePassword, e2eProfiles } from './support/accounts';
 import { resetAndSeedE2eDatabase } from './support/seed';
-import { CHALLENGE_LANGUAGE_LABELS } from '@/lib/challengeLanguages';
+import { CHALLENGE_LANGUAGES, CHALLENGE_LANGUAGE_LABELS } from '@/lib/challengeLanguages';
 
 const screenshotDir = path.join(process.cwd(), 'screenshots');
 const isolatedMongoUriEnv = 'E2E_TEST_MONGODB_URI';
@@ -69,8 +69,8 @@ test('mentor form and seeded share panel screenshots', async ({ page }) => {
   await expect(form.getByRole('heading', { name: 'Step 1: The problem', exact: true })).toBeVisible();
   await form.getByText('Advanced', { exact: true }).click();
   // All nine challenge languages can be chosen.
-  await expect(form.getByLabel('Language', { exact: true }).locator('option')).toHaveText(Object.values(CHALLENGE_LANGUAGE_LABELS));
-  expect(Object.keys(CHALLENGE_LANGUAGE_LABELS)).toHaveLength(9);
+  await expect(form.getByLabel('Language', { exact: true }).locator('option')).toHaveText(CHALLENGE_LANGUAGES.map((language) => CHALLENGE_LANGUAGE_LABELS[language]));
+  expect(CHALLENGE_LANGUAGES).toHaveLength(9);
   await form.getByLabel('Language', { exact: true }).selectOption({ label: CHALLENGE_LANGUAGE_LABELS.python });
   await form.getByLabel('Starting code (optional)').fill('import sys\n\n# Write a solution here');
 

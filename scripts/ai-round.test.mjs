@@ -57,10 +57,11 @@ test('a challenge has no AI round unless its owner turned one on', () => {
   assert.equal(aiRoundActive({ aiRound: { enabled: false } }), false);
   assert.equal(aiRoundActive({ templateKind: 'debugging', aiRound: { enabled: true } }), true);
   assert.equal(aiRoundActive({ templateKind: 'code_review', aiRound: { enabled: true } }), true);
+  assert.equal(aiRoundActive({ templateKind: 'project_task', aiRound: { enabled: true } }), true);
 });
 
 test('a flag left on a challenge whose template has no assistant opens nothing', () => {
-  for (const challenge of [{ problemFormat: 'coding' }, { templateKind: 'algorithm' }, { dbType: 'sql' }, { dbType: 'mongodb' }, { templateKind: 'project_task' }]) {
+  for (const challenge of [{ problemFormat: 'coding' }, { templateKind: 'algorithm' }, { dbType: 'sql' }, { dbType: 'mongodb' }, { templateKind: 'devops' }, { templateKind: 'data_science' }]) {
     assert.equal(aiRoundActive({ ...challenge, aiRound: { enabled: true } }), false, JSON.stringify(challenge));
   }
 });

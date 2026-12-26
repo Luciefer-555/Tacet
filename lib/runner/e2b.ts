@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 
 import type { SandboxGate } from './gate';
 import {
+  commandsFor,
   isRunnerLanguage,
-  LANGUAGE_COMMANDS,
+  isWorkspacePath,
+  WORKSPACE_COMMANDS,
   RUNNER_LIMITS,
   RunnerError,
   sandboxTimeoutMs,
@@ -248,20 +250,31 @@ export function createE2bRunner({
     async runTests({ language, programs, timeLimitMs = RUNNER_LIMITS.timeLimitMs }: RunTestsRequest): Promise<RunResult[]> {
       if (!isRunnerLanguage(language)) throw new RunnerError('unsupported_language');
       if (programs.length === 0) return [];
+      const commands = commandsFor(language)!;
       for (const program of programs) {
         if (Buffer.byteLength(program.code, 'utf8') > RUNNER_LIMITS.maxCodeBytes) throw new RunnerError('input_too_large');
         if (Buffer.byteLength(program.stdin ?? '', 'utf8') > RUNNER_LIMITS.maxStdinBytes) throw new RunnerError('input_too_large');
+        if (!program.files) continue;
+        // A path is checked here, at the last step before it is written, whatever the caller already checked.
+        const bytes = program.files.reduce((total, file) => total + Buffer.byteLength(file.content, 'utf8'), 0);
+        if (!Object.hasOwn(WORKSPACE_COMMANDS, language) || program.files.length > RUNNER_LIMITS.maxFiles || bytes > RUNNER_LIMITS.maxFilesBytes ||
+          !program.files.every((file) => isWorkspacePath(file.path) && file.path !== commands.file)) throw new RunnerError('input_too_large');
       }
-      const commands = LANGUAGE_COMMANDS[language];
       const limitMs = Math.min(Math.max(1_000, Math.floor(timeLimitMs)), RUNNER_LIMITS.timeLimitMs);
 
       // Identical code (every stdin/stdout case) is one program, compiled once.
       // A function-signature harness differs per case, so each gets its own directory.
+      // A case with its own files gets its own directory too.
       const dirs: string[] = [];
       const dirByCode = new Map<string, string>();
-      for (const program of programs) {
-        if (!dirByCode.has(program.code)) dirByCode.set(program.code, `p${dirByCode.size}`);
-        dirs.push(dirByCode.get(program.code)!);
+      const sources: Array<[string, string]> = [];
+      for (const [index, program] of programs.entries()) {
+        const key = program.files ? `${index}\u0000` : program.code;
+        if (!dirByCode.has(key)) {
+          dirByCode.set(key, `p${dirByCode.size}`);
+          if (!program.files) sources.push([program.code, dirByCode.get(key)!]);
+        }
+        dirs.push(dirByCode.get(key)!);
       }
 
       return gate.run(async () => {
@@ -269,7 +282,7 @@ export function createE2bRunner({
         try {
           await write(sandbox, `${ROOT}/case.sh`, caseScript(commands.run, limitMs));
           if (commands.compile) await write(sandbox, `${ROOT}/compile.sh`, compileScript(commands.compile));
-          for (const [code, dir] of dirByCode) await write(sandbox, `${ROOT}/${dir}/${commands.file}`, code);
+          for (const [code, dir] of sources) await write(sandbox, `${ROOT}/${dir}/${commands.file}`, code);
 
           const compileFailures = new Map<string, RunResult>();
           if (commands.compile) {
@@ -295,6 +308,15 @@ export function createE2bRunner({
             const failed = compileFailures.get(dirs[index]);
             if (failed) { results.push(failed); continue; }
             await write(sandbox, `${ROOT}/cases/${index}.in`, program.stdin ?? '');
+            if (program.files) {
+              // Written only now, so a later case's check script is not on disk while this one runs.
+              for (const file of program.files) await write(sandbox, `${ROOT}/${dirs[index]}/${file.path}`, file.content);
+              await write(sandbox, `${ROOT}/${dirs[index]}/${commands.file}`, program.code);
+            }
+            // A case with its own files leaves nothing behind for the next one to read.
+            const removeFiles = async () => {
+              if (program.files) await runCommand(sandbox, `rm -rf ${ROOT}/${dirs[index]}`, RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
+            };
             let meta: { exitCode: number; stdout: string };
             try {
               meta = await runCommand(sandbox, `bash ${ROOT}/case.sh ${dirs[index]} ${index}`, limitMs + RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
@@ -304,6 +326,7 @@ export function createE2bRunner({
               if ((error as { name?: unknown })?.name === 'TimeoutError') {
                 await runCommand(sandbox, 'true', RUNNER_LIMITS.commandSlackMs, requestTimeoutMs);
                 results.push({ stdout: '', stderr: '', exitCode: null, runtimeMs: null, timedOut: true, outputLimited: false, compileError: false });
+                await removeFiles();
                 continue;
               }
               throw error;
@@ -321,6 +344,7 @@ export function createE2bRunner({
             // 153 is SIGXFSZ: the program hit the output file-size limit.
             const outputLimited = exitCode === 153 || out.over || err.over;
             results.push({ stdout: out.text, stderr: err.text, exitCode, runtimeMs, timedOut, outputLimited, compileError: false });
+            await removeFiles();
           }
           return results;
         } catch (error) {

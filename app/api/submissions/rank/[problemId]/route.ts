@@ -6,6 +6,7 @@ import Problem from '@/models/problem';
 import RankJob from '@/models/rankJob';
 import { requireAuth, AuthError, type SessionPayload } from '@/lib/auth';
 import { publicRankJob, refreshRankJob, startRankJob } from '@/lib/rankingJobs';
+import { answerKindOf } from '@/lib/problemTemplates';
 import { ownedProblemFilter } from '@/lib/scope';
 
 const notFound = () => NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
@@ -39,6 +40,9 @@ export async function POST(
     const problem = await findOwnedProblem(session, problemId);
     if (!problem) return notFound();
 
+    if (answerKindOf(problem as { templateKind?: string }) === 'written') {
+      return NextResponse.json({ success: true, message: 'You review written answers yourself. Nothing ranks them.', job: null });
+    }
     const job = await startRankJob(problem, session.userId);
     if (!job) {
       return NextResponse.json({ success: true, message: 'No unscored submissions to rank.', job: null });

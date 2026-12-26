@@ -17,7 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from nim_transport import rate_limit_settings
-from agents import ConfigurationError, ModelUnavailableError, ScoringDeadlineReached, score_submission, generate_variants, generate_and_verify_test_cases, read_explanation
+from agents import ConfigurationError, ModelUnavailableError, ScoringDeadlineReached, score_submission, generate_variants, generate_and_verify_test_cases, read_explanation, advise_answer
 from sand_flea import UnreadableDocumentError, extract_document
 
 def require_ranking_service_secret(x_ranking_service_secret: str | None = Header(default=None)):
@@ -294,6 +294,21 @@ def read_explanation_endpoint(req: ReadExplanationRequest):
         return read_explanation(req.code, req.language, req.explanation)
     except ModelUnavailableError:
         raise HTTPException(status_code=503, detail="The explanation reader is unavailable.") from None
+
+
+class AdviseAnswerRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=20000)
+    rubric: str = Field(min_length=1, max_length=4000)
+    answer: str = Field(min_length=1, max_length=20000)
+
+
+@app.post("/advise-answer")
+def advise_answer_endpoint(req: AdviseAnswerRequest):
+    """An advisory note on a written answer against the company's rubric. No score."""
+    try:
+        return advise_answer(req.question, req.rubric, req.answer)
+    except ModelUnavailableError:
+        raise HTTPException(status_code=503, detail="The advisory note is unavailable.") from None
 
 
 class VariantRequest(BaseModel):

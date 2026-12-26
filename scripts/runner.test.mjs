@@ -602,3 +602,15 @@ test('a creation we gave up on is looked for by its own mark and killed, without
   assert.ok(marks[0], 'each creation is marked');
   assert.equal(looked[0].run, marks[0]);
 });
+
+test('a case that timed out leaves no check script behind for the next one', async () => {
+  const fake = fakeSandboxFactory({
+    onRun: (cmd) => {
+      if (cmd.includes('case.sh p0')) throw sdkError('TimeoutError');
+      return cmd.includes('case.sh') ? undefined : { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
+  const program = { code: 'print(1)', stdin: '', files: [{ path: 'a.py', content: '' }] };
+  await runnerWith(fake).runTests({ language: 'python_project', programs: [program, program] });
+  assert.ok(fake.created[0].commandLog.some((entry) => entry.cmd === 'rm -rf /tmp/tacet/p0'));
+});

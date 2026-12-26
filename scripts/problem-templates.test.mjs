@@ -12,8 +12,8 @@ import {
   templateOf,
 } from '../lib/problemTemplates.ts';
 
-test('the registry holds the eight kinds, each fully described', () => {
-  assert.deepEqual([...TEMPLATE_KINDS], ['algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops']);
+test('the registry holds the ten kinds, each fully described', () => {
+  assert.deepEqual([...TEMPLATE_KINDS], ['algorithm', 'sql', 'mongo', 'debugging', 'code_review', 'project_task', 'data_science', 'devops', 'multiple_choice', 'written']);
   for (const kind of TEMPLATE_KINDS) {
     const template = PROBLEM_TEMPLATES[kind];
     assert.equal(template.kind, kind);
@@ -25,12 +25,8 @@ test('the registry holds the eight kinds, each fully described', () => {
   }
 });
 
-test('only templates the sandbox can grade today are offered', () => {
-  assert.deepEqual(availableTemplates().map((template) => template.kind), ['algorithm', 'sql', 'mongo', 'debugging', 'code_review']);
-  for (const kind of ['project_task', 'data_science', 'devops']) {
-    assert.equal(PROBLEM_TEMPLATES[kind].enabled, false);
-    assert.ok(PROBLEM_TEMPLATES[kind].disabledReason.length > 20);
-  }
+test('every kind can now be posted (D-77)', () => {
+  assert.deepEqual(availableTemplates().map((template) => template.kind), [...TEMPLATE_KINDS]);
 });
 
 test('a pilot mentor is offered the templates the pilot lets them create', () => {
@@ -53,7 +49,8 @@ test('a challenge from before templates is treated as an algorithm, SQL or Mongo
   assert.equal(templateOf({ problemFormat: 'coding', templateKind: 'debugging' }).kind, 'debugging');
   assert.equal(aiAssistedAllowed({ problemFormat: 'coding' }), false);
   assert.equal(aiAssistedAllowed({ problemFormat: 'coding', templateKind: 'code_review' }), true);
-  assert.equal(aiAssistedAllowed({ problemFormat: 'coding', templateKind: 'project_task' }), false, 'a disabled template allows nothing');
+  assert.equal(aiAssistedAllowed({ problemFormat: 'coding', templateKind: 'devops' }), false);
+  assert.equal(aiAssistedAllowed({ problemFormat: 'coding', templateKind: 'project_task' }), true);
 });
 
 for (const [family, templateKind] of [['coding', 'algorithm'], ['coding', undefined], ['sql', 'sql'], ['sql', undefined], ['mongodb', 'mongo'], ['mongodb', undefined], ['open_ended', undefined]]) {
@@ -71,10 +68,7 @@ test('debugging and code review keep the AI assistant off unless it is asked for
   }
 });
 
-test('a disabled, unknown or mismatched template cannot be created', () => {
-  for (const templateKind of ['project_task', 'data_science', 'devops']) {
-    assert.equal(resolveCreateTemplate({ templateKind }, 'coding').body.code, 'TEMPLATE_UNAVAILABLE');
-  }
+test('an unknown or mismatched template cannot be created', () => {
   assert.equal(resolveCreateTemplate({ templateKind: 'mcq' }, 'coding').ok, false);
   assert.equal(resolveCreateTemplate({ templateKind: 'sql' }, 'coding').ok, false, 'a SQL template has no code tests');
   assert.equal(resolveCreateTemplate({ templateKind: 'algorithm' }, 'sql').ok, false);

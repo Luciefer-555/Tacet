@@ -262,6 +262,20 @@ test('a closed challenge with no rankable work is finished without a ranking cal
   assert.equal(mail.sent.length, 0);
 });
 
+test('a written-answer challenge is never ranked, and the sweep is finished with it', async () => {
+  const { problemId } = await insertChallenge({ passing: 0 });
+  await db().collection('problems').updateOne({ _id: problemId }, { $set: { problemFormat: 'open_ended', templateKind: 'written' } });
+  await db().collection('submissions').insertOne({
+    problemId, studentId: new mongoose.Types.ObjectId(), content: 'my answer', answerKind: 'written',
+    status: 'submitted', rankingStatus: 'unranked', submittedAt: new Date(Date.now() - 2 * HOUR),
+  });
+  const mail = mailbox();
+  await sweepUntilQuiet(mail);
+  assert.equal(service.posts, 0, 'no model is asked to order written answers');
+  assert.equal(mail.sent.length, 0);
+  assert.ok((await db().collection('problems').findOne({ _id: problemId })).autoRank.doneAt);
+});
+
 test('a failed email is tried again later and then sent once', async () => {
   await insertChallenge();
   let calls = 0;

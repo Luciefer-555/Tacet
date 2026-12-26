@@ -1,6 +1,6 @@
 import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 import { TAGGABLE_AXES } from '@/lib/skillProfile';
-import { CHALLENGE_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
+import { SUBMISSION_LANGUAGE_VALUES } from '@/lib/challengeLanguages';
 import { TEMPLATE_KINDS, type TemplateKind } from '@/lib/problemTemplates';
 import { stagesSchema, type ProblemStage } from '@/lib/problemStages';
 import { testCaseText } from '@/models/testCaseText';
@@ -36,6 +36,8 @@ export interface ProblemDocument extends Document {
   timeLimit?: number;
   maxAttempts?: number;
   testsVersion?: number;
+  quiz?: Array<{ prompt: string; options: string[] }>;
+  quizKey?: number[];
   opensAt?: Date;
   closesAt?: Date | null;
   /** Ranked results are a draft until the owner releases them (D-53). */
@@ -76,6 +78,7 @@ export interface ProblemDocument extends Document {
   shareRevokedAt?: Date | null;
   enabledLanguages?: string[];
   starterCode?: Record<string, string>;
+  dataFiles?: Array<{ path: string; content: string }>;
   testCases: TestCase[];
   referenceSolution?: string;
   referenceLanguage?: string | null;
@@ -161,6 +164,12 @@ const ProblemSchema = new Schema<ProblemDocument>(
     },
     // Set once, when the challenge is posted (lib/problemTemplates.ts).
     templateKind: { type: String, enum: [...TEMPLATE_KINDS], default: undefined },
+    // Multiple choice (D-77): what students see, and the company's marks apart from it.
+    quiz: {
+      type: [new Schema({ prompt: { type: String, required: true }, options: { type: [String], required: true } }, { _id: false })],
+      default: undefined,
+    },
+    quizKey: { type: [Number], default: undefined, select: false },
     gradingMode: {
       type: String,
       enum: ['stdin_stdout', 'function_signature'],
@@ -181,7 +190,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     }],
     language: {
       type: String,
-      enum: CHALLENGE_LANGUAGE_VALUES,
+      enum: SUBMISSION_LANGUAGE_VALUES,
       default: null,
     },
     visibility: {
@@ -199,8 +208,10 @@ const ProblemSchema = new Schema<ProblemDocument>(
     shareCode: { type: String, trim: true, uppercase: true },
     shareExpiresAt: { type: Date, default: null },
     shareRevokedAt: { type: Date, default: null },
-    enabledLanguages: { type: [String], enum: CHALLENGE_LANGUAGE_VALUES, default: undefined },
+    enabledLanguages: { type: [String], enum: SUBMISSION_LANGUAGE_VALUES, default: undefined },
     starterCode: { type: Schema.Types.Mixed, default: {} },
+    // Multi-file challenges (D-77): the files a student reads but does not edit, a dataset among them.
+    dataFiles: { type: [new Schema({ path: { type: String, required: true }, content: { type: String, default: '' } }, { _id: false })], default: undefined },
     testCases: {
       type: [
         new Schema<{ input: string; expectedOutput: string; hidden: boolean }>(
@@ -291,7 +302,7 @@ const ProblemSchema = new Schema<ProblemDocument>(
     // Language of a mentor-pasted reference solution (verify-tests). Never sent to students.
     referenceLanguage: {
       type: String,
-      enum: [...CHALLENGE_LANGUAGE_VALUES, null],
+      enum: [...SUBMISSION_LANGUAGE_VALUES, null],
       default: null,
       select: false,
     },

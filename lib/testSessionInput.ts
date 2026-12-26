@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { z } from 'zod';
-import { CHALLENGE_LANGUAGES } from '@/lib/challengeLanguages';
+import { SUBMISSION_LANGUAGES } from '@/lib/challengeLanguages';
 
 /** Message for a missing or malformed problemId on the timed-test routes. */
 export const INVALID_PROBLEM_ID = 'A valid problemId is required.';
@@ -15,5 +15,5 @@ export const saveDraftSchema = z.object({
   stageIndex: z.number().int().min(0).max(9).default(0),
   problemId: objectId,
   draftCode: z.string().max(64 * 1024).optional(),
-  language: z.enum(CHALLENGE_LANGUAGES).optional(),
+  language: z.enum(SUBMISSION_LANGUAGES).optional(),
 });

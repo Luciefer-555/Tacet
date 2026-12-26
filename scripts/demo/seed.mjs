@@ -122,8 +122,13 @@ export async function seedDemo({ baseUrl, mongoUri, standIn, root, log = console
         const cookie = await logIn(student);
         // Opening the company's link is what gives a student the challenge.
         await call('GET', `/api/challenges/${codes[key]}`, { cookie });
+        const entry = solutions[index];
+        // A list is an answer sheet, an object a written answer, and anything else a program.
+        const answer = Array.isArray(entry) ? { answers: entry }
+          : entry && typeof entry === 'object' ? entry
+            : { code: entry ?? reference, language: 'python' };
         await call('POST', '/api/submissions/create', {
-          body: { problemId: problemIds[key], code: solutions[index] ?? reference, language: 'python' },
+          body: { problemId: problemIds[key], ...answer },
           cookie,
         });
       }

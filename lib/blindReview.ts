@@ -49,6 +49,8 @@ export function blindStudentFields(viewerRole: string | undefined): string {
 
 export interface BlindReviewOptions {
   viewerRole?: string;
+  /** The number to call an unranked candidate by (a written answer, D-77). */
+  candidateNumber?: number;
 }
 
 interface PopulatedStudent {
@@ -78,7 +80,7 @@ export function blindReviewRow<T extends BlindableRow>(row: T, options: BlindRev
     ...(student?.email ? { email: student.email } : {}),
     ...(student?.collegeName ? { collegeName: student.collegeName } : {}),
   };
-  const label = { candidateLabel: blindCandidateLabel(row?.rank), shortlisted };
+  const label = { candidateLabel: blindCandidateLabel(options?.candidateNumber ?? row?.rank), shortlisted };
 
   // A mentor's row keeps its original shape, `studentId` included: their
   // interface already reads the populated student and blinding them would
@@ -101,5 +103,5 @@ export function blindExportRow<T extends { rank?: number | null; name?: string; 
   options: BlindReviewOptions & { shortlisted: boolean }
 ): T {
   if (SIGHTED_ROLES.has(options?.viewerRole ?? '') || options?.shortlisted) return row;
-  return { ...row, name: blindCandidateLabel(row.rank), contact: '' };
+  return { ...row, name: blindCandidateLabel(options?.candidateNumber ?? row.rank), contact: '' };
 }

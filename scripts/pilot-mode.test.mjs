@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { isPilotMode, pilotCreationRefusal } from '../lib/pilotMode.ts';
+import { availableTemplates } from '../lib/problemTemplates.ts';
 
 const PILOT = { PILOT_MODE: 'true' };
 
@@ -44,4 +45,14 @@ test('every route that creates a problem asks the pilot rule first', () => {
     assert.ok(check > 0, `${file} creates a problem without the pilot rule`);
     assert.ok(check < source.search(/\b(?:Problem|DbProblem)\.create\(/), `${file} asks the pilot rule after creating`);
   }
+});
+
+test('a pilot mentor keeps the one-program coding templates, in the form and at the server', () => {
+  assert.deepEqual(availableTemplates({ codingOnly: true }).map((template) => template.kind), ['algorithm', 'debugging', 'code_review']);
+  for (const templateKind of ['project_task', 'data_science', 'devops']) {
+    assert.equal(pilotCreationRefusal('mentor', 'coding', PILOT, templateKind)?.status, 403, templateKind);
+    assert.equal(pilotCreationRefusal('hiring_manager', 'coding', PILOT, templateKind), null);
+    assert.equal(pilotCreationRefusal('mentor', 'coding', {}, templateKind), null);
+  }
+  assert.equal(pilotCreationRefusal('mentor', 'coding', PILOT, 'debugging'), null);
 });

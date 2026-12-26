@@ -63,7 +63,13 @@ export function ReferenceVerifier({
         {verified && <span role="status" className="text-emerald-700">It passes every test.</span>}
       </div>
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      {results && (
+      {results && <VerificationResults results={results} />}
+    </section>
+  )
+}
+
+export function VerificationResults({ results }: { results: VerifyCaseResult[] }) {
+  return (
         <table className="w-full text-left" aria-label="Verification results">
           <thead className="text-[#78716C]"><tr><th className="py-1 pr-2 font-medium">Test</th><th className="py-1 pr-2 font-medium">Type</th><th className="py-1 pr-2 font-medium">Result</th><th className="py-1 font-medium">Output</th></tr></thead>
           <tbody>
@@ -72,12 +78,10 @@ export function ReferenceVerifier({
                 <td className="py-1 pr-2">TC {String(result.index + 1).padStart(2, "0")}</td>
                 <td className="py-1 pr-2">{result.hidden ? "Hidden" : "Sample"}</td>
                 <td className={`py-1 pr-2 font-medium ${result.passed ? "text-emerald-700" : "text-red-700"}`}>{verdictLabel(result.verdict, result.passed)}</td>
-                <td className="py-1 font-mono">{result.passed ? "" : `got ${JSON.stringify(result.actualOutput)}, expected ${JSON.stringify(result.expectedOutput)}`}</td>
+                <td className="py-1 font-mono">{result.passed ? "" : result.actualOutput === result.expectedOutput ? `did not run cleanly and print: ${JSON.stringify(result.actualOutput)}` : `got ${JSON.stringify(result.actualOutput)}, expected ${JSON.stringify(result.expectedOutput)}`}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      )}
-    </section>
   )
 }

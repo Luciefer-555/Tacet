@@ -14,9 +14,12 @@ import { readJson } from '@/lib/http';
 import { applyChallengeEdit, challengeEditSchema, findOwnedChallenge } from '@/lib/challengeEditing';
 import { allowAuthoringAttempt } from '@/lib/recoveryRateLimit';
 import { aiRoundActive } from '@/lib/aiRound';
-import { aiAssistedAllowed } from '@/lib/problemTemplates';
+import { aiAssistedAllowed, answerKindOf } from '@/lib/problemTemplates';
+import { ownerQuestions } from '@/lib/answerChallenge';
+import { editAnswerChallenge, findOwnedAnswerChallenge } from '@/lib/answerEditing';
 import { validateProblemCreateInput } from '@/lib/problemValidation';
 import { loadStudentVariantProblem, variantOpenFailure } from '@/lib/variantInstanceStore';
+import { scheduleState } from '@/lib/challengeSchedule';
 
 export async function GET(
   _req: Request,
@@ -90,9 +93,12 @@ export async function GET(
       }
     }
 
+    // Nothing of a challenge is read before it opens, as on its share link.
+    const notOpen = session.role === 'student' && scheduleState(p) === 'not_open';
+
     // Students only see non-hidden test cases
     const testCases = session.role === 'student'
-      ? (forStudent.testCases ?? []).filter((tc: any) => !tc.hidden)
+      ? notOpen ? [] : (forStudent.testCases ?? []).filter((tc: any) => !tc.hidden)
       : p.testCases ?? [];
 
     return NextResponse.json({
@@ -101,7 +107,7 @@ export async function GET(
         ...stagePublicFields(forStudent),
         _id: p._id,
         title: p.title,
-        description: forStudent.description,
+        description: notOpen ? '' : forStudent.description,
         difficulty: p.difficulty,
         status: p.status,
         visibility: p.visibility ?? 'restricted',
@@ -110,9 +116,11 @@ export async function GET(
         sourceCompany: p.sourceCompany ?? null,
         hintsEnabled: Boolean(p.hintsEnabled),
         problemFormat: p.problemFormat ?? 'open_ended',
+        templateKind: p.templateKind ?? null,
         language: p.language ?? null,
         enabledLanguages: p.problemFormat === 'coding' ? enabledLanguagesFor(p) : undefined,
-        starterCode: p.problemFormat === 'coding' ? forStudent.starterCode ?? {} : undefined,
+        starterCode: p.problemFormat === 'coding' ? (notOpen ? {} : forStudent.starterCode ?? {}) : undefined,
+        dataFiles: p.problemFormat === 'coding' ? (notOpen ? [] : p.dataFiles ?? []).map(({ path, content }: { path: string; content: string }) => ({ path, content })) : undefined,
         gradingMode: p.gradingMode,
         aiAssistant: aiRoundActive(p),
         functionName: p.functionName,
@@ -128,6 +136,8 @@ export async function GET(
           closesAt: p.closesAt ?? null,
           functionTestCases: p.functionTestCases ?? [],
           aiAssistantPermitted: aiAssistedAllowed(p),
+          ...(answerKindOf(p) === 'multiple_choice' ? { questions: await ownerQuestions(p._id) } : {}),
+          ...(answerKindOf(p) === 'written' ? { rubric: p.rubric ?? '' } : {}),
         } : {}),
       },
     });
@@ -165,13 +175,18 @@ export async function PATCH(
   if (!guard.valid) {
     return NextResponse.json({ success: false, error: guard.error }, { status: 400 });
   }
-  const parsed = challengeEditSchema.safeParse(payload);
-  if (!parsed.success) {
-    return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid edit.' }, { status: 400 });
-  }
-
   try {
     await connectToDatabase();
+    // A challenge students answer (D-77) has its own fields and runs nothing.
+    const answered = await findOwnedAnswerChallenge(session, id);
+    if (answered) {
+      const outcome = await editAnswerChallenge(answered, payload, session);
+      return NextResponse.json(outcome.body, { status: outcome.status });
+    }
+    const parsed = challengeEditSchema.safeParse(payload);
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid edit.' }, { status: 400 });
+    }
     const problem = await findOwnedChallenge(session, id);
     if (!problem) {
       return NextResponse.json({ success: false, error: 'Problem not found.' }, { status: 404 });
