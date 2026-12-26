@@ -3795,6 +3795,12 @@ async function run() {
       assert.equal((await send(bundle([['pricing.py', 'RUNNER_DOWN'], ['receipt.py', 'same']]))).status, 503);
       assert.equal((await (await send(broken)).json()).correctnessScore, 0);
       assert.equal((await (await send(fixed)).json()).correctnessScore, 1);
+
+      const check = 'print("A-LONGER-EDITED-CHECK")';
+      const edited = await jsonRequest('/api/problems/' + id, { testCases: [{ input: check, expectedOutput: 'CLIENT-GUESS', hidden: true }] }, { cookie: verifiedHmCookie, method: 'PATCH' });
+      assert.equal(edited.status, 200, 'edit returned HTTP ' + edited.status);
+      const stored = await seedConnection.db.collection('problems').findOne({ _id: new mongoose.Types.ObjectId(id) });
+      assert.deepEqual(stored.testCases.map((entry) => entry.expectedOutput), ['checked ' + check.length], 'recorded from the stored solution on edit');
     });
 
     await probe('data science: the dataset has a size limit, and the result of the reference run is the key', async () => {
